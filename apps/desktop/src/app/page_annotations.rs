@@ -13,6 +13,7 @@ use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use serde_json::Value;
 
 use crate::app::helpers::*;
+use crate::app::islands::words::NotedPage;
 use crate::*;
 
 /// More than this many pictures in one Send are left out (the notes still go).
@@ -102,10 +103,11 @@ pub(crate) fn page_annotation_markdown_with_paths(
 
 impl GhostexGpuiApp {
     /// Takes a page bridge message if it is an Annotate Send (see the module comment); returns
-    /// whether it was one.
+    /// whether it was one. `page` is where it was written, when that has a project of its own.
     pub(crate) fn receive_page_annotation(
         &mut self,
         message: &Value,
+        page: Option<NotedPage>,
         cx: &mut gpui::Context<Self>,
     ) -> bool {
         if message["type"] != "annotate" {
@@ -120,7 +122,7 @@ impl GhostexGpuiApp {
             );
             return true;
         };
-        self.deliver_page_annotation(annotation, cx);
+        self.deliver_page_annotation(annotation, page, cx);
         true
     }
 
@@ -129,9 +131,38 @@ impl GhostexGpuiApp {
     pub(crate) fn deliver_page_annotation(
         &mut self,
         annotation: PageAnnotation,
+        page: Option<NotedPage>,
         cx: &mut gpui::Context<Self>,
     ) {
-        let target = self.docs_annotation_feedback_target(cx);
+        let target = match &page {
+            Some(page) => self
+                .island_for_notes_on(page, cx)
+                .and_then(|chat| self.docs_annotation_feedback_target_for_session(chat, cx)),
+            None => self.docs_annotation_feedback_target(cx),
+        };
+        if let (Some(page), None) = (&page, &target) {
+            let content =
+                page_annotation_markdown_with_paths(&annotation.markdown, &HashMap::new());
+            let reason = format!("No chat of {} is open.", page.project_name);
+            self.copy_docs_annotation_feedback_to_clipboard(&content, &reason, cx);
+            return;
+        }
+        let chat = target.as_ref().map(|target| target.shell_session_id);
+        let has_own_project = page.is_some();
+        let done = move |this: &mut Self,
+                         delivery: Result<&'static str, String>,
+                         cx: &mut gpui::Context<Self>| {
+            // Without a project of its own they go to the chat in front, looked up as they land.
+            let chat = match &page {
+                Some(_) => chat,
+                None => this
+                    .docs_annotation_feedback_target(cx)
+                    .map(|target| target.shell_session_id),
+            };
+            if let (Some(chat), Ok("chat" | "terminal")) = (chat, delivery) {
+                this.say_where_notes_went(page.as_ref(), chat, cx);
+            }
+        };
         // Named by its key, so it is still the one meant after the screenshots are saved.
         let origin = target
             .as_ref()
@@ -141,7 +172,8 @@ impl GhostexGpuiApp {
         let (Some(rpc_target), false) = (rpc_target, annotation.screenshots.is_empty()) else {
             let content =
                 page_annotation_markdown_with_paths(&annotation.markdown, &HashMap::new());
-            self.deliver_docs_annotation_feedback(content, None, cx, |_, _, _| {});
+            let origin = origin.filter(|_| has_own_project);
+            self.deliver_docs_annotation_feedback(content, origin, cx, done);
             return;
         };
         let background = cx.background_executor().clone();
@@ -181,10 +213,30 @@ impl GhostexGpuiApp {
             );
             let content = page_annotation_markdown_with_paths(&markdown, &saved);
             let _ = this.update(cx, |this, cx| {
-                this.deliver_docs_annotation_feedback(content, origin, cx, |_, _, _| {});
+                this.deliver_docs_annotation_feedback(content, origin, cx, done);
             });
         })
         .detach();
+    }
+
+    /// The notes are in a chat the user doesn't see now, so a card names it.
+    fn say_where_notes_went(
+        &mut self,
+        page: Option<&NotedPage>,
+        chat: TerminalSessionId,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if !self.island_out_of_sight(chat) {
+            return;
+        }
+        let title = self.agents_workspace_tab_display_title(chat);
+        let whose = page.map(|page| format!(", a chat of {}", page.project_name));
+        self.dispatch_gpui_app_modal_toast(
+            "info",
+            "Notes added to another chat",
+            &format!("They wait in \"{title}\"{}.", whose.unwrap_or_default()),
+            cx,
+        );
     }
 }
 

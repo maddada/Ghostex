@@ -1712,7 +1712,11 @@ impl ModalCornerClose for ControlPanel {
 }
 
 const GROUPS: [(&str, &str, std::ops::Range<usize>); 3] = [
-    ("Coordinator", "titlebar/coordinator-crown.svg", 0..3),
+    (
+        "Coordinator",
+        ghostex_gx_core::protocol::coordinator_icon::COORDINATOR_ICON_PATH,
+        0..3,
+    ),
     ("Instructions", "modals/settings/book.svg", 3..6),
     ("Advanced", "modals/settings/settings.svg", 6..8),
 ];

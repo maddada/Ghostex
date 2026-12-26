@@ -644,8 +644,10 @@ pub fn handle_with_ids(
                 } else {
                     crate::extras::inbox_statuses::mark_note_seen(state, id, true, request_id)
                 };
-                if let Some(effect) = sent {
-                    effects.push(effect);
+                effects.extend(sent);
+                // One whose call before is still on its way sends its own after that.
+                let requests = &state.extras.panels.board_change_requests;
+                if requests.contains_key(&request_id) {
                     seen_statuses.push(id.clone());
                 }
             }
@@ -680,8 +682,15 @@ pub fn handle_with_ids(
             {
                 return effects;
             }
+            // Suggestions' Dismiss all.
+            let only_suggestions = pages.is_empty()
+                && cleared_tags.is_empty()
+                && read_pings.is_empty()
+                && crate::extras::inbox_statuses::all_suggestions(state, &seen_statuses);
             let label = if approve {
                 approved_label(approved.len())
+            } else if only_suggestions {
+                format!("Dismissed {}", seen_statuses.len())
             } else {
                 undo_label(
                     pages.len() + seen_statuses.len(),

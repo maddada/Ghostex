@@ -5,8 +5,15 @@
 use crate::app::helpers::*;
 use crate::*;
 
+mod card;
 mod placement;
 mod switch_request;
+
+pub(crate) use card::{StandingUndo, standing_toast, standing_toast_room};
+use card::{
+    behind_divider, one_line, toast_detail_line, toast_dot, toast_row, toast_surface,
+    toast_title_line, toast_word,
+};
 
 pub(crate) use placement::{
     BesideSidebar, ToastPlacement, begin_toast_frame, drawn_marker, note_sidebar_row,
@@ -737,52 +744,29 @@ impl GpuiAppToastWindow {
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
         let app = self.app.clone();
-        let ink: Hsla = if light { gpui::black() } else { gpui::white() };
         let label = undo.label.clone().unwrap_or_else(|| "Undo".to_owned());
-        div()
-            .flex_shrink_0()
-            .flex()
-            .items_center()
-            .pl(px(6.0))
-            .border_l_1()
-            .border_color(colors.divider)
-            .child(
-                div()
-                    .id(format!("ghostex-gpui-app-toast-undo-{toast_id}"))
-                    .h(px(GPUI_APP_TOAST_TITLE_LINE_HEIGHT + 4.0))
-                    .px(px(6.0))
-                    .flex()
-                    .items_center()
-                    .rounded(px(6.0))
-                    .hover(move |style| style.bg(ink.opacity(0.08)))
-                    .active(move |style| style.bg(ink.opacity(0.14)))
-                    .cursor_pointer()
-                    .text_size(px(12.0))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(colors.title)
-                    .whitespace_nowrap()
-                    .child(label)
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|_this, _event: &MouseDownEvent, window, cx| {
-                            window.prevent_default();
-                            cx.stop_propagation();
-                        }),
-                    )
-                    .on_click(cx.listener(move |_this, _event, _window, cx| {
-                        cx.stop_propagation();
-                        let app = app.clone();
-                        let undo = undo.clone();
-                        let toast_id = toast_id.clone();
-                        cx.defer(move |cx| {
-                            undo.run(cx);
-                            let _ = app.update(cx, |app, cx| {
-                                app.remove_gpui_app_toast(&toast_id, cx);
-                            });
-                        });
-                    })),
+        let id = format!("ghostex-gpui-app-toast-undo-{toast_id}");
+        let word = toast_word(gpui::SharedString::from(id), label, colors, light)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|_this, _event: &MouseDownEvent, window, cx| {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                }),
             )
-            .into_any_element()
+            .on_click(cx.listener(move |_this, _event, _window, cx| {
+                cx.stop_propagation();
+                let app = app.clone();
+                let undo = undo.clone();
+                let toast_id = toast_id.clone();
+                cx.defer(move |cx| {
+                    undo.run(cx);
+                    let _ = app.update(cx, |app, cx| {
+                        app.remove_gpui_app_toast(&toast_id, cx);
+                    });
+                });
+            }));
+        behind_divider(word, colors)
     }
 
     /// The × over the card's corner, shown while the toast is hovered.
@@ -913,26 +897,9 @@ impl Render for GpuiAppToastWindow {
                     .as_deref()
                     .map(ghostex_i18n::tr_sent)
                     .map(crate::app::screenshot_mode::masked_string);
-                let backdrop = frosted
-                    .then(|| {
-                        floating_glass_backdrop(
-                            gpui::Corners::all(px(10.0)),
-                            colors.background,
-                            light,
-                        )
-                    })
-                    .flatten();
                 let truncate_description_from_start =
                     toast.id == GPUI_SESSION_CHAT_FILE_OPENING_TOAST_ID;
-                let dot = div()
-                    .flex_shrink_0()
-                    .self_start()
-                    .mt(px(
-                        (GPUI_APP_TOAST_TITLE_LINE_HEIGHT - GPUI_APP_TOAST_DOT_SIZE) / 2.0
-                    ))
-                    .size(px(GPUI_APP_TOAST_DOT_SIZE))
-                    .rounded_full()
-                    .bg(toast.level.dot_color(light));
+                let dot = toast_dot(toast.level, light);
                 let indicator = if toast.in_progress() {
                     // The chat agent fleet's working pulse (native_chat/agent_fleet.rs).
                     dot.with_throttled_animation(
@@ -953,9 +920,9 @@ impl Render for GpuiAppToastWindow {
                 };
                 // Beside a button they get one line each, ending in …, until the toast is hovered.
                 let has_button = matches!(toast.action, Some(GpuiAppToastAction::ChatUndo(_)));
-                let shortened = |line: gpui::Div| match (hovered, has_button) {
+                let line = |line: gpui::Div| match (hovered, has_button) {
                     (true, _) => line,
-                    (false, true) => line.overflow_hidden().whitespace_nowrap().text_ellipsis(),
+                    (false, true) => one_line(line),
                     // Only a raw error is longer, which would reach past the window's top.
                     (false, false) => line.text_ellipsis().line_clamp(GPUI_APP_TOAST_MAX_LINES),
                 };
@@ -975,103 +942,47 @@ impl Render for GpuiAppToastWindow {
                     .on_hover(cx.listener(move |this, hovered, _, cx| {
                         this.set_hovered_toast(&hover_toast_id, *hovered, cx);
                     }))
-                    .child(
-                        div()
-                            .relative()
-                            .w_full()
-                            .flex()
-                            .flex_col()
-                            .px(px(GPUI_APP_TOAST_HORIZONTAL_PADDING))
-                            .py(px(GPUI_APP_TOAST_VERTICAL_PADDING))
-                            .overflow_hidden()
-                            .rounded(px(10.0))
-                            .border_1()
-                            .border_color(colors.border)
-                            .shadow(vec![gpui::BoxShadow {
-                                color: colors.shadow,
-                                offset: gpui::point(px(0.0), px(12.0)),
-                                blur_radius: px(30.0),
-                                spread_radius: px(0.0),
-                                inset: false,
-                            }])
-                            .when(backdrop.is_none(), |card| card.bg(colors.background))
-                            .children(backdrop)
-                            // Web pages under the card show their picture (element/page_cover.rs).
-                            .child(crate::app::element::page_cover())
-                            .map(|card| {
-                                if let Some(GpuiAppToastAction::SwitchRequest(sr)) = &toast.action {
-                                    card.child(self.render_switch_request_toast_content(
-                                        toast, sr, &colors, light, cx,
+                    .child(toast_surface(&colors, light, frosted).map(|card| {
+                        if let Some(GpuiAppToastAction::SwitchRequest(sr)) = &toast.action {
+                            card.child(
+                                self.render_switch_request_toast_content(
+                                    toast, sr, &colors, light, cx,
+                                ),
+                            )
+                            .child(Self::render_switch_request_countdown_bar(toast, sr, light))
+                        } else {
+                            let undo = match &toast.action {
+                                Some(GpuiAppToastAction::ChatUndo(undo)) => {
+                                    Some(self.render_chat_undo_button(
+                                        toast.id.clone(),
+                                        (**undo).clone(),
+                                        &colors,
+                                        light,
+                                        cx,
                                     ))
-                                    .child(Self::render_switch_request_countdown_bar(
-                                        toast, sr, light,
-                                    ))
-                                } else {
-                                    let undo = match &toast.action {
-                                        Some(GpuiAppToastAction::ChatUndo(undo)) => {
-                                            Some(self.render_chat_undo_button(
-                                                toast.id.clone(),
-                                                (**undo).clone(),
-                                                &colors,
-                                                light,
-                                                cx,
-                                            ))
-                                        }
-                                        _ => None,
-                                    };
-                                    card.child(
-                                        div()
-                                            .flex()
-                                            .items_center()
-                                            .gap(px(10.0))
-                                            .child(indicator)
-                                            .child(
-                                                div()
-                                                    .flex()
-                                                    .flex_col()
-                                                    .gap(px(GPUI_APP_TOAST_CONTENT_GAP))
-                                                    .flex_1()
-                                                    .min_w_0()
-                                                    .child(shortened(
-                                                        div()
-                                                            .text_size(px(13.0))
-                                                            .line_height(px(
-                                                                GPUI_APP_TOAST_TITLE_LINE_HEIGHT,
-                                                            ))
-                                                            .font_weight(FontWeight::SEMIBOLD)
-                                                            .text_color(colors.title),
-                                                    )
-                                                    .child(crate::app::screenshot_mode::masked_string(
-                                                        ghostex_i18n::tr_sent(&toast.title),
-                                                    )))
-                                                    .when_some(
-                                                        description,
-                                                        |text_column, description| {
-                                                            let line = div()
-                                                                .w_full()
-                                                                .text_size(px(12.0))
-                                                                .line_height(px(
-                                                                    GPUI_APP_TOAST_DESCRIPTION_LINE_HEIGHT,
-                                                                ))
-                                                                .text_color(colors.description);
-                                                            let line = if truncate_description_from_start
-                                                                && !hovered
-                                                            {
-                                                                line.overflow_hidden()
-                                                                    .whitespace_nowrap()
-                                                                    .text_ellipsis_start()
-                                                            } else {
-                                                                shortened(line)
-                                                            };
-                                                            text_column.child(line.child(description))
-                                                        },
-                                                    ),
-                                            )
-                                            .children(undo),
-                                    )
                                 }
-                            }),
-                    )
+                                _ => None,
+                            };
+                            let title = line(toast_title_line(&colors)).child(
+                                crate::app::screenshot_mode::masked_string(ghostex_i18n::tr_sent(
+                                    &toast.title,
+                                )),
+                            );
+                            let detail = description.map(|description| {
+                                let detail = toast_detail_line(&colors);
+                                let detail = if truncate_description_from_start && !hovered {
+                                    detail
+                                        .overflow_hidden()
+                                        .whitespace_nowrap()
+                                        .text_ellipsis_start()
+                                } else {
+                                    line(detail)
+                                };
+                                detail.child(description)
+                            });
+                            card.child(toast_row(indicator, title, detail, undo))
+                        }
+                    }))
                     .when(hovered, |toast_element| {
                         toast_element.child(self.render_close_button(toast_id, light, cx))
                     })

@@ -9207,5 +9207,9 @@
  "checking…": "проверка…",
  "last seen {time} ago": "на связи {time} назад",
  "last seen just now": "на связи только что",
- "just now": "только что"
+ "just now": "только что",
+ "Save time": "Экономия времени",
+ "Risk": "Риск",
+ "Save usage": "Экономия лимита",
+ "Do it": "Сделать"
 }

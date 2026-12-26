@@ -1,9 +1,9 @@
-//! The Inbox beside an item: Urgent, then every project, with what is open now highlighted, what
-//! is done checked, and a project that is done folded to one line.
+//! The Inbox beside an item: Urgent, every project, then Suggestions, with what is open now
+//! highlighted, what is done checked, and a section that is done folded to one line.
 
 use ghostex_gx_core::{
-    InboxMark, InboxPart, InboxRun, InboxRunEntry, InboxRunPhase, InboxRunProject, InboxRunSection,
-    InboxSectionState, InboxStepId,
+    InboxMark, InboxPart, InboxRun, InboxRunEntry, InboxRunGroup, InboxRunPhase, InboxRunProject,
+    InboxRunSection, InboxSectionState, InboxStepId,
 };
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -20,8 +20,8 @@ use crate::app::native_inbox::motion::{
     Rows, Side, SplitFrame, finished_name, head_name, row_name,
 };
 use crate::app::native_inbox::page::InboxPage;
-use crate::app::native_inbox::parts::{ROW_TEXT, age, at, icon_at, urgent_tile};
-use crate::app::native_inbox::rows::{mark, text};
+use crate::app::native_inbox::parts::{ROW_TEXT, age, at, icon_at, suggestions_tile, urgent_tile};
+use crate::app::native_inbox::rows::{mark, suggestion_word, text};
 use crate::app::native_sidebar::status::QUESTION_COLOR;
 use crate::app::screenshot_mode::masked_string;
 use crate::app::window::native_modal_kit::{
@@ -79,7 +79,11 @@ impl InboxPage {
                     .size_full()
                     .overflow_y_scroll()
                     .track_scroll(&self.run_view.list_scroll)
-                    .child(place.content(column)),
+                    .child(self.run_view.steady.content(
+                        &self.run_view.list_scroll,
+                        !split.moving(),
+                        place.content(column),
+                    )),
             )
             .child(app_vertical_scrollbar(&self.run_view.list_scroll))
             .into_any_element()
@@ -96,12 +100,10 @@ impl InboxPage {
     ) -> Vec<AnyElement> {
         let starting = run.phase == InboxRunPhase::Start;
         let state = run.section_state(section);
-        let name = head_name(section.project.map(|project| project.key.as_str()));
+        let name = section_name(section.group);
         let head = |line: AnyElement| place.row(name.clone(), HEAD_NAME, line);
         if starting {
-            let off = section
-                .project
-                .is_some_and(|project| run.is_off(&project.key));
+            let off = (section.group.project()).is_some_and(|project| run.is_off(&project.key));
             let mut lines = vec![head(self.run_start_head(run, section, false, p, cx))];
             if !off {
                 lines.extend(self.run_rows(run, section, place, p, cx));
@@ -123,11 +125,12 @@ impl InboxPage {
 
     fn run_name(
         &self,
-        project: Option<&InboxRunProject>,
+        group: InboxRunGroup<'_>,
         quiet: bool,
         p: &ModalPalette,
         cx: &gpui::App,
     ) -> Vec<AnyElement> {
+        let project = group.project();
         let mut parts = Vec::new();
         if let Some(project) = project {
             parts.push(self.run_tile(project, p, cx));
@@ -143,9 +146,10 @@ impl InboxPage {
                     FontWeight::SEMIBOLD
                 })
                 .text_color(hsla(if quiet { p.muted } else { p.foreground }))
-                .child(match project {
-                    Some(project) => masked_string(project.name.clone()),
-                    None => "Urgent".to_string(),
+                .child(match group {
+                    InboxRunGroup::Project(project) => masked_string(project.name.clone()),
+                    InboxRunGroup::Urgent => "Urgent".to_string(),
+                    InboxRunGroup::Suggestions => "Suggestions".to_string(),
                 })
                 .into_any_element(),
         );
@@ -220,14 +224,10 @@ impl InboxPage {
         p: &ModalPalette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let group = SharedString::from(format!(
-            "inbox-run-head-{}",
-            section.project.map_or("urgent", |project| &project.key)
-        ));
+        let group = SharedString::from(format!("inbox-run-head-{}", section.group.key()));
         // The one that is open has its Skip over the item.
         let here = run.can_skip().map(|project| project.key.clone());
-        let skip = section
-            .project
+        let skip = (section.group.project())
             .filter(|project| here.is_some() && here.as_ref() != Some(&project.key))
             .filter(|_| {
                 section
@@ -245,8 +245,12 @@ impl InboxPage {
             .pl(at(8.0))
             .pr(at(4.0))
             .gap(at(8.0))
-            .when(section.project.is_none(), |head| head.child(urgent_tile()))
-            .children(self.run_name(section.project, false, p, cx))
+            .children(match section.group {
+                InboxRunGroup::Urgent => Some(urgent_tile().into_any_element()),
+                InboxRunGroup::Suggestions => Some(suggestions_tile(p).into_any_element()),
+                InboxRunGroup::Project(_) => None,
+            })
+            .children(self.run_name(section.group, false, p, cx))
             .child(div().flex_1())
             .when_some(skip, |head, project| {
                 head.child(
@@ -290,7 +294,7 @@ impl InboxPage {
         p: &ModalPalette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let Some(project) = section.project.filter(|_| run.projects().len() > 1) else {
+        let Some(project) = (section.group.project()).filter(|_| run.projects().len() > 1) else {
             return self.run_head(run, section, p, cx);
         };
         let on = !run.is_off(&project.key);
@@ -317,7 +321,7 @@ impl InboxPage {
             .hover(move |head| head.bg(hsla(wash)))
             .when(!on, |head| head.opacity(0.5))
             .child(tick_box(on, p))
-            .children(self.run_name(Some(project), false, p, cx))
+            .children(self.run_name(section.group, false, p, cx))
             // Its rows say it, unless they are not shown.
             .when(alone || !on, |head| {
                 head.children(self.run_counts(section, p))
@@ -338,7 +342,7 @@ impl InboxPage {
     ) -> Vec<AnyElement> {
         run.sections()
             .iter()
-            .filter(|section| section.project.is_some() && run.projects().len() > 1)
+            .filter(|section| section.group.project().is_some() && run.projects().len() > 1)
             .map(|section| self.run_start_head(run, section, true, p, cx))
             .collect()
     }
@@ -353,13 +357,13 @@ impl InboxPage {
         p: &ModalPalette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let name = section.project.map_or("urgent", |project| &project.key);
+        let name = section.group.key();
         let skipped = words.is_none();
-        let back = skipped.then(|| section.project.map(|project| project.key.clone()));
+        let back = skipped.then(|| section.group.project().map(|project| project.key.clone()));
         let later = section
             .entries
             .iter()
-            .map(|entry| InboxStepId::One(entry.key.clone()))
+            .map(|entry| InboxStepId(entry.key.clone()))
             .find(|id| run.opens(id));
         let icon = if skipped {
             "titlebar/chevron-right.svg"
@@ -379,7 +383,7 @@ impl InboxPage {
             .gap(at(8.0))
             .rounded(at(8.0))
             .child(icon_at(icon, 14.0, p.muted))
-            .children(self.run_name(section.project, true, p, cx))
+            .children(self.run_name(section.group, true, p, cx))
             .child(div().flex_1())
             .child(
                 div()
@@ -397,11 +401,14 @@ impl InboxPage {
                     .hover(move |line| line.bg(hsla(wash)))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         let (back, later) = (back.clone().flatten(), later.clone());
-                        this.run_step(cx, move |run| match (back, later) {
-                            (Some(project), _) => run.unskip(&project),
-                            (None, Some(id)) => run.open(id),
+                        match (back, later) {
+                            (Some(project), _) => {
+                                this.run_step(cx, move |run| run.unskip(&project));
+                                this.note_picked_step(cx);
+                            }
+                            (None, Some(id)) => this.pick_run_step(id, cx),
                             _ => {}
-                        });
+                        }
                     }))
             })
             .into_any_element()
@@ -415,38 +422,24 @@ impl InboxPage {
         p: &ModalPalette,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        let (finished, asked): (Vec<&InboxRunEntry>, Vec<&InboxRunEntry>) = section
-            .entries
-            .iter()
-            .copied()
-            .partition(|entry| entry.part == InboxPart::Finished && section.project.is_some());
-        let mut rows: Vec<AnyElement> = asked
-            .into_iter()
+        let mut folded = false;
+        (section.entries.iter())
             .map(|entry| {
-                let name = row_name(&entry.key);
+                // Folded in the other list, the first one comes out of the line they are folded into.
+                let unfolds = entry.part == InboxPart::Finished
+                    && !folded
+                    && !self.finished.contains(&entry.project);
+                folded |= unfolds;
+                let name = match unfolds {
+                    true => finished_name(&entry.project),
+                    false => row_name(&entry.key),
+                };
                 if let Some(space) = place.space(name.clone(), ROW_TITLE, Some(ROW)) {
                     return space;
                 }
                 place.row(name, ROW_TITLE, self.run_row(run, entry, p, cx))
             })
-            .collect();
-        match (finished.as_slice(), section.project) {
-            ([only], _) => {
-                let row = self.run_row(run, only, p, cx);
-                // Folded in the other list, it comes out of the line it is folded into.
-                let name = match only.project.as_str() {
-                    project if !self.finished.contains(project) => finished_name(project),
-                    _ => row_name(&only.key),
-                };
-                rows.push(place.row(name, ROW_TITLE, row));
-            }
-            ([_, ..], Some(project)) => {
-                let row = self.run_finished_row(run, project, &finished, p, cx);
-                rows.push(place.row(finished_name(&project.key), ROW_TITLE, row));
-            }
-            _ => {}
-        }
-        rows
+            .collect()
     }
 
     fn run_line(
@@ -459,10 +452,7 @@ impl InboxPage {
         p: &ModalPalette,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
-        let name = match &id {
-            InboxStepId::One(key) => format!("inbox-run-row-{key}"),
-            InboxStepId::Finished(project) => format!("inbox-run-finished-{project}"),
-        };
+        let name = format!("inbox-run-row-{}", id.0);
         let wash = ui_hover_wash(p.foreground);
         let ring = p.focus_border;
         let opens = run.opens(&id);
@@ -491,7 +481,7 @@ impl InboxPage {
                     .when(!on, |row| row.hover(move |row| row.bg(hsla(wash))))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         let id = id.clone();
-                        this.run_step(cx, move |run| run.open(id));
+                        this.pick_run_step(id, cx);
                     }))
             })
             .when(on, |row| {
@@ -528,7 +518,7 @@ impl InboxPage {
         p: &ModalPalette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let id = InboxStepId::One(entry.key.clone());
+        let id = InboxStepId(entry.key.clone());
         let on = run.current() == Some(&id);
         let title = masked_string(text(&entry.row, "title"));
         let done = entry.mark.is_some() || entry.gone;
@@ -540,8 +530,10 @@ impl InboxPage {
         let review = &entry.row["review"];
         let quiet = done || (entry.part == InboxPart::Finished) || review["opened"] == true;
         let dim = !done && !run.in_scope(entry);
-        self.run_line(run, id, on, dim, title.clone(), p, cx)
+        let row = self
+            .run_line(run, id, on, dim, title.clone(), p, cx)
             .child(icon_at(icon, 14.0, color))
+            .children(suggestion_word(&entry.row, p))
             .child(
                 div()
                     .flex_1()
@@ -550,63 +542,35 @@ impl InboxPage {
                     .text_color(hsla(if quiet && !on { p.muted } else { p.foreground }))
                     .child(title),
             )
-            .when(entry.fresh && !done, |row| {
-                row.child(
-                    div()
-                        .flex_shrink_0()
-                        .px(at(7.0))
-                        .rounded_full()
-                        .bg(hsla(rgba_of(p.foreground, 0.14)))
-                        .text_size(at(11.0))
-                        .line_height(at(18.0))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(hsla(p.foreground))
-                        .child("New"),
-                )
-            })
-            .child(row_age(entry.row["at"].as_i64(), p))
-            .into_any_element()
-    }
-
-    fn run_finished_row(
-        &self,
-        run: &InboxRun,
-        project: &InboxRunProject,
-        entries: &[&InboxRunEntry],
-        p: &ModalPalette,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let id = InboxStepId::Finished(project.key.clone());
-        let on = run.current() == Some(&id)
-            || entries
-                .iter()
-                .any(|entry| run.current() == Some(&InboxStepId::One(entry.key.clone())));
-        let done = entries.iter().all(|entry| entry.mark.is_some());
-        let later = entries
-            .iter()
-            .any(|entry| entry.mark == Some(InboxMark::Later));
-        let (icon, color) = match (done, later) {
-            (true, true) => ("titlebar/clock.svg", p.muted),
-            (true, false) => ("titlebar/check.svg", p.muted),
-            _ => ("titlebar/circle-check.svg", p.success),
-        };
-        let dim = !done && entries.iter().all(|entry| !run.in_scope(entry));
-        let label = format!("{} finished", entries.len());
-        self.run_line(run, id, on, dim, label.clone(), p, cx)
-            .child(icon_at(icon, 14.0, color))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_color(hsla(if on { p.foreground } else { p.muted }))
-                    .child(label),
-            )
-            .into_any_element()
+            .when(entry.fresh && !done, |row| row.child(new_tag(p)))
+            .child(row_age(entry.row["at"].as_i64(), p));
+        (self.run_view.steady).row(row_name(&entry.key), row.into_any_element())
     }
 }
 
-pub(super) fn row_age(since: Option<i64>, p: &ModalPalette) -> AnyElement {
+/// On what came in while Catch up was open and was not opened yet.
+fn new_tag(p: &ModalPalette) -> gpui::Div {
+    div()
+        .flex_shrink_0()
+        .px(at(7.0))
+        .rounded_full()
+        .bg(hsla(rgba_of(p.foreground, 0.14)))
+        .text_size(at(11.0))
+        .line_height(at(18.0))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(hsla(p.foreground))
+        .child("New")
+}
+
+/// The name a section's head goes by, as in the list alone.
+fn section_name(group: InboxRunGroup<'_>) -> SharedString {
+    match group {
+        InboxRunGroup::Urgent => head_name(None),
+        group => head_name(Some(group.key())),
+    }
+}
+
+fn row_age(since: Option<i64>, p: &ModalPalette) -> AnyElement {
     div()
         .flex_shrink_0()
         .min_w(at(28.0))

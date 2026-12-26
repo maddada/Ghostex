@@ -156,7 +156,7 @@ pub(super) async fn route(
         } else if read {
             inbox_list::wanted(&state).await
         } else {
-            update(&state, &headers, &body_json).await
+            update(&state, &headers, &body_json, include_saved).await
         }
     })
     .await
@@ -185,13 +185,16 @@ fn text(params: &Value, name: &str) -> String {
     params[name].as_str().unwrap_or_default().to_string()
 }
 
-/// `{op: "mute", projectId, muted}`, `{op: "projects", leftOut: {id: bool}}`, `{op: "answer",
-/// projectId, sessionId, item, offer, command, answerId, waitMs}` and `{op: "undo", answerId}`;
-/// each gives the list as it is then.
+/// `{op: "mute", projectId, muted}`, `{op: "projects", leftOut: {id: bool}}`, `{op:
+/// "markPingsRead", projectId}`, `{op: "removeAnswers", items, removed}`, `{op: "answer",
+/// projectId, sessionId, item, offer, command, answerId, waitMs}`, `{op: "undo", answerId}` and
+/// `{op: "restore", projectId, sessionId, item}`, a seen item unread again (the list says
+/// `restores`); each gives the list as it is then.
 async fn update(
     state: &Arc<AppState>,
     headers: &HeaderMap,
     body_json: &Value,
+    users_own: bool,
 ) -> Result<Value, String> {
     let params = &body_json["params"];
     let kept = |result: std::io::Result<()>| {
@@ -212,6 +215,38 @@ async fn update(
                 .collect();
             kept(inbox_list::set_left_out(&state.paths, &left_out))?;
         }
+        "removeAnswers" if users_own => {
+            let ids: Vec<String> = (params["items"].as_array().into_iter().flatten())
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect();
+            let removed = params["removed"] != false;
+            kept(inbox_list::set_answers_removed(&state.paths, &ids, removed))?;
+        }
+        "markPingsRead" => {
+            let project_id = text(params, "projectId");
+            let mut unanswered = Vec::new();
+            for (session_id, keys) in inbox_list::unread_pings(&project_id) {
+                let answer = Answer {
+                    project_id: project_id.clone(),
+                    session_id,
+                    item: String::new(),
+                    offer: String::new(),
+                    command: json!({ "type": "inboxPings", "op": "read", "keys": keys }),
+                };
+                match inbox_list::chat_of(state, &answer.project_id, &answer.session_id).await {
+                    Some(chat) => mark_read(chat, state, headers, body_json, &answer).await?,
+                    None => unanswered.push(answer.session_id),
+                }
+            }
+            let list = inbox_list::refresh(state).await?;
+            // One deleted since has no pings left to mark; one still listed could not be read.
+            let left = inbox_list::unread_pings(&project_id);
+            if left.iter().any(|(session, _)| unanswered.contains(session)) {
+                return Err("Some pings could not be marked as read. Try again.".to_string());
+            }
+            return Ok(list);
+        }
         "undo" => {
             if !undo(&text(params, "answerId")) {
                 return Err("Too late to undo. Your answer was already sent.".to_string());
@@ -220,6 +255,7 @@ async fn update(
         "answer" => {
             return answer(state, headers, body_json, params).await;
         }
+        "restore" => restore(state, headers, body_json, params).await?,
         _ => return Err("The Inbox doesn't know this request.".to_string()),
     }
     inbox_list::refresh(state).await
@@ -293,6 +329,31 @@ async fn answer(
     inbox_list::refresh(state).await
 }
 
+/// Marks a seen item unread again, as Mark as unread does in its chat.
+async fn restore(
+    state: &Arc<AppState>,
+    headers: &HeaderMap,
+    body_json: &Value,
+    params: &Value,
+) -> Result<(), String> {
+    let mut answer = Answer {
+        project_id: text(params, "projectId"),
+        session_id: text(params, "sessionId"),
+        item: text(params, "item"),
+        offer: String::new(),
+        command: Value::Null,
+    };
+    let chat = inbox_list::chat_of(state, &answer.project_id, &answer.session_id)
+        .await
+        .ok_or("This chat could not be read. Open it and mark it unread there.")?;
+    let item = answer.item.clone();
+    let (chat, command) = apart(chat, move |chat| chat.restores(&item)).await?;
+    answer.command = command.ok_or("This can't be brought back any more.")?;
+    run_on(chat, state, headers, body_json, &answer).await?;
+    inbox_list::unmark(&answer.project_id, &answer.session_id, &answer.item);
+    Ok(())
+}
+
 /// Keeps an answered row out of the list until its chat no longer offers what was answered: an
 /// approval stays open there until its agent has taken the answer, and the row would come back for
 /// that moment.
@@ -316,7 +377,7 @@ async fn checked_chat(
         .await
         .ok_or("This chat could not be read. Open it and answer there.")?;
     let (chat, items) = apart(chat, |chat| chat.items().unwrap_or_default()).await?;
-    let item = ["pings", "finished", "snoozed"]
+    let item = ["pings", "finished", "snoozed", "suggestions"]
         .iter()
         .flat_map(|field| items[*field].as_array().into_iter().flatten())
         .find(|item| item["id"] == answer.item.as_str())
@@ -347,8 +408,47 @@ async fn send(
     answer: &Answer,
 ) -> Result<(), String> {
     let chat = checked_chat(state, answer).await?;
+    run_on(chat, state, headers, body_json, answer).await
+}
+
+/// Marks a chat's pings read. Already read on another device since the list was made, there is
+/// nothing to call.
+async fn mark_read(
+    chat: Box<headless::HeadlessChat>,
+    state: &Arc<AppState>,
+    headers: &HeaderMap,
+    body_json: &Value,
+    answer: &Answer,
+) -> Result<(), String> {
     let command = answer.command.clone();
-    let (mut chat, calls) = apart(chat, move |chat| chat.run(&command)).await?;
+    let (chat, calls) = apart(chat, move |chat| chat.run(&command)).await?;
+    if calls.is_empty() && chat.refusal().is_none() {
+        return Ok(());
+    }
+    carry_on(chat, calls, state, headers, body_json, answer).await
+}
+
+async fn run_on(
+    chat: Box<headless::HeadlessChat>,
+    state: &Arc<AppState>,
+    headers: &HeaderMap,
+    body_json: &Value,
+    answer: &Answer,
+) -> Result<(), String> {
+    let command = answer.command.clone();
+    let (chat, calls) = apart(chat, move |chat| chat.run(&command)).await?;
+    carry_on(chat, calls, state, headers, body_json, answer).await
+}
+
+/// Makes the calls a command asked for, and the ones their answers ask for.
+async fn carry_on(
+    mut chat: Box<headless::HeadlessChat>,
+    calls: Vec<headless::Call>,
+    state: &Arc<AppState>,
+    headers: &HeaderMap,
+    body_json: &Value,
+    answer: &Answer,
+) -> Result<(), String> {
     let mut calls: std::collections::VecDeque<headless::Call> = calls.into();
     if calls.is_empty() {
         return Err(chat.refusal().unwrap_or(FAILED).to_string());

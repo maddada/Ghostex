@@ -69,7 +69,8 @@ pub fn needs_you_command(args: &[String]) -> CliResult<()> {
                 params.insert("answerDetails".into(), json!(details));
             }
         }
-        "status" | "answer" | "suggest" => {
+        "suggest" => suggestion_params(&parsed, &mut params)?,
+        "status" | "answer" => {
             let title = parsed
                 .rest
                 .first()
@@ -78,20 +79,15 @@ pub fn needs_you_command(args: &[String]) -> CliResult<()> {
                 .ok_or_else(|| usage_error(&format!("{subcommand} needs a short title.")))?;
             params.insert("op".into(), json!("status"));
             params.insert("title".into(), json!(title));
-            if subcommand == "suggest" {
-                params.insert("kind".into(), json!("suggestion"));
-            }
             for key in ["detail", "details", "link", "availability"] {
                 if let Some(value) = flag(&parsed, key) {
                     params.insert(key.into(), json!(value));
                 }
             }
-            if subcommand != "suggest" {
-                if let Some(what) = review_flag(rest)? {
-                    params.insert("review".into(), json!(what));
-                }
+            if let Some(what) = review_flag(rest)? {
+                params.insert("review".into(), json!(what));
             }
-            if matches!(subcommand, "status" | "answer") && parsed.flags.truthy("checkpoint") {
+            if parsed.flags.truthy("checkpoint") {
                 params.insert("checkpoint".into(), json!(true));
             }
         }
@@ -146,8 +142,105 @@ pub fn needs_you_command(args: &[String]) -> CliResult<()> {
         print_json(&answer);
         return Ok(());
     }
+    if subcommand == "suggest" {
+        return print_suggestion(&answer);
+    }
     print_answer(subcommand, &answer);
     Ok(())
+}
+
+/// What `suggest` sends, from a chat or a coordinator (session_needs_you/suggestions.rs).
+pub(super) fn suggestion_params(
+    parsed: &ParsedArgs,
+    params: &mut Map<String, Value>,
+) -> CliResult<()> {
+    // A bare `--new "Title"` takes the title as its value, so give it back.
+    let (is_new, swallowed) = match parsed.flags.0.get("new") {
+        Some(crate::ghostex_cli::args::FlagValue::Text(value)) => (true, Some(value.clone())),
+        _ => (parsed.flags.truthy("new"), None),
+    };
+    let title = Some(parsed.rest.join(" "))
+        .filter(|title| !title.trim().is_empty())
+        .or(swallowed)
+        .or_else(|| flag(parsed, "title"));
+    let same = flag(parsed, "same");
+    if title.is_none() && same.is_none() {
+        return Err(usage_error("suggest needs one line about what is wrong."));
+    }
+    params.insert("op".into(), json!("status"));
+    params.insert("kind".into(), json!("suggestion"));
+    params.insert("isNew".into(), json!(is_new));
+    for (key, value) in [
+        ("title", title),
+        ("same", same),
+        ("suggestionType", flag(parsed, "type")),
+        ("detail", flag(parsed, "detail")),
+        ("see", flag(parsed, "see")),
+        ("cost", flag(parsed, "cost")),
+    ] {
+        if let Some(value) = value {
+            params.insert(key.into(), json!(value));
+        }
+    }
+    Ok(())
+}
+
+/// Says what became of a suggestion; one that may be there already was not sent, which is an error
+/// so the agent looks at it.
+pub(super) fn print_suggestion(answer: &Value) -> CliResult<()> {
+    let text = |value: &Value, key: &str| value[key].as_str().unwrap_or_default().to_string();
+    let (id, title) = (text(answer, "id"), text(answer, "title"));
+    match text(answer, "outcome").as_str() {
+        "near" => {
+            let near: Vec<String> = answer["near"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|one| {
+                    let done = if one["open"] == true {
+                        ""
+                    } else {
+                        " (the user is done with it)"
+                    };
+                    format!("  {} \"{}\"{done}", text(one, "id"), text(one, "title"))
+                })
+                .collect();
+            Err(CliError::Other(format!(
+                "Not sent yet: it may be there already.\n{}\nThe same thing? Run `ghostex needs-you suggest --same <S…>`. Something else? Send it again with --new.",
+                near.join("\n")
+            )))
+        }
+        "handled" => {
+            println!(
+                "Nothing sent: the user already {} {id} \"{title}\". Leave it.",
+                if answer["answered"] == true {
+                    "answered"
+                } else {
+                    "dismissed"
+                }
+            );
+            Ok(())
+        }
+        "repeated" => {
+            println!(
+                "It was there already: {id} \"{title}\" now says it came up {} times.",
+                answer["times"].as_u64().unwrap_or(1).max(1)
+            );
+            Ok(())
+        }
+        _ => {
+            println!(
+                "{id} is in the Inbox under Suggestions: \"{title}\". Silent; nothing starts until the user presses Do it."
+            );
+            if text(answer, "suggestionType").is_empty() {
+                println!(
+                    "Next time say what it is about: --type \"{}\".",
+                    ghostex_gx_protocol::suggestion_types::names()
+                );
+            }
+            Ok(())
+        }
+    }
 }
 
 /// `--review "<what to check>"`: puts a finished report under the Inbox's Review section
@@ -191,16 +284,6 @@ fn print_answer(subcommand: &str, answer: &Value) {
                 text("tag"),
             );
         }
-        "suggest" if answer["coordinator"] == true => println!(
-            "{} added under Suggestions in your coordinator's Inbox (\"{}\"). Silent; the user answers Do it, Reply or Not now, and Do it or a reply reaches your coordinator as a message.",
-            text("id"),
-            text("title"),
-        ),
-        "suggest" => println!(
-            "{} added under Suggestions in the Inbox (\"{}\"). Silent; the user answers Do it, Reply or Not now, and Do it or a reply reaches you as a message.",
-            text("id"),
-            text("title"),
-        ),
         "status" | "answer" if answer["heldMidstep"] == true => println!(
             "Updated In progress silently (\"{}\"): held out of Inbox > Finished while {}. Pass --checkpoint only if the user explicitly asked for a mid-task check-in.",
             text("title"),

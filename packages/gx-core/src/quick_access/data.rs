@@ -27,6 +27,9 @@ pub struct QuickAccessSession {
     pub is_favorite: bool,
     pub favicon_data_url: Option<String>,
     pub agent_icon: Option<String>,
+    /// A coordinator, which shows the coordinator icon instead of its agent's logo, as in the
+    /// sidebar (Ask Ghostex AI, which has a mark of its own there, is not one here).
+    pub is_coordinator: bool,
     pub session_kind: Option<String>,
     pub lifecycle_state: Option<String>,
     pub agent_session_id: Option<String>,
