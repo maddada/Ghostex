@@ -226,8 +226,8 @@ pub(crate) fn settings_icon(path: &'static str, size: f32, color: gpui::Rgba) ->
 }
 
 /// The most lines a setting's explanation runs in its tooltip: it is written help shown nowhere
-/// else, and the longest take ten.
-const HELP_MAX_LINES: usize = 12;
+/// else, and the longest take twelve.
+const HELP_MAX_LINES: usize = 16;
 
 /// Settings' tooltip: the app's plain tooltip bubble (`titlebar_tooltip`, CDXC:Tooltips 2026-10-29
 /// DECISION in helpers/titlebar/tooltips_and_popup_geometry.rs), replacing the near-black React
