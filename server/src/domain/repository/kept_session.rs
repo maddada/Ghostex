@@ -9,6 +9,7 @@
 use std::{
     hash::{DefaultHasher, Hash, Hasher},
     sync::{Arc, LazyLock, Mutex, MutexGuard},
+    time::{Duration, Instant},
 };
 
 use rusqlite::{params, types::ValueRef, Connection, OptionalExtension};
@@ -22,7 +23,10 @@ use crate::{
 
 const TABLE: FollowedTable = FollowedTable::Sessions;
 /// Chats kept; past this the one asked about longest ago goes.
-const KEPT_SESSIONS: usize = 512;
+const KEPT_SESSIONS: usize = 256;
+/// A chat is read again after this long although no write was seen, for a person who edits the
+/// database by hand.
+const RECHECK_EVERY: Duration = Duration::from_secs(60);
 
 /// A chat as its row says, with a hash of the row's stored columns.
 #[derive(Clone)]
@@ -37,6 +41,7 @@ struct Kept {
     row: i64,
     /// Taken before the row was read.
     mark: Mark,
+    read_at: Instant,
     hash: u64,
     session: Arc<Value>,
 }
@@ -68,6 +73,9 @@ fn key(db: &Connection, project_id: &str, session_id: &str) -> Key {
 
 /// The kept chat, if it is what `db` would read now.
 fn still_stored(kept: &Kept, view: Option<View>, begun: Option<Mark>) -> bool {
+    if kept.read_at.elapsed() >= RECHECK_EVERY {
+        return false;
+    }
     let since = match view {
         Some(View::Latest | View::Writing) => Some(kept.mark),
         // Unchanged up to now since both moments: the same in between, where this read is.
@@ -206,6 +214,7 @@ pub(crate) fn read_stored_session(
                     server_id: server_id.to_string(),
                     row,
                     mark,
+                    read_at: Instant::now(),
                     hash,
                     session: Arc::clone(session),
                 },
@@ -213,4 +222,130 @@ pub(crate) fn read_stored_session(
         }
     }
     Ok(Some(StoredSession { hash, session }))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use super::*;
+    use crate::{
+        domain::DomainRepository,
+        paths::get_gxserver_paths,
+        storage::{initialize_gxserver_storage, open_gxserver_database},
+    };
+
+    const PROJECT: &str = "P1";
+    const CHATS: [&str; 3] = ["G1", "G2", "G3"];
+
+    fn stored(db: &Connection, chat: &str) -> i64 {
+        db.prepare_cached(
+            "SELECT json_extract(runtimeSettingsJson, '$.turns') FROM sessions WHERE projectId = ?1 AND sessionId = ?2",
+        )
+        .unwrap()
+        .query_row([PROJECT, chat], |row| row.get(0))
+        .unwrap()
+    }
+
+    fn turns(session: &Value) -> i64 {
+        session["runtimeSettings"]["turns"].as_i64().unwrap()
+    }
+
+    /// Nearly every change to a chat reads it, changes it and writes it back, so a chat kept too
+    /// long would undo what was written since. This writes, rolls back and reads from many
+    /// connections at once and compares with what the database itself says.
+    #[test]
+    fn a_kept_chat_is_the_chat_the_database_holds() {
+        let folder = tempfile::tempdir().unwrap();
+        let paths = get_gxserver_paths(Some(folder.path().to_path_buf()));
+        initialize_gxserver_storage(&paths).unwrap();
+        let open = || open_gxserver_database(&paths).unwrap();
+        let ask = |db: &Connection, chat: &str| {
+            let repository = DomainRepository::new(db, "S1");
+            turns(
+                &repository
+                    .get_shared_session(PROJECT, chat)
+                    .unwrap()
+                    .unwrap(),
+            )
+        };
+        {
+            let db = open();
+            db.execute_batch(
+                "INSERT INTO projects (projectId, name, createdAt, updatedAt) VALUES ('P1', 'One', '1', '1');",
+            )
+            .unwrap();
+            for chat in CHATS {
+                db.execute(
+                    "INSERT INTO sessions (projectId, sessionId, kind, title, lifecycleState, providerStateJson, zmxName, runtimeSettingsJson, createdAt, updatedAt)
+                     VALUES (?1, ?2, 'agent', 'Chat', 'running', '{}', ?2, '{\"turns\":0}', '1', '1')",
+                    [PROJECT, chat],
+                )
+                .unwrap();
+            }
+        }
+        let over = AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            for writer in 0..3_usize {
+                let (open, ask, over) = (&open, &ask, &over);
+                scope.spawn(move || {
+                    for turn in 0..250_usize {
+                        let mut db = open();
+                        let chat = CHATS[(turn + writer) % CHATS.len()];
+                        let transaction = db
+                            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+                            .unwrap();
+                        transaction
+                            .execute(
+                                "UPDATE sessions SET runtimeSettingsJson = json_set(runtimeSettingsJson, '$.turns', ?3) WHERE projectId = ?1 AND sessionId = ?2",
+                                params![PROJECT, chat, ask(&transaction, chat) + 1],
+                            )
+                            .unwrap();
+                        for chat in CHATS {
+                            assert_eq!(ask(&transaction, chat), stored(&transaction, chat));
+                        }
+                        if turn % 5 == 0 {
+                            transaction.rollback().unwrap();
+                        } else {
+                            transaction.commit().unwrap();
+                        }
+                        // Some connections are used again before their marks are released.
+                        if turn % 3 == 0 {
+                            ask(&db, chat);
+                        }
+                    }
+                    over.store(true, Ordering::Relaxed);
+                });
+            }
+            for reader in 0..4_usize {
+                let (open, ask, over) = (&open, &ask, &over);
+                scope.spawn(move || {
+                    let mut turn = reader;
+                    while !over.load(Ordering::Relaxed) {
+                        turn += 1;
+                        let db = open();
+                        let chat = CHATS[turn % CHATS.len()];
+                        let before = stored(&db, chat);
+                        let kept = ask(&db, chat);
+                        assert!(before <= kept && kept <= stored(&db, chat), "an old chat");
+                        // A frame's read transaction sees one moment, and so must its chat.
+                        let begun = before_read_transaction(&db);
+                        assert!(begun.is_some());
+                        let moment = db.unchecked_transaction().unwrap();
+                        let first = stored(&moment, chat);
+                        ask(&open(), chat);
+                        let frame = read_frame_session(&moment, PROJECT, chat, begun).unwrap();
+                        assert_eq!(turns(&frame), first, "another moment");
+                        assert_eq!(ask(&moment, chat), first, "another moment");
+                    }
+                });
+            }
+        });
+        // 250 writes each, a fifth of them rolled back: none was lost.
+        let db = open();
+        assert_eq!(
+            CHATS.iter().map(|chat| ask(&db, chat)).sum::<i64>(),
+            3 * 200
+        );
+    }
 }
