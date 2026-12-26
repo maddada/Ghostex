@@ -75,7 +75,7 @@ pub(super) fn stream_link(file: &Path) -> Option<String> {
     ))
 }
 
-pub(super) fn records_dir() -> PathBuf {
+pub(in crate::visual_pages) fn records_dir() -> PathBuf {
     ghostex_paths::GhostexPaths::resolve()
         .gxserver_state_dir()
         .join(RECORDS_DIR)

@@ -1,6 +1,6 @@
 //! Pages opened while the window shows Islands: from a link in a chat or a terminal, by a page, by an
 //! agent (`ghostex browser open`) or new. Each is an island right of what it came from, where
-//! today's window goes to its Browser.
+//! today's window goes to its Browser; one a page opened is a tab behind that page.
 
 use ghostex_gx_core::{DEFAULT_BROWSER_LAUNCH_URL, MachineId, SessionKey};
 use ghostex_islands_core::{Content, ContentId, LaneId, Row};
@@ -26,6 +26,8 @@ use crate::cef;
 pub(super) enum Near {
     /// Right of this, or of the focused island when it is not open.
     Island(Option<ContentId>),
+    /// In a tab behind this page.
+    Tab(ContentId),
     /// In this lane, which may have nothing open yet, with the order of all.
     Lane(Row, Vec<LaneId>),
 }
@@ -318,6 +320,12 @@ impl GhostexGpuiApp {
                 }
                 stage.update(cx, |stage, cx| stage.open_beside(content, by, go, cx));
             }
+            Near::Tab(by) => {
+                if !open {
+                    self.islands.contents.came_from(content.id, by);
+                }
+                stage.update(cx, |stage, cx| stage.open_tab_behind(content, by, go, cx));
+            }
             Near::Lane(row, order) => stage.update(cx, |stage, cx| {
                 stage.open_content(content, &row, &order, cx)
             }),
@@ -325,6 +333,13 @@ impl GhostexGpuiApp {
         self.islands_reconcile(cx);
         if go && self.islands.focused == Some(content.id) {
             self.islands_focus_moved(cx);
+        }
+        let lanes = &stage.read(cx).scene.lanes;
+        let place = lanes.place(content.id);
+        let tile = place.and_then(|place| lanes.tile(place.tile));
+        if tile.is_some_and(|tile| tile.content().id != content.id) {
+            // A tab in the background loads at once, as a page beside this one does.
+            self.run_island_page_out_of_view(content.id, cx);
         }
         content
     }
@@ -347,6 +362,7 @@ impl GhostexGpuiApp {
                 let by = by.or(self.islands.focused).and_then(|by| lanes.place(by));
                 by.map_or_else(|| lanes.current().map(|lane| lane.id), |by| Some(by.lane))?
             }
+            Near::Tab(by) => lanes.place(*by)?.lane,
             Near::Lane(row, _) => row.lane,
         };
         let pages = self.pages_of_lane(lane, project, machine, cx);

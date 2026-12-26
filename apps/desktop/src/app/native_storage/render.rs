@@ -377,11 +377,11 @@ impl StoragePage {
                 .iter()
                 .take(3)
                 .map(|refused| {
-                    let name = refused
-                        .path
-                        .rsplit(['/', '\\'])
-                        .next()
-                        .unwrap_or(&refused.path);
+                    // A project's Live pages have a name in place of a folder.
+                    let name = match refused.path.starts_with("live-pages") {
+                        true => "Live pages",
+                        false => (refused.path.rsplit(['/', '\\']).next()).unwrap_or(&refused.path),
+                    };
                     format!("{name} ({})", refused.reason)
                 })
                 .collect();

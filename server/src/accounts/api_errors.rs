@@ -9,6 +9,7 @@
 use crate::{
     domain::{DomainRepository, DomainStateError},
     server::AppState,
+    session_chat_history_facts::{history_facts, Newest, Window},
     session_chat_notice::{
         SessionChatTerminalNotice, SessionChatTerminalNoticeSeverity,
         SessionChatTerminalNoticeSource, SESSION_CHAT_NOTICE_STREAM_ERROR,
@@ -139,26 +140,60 @@ pub(crate) fn claude_transient_failure(record: &Value) -> bool {
         && record["error"].as_str() == Some(CLAUDE_TRANSIENT_ERROR_CODE)
 }
 
-/// The newest failure in a Claude transcript tail, when it is still the newest turn.
-pub(crate) fn claude_open_failure_in(text: &str) -> Option<OpenFailure> {
-    let rows: Vec<Value> = text
-        .lines()
-        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-        .filter(|record| record["isSidechain"] != true && conversation_row(record))
-        .collect();
-    let last = rows.last()?;
-    let replied_at_ms = rows
-        .iter()
-        .filter(|record| record["type"] == "assistant" && record["isApiErrorMessage"] != true)
-        .filter_map(|record| crate::session_chat::parse_timestamp(record.get("timestamp")))
-        .max();
-    claude_transient_failure(last).then(|| OpenFailure {
-        text: record_text(last).trim().to_string(),
-        replied_at_ms,
-    })
+/// What the history file's rows say about a failure (session_chat_history_facts.rs).
+#[derive(Clone, Default)]
+pub(crate) struct FailureFacts {
+    /// The newest conversation row: the failure's words when it is one.
+    newest: Newest<Option<String>>,
+    /// The agent's answers that no later row outdates: places rising, times falling.
+    replies: Vec<(u64, i64)>,
 }
 
-/// BLOCKING (a bounded transcript tail read). The Claude session's open failure, if any.
+impl FailureFacts {
+    pub(crate) fn row(&mut self, at: u64, record: &Value) {
+        if !conversation_row(record) {
+            return;
+        }
+        let failure =
+            claude_transient_failure(record).then(|| record_text(record).trim().to_string());
+        self.newest.set(at, failure);
+        if record["type"] == "assistant" && record["isApiErrorMessage"] != true {
+            if let Some(time) = crate::session_chat::parse_timestamp(record.get("timestamp")) {
+                while self.replies.last().is_some_and(|(_, known)| *known <= time) {
+                    self.replies.pop();
+                }
+                self.replies.push((at, time));
+            }
+        }
+    }
+
+    pub(crate) fn forget_before(&mut self, window: Window) {
+        self.replies.retain(|(at, _)| window.holds(*at));
+    }
+
+    /// The newest failure, when it is still the newest turn.
+    fn open(&self, window: Window) -> Option<OpenFailure> {
+        let text = self.newest.get(window)?.clone()?;
+        let replied_at_ms = self
+            .replies
+            .iter()
+            .find(|(at, _)| window.holds(*at))
+            .map(|(_, time)| *time);
+        Some(OpenFailure {
+            text,
+            replied_at_ms,
+        })
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn claude_open_failure_in(text: &str) -> Option<OpenFailure> {
+    let (facts, window) = crate::session_chat_history_facts::HistoryFacts::of_text(text);
+    facts.failure.open(window)
+}
+
+/// BLOCKING (`history_facts`), every 30 seconds per running Claude session (recovery.rs). The
+/// session's open failure, if any.
 pub(crate) fn claude_open_failure(session: &Value) -> Option<OpenFailure> {
     let agent = crate::session_chat::resolve_session_chat_transcript_agent(Some("claude"))?;
     let path = crate::session_chat::resolve_session_chat_transcript_path(
@@ -170,13 +205,7 @@ pub(crate) fn claude_open_failure(session: &Value) -> Option<OpenFailure> {
             .pointer("/runtimeSettings/agentSessionPath")
             .and_then(Value::as_str),
     )?;
-    // Every 30 seconds per running Claude session (recovery.rs); kept while the transcript is unchanged.
-    static MEMO: std::sync::LazyLock<crate::file_memo::FileMemo<Option<OpenFailure>>> =
-        std::sync::LazyLock::new(crate::file_memo::FileMemo::new);
-    MEMO.get_or_read(&path, || {
-        let text = crate::session_chat_options::transcript_tail_text(&path).ok()?;
-        claude_open_failure_in(&text)
-    })
+    history_facts(&path, |facts, window| facts.failure.open(window))?
 }
 
 /// What a Native chat's host says about its last call: here before Claude has written the failure to
