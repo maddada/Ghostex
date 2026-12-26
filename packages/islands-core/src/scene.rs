@@ -371,9 +371,6 @@ impl Scene {
         if self.unfocused || self.in_overview() {
             return None;
         }
-        if let Some(tile) = self.keeps_focus() {
-            return Some(tile);
-        }
         self.lanes.current()?.focused()
     }
 
@@ -451,7 +448,10 @@ impl Scene {
                 } else {
                     layout.cam_for(lane.focus.col, cam)
                 };
-                if to != strip.cam.target || self.coast.is_none() {
+                // Coasting stays as soft when one opens or closes on the way.
+                let to_tile = lane.focused().map(|tile| tile.id);
+                let coasts = |c: &Coast| c.lane == lane.id && Some(c.to) == to_tile;
+                if !self.coast.as_ref().is_some_and(coasts) {
                     strip.cam.params = GEOM;
                 }
                 // A lane out of sight has no reason to be on its way.
@@ -508,11 +508,9 @@ impl Scene {
 
     /// Points the focus highlight at the focused island; in the overview the keys walk it.
     fn refocus(&mut self) {
-        let focused = match self.in_overview() {
-            true => self.lanes.current().and_then(|lane| lane.focused()),
-            false => self.focused(),
-        };
-        let focused = focused.map(|tile| tile.id);
+        let focused = (!self.unfocused || self.in_overview())
+            .then(|| self.lanes.current()?.focused().map(|t| t.id))
+            .flatten();
         for (id, anim) in &mut self.tiles {
             anim.focus.to((Some(*id) == focused) as u8 as f32);
         }

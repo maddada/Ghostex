@@ -5,7 +5,8 @@
 //! These run before the app's own handlers (render/root_actions.rs).
 
 use ghostex_islands_core::{Action, ContentId};
-use gpui::{Context, Div, InteractiveElement as _, KeyDownEvent, Window};
+use gpui::{App, Context, Div, InteractiveElement as _, KeyDownEvent, Keystroke, Window};
+use gpui_component::Root;
 
 use super::page_bar::PageWish;
 use crate::GhostexGpuiApp;
@@ -103,6 +104,42 @@ fn on_page<A: gpui::Action>(root: Div, cx: &mut Context<GhostexGpuiApp>, id: &'s
     }))
 }
 
+/// A key that comes while two fingers hold or move the strip belongs to the island the strip would
+/// stop at if they left now: the one with the keyboard can be out of sight. That island gets the
+/// keyboard here, and the key is sent again once it has it. Returns whether that is so.
+pub(crate) fn key_goes_where_a_swipe_stops(
+    key: &Keystroke,
+    window: &mut Window,
+    cx: &mut App,
+) -> bool {
+    let only_held = ["shift", "control", "alt", "platform", "function"];
+    if only_held.contains(&key.key.as_str()) {
+        return false;
+    }
+    let root = window.root::<Root>().flatten();
+    let app = root.and_then(|root| root.read(cx).view().clone().downcast().ok());
+    app.is_some_and(|app: gpui::Entity<GhostexGpuiApp>| {
+        app.update(cx, |app, cx| {
+            // A field of the sidebar's, a menu and the like keep their keys.
+            let elsewhere = app.islands_covered()
+                || app.islands_field_focused(window, cx)
+                || app.native_sidebar_input_owns_focus(window, cx)
+                || app.native_sidebar_stop_focused(window)
+                || app.in_window_popup_has_keyboard(window, cx);
+            let on = app.islands_on() && !elsewhere;
+            let stage = app.islands.stage.clone().filter(|_| on);
+            let moved = stage.is_some_and(|stage| {
+                stage.update(cx, |stage, cx| stage.focus_where_it_stops(window, cx))
+            });
+            if moved {
+                app.islands_reconcile(cx);
+                app.drain_pending_keyboard_handoff(window, cx);
+            }
+            moved
+        })
+    })
+}
+
 impl GhostexGpuiApp {
     pub(super) fn islands_act(&mut self, action: Action, cx: &mut Context<Self>) {
         // From the Inbox a key that names a place goes there; any other only brings the strip back,
@@ -114,7 +151,6 @@ impl GhostexGpuiApp {
         }
         let stage = self.islands_stage(cx);
         if action == Action::Close {
-            stage.update(cx, |stage, _| stage.scene.take_over());
             // Named, so it is still this one after a question.
             let focused = stage.read(cx).scene.lanes.current();
             let focused = focused.and_then(|lane| lane.focused());
@@ -161,10 +197,7 @@ impl GhostexGpuiApp {
     pub(super) fn islands_go_to(&mut self, content: ContentId, cx: &mut Context<Self>) {
         self.islands_uncover();
         let stage = self.islands_stage(cx);
-        stage.update(cx, |stage, cx| {
-            stage.scene.end_coast();
-            stage.focus_content(content, cx);
-        });
+        stage.update(cx, |stage, cx| stage.focus_content(content, cx));
         self.islands_reconcile(cx);
         self.islands_hand_over_keyboard();
     }

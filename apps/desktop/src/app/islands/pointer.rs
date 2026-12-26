@@ -161,7 +161,8 @@ impl IslandsStage {
         });
         self.swipe_went(route);
         let taken = route == Route::Taken;
-        if taken || self.driver.moving {
+        // Fingers that lift without a swipe send the strip they held on its way too.
+        if taken || self.driver.moving || self.scene.gliding() {
             self.wake(window, cx);
         }
         taken

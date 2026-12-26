@@ -121,6 +121,8 @@ pub(crate) struct IslandsStage {
     pub(super) address: Option<Address>,
     /// The page the last swipe began over.
     pub(super) asked: Option<Asked>,
+    /// The strip was coasting when the app last heard of it.
+    coasted: bool,
     /// The lanes changed since `StageChanged` last said so.
     changed: bool,
     whereabouts: Option<Whereabouts>,
@@ -175,6 +177,7 @@ impl IslandsStage {
             chat_comes: true,
             address: None,
             asked: None,
+            coasted: false,
             changed: false,
             whereabouts: None,
             due: None,
@@ -422,6 +425,20 @@ impl IslandsStage {
         }
     }
 
+    /// A key came while fingers have the strip (`key_goes_where_a_swipe_stops`).
+    pub(super) fn focus_where_it_stops(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let moved = self.scene.focus_where_it_stops();
+        if moved {
+            self.wake(window, cx);
+            self.announce(cx);
+        }
+        moved
+    }
+
     /// The keyboard goes back to the last island of the lane when nothing had it. Returns whether
     /// that was so.
     pub(super) fn unblur(&mut self, cx: &mut Context<Self>) -> bool {
@@ -512,11 +529,14 @@ impl IslandsStage {
             focused,
             zoomed: self.scene.away_from_lane(),
         });
-        // While a gap is dragged the strip shifts with every step, and after a swipe it coasts;
-        // where it ends up counts.
-        let settled = self.held.is_none() && !self.scene.coasting();
-        if whereabouts != self.whereabouts && settled {
+        // While a gap is dragged the strip shifts with every step; where it ends up counts.
+        if whereabouts != self.whereabouts && self.held.is_none() {
             self.whereabouts = whereabouts;
+            self.changed = true;
+        }
+        // Where a swipe ends counts as visited once the strip is there (`islands_project_now`).
+        let coasts = self.scene.coasting();
+        if std::mem::replace(&mut self.coasted, coasts) && !coasts {
             self.changed = true;
         }
         if std::mem::take(&mut self.changed) {

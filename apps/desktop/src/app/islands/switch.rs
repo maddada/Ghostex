@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use ghostex_gx_core::ProjectKey;
+use ghostex_gx_core::{ProjectKey, SessionKey};
 use ghostex_islands_core::{ContentId, LaneId};
 use ghostex_settings_catalog::built_in_extensions::ISLANDS;
 use gpui::{
@@ -81,6 +81,8 @@ pub(crate) struct Islands {
     pub(super) inbox_ground: crate::app::element::GroundCards,
     /// The focused session, as the rest of the app was last told.
     pub(super) focused: Option<ContentId>,
+    /// A swipe is on its way to this chat, which is read once the strip stands there.
+    pub(super) seen_at_rest: Option<SessionKey>,
     /// The last island that had the focus: it is nobody's while the overview has the keyboard.
     pub(super) last_focused: Option<ContentId>,
     /// The chat or terminal each lane had the focus on last, of those that count for its strip
@@ -134,6 +136,7 @@ impl Islands {
             inbox_ground: Default::default(),
             focused: None,
             last_focused: None,
+            seen_at_rest: None,
             last_chats: HashMap::new(),
             last_agents: HashMap::new(),
             chat_in_front: None,
@@ -329,6 +332,7 @@ impl GhostexGpuiApp {
         .detach();
         cx.subscribe(&stage, |this, _, _: &CameToRest, cx| {
             this.flush_asked_of_chats_on_screen(cx);
+            this.islands_see_at_rest(cx);
             if this.islands.asked_slot.is_some() {
                 // Drawing the strip runs it.
                 cx.notify();

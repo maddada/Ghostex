@@ -5,6 +5,7 @@
 //! CDXC:Islands 2026-12-26 DECISION:
 //! The user: "i'm like only able to swipe sideways 1 pane at a time but i think we should make it possible to swipe more and then we smoothly do the snap thing when user stops scrolling basically so we come to the same stop points but it's more free to scroll around and not have to do 1 swipe at a time when u have lots of panes side by side". This replaces the rule of 2026-12-24 that a hard throw goes no further than the next island. What stays from then is "i need 1 unneeded swipe here in these steps when i go from most right to most left": every swipe that is meant brings another island into focus, the next one that is not whole in view yet or, with nothing left to slide to, the next one that is.
 
+use super::input::Track;
 use super::*;
 
 /// The feel of it, all in one place. Points, seconds and points per second.
@@ -28,41 +29,41 @@ mod feel {
     /// How firmly either end of the strip stops a throw, and how far that can go past it.
     pub const END: f32 = 20.0;
     pub const END_GIVE: f32 = 50.0;
-    /// This near and this slow it has as good as arrived: the island gets the focus, so that what is
-    /// typed next goes there.
-    pub const NEAR: f32 = 12.0;
-    pub const SLOW: f32 = 150.0;
     /// Islands that come by under fingers faster than this are not woken.
     pub const TOO_FAST: f32 = 2_000.0;
 }
 
-/// The strip is on its way to where a swipe ends. The lane's focus is there already; until the strip
-/// is too, the island that had the keyboard keeps it.
+/// The strip is on its way to where a swipe ends. The island it ends at has the focus from the
+/// start, so that what is typed on the way goes there.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Coast {
-    lane: LaneId,
-    keeps: TileId,
-    to: Focus,
+    pub(crate) lane: LaneId,
+    /// Known by itself, for its place changes when one opens or closes before it.
+    pub(crate) to: TileId,
     /// 1 toward the end of the strip, -1 toward its start.
     way: f32,
+}
+
+/// Where a swipe counts from when that is not where the strip was sent last: the stop it was about
+/// to pass when fingers caught it, or the one it left before a key moved the focus.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Base {
+    tile: TileId,
+    rest: f32,
 }
 
 impl Scene {
     /// The coasting, unless something else took the focus elsewhere meanwhile.
     fn coast_now(&self) -> Option<&Coast> {
         let lane = self.lanes.current()?;
-        let same = |c: &&Coast| c.lane == lane.id && c.to == lane.focus;
+        let to = lane.focused()?.id;
+        let same = |c: &&Coast| c.lane == lane.id && c.to == to;
         self.coast.as_ref().filter(same)
     }
 
     /// The strip has not come to rest yet after a swipe to the side.
     pub fn coasting(&self) -> bool {
         self.coast_now().is_some()
-    }
-
-    /// What has the keyboard until the strip settles.
-    pub(crate) fn keeps_focus(&self) -> Option<&Tile> {
-        self.lanes.tile(self.coast_now()?.keeps)
     }
 
     /// Whether this island only comes by: it is not in view where the strip will settle, or the
@@ -87,69 +88,83 @@ impl Scene {
         self.swipe.on_strip() && self.swipe.speed(self.now).abs() > feel::TOO_FAST
     }
 
-    /// Something else moves the lanes from here on: the focus is where the strip was going.
-    pub fn end_coast(&mut self) {
+    /// Something else moves the lanes from here on.
+    pub(crate) fn end_coast(&mut self) {
         self.coast = None;
     }
 
-    /// Once per frame: the island in view gets the focus when the strip has settled.
+    /// Once per frame.
     pub(crate) fn coast_arrives(&mut self) {
         let Some(coast) = &self.coast else {
             return;
         };
-        let gone = self.coast_now().is_none();
         let there = !self.swipe.strip_of(coast.lane)
-            && self.strips.get(&coast.lane).is_none_or(|strip| {
-                let left = (strip.cam.value - strip.cam.target).abs();
-                left < feel::NEAR && strip.cam.velocity.abs() < feel::SLOW
-            });
-        if gone || there {
+            && self
+                .strips
+                .get(&coast.lane)
+                .is_none_or(|strip| strip.cam.settled());
+        if there || self.coast_now().is_none() {
             self.coast = None;
-            self.refocus();
         }
     }
 
     /// Fingers came down while the strip coasts: it stands still under them. The next swipe counts
     /// from the stop it was about to pass.
-    pub(crate) fn catch_strip(&mut self) -> Option<LaneId> {
-        let (id, way) = self.coast_now().map(|c| (c.lane, c.way))?;
-        let layout = self.layout_of(id)?;
-        let stops = layout.columns.iter();
-        let stops: Vec<_> = stops.map(|c| (c.0, toward(layout, c.0, way))).collect();
-        let focus = self.lanes.get(id)?.focus;
+    pub(crate) fn catch_strip(&mut self) -> Option<(LaneId, Base)> {
+        let (id, way, landing) = self.coast_now().map(|c| (c.lane, c.way, c.to))?;
         let cam = &mut self.strips.get_mut(&id)?.cam;
         cam.velocity = 0.0;
         let (at, to) = (cam.value, cam.target);
-        let next = stops
-            .into_iter()
-            .filter(|(_, stop)| stop * way > at * way && stop * way <= to * way)
+        let layout = self.layout_of(id)?;
+        let next = layout
+            .columns
+            .iter()
+            .map(|c| (c.0, toward(layout, c.0, way)))
+            .filter(|(_, stop)| stop * way > at * way && stop * way < to * way)
             .min_by(|a, b| (a.1 * way).total_cmp(&(b.1 * way)));
-        if let Some((col, stop)) = next.filter(|next| next.0 != focus.col) {
-            cam.to(stop);
-            self.coast_to(id, col, way);
-        }
-        Some(id)
+        let next = next.and_then(|(col, rest)| {
+            let tile = self.lanes.get(id)?.columns.get(col)?.tiles.first()?.id;
+            Some(Base { tile, rest })
+        });
+        let landing = Base {
+            tile: landing,
+            rest: to,
+        };
+        Some((id, next.unwrap_or(landing)))
     }
 
-    /// The fingers left without a swipe: the strip settles at the stop nearest to where they held it.
-    /// Where two islands share one, the one it was going to has it.
-    pub(crate) fn let_strip_go(&mut self, id: LaneId) {
-        let Some((layout, strip)) = self.layout_of(id).zip(self.strips.get(&id)) else {
-            return;
-        };
-        let at = strip.cam.value;
+    /// Where the fingers hold it, the strip is nearest to this stop. Where two islands share one, the
+    /// one it was going to has it.
+    fn nearest_stop(&self, id: LaneId) -> Option<(usize, f32)> {
+        let layout = self.layout_of(id)?;
+        let at = self.strips.get(&id)?.cam.value;
         let way = self.coast_now().map_or(1.0, |c| c.way);
-        let going = self.lanes.get(id).map(|lane| lane.focus.col);
+        let going = self.base_of(id)?.0;
         let stops = layout.columns.iter().flat_map(|c| {
             [way, -way].map(|way| {
                 let stop = toward(layout, c.0, way);
                 // Too little to matter between two stops that differ.
-                let other = if going == Some(c.0) { 0.0 } else { 0.1 };
+                let other = if going == c.0 { 0.0 } else { 0.1 };
                 (c.0, stop, (stop - at).abs() + other)
             })
         });
-        let near = stops.min_by(|a, b| a.2.total_cmp(&b.2));
-        if let Some((col, stop, _)) = near {
+        let near = stops.min_by(|a, b| a.2.total_cmp(&b.2))?;
+        Some((near.0, near.1))
+    }
+
+    /// The column a swipe counts from, and where the strip rested there.
+    fn base_of(&self, id: LaneId) -> Option<(usize, f32)> {
+        let lane = self.lanes.get(id)?;
+        let given = self.swipe.base.and_then(|base| {
+            let has = |column: &Column| column.tiles.iter().any(|tile| tile.id == base.tile);
+            Some((lane.columns.iter().position(has)?, base.rest))
+        });
+        given.or_else(|| Some((lane.focus.col, self.strips.get(&id)?.cam.target)))
+    }
+
+    /// The fingers left without a swipe: the strip settles at the stop nearest to where they held it.
+    pub(crate) fn let_strip_go(&mut self, id: LaneId) {
+        if let Some((col, stop)) = self.nearest_stop(id) {
             self.send_strip(id, col, stop, 0.0);
         }
     }
@@ -157,50 +172,71 @@ impl Scene {
     /// A press while the strip coasts stops it.
     pub fn stop_coasting(&mut self) {
         if !self.swiping()
-            && let Some(id) = self.catch_strip()
+            && let Some((id, base)) = self.catch_strip()
         {
+            self.swipe.base = Some(base);
             self.let_strip_go(id);
+            self.swipe.base = None;
         }
     }
 
-    /// A key takes over while the strip coasts: it counts from the island nearest to where the strip
-    /// is, never from one that has not come into view yet.
-    pub fn take_over(&mut self) {
-        let speed = |scene: &Self| {
-            let strip = scene.strips.get(&scene.coast_now()?.lane)?;
-            Some((scene.coast_now()?.lane, strip.cam.velocity))
-        };
-        let was = speed(self);
-        self.stop_coasting();
-        self.coast = None;
-        if let Some((id, speed)) = was
-            && let Some(strip) = self.strips.get_mut(&id)
-        {
-            strip.cam.velocity = speed;
+    /// A key while two fingers hold or move the strip: the focus goes to the island it would stop at
+    /// if they left now, for the one that had it can be out of sight. Returns whether it moved.
+    pub fn focus_where_it_stops(&mut self) -> bool {
+        if self.in_overview() {
+            return false;
         }
+        let (id, stop) = match (self.swipe.caught, &self.swipe.track) {
+            (Some(id), _) => (id, self.nearest_stop(id)),
+            (None, Track::Strip { lane, from, raw }) => {
+                let speed = self.swipe.speed(self.now);
+                (*lane, self.landing(*lane, *from, *raw, speed))
+            }
+            _ => return false,
+        };
+        let (Some((col, _)), Some(lane), Some(strip)) =
+            (stop, self.lanes.get(id), self.strips.get(&id))
+        else {
+            return false;
+        };
+        if lane.focus.col == col {
+            return false;
+        }
+        let tile = lane.focused().map(|tile| tile.id);
+        let rest = strip.cam.target;
+        self.swipe.base = self
+            .swipe
+            .base
+            .or_else(|| tile.map(|tile| Base { tile, rest }));
+        self.focus_column(id, col);
+        self.refocus();
+        true
     }
 
     /// The fingers left at `raw`, `speed` fast. The swipe began at `from`.
     pub(crate) fn land_strip(&mut self, id: LaneId, from: f32, raw: f32, speed: f32) {
-        let Some(layout) = self.layout_of(id) else {
-            return;
-        };
-        let (Some(lane), Some(strip)) = (self.lanes.get(id), self.strips.get(&id)) else {
-            return;
-        };
+        if let Some((col, stop)) = self.landing(id, from, raw, speed) {
+            self.send_strip(id, col, stop, speed);
+        }
+    }
+
+    /// Where the strip stops when the fingers leave it like this: the column, and its stop.
+    fn landing(&self, id: LaneId, from: f32, raw: f32, speed: f32) -> Option<(usize, f32)> {
+        let layout = self.layout_of(id)?;
+        let (focus, rest) = self.base_of(id)?;
         let speed = speed.clamp(-feel::FASTEST, feel::FASTEST);
         let (moved, end) = (raw - from, raw + speed * feel::CARRY);
-        let (rest, focus) = (strip.cam.target, lane.focus.col);
         let thrown = speed.abs() > feel::FLICK;
         let far = moved.abs() > feel::MEANT;
         // Caught between two stops, it did not begin at one.
         let caught = (from - rest).abs() > 1.0;
+        let back = (focus, layout.cam_for(focus, rest));
         if !thrown && !far {
-            match caught {
-                true => self.let_strip_go(id),
-                false => self.send_strip(id, focus, layout.cam_for(focus, rest), speed),
-            }
-            return;
+            return if caught {
+                self.nearest_stop(id)
+            } else {
+                Some(back)
+            };
         }
         let way = if thrown { speed } else { moved }.signum();
         // Fingers that went one way and threw it back the other, or let go of what they caught: any
@@ -240,8 +276,7 @@ impl Scene {
             // With the focus nowhere it does not walk, only the strip slides.
             None => ahead.first().filter(|_| !self.unfocused),
         };
-        let (col, stop) = to.copied().unwrap_or((focus, layout.cam_for(focus, rest)));
-        self.send_strip(id, col, stop, speed);
+        Some(to.copied().unwrap_or(back))
     }
 
     /// Off to `stop`, where column `col` has the focus, `speed` fast as it starts.
@@ -250,7 +285,9 @@ impl Scene {
             Some(strip) if stop < strip.cam.value => -1.0,
             _ => 1.0,
         };
-        self.coast_to(id, col, way);
+        let speed = speed.clamp(-feel::FASTEST, feel::FASTEST);
+        let to = self.focus_column(id, col);
+        self.coast = to.map(|to| Coast { lane: id, to, way });
         // As fast as the fingers were, however fast the panels are set to move.
         let pace = self.pace.max(0.01);
         if let Some(strip) = self.strips.get_mut(&id) {
@@ -281,25 +318,14 @@ impl Scene {
         self.relayout(true);
     }
 
-    /// The lane's focus goes to this column; the keyboard follows once the strip has settled.
-    fn coast_to(&mut self, id: LaneId, col: usize, way: f32) {
-        let keeps = self
-            .keeps_focus()
-            .or_else(|| self.lanes.get(id)?.focused())
-            .map(|tile| tile.id);
-        let Some(lane) = self.lanes.get_mut(id) else {
-            return;
-        };
+    /// The lane's focus goes to this column, to the island of it that had it last.
+    fn focus_column(&mut self, id: LaneId, col: usize) -> Option<TileId> {
+        let lane = self.lanes.get_mut(id)?;
         if lane.focus.col != col {
             lane.focus.col = col;
             lane.clamp_focus();
         }
-        self.coast = keeps.map(|keeps| Coast {
-            lane: id,
-            keeps,
-            to: lane.focus,
-            way,
-        });
+        lane.focused().map(|tile| tile.id)
     }
 }
 

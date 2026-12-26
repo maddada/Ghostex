@@ -10,6 +10,7 @@
 //! CDXC:Islands 2026-12-23 DECISION:
 //! The user: "if no chat or browser tab is focused then i want 2 finger swipe up/down inside the app to go between the different lanes" and "pinching to zoom out gesture should take us to the overview look".
 
+use super::coast::Base;
 use super::*;
 use crate::action::Action;
 
@@ -81,7 +82,7 @@ pub enum Hit {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-enum Track {
+pub(crate) enum Track {
     #[default]
     None,
     /// Which way is not clear yet.
@@ -105,7 +106,7 @@ enum Track {
 
 #[derive(Debug, Default)]
 pub(crate) struct Swipe {
-    track: Track,
+    pub(crate) track: Track,
     sum: Point,
     /// How far the fingers were when it was clear that they go to the side, while the content has
     /// not said whose that is.
@@ -114,7 +115,9 @@ pub(crate) struct Swipe {
     trail: Vec<(f64, f32)>,
     /// The strip stands still under fingers that caught it coasting and have not said yet what they
     /// are up to.
-    caught: Option<LaneId>,
+    pub(crate) caught: Option<LaneId>,
+    /// Where it counts from, when not from where the strip rests.
+    pub(crate) base: Option<Base>,
     /// Coasting after a gesture the lanes used is ignored.
     eat_momentum: bool,
     wheel_at: f64,
@@ -272,7 +275,7 @@ impl Scene {
             return false;
         };
         let over = self.in_overview();
-        if self.coasting() || self.focused().map(|t| t.id) != Some(tile) {
+        if self.focused().map(|t| t.id) != Some(tile) {
             self.act(Action::FocusTile(tile));
         } else if !whole {
             self.relayout(true);
@@ -326,16 +329,18 @@ impl Scene {
             Phase::Began => {
                 self.finish_pinch();
                 // The system says twice that fingers came down: as they touch and as they move.
-                let caught = match self.swipe.caught.take() {
+                let caught = match self.swipe.caught.take().zip(self.swipe.base) {
                     Some(caught) => Some(caught),
                     None => {
                         self.finish_swipe();
                         self.catch_strip()
                     }
                 };
+                let (caught, base) = caught.unzip();
                 self.swipe = Swipe {
                     track: Track::Deciding,
                     caught,
+                    base,
                     wheel_at: self.swipe.wheel_at,
                     ..Default::default()
                 };
@@ -490,6 +495,7 @@ impl Scene {
             }
             Track::None | Track::Deciding | Track::Steps { .. } | Track::Content => {}
         }
+        self.swipe.base = None;
     }
 
     /// Lanes changed with nothing focused stay that way, so the next swipe goes on to the next lane
