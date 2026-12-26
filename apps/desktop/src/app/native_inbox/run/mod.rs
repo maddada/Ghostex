@@ -27,6 +27,7 @@ use ghostex_gx_chat_core::extras::inbox_hints;
 use ghostex_gx_core::{
     InboxMark, InboxPart, InboxRun, InboxRunEntry, InboxRunKind, InboxRunPhase, InboxStepId,
 };
+use ghostex_gx_protocol::suggestion_types::QUEUED;
 use ghostex_islands_core::spring::Spring;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -800,6 +801,8 @@ impl InboxPage {
         let (mark, said) =
             if text(row, "kind") == "suggestion" && command["type"] == "markAllInboxRead" {
                 (InboxMark::NotNeeded, "Dismissed".to_string())
+            } else if answer["queues"] == true {
+                (InboxMark::Answered, QUEUED.to_string())
             } else {
                 (InboxMark::Answered, format!("Sent: {label}"))
             };
