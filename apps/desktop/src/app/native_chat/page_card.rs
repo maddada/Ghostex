@@ -1329,10 +1329,8 @@ impl NativeChatView {
             return other_browser_row(page_url).into_iter().collect();
         };
         let mut rows = Vec::new();
-        if waiting || dismissed {
-            rows.push(json!({"heading": true, "label": "Off my list"}));
-        }
         if waiting {
+            rows.push(json!({"heading": true, "label": "Off my list"}));
             rows.push(json!({
                 "label": "Snooze",
                 "iconPath": "modals/settings/moon.svg",
