@@ -168,6 +168,21 @@ impl NativeChatView {
         }
     }
 
+    /// Lets a run that just opened know that this chat says when a page was sent from its card, so
+    /// a page that leaves the Inbox without that was answered somewhere else, and stays on screen
+    /// (packages/gx-chat-core/src/extras/inbox_catch_up/arrivals.rs). The web page can't tell yet.
+    fn tell_catch_up_of_pages(&mut self, open: bool, cx: &mut Context<Self>) {
+        let told = std::mem::replace(&mut self.board.catch_up_told, open);
+        if open && !told && cfg!(not(ghostex_web)) {
+            cx.spawn(async move |this, cx| {
+                let _ = this.update(cx, |this, cx| {
+                    this.invoke(json!({"type": "inboxCatchUp", "op": "hearsPages"}), cx);
+                });
+            })
+            .detach();
+        }
+    }
+
     /// After each new document: take down a page the run no longer shows, open an ask that is not
     /// a page in its panel once, and close the end card once it has shown for its `closeAfterMs`.
     pub(super) fn sync_inbox_catch_up(&mut self, cx: &mut Context<Self>) {
@@ -178,6 +193,7 @@ impl NativeChatView {
         } else if Self::catch_up_page_url(&value).is_empty() {
             self.hide_catch_up_page(cx);
         }
+        self.tell_catch_up_of_pages(value.is_object(), cx);
         // The end closes by itself after a while.
         let by_itself = (phase == "end").then(|| {
             (

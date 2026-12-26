@@ -410,6 +410,9 @@ impl NativeChatView {
                                                     .then(|| chat_machine_id.clone())
                                             });
                                         let body = body.to_string();
+                                        let _ = chat.update(cx, |chat, cx| {
+                                            chat.catch_up_page_answered(cx);
+                                        });
                                         let _ = cx.update(|cx| {
                                             crate::app::pending_actions::enqueue_live_page_hand_off(
                                                 &message,
@@ -454,6 +457,11 @@ impl NativeChatView {
         None
     }
 
+    /// The page on the card was answered from here: Catch up goes on once it leaves the Inbox.
+    fn catch_up_page_answered(&mut self, cx: &mut Context<Self>) {
+        self.invoke(json!({"type": "inboxCatchUp", "op": "sent"}), cx);
+    }
+
     /// The page's "Ask for changes" (app/page_change_box.rs), from the page on screen only.
     fn take_change_box_message(
         &mut self,
@@ -465,6 +473,7 @@ impl NativeChatView {
         if self.board.catch_up_page.hidden {
             return;
         }
+        self.catch_up_page_answered(cx);
         let machine_id = self
             .board
             .catch_up_page

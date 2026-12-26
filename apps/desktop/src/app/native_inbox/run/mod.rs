@@ -86,6 +86,7 @@ pub(in crate::app::native_inbox) struct RunView {
     snooze_button: MenuOwner,
     more_button: MenuOwner,
     list_scroll: ScrollHandle,
+    steady: crate::app::native_chat::steady_list::SteadyList,
     /// The list still has to be scrolled to the row that is open.
     reveal: Rc<Cell<bool>>,
     /// Where it scrolls to for that, and the glide it is on with when that last moved.
