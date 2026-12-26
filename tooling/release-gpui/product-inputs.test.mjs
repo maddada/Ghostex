@@ -103,7 +103,14 @@ describe('release product input map', () => {
       'ghostex-7.8.0-linux-arm64.AppImage.zsync',
     ]);
     expect(productDefinition('android').artifacts(version)).toEqual(['ghostex-android.apk']);
-    expect(productDefinition('gxserver-linux-arm64').artifacts(version)).toEqual(['gxserver-linux-arm64.tar.gz']);
+    expect(productDefinition('gxserver-linux-x64').artifacts(version)).toEqual([
+      'gxserver-linux-x64.tar.gz',
+      'gxserver-linux-x64.tar.xz',
+    ]);
+    expect(productDefinition('gxserver-linux-arm64').artifacts(version)).toEqual([
+      'gxserver-linux-arm64.tar.gz',
+      'gxserver-linux-arm64.tar.xz',
+    ]);
     expect(productDefinition('gxserver-wsl-windows-x64').artifacts(version)).toEqual(['gxserver-wsl-windows-x64.zip']);
     expect(productDefinition('windows-x64').artifacts(version)).toEqual([
       'ghostex-7.8.0-windows-x64.exe',

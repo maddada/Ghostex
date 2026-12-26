@@ -149,8 +149,8 @@ const artifactContracts = new Map([
   ['windows-x64', null],
   ['windows-arm64', null],
   ['android', ['ghostex-android.apk']],
-  ['gxserver-linux-x64', ['gxserver-linux-x64.tar.gz']],
-  ['gxserver-linux-arm64', ['gxserver-linux-arm64.tar.gz']],
+  ['gxserver-linux-x64', ['gxserver-linux-x64.tar.gz', 'gxserver-linux-x64.tar.xz']],
+  ['gxserver-linux-arm64', ['gxserver-linux-arm64.tar.gz', 'gxserver-linux-arm64.tar.xz']],
   ['gxserver-wsl-windows-x64', ['gxserver-wsl-windows-x64.zip']],
   ['gxserver-wsl-windows-arm64', ['gxserver-wsl-windows-arm64.zip']],
 ]);

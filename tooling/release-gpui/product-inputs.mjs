@@ -233,7 +233,7 @@ function windowsOptionalArtifacts(version, arch) {
 
 function gxserverProduct(arch) {
   return {
-    artifacts: () => [`gxserver-linux-${arch}.tar.gz`],
+    artifacts: () => [`gxserver-linux-${arch}.tar.gz`, `gxserver-linux-${arch}.tar.xz`],
     composedFrom: [],
     id: `gxserver-linux-${arch}`,
     kind: 'product',

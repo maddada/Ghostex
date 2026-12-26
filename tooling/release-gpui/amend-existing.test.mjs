@@ -103,6 +103,14 @@ describe('product contracts', () => {
     expect(packDependencies('linux-deb-x64')).toEqual(['gxserver-linux-x64']);
     expect(packDependencies('linux-tar-arm64')).toEqual(['gxserver-linux-arm64']);
     expect(artifactNamesForProduct('linux-rpm-arm64', VERSION).required).toEqual([`ghostex-${VERSION}-1.aarch64.rpm`]);
+    expect(artifactNamesForProduct('gxserver-linux-x64', VERSION).required).toEqual([
+      'gxserver-linux-x64.tar.gz',
+      'gxserver-linux-x64.tar.xz',
+    ]);
+    expect(artifactNamesForProduct('gxserver-linux-arm64', VERSION).required).toEqual([
+      'gxserver-linux-arm64.tar.gz',
+      'gxserver-linux-arm64.tar.xz',
+    ]);
   });
 });
 
