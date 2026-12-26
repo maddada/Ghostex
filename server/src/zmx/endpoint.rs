@@ -186,17 +186,24 @@ pub(crate) fn create_started_workspace_terminal(
         zmx_name: zmx_name.clone(),
     };
     let global_session_ref = string_field(&session, "globalRef");
-    let start_command = build_zmx_shell_provider_command(ZmxShellProviderCommandInput {
-        cwd: cwd.clone(),
-        global_session_ref: global_session_ref.clone(),
-        gxserver_auth_token_file: Some(context.auth_token_file.clone()),
-        gxserver_base_url: Some(context.base_url.clone()),
-        gxserver_protocol_version: Some(GXSERVER_PROTOCOL_VERSION),
-        prompt_editor: prompt_editor.clone(),
-        session_name: zmx_name.clone(),
-        zmx_executable_path: zmx.executable_path.clone(),
-        session_token: crate::security::session_token_for_launch(&project_id, &session_id, &[]),
-    });
+    let start_command = |nothing_runs| {
+        build_zmx_shell_provider_command(ZmxShellProviderCommandInput {
+            cwd: cwd.clone(),
+            global_session_ref: global_session_ref.clone(),
+            gxserver_auth_token_file: Some(context.auth_token_file.clone()),
+            gxserver_base_url: Some(context.base_url.clone()),
+            gxserver_protocol_version: Some(GXSERVER_PROTOCOL_VERSION),
+            prompt_editor: prompt_editor.clone(),
+            session_name: zmx_name.clone(),
+            zmx_executable_path: zmx.executable_path.clone(),
+            session_token: crate::security::session_token_for_launch(
+                &project_id,
+                &session_id,
+                &[],
+                nothing_runs,
+            ),
+        })
+    };
     if let Err(error) = run_zmx_start_command(&zmx_name, &zmx.executable_path, start_command) {
         crate::telemetry::reliability_error_at(
             if cfg!(windows) {
@@ -864,7 +871,7 @@ pub(crate) fn sleeping_row_still_runs(session: &Value) -> bool {
 
 /// A live `ghostex acp-host` for `zmx_name` found in its lock or the process table (an unreadable
 /// table finds nothing).
-fn native_host_process_found(zmx_name: &str) -> bool {
+pub(super) fn native_host_process_found(zmx_name: &str) -> bool {
     let mut parts = zmx_name.split('-');
     let (Some(server_id), Some(project_id), Some(session_id), None) =
         (parts.next(), parts.next(), parts.next(), parts.next())

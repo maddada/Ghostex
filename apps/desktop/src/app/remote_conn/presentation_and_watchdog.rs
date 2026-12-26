@@ -395,7 +395,13 @@ impl GhostexGpuiApp {
                     connection.liveness.record(&probe, answered_meanwhile)
                 };
                 match verdict {
-                    GpuiRemoteTunnelVerdict::Live => {}
+                    // Only this probe's own answer: right after a wake "answered meanwhile" can be
+                    // an answer from before the sleep.
+                    GpuiRemoteTunnelVerdict::Live => {
+                        if matches!(probe, GpuiRemoteHealthProbe::Healthy(_)) {
+                            this.note_remote_contact(&machine_id, cx);
+                        }
+                    }
                     GpuiRemoteTunnelVerdict::Slow if wake_validation => {
                         let recheck_machine = machine_id.clone();
                         cx.spawn(async move |this, cx| {
