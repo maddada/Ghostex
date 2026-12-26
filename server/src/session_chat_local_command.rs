@@ -69,6 +69,10 @@ pub struct SessionChatLocalCommand {
     pub anchor_message_id: Option<String>,
     /// Set on a model change (session_chat_model_trail.rs) instead of a command the user sent.
     pub model_change: Option<Value>,
+    /// The line of a chat that left the terminal (acp/leave_terminal.rs) instead of a command. Its
+    /// `command` is empty, so an older gxserver, which would draw it as something the user typed,
+    /// skips the row.
+    pub moved_to_chat: bool,
 }
 
 impl SessionChatLocalCommand {
@@ -76,7 +80,8 @@ impl SessionChatLocalCommand {
         let record = value.as_object()?;
         let id = record.get("id").and_then(Value::as_str)?.to_string();
         let command = record.get("command").and_then(Value::as_str)?.to_string();
-        if id.is_empty() || command.is_empty() {
+        let moved_to_chat = record.get("movedToChat").and_then(Value::as_bool) == Some(true);
+        if id.is_empty() || (command.is_empty() && !moved_to_chat) {
             return None;
         }
         Some(Self {
@@ -97,6 +102,7 @@ impl SessionChatLocalCommand {
                 .and_then(Value::as_str)
                 .map(str::to_string),
             model_change: record.get("modelChange").cloned(),
+            moved_to_chat,
         })
     }
 
@@ -114,6 +120,9 @@ impl SessionChatLocalCommand {
         }
         if let Some(change) = &self.model_change {
             map.insert("modelChange".to_string(), change.clone());
+        }
+        if self.moved_to_chat {
+            map.insert("movedToChat".to_string(), json!(true));
         }
         Value::Object(map)
     }
@@ -232,7 +241,28 @@ pub(crate) fn prepare_session_chat_local_command(text: &str) -> Option<SessionCh
         sent_at_ms: chrono::Utc::now().timestamp_millis(),
         anchor_message_id: None,
         model_change: None,
+        moved_to_chat: false,
     })
+}
+
+/// The row of a chat that is about to leave the terminal, after its last message so far. `None`
+/// when nothing was said in it yet: there is no conversation for the line to stand in.
+pub(crate) fn prepare_moved_to_chat(session: &Value) -> Option<SessionChatLocalCommand> {
+    let mut row = SessionChatLocalCommand {
+        id: uuid::Uuid::new_v4().simple().to_string(),
+        command: String::new(),
+        args: String::new(),
+        output: None,
+        sent_at_ms: chrono::Utc::now().timestamp_millis(),
+        anchor_message_id: None,
+        model_change: None,
+        moved_to_chat: true,
+    };
+    anchor_session_chat_local_command(&mut row, session);
+    row.anchor_message_id
+        .as_deref()
+        .is_some_and(|anchor| !anchor.is_empty())
+        .then_some(row)
 }
 
 // CDXC:SessionChat 2026-09-10 WHY:
@@ -381,6 +411,12 @@ fn compact_if_needed(project_id: &str, session_id: &str, row_count: usize) {
 
 /// One archived command as the transcript rows the CLI would have written.
 fn local_command_messages(row: &SessionChatLocalCommand) -> Vec<SessionChatMessage> {
+    if row.moved_to_chat {
+        return vec![crate::joined_chat::dividers::moved_to_chat(
+            &row.id,
+            row.sent_at_ms,
+        )];
+    }
     if let Some(change) = &row.model_change {
         // A chat from before the change's own line reads the text, in the words Claude uses.
         let model = change["toName"]
@@ -882,6 +918,7 @@ pub fn merge_session_chat_local_commands(
         // Pair one native envelope with one send; earlier identical commands must keep their own results.
         let native = merged.iter().position(|message| {
             row.model_change.is_none()
+                && !row.moved_to_chat
                 && message.role == SessionChatRole::User
                 && !message.id.starts_with("local-command:")
                 && message
@@ -921,10 +958,10 @@ pub fn merge_session_chat_local_commands(
                     .map(|at| at + 1)
             };
             if let Some(mut at) = at {
-                while merged
-                    .get(at)
-                    .is_some_and(|message| message.id.starts_with("local-command:"))
-                {
+                while merged.get(at).is_some_and(|message| {
+                    message.id.starts_with("local-command:")
+                        || crate::joined_chat::dividers::is_moved_to_chat(&message.id)
+                }) {
                     at += 1;
                 }
                 merged.splice(at..at, local_command_messages(row));
@@ -977,6 +1014,7 @@ mod tests {
             sent_at_ms,
             anchor_message_id: None,
             model_change: None,
+            moved_to_chat: false,
         }
     }
 
