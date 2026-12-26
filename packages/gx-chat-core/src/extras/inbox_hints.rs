@@ -30,14 +30,16 @@ pub const RESTORE: &str = "Put it back in your Inbox, unread";
 /// User, of the hovered done rows: "make restore just an icon button please not a whole word fam". The key stands in the tip only on the row that is open, the one it works on.
 pub const RESTORE_ICON: &str = "Restore: put it back in your Inbox, unread";
 /// Take back answer, on an answered page (page_menu.rs).
-pub const TAKE_BACK: &str = "Change your answer and send it again. The agent isn't told until you do.";
+pub const TAKE_BACK: &str =
+    "Change your answer and send it again. The agent isn't told until you do.";
 /// [`TAKE_BACK`] on the icon button of a hovered row.
 pub const TAKE_BACK_ICON: &str =
     "Take back answer: change it and send it again. The agent isn't told until you do.";
 /// Put answer back, the same page's way back.
 pub const PUT_BACK: &str = "Your answer counts again as it was. The agent isn't told anything.";
 /// What the open item says of an answered page.
-pub const ANSWERED_PAGE: &str = "Your answer was sent. Take it back to change it and send it again.";
+pub const ANSWERED_PAGE: &str =
+    "Your answer was sent. Take it back to change it and send it again.";
 
 /// Whether `command` takes an answer back instead of putting its item back in the Inbox.
 pub fn takes_back(command: &serde_json::Value) -> bool {

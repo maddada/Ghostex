@@ -25,11 +25,12 @@ pub use crate::state::context::{
     ChatContext, ClockFormat, DateOrder, FormattedTime, FormattedTimeStyle,
 };
 pub use crate::state::extras::{
-    ExtrasState, MarkAllReadUndo, TakenBackNotice, PanelsState, PendingBoardChange, PendingPageSubmit,
+    ExtrasState, MarkAllReadUndo, PanelsState, PendingBoardChange, PendingPageSubmit,
     PendingPageUpdate, PendingPageWithdrawal, PendingSecretCall, SaveMarkdownRequest,
     SaveMarkdownSheet, SaveMarkdownStage, SaveMarkdownState, SearchSeek, SearchState, SubagentGap,
-    SubagentRequest, SubagentState, SubagentTarget, TerminalTailState, WorkSnoozeEntry,
-    WorkingWordState, LOADING_STAGE_BLANK, LOADING_STAGE_INDICATOR, LOADING_STAGE_RETRY,
+    SubagentRequest, SubagentState, SubagentTarget, TakenBackNotice, TerminalTailState,
+    WorkSnoozeEntry, WorkingWordState, LOADING_STAGE_BLANK, LOADING_STAGE_INDICATOR,
+    LOADING_STAGE_RETRY,
 };
 pub use crate::state::menus::{DraftAgentSwitch, MenusState};
 pub use crate::state::messages::{

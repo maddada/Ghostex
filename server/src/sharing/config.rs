@@ -1,5 +1,6 @@
 //! Persistent Sharing settings (`<gxserver_state_dir>/sharing/config.json`, mode `0600` on Unix)
-//! and expiry helpers. Never stores passcodes or active share secrets.
+//! and expiry helpers. Never stores passcodes or active share secrets: the links themselves are in
+//! links.rs.
 //!
 //! CDXC:Sharing 2026-11-24 DECISION:
 //! User chose: OpenTunnel default behind a pluggable provider trait (with custom OPENTUNNEL_API

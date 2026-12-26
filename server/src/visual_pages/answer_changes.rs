@@ -94,8 +94,7 @@ fn split_pictures(text: &str) -> (Vec<String>, String) {
 
 /// The one stretch of words that differs: what left and what came.
 fn differing_words(was: &str, now: &str) -> (String, String) {
-    let (was, now): (Vec<&str>, Vec<&str>) =
-        (was.split(' ').collect(), now.split(' ').collect());
+    let (was, now): (Vec<&str>, Vec<&str>) = (was.split(' ').collect(), now.split(' ').collect());
     let start = was
         .iter()
         .zip(&now)
@@ -173,16 +172,19 @@ fn describe(key: &str, questions: &[PageQuestion]) -> (String, bool) {
         return (key.trim_end_matches(NOTE_SUFFIX).to_string(), is_note);
     };
     let title = question.title.trim();
-    let title = if title.is_empty() { &question.key } else { title };
-    let tag = question.tag.trim();
-    let mut name = if tag.is_empty()
-        || super::question_numbers::is_placeholder(tag)
-        || title.starts_with(tag)
-    {
-        title.to_string()
+    let title = if title.is_empty() {
+        &question.key
     } else {
-        format!("{tag} {title}")
+        title
     };
+    let tag = question.tag.trim();
+    let mut name =
+        if tag.is_empty() || super::question_numbers::is_placeholder(tag) || title.starts_with(tag)
+        {
+            title.to_string()
+        } else {
+            format!("{tag} {title}")
+        };
     // A note under one of the question's choices (`<key> · <choice> (note)`).
     if let Some(choice) = key
         .strip_prefix(question.key.as_str())
