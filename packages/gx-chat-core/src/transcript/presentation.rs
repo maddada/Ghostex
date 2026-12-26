@@ -526,6 +526,10 @@ fn project_message_quoting(
             }) {
                 card["page"] = link;
             }
+            // With words of the user's own the message below shows its time.
+            if !with_text {
+                card["answeredTime"] = message_time(message.timestamp, context)["label"].clone();
+            }
         }
         card
     });

@@ -143,6 +143,11 @@ pub fn document_with(
             answers_below,
         )
     };
+    into.page_answered_at = crate::transcript::page_answers::answered_times(
+        &into.answered_pages,
+        state.session.resource_index.view(),
+        context,
+    );
     // Separate Replaced (with its newer version link), Withdrawn (user or agent retired without a
     // replacement), and Updating (active "Ask for changes…") on chat page cards.
     let index_view = state.session.resource_index.view();
