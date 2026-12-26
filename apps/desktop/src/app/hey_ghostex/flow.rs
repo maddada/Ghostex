@@ -449,7 +449,9 @@ impl GhostexGpuiApp {
                 talk.written = now;
                 // CDXC:HeyGhostex 2026-12-26 WHY: the countdown began when Hex had written the last word, so on a busy computer a message went out 8 to 10 seconds after it was spoken instead of 5. Hex says how far into the sound its words go.
                 talk.changed = match talk.stage {
-                    Stage::Talking => (talk.sound_began + heard.until).clamp(talk.began, now),
+                    Stage::Talking if !heard.until.is_zero() => {
+                        (talk.sound_began + heard.until).clamp(talk.began.min(now), now)
+                    }
                     _ => now,
                 };
             }
