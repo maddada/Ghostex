@@ -27,7 +27,7 @@ use serde_json::{json, Map, Value};
 
 use super::records::{now_iso, sql_error, SessionKey};
 use super::work::{work_value, WorkItem};
-use crate::domain::DomainStateError;
+use crate::domain::{repository::session_marks::session_marks, DomainStateError};
 
 /// The extension that turns work items on for ordinary sessions. Its id stays the one Thread
 /// brief shipped with, so the installs people already have carry over.
@@ -245,15 +245,14 @@ fn remote_threads(db: &Connection) -> Vec<SessionKey> {
 }
 
 fn read_remote_threads(db: &Connection) -> Vec<SessionKey> {
-    let pattern = format!("%{}%", super::REMOTE_COORDINATOR_THREAD_KEY);
-    let Ok(mut statement) = db.prepare_cached(
-        "SELECT projectId, sessionId FROM sessions WHERE runtimeSettingsJson LIKE ?1",
-    ) else {
-        return Vec::new();
-    };
-    statement
-        .query_map([pattern], |row| Ok((row.get(0)?, row.get(1)?)))
-        .map(|rows| rows.flatten().collect())
+    session_marks(db)
+        .map(|sessions| {
+            sessions
+                .iter()
+                .filter(|session| session.remote_thread)
+                .map(|session| (session.project_id.clone(), session.session_id.clone()))
+                .collect()
+        })
         .unwrap_or_default()
 }
 
