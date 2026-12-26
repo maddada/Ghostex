@@ -292,7 +292,7 @@ impl GhostexGpuiApp {
         if let Some(talk) = self.hey_ghostex.talk.as_mut() {
             talk.recording = Some(recording);
             talk.unchecked = false;
-            (talk.began, talk.changed, talk.loud) = (now, now, now);
+            (talk.began, talk.changed, talk.written, talk.loud) = (now, now, now, now);
         }
         self.redraw_hey_ghostex(cx);
     }
@@ -344,6 +344,7 @@ impl GhostexGpuiApp {
             due: None,
             at_once: false,
             changed: now,
+            written: now,
             loud: now,
             spoke_up: None,
             circles: Vec::new(),
@@ -415,7 +416,14 @@ impl GhostexGpuiApp {
             let news = words::sentence(said) != talk.words;
             if news {
                 talk.words = words::sentence(said);
-                talk.changed = now;
+                talk.written = now;
+                // CDXC:HeyGhostex 2026-12-26 WHY: the countdown began when Hex had written the last word, so on a busy computer a message went out 8 to 10 seconds after it was spoken instead of 5. Hex says how far into the sound its words go.
+                talk.changed = match talk.stage {
+                    Stage::Talking if !heard.until.is_zero() => {
+                        (talk.sound_began + heard.until).clamp(talk.began.min(now), now)
+                    }
+                    _ => now,
+                };
             }
             if matches!(talk.stage, Stage::Talking) {
                 talk.guess_circles(heard.until);
@@ -457,7 +465,8 @@ impl GhostexGpuiApp {
                     // A voice that goes on is heard before its words are written.
                     Ending::Over(before)
                         if quiet >= talk.over_pause()
-                            && (now - talk.loud >= STILL_TALKING || quiet >= 2 * OVER_PAUSE) =>
+                            && (now - talk.loud >= STILL_TALKING
+                                || now - talk.written >= 2 * OVER_PAUSE) =>
                     {
                         if before.is_empty() && talk.circles.is_empty() {
                             self.end_hey_ghostex_talk(cx);
@@ -687,6 +696,7 @@ impl GhostexGpuiApp {
         if let Some(talk) = self.hey_ghostex.talk.as_mut() {
             talk.words = String::new();
             talk.changed = Instant::now();
+            talk.written = talk.changed;
             talk.recording = recording;
         }
     }
