@@ -165,6 +165,7 @@ pub(crate) fn official_blocked_by(
 pub(crate) fn official_icon(id: &str) -> &'static str {
     match id {
         "github" | "gitActions" => "modals/settings/git-commit.svg",
+        "work" => "titlebar/layout-board-split.svg",
         "sentry" => "modals/settings/bug.svg",
         "figma" => icon::PALETTE,
         "vercel" => "modals/settings/cloud.svg",

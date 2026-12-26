@@ -1376,6 +1376,16 @@ impl NativeChatView {
         self.open_chat_menu(rows, trigger, width, false, false, window, cx);
     }
 
+    /// Another menu of the app opens over this chat: what floats here makes way for it, leaving
+    /// focus to that menu.
+    pub(crate) fn close_floating_menu(&mut self, cx: &mut Context<Self>) {
+        if let Some(menu) = self.option_menu.take() {
+            self.menu_toggle.note_closed();
+            menu.update(cx, |menu, cx| menu.close_with_focus(None, false, cx));
+            cx.notify();
+        }
+    }
+
     fn open_chat_menu(
         &mut self,
         rows: Vec<Value>,

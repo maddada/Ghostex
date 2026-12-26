@@ -907,9 +907,16 @@ impl GhostexGpuiApp {
         &self,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let session_id = self.session_popup_focused_target()?;
-        let session = self.agents_workspace.session(session_id)?;
-        if session.agent_icon == Some("browser") {
+        self.render_popout_button(self.session_popup_focused_target()?, cx)
+    }
+
+    /// The button that moves `session_id` to a popup.
+    pub(crate) fn render_popout_button(
+        &self,
+        session_id: TerminalSessionId,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if !self.session_can_pop_out(session_id) {
             return None;
         }
         let tooltip = titlebar_tooltip_label("Popout", "popOutPane");

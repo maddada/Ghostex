@@ -536,7 +536,7 @@ How to use this file:
 - **Close finished workers** `closeFinishedWorkers` (boolean, default true): A worker's chat closes by itself two hours after it finishes. Its coordinator first gets anything still open and asks you what it can't settle. Pinned chats and chats with unmerged work stay open, and a closed chat opens again with its history.
 - **Customize coordinator** `orchestratorPlaybook` (Settings UI row without a settings key; use `ghostex settings open`): Switch between Ghostex Coordinator v2 and a Custom Coordinator, edit playbook sections, extra and worker rules, reply-length and reminder guards, per project or for all projects, or edit as markdown files.
 - **How coordinators work** `coordinatorFlowPage` (Settings UI row without a settings key; use `ghostex settings open`): A short page on what a coordinator does for you, in your browser.
-- **Coordinator board opens as** `coordinatorBoardView` (one of list | columns; default list): What the Work button at the top of the window opens for a coordinator: its lines of work as a list beside the chat, or as columns over the chat, one per group. The switch at the top of either view changes this too. Option labels: list = Side list, columns = Columns.
+- **Coordinator board opens as** `coordinatorBoardView` (one of list | columns; default list): What Work in the ⋯ menu at the top of a chat opens for a coordinator: its lines of work as a list beside the chat, or as columns over the chat, one per group. The switch at the top of either view changes this too. Option labels: list = Side list, columns = Columns.
 - **Coordinators open in Quiet View** `chatQuietViewCoordinators` (boolean, default true): A coordinator's chat shows your messages, its replies, pages and questions, and folds everything between two replies (reports from threads, messages it sent, tool calls) into one line you can click open. A chat's own choice in More actions > View comes first.
 ## Agent Permissions (tab `permissions`)
 
@@ -855,6 +855,7 @@ Turn it off to keep that list to the chats you started in Codex. New ones, coord
 - **Hide Dev Servers button** `devServersTitlebarButtonHidden` (boolean, default false): Hide Dev servers from the rail's ⋯ menu.
 - **Hide Extensions button** `extensionsTitlebarButtonHidden` (boolean, default false): Hide Extensions from the rail's ⋯ menu.
 - **Hide Git button** `gitActionsTitlebarButtonHidden` (boolean, default false): Hide the Commit button from the work area header.
+- **Hide Work** `workTitlebarButtonHidden` (boolean, default false): Hide Work from the ⋯ menu at the top of a chat, and the Work button from a popup.
 ### Built-in
 
 - **Linear** `linear` (Settings UI row without a settings key; use `ghostex settings open`): Open your team's issues and projects. Choose a home URL for each project or worktree.
@@ -882,6 +883,7 @@ Turn it off to keep that list to the chats you started in Codex. New ones, coord
 - **Dev servers** `devServers` (Settings UI row without a settings key; use `ghostex settings open`): A panel listing development servers running on this computer, opened from the rail's ⋯ menu.
 - **Resources** `resources` (Settings UI row without a settings key; use `ghostex settings open`): A panel listing what Ghostex is running right now, with the CPU and memory each part is using, opened from the rail's ⋯ menu.
 - **Git actions** `gitActions` (Settings UI row without a settings key; use `ghostex settings open`): A work area header button for commit, branch, and worktree helpers on the active project.
+- **Work** `work` (Settings UI row without a settings key; use `ghostex settings open`): Work in the ⋯ menu at the top of a chat, which opens the chat's work items beside it.
 - **Actions** `quickActions` (Settings UI row without a settings key; use `ghostex settings open`): Saved terminal commands and web pages you start in one click from the Start button, a hotkey, Quick Access or a project row.
 - **Open In** `openIn` (Settings UI row without a settings key; use `ghostex settings open`): Open the active project or a session's folder in your editor, terminal or file manager from the Open button and the Open In menus.
 - **Cloud Boxes** `cloudBoxes` (Settings UI row without a settings key; use `ghostex settings open`): Give a chat's heavy work, like builds and tests, to a Cloud Box: a Linux machine on your Instabox, Boat or Agent 37 account. The agent stays on your computer. More providers through agentbox.
