@@ -9564,6 +9564,7 @@
  "{computer} was offline for a day.",
  "{cost} of ${limit}",
  "{count} messages are already waiting. Wait for some to go out, or remove one.",
+ "{count} stay out, they can’t stand in this project",
  "{extension} didn't finish",
  "{line}. Agent access stays off",
  "{model} was stopped again",
