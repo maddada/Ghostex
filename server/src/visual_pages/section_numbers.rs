@@ -1,11 +1,11 @@
-//! The number of every section, option, picture and question on a Live page (1, 1.1, 2.4), so the
-//! reader can name one exact thing in the chat. gxserver writes each number on its element
+//! The number of every section heading on a Live page (1, 2, 3) and of the headings under it (1.1,
+//! 2.4), so the reader can name one in the chat. gxserver writes each number on its heading
 //! (`data-gx-n="2.4"`) when the page is prepared and again when it is published; the kit draws it
 //! (kit/section_numbers.js), and agents read the same numbers in the page's source, in
 //! `ghostex show`'s output and with `ghostex page numbers` ([`section_numbers`]).
 //!
 //! CDXC:LivePages 2026-12-26 DECISION:
-//! User: "from now on, we must change live pages so that agents when they create them ALWAYS tag sections and sub sections with numbers / I want like 1.1 1.2 2.4 etc so i can refer to a seciton easily in my chat when asking for changes or things like that please". Ghostex adds them, so no page depends on its author remembering. A number the author wrote is kept when it numbers the page ([`Own`]); a new version of a page keeps the number of what did not change ([`assign`]); pages published before stay as they are.
+//! User: "from now on, we must change live pages so that agents when they create them ALWAYS tag sections and sub sections with numbers / I want like 1.1 1.2 2.4 etc so i can refer to a seciton easily in my chat", and after a page with a number on every bullet: "you went overboard, [...] it's for sub headings fam, headings of sections get '1' and then sub headings under it get '1.1'". So only headings get one, two levels deep: never a bullet, a paragraph, a table row, a tab, a caption, a question (it has its Q tag) or a card without a heading. Ghostex adds them, so no page depends on its author remembering. A number the author wrote is kept when it numbers the page ([`Own`]); a new version of a page keeps the number of what did not change ([`assign`]); pages published before stay as they are.
 //!
 //! CDXC:LivePages 2026-12-26 WHY:
 //! The number is an attribute, not text: a heading's words are also a choice's label, a row's answer and what ties a Pick button to its choice, so a number written into them would change the answers agents get. The kit adds the visible number after it has read them.
@@ -26,13 +26,14 @@ const SKIP: &str = "data-gx-no-number";
 /// The highest numbers ever used on the page, where a later version dropped the thing that had one:
 /// `<!--gx-section-numbers :7;2:5-->`, a section's number before the colon (none for the sections).
 const HIGHEST: &str = "<!--gx-section-numbers ";
-const DEEPEST: usize = 3;
+/// `2.4`: a section and a heading under it.
+const DEEPEST: usize = 2;
 
 const VOID: &[&str] = &[
     "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track",
     "wbr",
 ];
-/// Elements whose headings and pictures are not the page's own parts.
+/// Elements whose headings are not the page's own parts.
 const APART: &[&str] = &[
     "svg",
     "math",
@@ -42,6 +43,7 @@ const APART: &[&str] = &[
     "button",
     "dialog",
     "nav",
+    "gx-question",
 ];
 const CONTAINERS: &[&str] = &["section", "article", "aside", "li", "details", "gx-pick"];
 /// A dotted number before one of these is a measurement ("1.3 GB vs 1.1 GB"), not a section.
@@ -53,18 +55,14 @@ const UNITS: &[&str] = &[
     "vs", "and", "or", "per", "times", "points", "stars",
 ];
 
-/// One numbered thing on a page, as agents read it.
+/// One numbered heading on a page, as agents read it.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct SectionNumber {
     pub(crate) number: String,
-    /// `section`, `question`, `picture`, `row`, `option`, `tab` or `fold`.
-    pub(crate) kind: &'static str,
     pub(crate) title: String,
-    /// A question's Q tag.
-    pub(crate) tag: Option<String>,
 }
 
-/// `html` with every section, option, picture and question numbered. What `previous`, the version
+/// `html` with every section heading and the headings under it numbered. What `previous`, the version
 /// it replaces, already numbered keeps its number; without one, numbers the page itself carries (a
 /// copy of a published page) are kept the same way.
 pub(crate) fn number_sections(html: &str, previous: Option<&str>) -> String {
@@ -89,7 +87,7 @@ pub(super) fn keep_section_numbers(stored: &str, html: &str) -> String {
     }
 }
 
-/// Every numbered thing on a published page, in reading order.
+/// Every numbered heading on a published page, in reading order.
 pub(crate) fn section_numbers(html: &str) -> Vec<SectionNumber> {
     Page::read(html)
         .items
@@ -97,15 +95,13 @@ pub(crate) fn section_numbers(html: &str) -> Vec<SectionNumber> {
         .filter_map(|item| {
             Some(SectionNumber {
                 number: item.old?,
-                kind: item.kind.name(),
                 title: item.text,
-                tag: item.tag,
             })
         })
         .collect()
 }
 
-/// The numbered things of a page that a reader's words name: `2.4` anywhere, and a section by "section 2",
+/// The numbered headings of a page that a reader's words name: `2.4` anywhere, and a section by "section 2",
 /// "part 2", "#2" or a line that starts with "2:" (a bare "2" can count anything).
 pub(super) fn named_in<'a>(words: &str, numbers: &'a [SectionNumber]) -> Vec<&'a SectionNumber> {
     let mut named: Vec<&str> = Vec::new();
@@ -119,7 +115,7 @@ pub(super) fn named_in<'a>(words: &str, numbers: &'a [SectionNumber]) -> Vec<&'a
             let is_number = bare.split('.').all(|part| {
                 !part.is_empty() && part.len() <= 3 && part.bytes().all(|b| b.is_ascii_digit())
             });
-            let says_section = ["section", "part", "number", "nr", "no", "question"]
+            let says_section = ["section", "part", "number", "nr", "no"]
                 .iter()
                 .any(|says| {
                     before
@@ -147,53 +143,14 @@ pub(super) fn named_in<'a>(words: &str, numbers: &'a [SectionNumber]) -> Vec<&'a
 }
 
 impl SectionNumber {
-    /// `2.4 "B. At the window's edge" (Q5)`, for an agent's message.
+    /// `2.4 "At the window's edge"`, for an agent's message.
     pub(crate) fn line(&self) -> String {
-        let what = match self.kind {
-            "section" => String::new(),
-            kind => format!("{kind} "),
-        };
         let title: String = if self.title.chars().count() > 90 {
             self.title.chars().take(89).chain(['\u{2026}']).collect()
         } else {
             self.title.clone()
         };
-        let title = if title.is_empty() {
-            what.trim_end().to_string()
-        } else {
-            format!("{what}\"{}\"", title.replace('"', "'"))
-        };
-        let tag = self
-            .tag
-            .as_deref()
-            .map(|tag| format!(" ({tag})"))
-            .unwrap_or_default();
-        format!("{} {title}{tag}", self.number)
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Kind {
-    Heading,
-    Question,
-    Figure,
-    Row,
-    Option,
-    Tab,
-    Fold,
-}
-
-impl Kind {
-    fn name(self) -> &'static str {
-        match self {
-            Kind::Heading => "section",
-            Kind::Question => "question",
-            Kind::Figure => "picture",
-            Kind::Row => "row",
-            Kind::Option => "option",
-            Kind::Tab => "tab",
-            Kind::Fold => "fold",
-        }
+        format!("{} \"{}\"", self.number, title.replace('"', "'"))
     }
 }
 
@@ -220,29 +177,22 @@ impl Own {
     }
 }
 
+/// A heading of the page.
 #[derive(Debug)]
 struct Item {
     /// Where its number goes: just past its tag's name.
     at: usize,
-    kind: Kind,
-    /// 1 to 4 for a heading; 0 for what holds everything inside it (a tab, a row, a fold).
+    /// 1 to 4.
     level: u8,
     parent: Option<usize>,
-    /// The element that holds it.
-    holder: usize,
-    /// A picture in a box of its own, not in the page's own flow.
-    boxed: bool,
-    captioned: bool,
     text: String,
-    /// What it is matched by in another version; its text when empty.
-    key: String,
     own: Option<Own>,
     old: Option<String>,
-    tag: Option<String>,
+    /// Empty, or deeper than what gets a number.
     dropped: bool,
 }
 
-/// A link to a numbered thing on the same page, in a list of the page's contents.
+/// A link to a numbered heading on the same page, in a list of the page's contents.
 #[derive(Debug)]
 struct Link {
     at: usize,
@@ -259,14 +209,11 @@ struct Page {
     /// Numbers written by an earlier numbering, taken out before the new ones go in.
     stale: Vec<Range<usize>>,
     highest: BTreeMap<String, u32>,
-    /// How many items the page had where the element around each picture ended, by its serial.
-    ends: HashMap<usize, usize>,
 }
 
 /// An element the reader is inside of.
 struct Open {
     name: String,
-    serial: usize,
     /// The first item inside it, for an element that ends the sections opened in it.
     contains_from: Option<usize>,
     /// How many sections were open before it, for a card: its headings are parts of what is around
@@ -287,8 +234,8 @@ struct Open {
 /// What an earlier version numbered.
 #[derive(Default)]
 struct Earlier {
-    /// Under a number ("" for the sections): each thing's kind, key and own last part.
-    under: HashMap<String, Vec<(Kind, String, u32)>>,
+    /// Under a number ("" for the sections): each heading's words and own last part.
+    under: HashMap<String, Vec<(String, u32)>>,
     highest: BTreeMap<String, u32>,
 }
 
@@ -298,7 +245,6 @@ impl Page {
         let mut open: Vec<Open> = Vec::new();
         let mut scopes: Vec<usize> = Vec::new();
         let mut title_seen = false;
-        let mut serial = 0;
         for token in tokens(html) {
             match token {
                 Token::Comment(range) => {
@@ -312,7 +258,7 @@ impl Page {
                     if let Some(from) = open.iter().rposition(|element| element.name == tag.name) {
                         while open.len() > from {
                             if let Some(element) = open.pop() {
-                                page.close(html, element, tag.start, &open, &mut scopes);
+                                page.close(html, element, tag.start, &mut scopes);
                             }
                         }
                     }
@@ -332,21 +278,16 @@ impl Page {
                     }
                     let apart = open.iter().any(|element| element.apart);
                     if VOID.contains(&tag.name.as_str()) {
-                        if tag.name == "img" && !apart {
-                            page.picture_of(&open, value("alt"), value("src"));
-                        }
                         continue;
                     }
                     // Only a drawing closes its elements with a slash.
                     if apart && tag.head.ends_with('/') {
                         continue;
                     }
-                    serial += 1;
                     let class = value("class").unwrap_or_default().to_ascii_lowercase();
                     let classes: Vec<&str> = class.split_whitespace().collect();
                     let at = tag.start + 1 + tag.name.len();
                     let mut element = Open {
-                        serial,
                         contains_from: None,
                         base: None,
                         apart: false,
@@ -407,136 +348,45 @@ impl Page {
                             && !open
                                 .iter()
                                 .any(|element| element.name == "section" || element.name == "article"));
-                    if apart || (element.apart && tag.name != "gx-question") {
+                    if apart || element.apart {
                         open.push(element);
                         continue;
                     }
-                    let is_choice = attributes
-                        .iter()
-                        .any(|attribute| attribute.name == "data-choice")
-                        && heading == 0;
-                    let is_row = tag.name == "gx-pick"
-                        || attributes
-                            .iter()
-                            .any(|attribute| attribute.name == "data-pick");
-                    let tab = value("data-tab")
-                        .filter(|_| open.last().is_some_and(|parent| parent.name == "gx-tabs"));
-                    let kind = if heading > 0 {
-                        (!open.iter().any(|element| element.mockup)).then_some(Kind::Heading)
-                    } else if tag.name == "gx-question" {
-                        element.apart = true;
-                        Some(Kind::Question)
-                    } else if tag.name == "figure" {
-                        (!open.iter().any(|element| element.name == "figure"))
-                            .then_some(Kind::Figure)
-                    } else if tab.is_some() {
-                        Some(Kind::Tab)
-                    } else if is_row {
-                        Some(Kind::Row)
-                    } else if is_choice {
-                        Some(Kind::Option)
-                    } else if tag.name == "summary" {
-                        Some(Kind::Fold)
-                    } else {
-                        None
-                    };
-                    let is_card = is_choice
-                        || is_row
-                        || tab.is_some()
-                        || classes.contains(&"gx-card")
-                        || open.last().is_some_and(|parent| parent.options);
-                    if heading == 0 && (is_card || CONTAINERS.contains(&tag.name.as_str())) {
-                        element.contains_from = Some(page.items.len());
-                        element.base = is_card.then_some(scopes.len());
-                    }
-                    if let Some(kind) = kind {
-                        let index = page.items.len();
-                        let mut parent = None;
-                        if kind == Kind::Heading {
-                            // The heading of a row, an option or a fold stands for it.
-                            let base = open
-                                .iter()
-                                .rev()
-                                .find_map(|element| element.base)
-                                .unwrap_or(0);
-                            let named = scopes.last().copied().filter(|scope| {
-                                let item = &page.items[*scope];
-                                let inside =
-                                    open.iter().any(|element| element.item == Some(*scope));
-                                inside && !item.dropped && item.text.is_empty()
+                    if heading == 0 {
+                        // Cards beside each other: their headings are parts of what is around them.
+                        let is_card = classes.contains(&"gx-card")
+                            || open.last().is_some_and(|parent| parent.options);
+                        let holds = is_card
+                            || CONTAINERS.contains(&tag.name.as_str())
+                            || attributes.iter().any(|attribute| {
+                                matches!(
+                                    attribute.name.as_str(),
+                                    "data-choice" | "data-pick" | "data-tab"
+                                )
                             });
-                            if let Some(named) = named {
-                                page.items[named].dropped = true;
-                                scopes.pop();
-                            }
-                            // A card beside others keeps the section around it, whatever the
-                            // level of its heading; one that is a section of the page starts it.
-                            let beside =
-                                named.is_none() || open.iter().any(|element| element.options);
-                            let base = if beside { base } else { 0 };
-                            while scopes.len() > base
-                                && scopes
-                                    .last()
-                                    .is_some_and(|scope| page.items[*scope].level >= heading)
-                            {
-                                scopes.pop();
-                            }
-                            parent = scopes.last().copied();
-                            // Its next heading of that level stands beside it, not under it.
-                            if let Some(card) =
-                                open.iter_mut().rev().find(|element| element.base.is_some())
-                            {
-                                card.base = Some(base.min(scopes.len()));
-                            }
-                        } else {
-                            // What follows a row of option cards belongs to their section, not to
-                            // the last card.
-                            for scope in scopes.iter().rev() {
-                                let item = &page.items[*scope];
-                                let still_open =
-                                    open.iter().any(|element| element.serial == item.holder);
-                                if (item.level <= 2 || still_open)
-                                    && !(kind == Kind::Question && is_lettered(&item.text))
-                                {
-                                    parent = Some(*scope);
-                                    break;
-                                }
-                            }
-                        }
-                        let title = value("title").unwrap_or_default();
-                        let name = value("name").filter(|name| !name.is_empty());
-                        if kind == Kind::Figure {
-                            page.ends
-                                .insert(open.last().map_or(0, |parent| parent.serial), 0);
+                        element.contains_from = holds.then_some(page.items.len());
+                        element.base = is_card.then_some(scopes.len());
+                    } else if !open.iter().any(|element| element.mockup) {
+                        let index = page.items.len();
+                        let base = open
+                            .iter()
+                            .rev()
+                            .find_map(|element| element.base)
+                            .unwrap_or(0);
+                        while scopes.len() > base
+                            && scopes
+                                .last()
+                                .is_some_and(|scope| page.items[*scope].level >= heading)
+                        {
+                            scopes.pop();
                         }
                         page.items.push(Item {
                             at,
-                            kind,
                             level: heading,
-                            parent,
-                            holder: open.last().map_or(0, |parent| parent.serial),
-                            boxed: open.last().is_some_and(|parent| {
-                                !matches!(
-                                    parent.name.as_str(),
-                                    "gx-page" | "gx-questions" | "gx-wide" | "main" | "body"
-                                )
-                            }),
-                            captioned: false,
-                            text: match kind {
-                                Kind::Question => title.clone(),
-                                Kind::Tab => tab.unwrap_or_default(),
-                                _ => String::new(),
-                            },
-                            key: match kind {
-                                Kind::Question => name.unwrap_or(title),
-                                _ => String::new(),
-                            },
+                            parent: scopes.last().copied(),
+                            text: String::new(),
                             own: None,
                             old: value(NUMBER).filter(|number| parts(number).is_some()),
-                            tag: (kind == Kind::Question)
-                                .then(|| value("tag"))
-                                .flatten()
-                                .filter(|tag| !super::question_numbers::is_placeholder(tag)),
                             dropped: false,
                         });
                         element.item = Some(index);
@@ -550,57 +400,28 @@ impl Page {
                                 page.ids.entry(id.clone()).or_insert(index);
                             }
                         }
-                        if !matches!(kind, Kind::Question | Kind::Figure) {
-                            scopes.push(index);
-                        }
+                        scopes.push(index);
                     }
                     open.push(element);
                 }
             }
         }
         while let Some(element) = open.pop() {
-            page.close(html, element, html.len(), &open, &mut scopes);
+            page.close(html, element, html.len(), &mut scopes);
         }
         page.settle();
         page
     }
 
-    fn close(
-        &mut self,
-        html: &str,
-        element: Open,
-        end: usize,
-        open: &[Open],
-        scopes: &mut Vec<usize>,
-    ) {
-        if let Some(ends) = self.ends.get_mut(&element.serial) {
-            *ends = self.items.len();
-        }
+    fn close(&mut self, html: &str, element: Open, end: usize, scopes: &mut Vec<usize>) {
         let inner = &html[element.text_from.min(end)..end];
         if let Some(link) = element.link {
             self.links[link].text = title_text(inner);
         }
-        if element.name == "figcaption" {
-            if let Some(figure) = open.iter().rev().find(|around| around.name == "figure") {
-                if let Some(item) = figure.item {
-                    self.items[item].text = title_text(inner);
-                    self.items[item].captioned = !self.items[item].text.is_empty();
-                }
-            }
-        }
         if let Some(index) = element.item {
             let item = &mut self.items[index];
-            match item.kind {
-                Kind::Heading | Kind::Fold => {
-                    item.text = title_text(inner);
-                    item.own = own_number(&item.text);
-                }
-                Kind::Row | Kind::Option if !item.dropped => {
-                    let text = title_text(&inner[..inner.floor_char_boundary(4000)]);
-                    item.text = text.chars().take(80).collect();
-                }
-                _ => {}
-            }
+            item.text = title_text(inner);
+            item.own = own_number(&item.text);
         }
         if let Some(from) = element.contains_from {
             while scopes.last().is_some_and(|scope| *scope >= from) {
@@ -609,91 +430,18 @@ impl Page {
         }
     }
 
-    /// A picture's words when it has no caption, and what it is known by in another version.
-    fn picture_of(&mut self, open: &[Open], alt: Option<String>, src: Option<String>) {
-        let figure = open.iter().rev().find(|element| element.name == "figure");
-        let Some(item) = figure.and_then(|figure| figure.item) else {
-            return;
-        };
-        let item = &mut self.items[item];
-        if item.kind != Kind::Figure || !item.key.is_empty() {
-            return;
-        }
-        let alt = alt.unwrap_or_default();
-        if item.text.is_empty() {
-            item.text = alt.clone();
-        }
-        item.key = if alt.is_empty() {
-            // An embedded picture is its own name; its length and end tell two apart.
-            let src = src.unwrap_or_default();
-            let tail = src.ceil_char_boundary(src.len().saturating_sub(48));
-            format!("{} {}", src.len(), &src[tail..])
-        } else {
-            alt
-        };
-    }
-
     /// Decides what gets a number once the whole page is known.
     fn settle(&mut self) {
         let mut depths = vec![0usize; self.items.len()];
         for index in 0..self.items.len() {
             let mut parent = self.items[index].parent;
-            while let Some(up) = parent.filter(|up| self.items[*up].dropped) {
+            while let Some(up) = parent.filter(|up| self.items[*up].text.is_empty()) {
                 parent = self.items[up].parent;
             }
-            if self.items[index].kind == Kind::Question {
-                while let Some(up) = parent.filter(|up| depths[*up] >= DEEPEST) {
-                    parent = self.items[up].parent;
-                }
-            }
-            let depth = parent.map_or(1, |up| depths[up] + 1);
+            depths[index] = parent.map_or(1, |up| depths[up] + 1);
             let item = &mut self.items[index];
             item.parent = parent;
-            depths[index] = depth;
-            let empty = item.text.is_empty() && matches!(item.kind, Kind::Heading | Kind::Fold);
-            // A fold is named by its number only where it is one part of a section.
-            let plain_fold = item.kind == Kind::Fold && depth != 2;
-            if empty || depth > DEEPEST || plain_fold {
-                item.dropped = true;
-            }
-        }
-        // A picture that repeats a title, or stands in one box with it, is that title's.
-        for index in 0..self.items.len() {
-            let item = &self.items[index];
-            if item.kind != Kind::Figure || item.dropped {
-                continue;
-            }
-            let repeats = item
-                .parent
-                .is_some_and(|up| same_words(&self.items[up].text, &item.text));
-            // Where the box around it ends, so what follows up to there is in the box too.
-            let ends = self
-                .ends
-                .get(&item.holder)
-                .copied()
-                .unwrap_or(0)
-                .max(index + 1);
-            let titled = !item.captioned
-                && item.boxed
-                && self.items[index + 1..ends]
-                    .iter()
-                    .any(|next| next.kind == Kind::Heading && !next.dropped);
-            self.items[index].dropped = repeats || titled;
-        }
-        // The only picture of a section is that section; the one above the first heading is the
-        // page's.
-        let mut children: HashMap<Option<usize>, (usize, usize)> = HashMap::new();
-        for item in self.items.iter().filter(|item| !item.dropped) {
-            let counts = children.entry(item.parent).or_default();
-            counts.0 += 1;
-            counts.1 += usize::from(item.kind == Kind::Figure);
-        }
-        for index in 0..self.items.len() {
-            let item = &self.items[index];
-            if item.kind == Kind::Figure && !item.dropped {
-                let (all, pictures) = children[&item.parent];
-                self.items[index].dropped = all == 1 || (item.parent.is_none() && pictures == 1);
-            }
+            item.dropped = item.text.is_empty() || depths[index] > DEEPEST;
         }
     }
 
@@ -713,11 +461,11 @@ impl Page {
             };
             let highest = earlier.highest.entry(under.to_string()).or_default();
             *highest = (*highest).max(last);
-            earlier.under.entry(under.to_string()).or_default().push((
-                item.kind,
-                item.known_by(),
-                last,
-            ));
+            earlier
+                .under
+                .entry(under.to_string())
+                .or_default()
+                .push((item.known_by(), last));
         }
         earlier
     }
@@ -797,12 +545,7 @@ impl Page {
 
 impl Item {
     fn known_by(&self) -> String {
-        words(if self.key.is_empty() {
-            &self.text
-        } else {
-            &self.key
-        })
-        .join(" ")
+        words(&self.text).join(" ")
     }
 }
 
@@ -855,7 +598,7 @@ fn assign(page: &Page, earlier: &Earlier) -> Vec<Option<Given>> {
                 None => left.push(*index),
             }
         }
-        let mut before: Vec<&(Kind, String, u32)> = earlier
+        let mut before: Vec<&(String, u32)> = earlier
             .under
             .get(&under)
             .map(|before| before.iter().collect())
@@ -864,18 +607,17 @@ fn assign(page: &Page, earlier: &Earlier) -> Vec<Option<Given>> {
             left.retain(|index| {
                 let item = &items[*index];
                 let key = item.known_by();
-                let same = |known: &&(Kind, String, u32)| {
-                    known.0 == item.kind
-                        && if exact {
-                            known.1 == key
-                        } else {
-                            alike(&known.1, &key)
-                        }
+                let same = |known: &&(String, u32)| {
+                    if exact {
+                        known.0 == key
+                    } else {
+                        alike(&known.0, &key)
+                    }
                 };
                 let Some(at) = before.iter().position(same) else {
                     return true;
                 };
-                let number = full(before.remove(at).2);
+                let number = full(before.remove(at).1);
                 if !taken.insert(number.clone()) {
                     return true;
                 }
@@ -1102,16 +844,6 @@ fn alike(a: &str, b: &str) -> bool {
     let b: HashSet<&str> = b.split(' ').filter(|word| !word.is_empty()).collect();
     let shared = a.intersection(&b).count();
     shared * 2 > a.union(&b).count()
-}
-
-/// "A. Tabs": one of a question's options.
-fn is_lettered(text: &str) -> bool {
-    let mut characters = text.chars();
-    characters.next().is_some_and(|c| c.is_ascii_alphabetic())
-        && characters
-            .next()
-            .is_some_and(|c| matches!(c, '.' | ')' | ':'))
-        && characters.next().is_none_or(char::is_whitespace)
 }
 
 /// A class that draws an app's window or a phone, whose headings are part of the drawing.

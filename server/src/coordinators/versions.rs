@@ -308,11 +308,6 @@ pub const V2_RELEASES: &[CoordinatorRelease] = &[
         instructions: "00ed36c6146b9bf5",
         changes: "- **Everything written for the user is on the card:** the Details button is gone. All of `--detail` shows as soon as a card opens, so stop using `--details` and leave out IDs, commits and commands they do not need. Links, work numbers and `--note` are under For agents in the card's three dots, which the user does not read.\n- **Stop putting \"not tested\" only in `--note`:** say in the `item done` summary itself what was not tested (\"Only tested on Linux so far.\"). It is refused otherwise.",
     },
-    CoordinatorRelease {
-        version: "2.48",
-        instructions: "f00e34dffb912a3c",
-        changes: "- **Live pages have numbers:** Ghostex numbers every section, option, picture and question of a page it publishes (1, 1.1, 2.4). When the user writes \"make 2.4 smaller\", `ghostex page numbers <page> 2.4` says what that is. Write headings without numbers; a new version of a page keeps them.",
-    },
 ];
 
 /// A `major.minor` coordinator version.

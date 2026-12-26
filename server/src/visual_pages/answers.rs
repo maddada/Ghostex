@@ -205,7 +205,6 @@ async fn submit_inner(
                         &id, &title, &rest.send, &keys,
                     ),
                 };
-                let message = name_sections(message, &rest.send, &questions);
                 let mut message = rest.finish(message);
                 if let Some(change) = change {
                     message = change.finish(message);
@@ -730,42 +729,15 @@ pub(crate) fn tagged_answers_message(
     title: &str,
     answers: &Value,
 ) -> String {
-    let questions = super::questions::page_questions(state_dir, id)
-        .map(|(_, questions)| questions)
-        .unwrap_or_default();
-    let keys: Vec<(String, String)> = questions
-        .iter()
-        .map(|question| (question.key.clone(), sent_tag(&question.tag)))
-        .collect();
-    let message =
-        ghostex_gx_visual::questions::page_answers_message_tagged(id, title, answers, &keys);
-    name_sections(message, answers, &questions)
-}
-
-/// Adds `sections="2.1 - 3.2"` to an answers message: the number each answered question has on the
-/// page, one word per answer in the order `tags` has, `-` where there is none.
-fn name_sections(
-    message: String,
-    answers: &Value,
-    questions: &[super::questions::PageQuestion],
-) -> String {
-    let sections: Vec<&str> = ghostex_gx_visual::questions::answer_row_keys(answers)
-        .into_iter()
-        .map(|key| {
+    let keys: Vec<(String, String)> = super::questions::page_questions(state_dir, id)
+        .map(|(_, questions)| {
             questions
-                .iter()
-                .find(|question| question.key == key && !question.section.is_empty())
-                .map_or("-", |question| question.section.as_str())
+                .into_iter()
+                .map(|question| (question.key, sent_tag(&question.tag)))
+                .collect()
         })
-        .collect();
-    if sections.iter().all(|section| *section == "-") {
-        return message;
-    }
-    message.replacen(
-        ">\n",
-        &format!(" sections=\"{}\">\n", sections.join(" ")),
-        1,
-    )
+        .unwrap_or_default();
+    ghostex_gx_visual::questions::page_answers_message_tagged(id, title, answers, &keys)
 }
 
 /// Maximum sanitized length of an outside visitor's display name.
@@ -896,13 +868,12 @@ pub(crate) async fn submit_outside_answers(
         return Err((StatusCode::BAD_REQUEST, reason.to_string()));
     }
     let keys: Vec<(String, String)> = questions
-        .iter()
-        .map(|question| (question.key.clone(), sent_tag(&question.tag)))
+        .into_iter()
+        .map(|question| (question.key, sent_tag(&question.tag)))
         .collect();
     let message = ghostex_gx_visual::questions::page_answers_message_outside(
         id, &title, &answers, &keys, &name,
     );
-    let message = name_sections(message, &answers, &questions);
     if too_long_for_agent(&message) {
         return Err((StatusCode::PAYLOAD_TOO_LARGE, ANSWERS_TOO_LONG.to_string()));
     }

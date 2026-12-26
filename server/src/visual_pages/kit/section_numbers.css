@@ -1,8 +1,4 @@
-/* Section numbers (kit/section_numbers.js): one quiet style in front of a heading, a picture's caption, an option, a row, a question, a tab and a contents link. */
+/* Section numbers (kit/section_numbers.js): one quiet style in front of a heading and of its link in a contents list. */
 .gx-n{display:inline-block;margin-inline-end:.35em;color:var(--gx-muted);font-size:max(11px,.86em);font-weight:500;font-variant-numeric:tabular-nums;letter-spacing:0;text-transform:none;white-space:pre;unicode-bidi:isolate}
 .gx-n-line{min-width:0}
-.gx-q-heading>.gx-n{flex:none;margin-inline-end:0;font-size:13px;line-height:22px}
-.gx-one-what b .gx-n{display:inline-block;overflow:visible;color:var(--gx-muted);font-size:max(11px,.92em);white-space:pre}
-.gx-seg .gx-n{color:inherit;opacity:.7}
-.gx-n-caption{font-size:13px;line-height:1.5}
 :where(ol):has(>li>a>.gx-n){list-style:none;padding-inline-start:0}

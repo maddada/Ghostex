@@ -79,8 +79,8 @@ reads Replaced; nothing is sent to you.
 page card is for one card the reader sent on its own while the rest of the page stays open: it
 shows on that card whether its work is running, done or left alone.
 
-page numbers says what the numbers on a page stand for (its sections, pictures, options and
-questions), when the reader writes \"make 2.4 smaller\". Without a number it lists them all.
+page numbers says what the numbers on a page stand for (its sections and the
+headings under them), when the reader writes \"make 2.4 smaller\". Without a number it lists them all.
 ";
 
 const READ_SESSION_CHAT_HELP: &str = "

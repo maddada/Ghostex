@@ -249,16 +249,14 @@ fn page_questions_json(questions: Option<&[super::questions::PageQuestion]>) -> 
     )
 }
 
-/// A page's numbered sections, pictures, options and questions in reading order (section_numbers.rs).
+/// A page's numbered headings in reading order (section_numbers.rs).
 pub(super) fn section_numbers_json(html: &str) -> Value {
     super::section_numbers(html)
         .into_iter()
         .map(|number| {
             json!({
                 "number": number.number,
-                "kind": number.kind,
                 "title": number.title,
-                "tag": number.tag,
                 "line": number.line(),
             })
         })
