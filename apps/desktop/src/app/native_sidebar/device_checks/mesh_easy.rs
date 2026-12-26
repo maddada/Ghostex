@@ -59,7 +59,12 @@ pub(super) fn off_there(status: &Value) -> Option<OffThere> {
     (status["easy"]["on"] == false || said.is_some()).then_some(OffThere { said })
 }
 
-/// Keeps gxserver's copy of an off that waits for a group like the note, so an app that brings
+/// Whether gxserver's copy of an off that waits for a group isn't what the note says.
+pub(super) fn off_differs(status: &Value, note: &MeshNote) -> bool {
+    status["easy"]["said"].as_u64() != note.easy_off()
+}
+
+/// Keeps that copy like the note, so an app that brings
 /// this computer in reads it there. Returns whether either changed.
 pub(super) async fn say_off(
     status: &Value,
@@ -68,9 +73,11 @@ pub(super) async fn say_off(
 ) -> bool {
     let note = executor.spawn(async { mesh_note() }).await;
     let Ok(note) = note else { return false };
+    if !off_differs(status, &note) {
+        return false;
+    }
     let waits = note.easy_off();
-    let easy = &status["easy"];
-    if waits.is_some() && easy["answered"].as_u64() == waits {
+    if waits.is_some() && status["easy"]["answered"].as_u64() == waits {
         // The user read it on the other computer and chose there.
         let done = move |note: &mut MeshNote| {
             if note.easy_off() == waits {
@@ -81,9 +88,6 @@ pub(super) async fn say_off(
             .spawn(async move { change_mesh_note(done) })
             .await
             .is_ok();
-    }
-    if easy["said"].as_u64() == waits {
-        return false;
     }
     let params = json!({
         "action":"easyOff", "said":waits, "expected":status["serverId"], "background":background,
