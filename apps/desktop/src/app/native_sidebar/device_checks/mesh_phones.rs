@@ -240,8 +240,7 @@ impl Change {
         let card = if just_paired {
             card(&there, asked, request)
         } else {
-            let machine = self.card.as_ref().and_then(|card| card.target.as_ref());
-            super::phone_check::checked(machine.map(|target| target.machine_id.as_str()), request)
+            super::phone_check::checked(request)
         };
         let card = card.ok_or(NOT_THAT_PHONE)?;
         let mut known = Phones::default();

@@ -124,7 +124,7 @@ impl GhostexGpuiApp {
         };
         let id = card_id(machine_id.as_deref(), &request.id);
         if change != "requested" {
-            phone_check::end(machine_id.as_deref(), &request);
+            phone_check::end(&request.id);
             held_for_phone().remove(&id);
         } else if let Some(wait) = phone_answers_for(&request, now_ms()) {
             self.owner_security_hold_for_phone(machine_id, request, wait, cx);
@@ -435,6 +435,7 @@ impl GhostexGpuiApp {
                     })
                     .collect();
                 for id in stale {
+                    phone_check::end(id.strip_prefix(&prefix).unwrap_or_default());
                     this.remove_gpui_app_toast(&id, cx);
                 }
                 for request in requests {
@@ -755,6 +756,8 @@ impl GhostexGpuiApp {
             let executor = cx.background_executor().clone();
             let machine = machine_id.as_deref();
             let shows = phone_check::with_pin(&executor, target, machine, in_front, &request).await;
+            let shown = matches!(shows, phone_check::Shows::Card(_));
+            let card = card_id(machine, &request.id);
             let _ = this.update(cx, |this, cx| match shows {
                 phone_check::Shows::Card(request) => {
                     this.owner_security_show_approvable_card(machine_id, request, cx);
@@ -764,6 +767,12 @@ impl GhostexGpuiApp {
                 }
                 phone_check::Shows::Nothing => {}
             });
+            if shown {
+                // It goes in time even if that computer never says that the ask ran out.
+                executor.timer(phone_check::left(&request.id)).await;
+                phone_check::end(&request.id);
+                let _ = this.update(cx, |this, cx| this.remove_gpui_app_toast(&card, cx));
+            }
         })
         .detach();
     }
@@ -807,7 +816,7 @@ impl GhostexGpuiApp {
         request: ApprovalRequest,
         cx: &mut gpui::Context<Self>,
     ) {
-        if phone_check::needs_pin(machine_id.as_deref(), &request) {
+        if phone_check::needs_pin(&request) {
             self.owner_security_show_phone_ask(machine_id, request, cx);
             return;
         }
@@ -885,7 +894,7 @@ impl GhostexGpuiApp {
         // of the user's computers: the ask's own card comes up, worded by this app.
         if !deny && request.action == SensitiveAction::MeshChange {
             let id = card_id(machine_id, &request.id);
-            if phone_check::waits(machine_id, request) {
+            if phone_check::waits(request) {
                 let why = ghostex_i18n::tr("Open Ghostex on the phone to go on.").to_owned();
                 self.owner_security_say_about_phone(machine_id, request, why, cx);
             } else {
@@ -906,7 +915,7 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) -> gpui::Task<bool> {
         if deny {
-            phone_check::end(machine_id, request);
+            phone_check::end(&request.id);
         }
         let transport = match machine_id {
             None => Transport::Local,
@@ -925,6 +934,7 @@ impl GhostexGpuiApp {
         };
         let request = request.clone();
         let card = card_id(machine_id, &request.id);
+        let request_id = request.id.clone();
         let computer = machine_id.map(|machine| {
             crate::app::helpers::gpui_remote_machine_name_from_settings(machine)
                 .unwrap_or_else(|| machine.to_string())
@@ -1033,6 +1043,7 @@ impl GhostexGpuiApp {
                         cx,
                     );
                 } else if let Err(Decided::Gone(why)) = outcome {
+                    phone_check::end(&request_id);
                     this.remove_gpui_app_toast(&card, cx);
                     this.dispatch_gpui_workspace_action_toast("info", "No longer waiting", &why, cx);
                 } else if matches!(&outcome, Err(Decided::Failed(error)) if error == ON_THE_CARD) {

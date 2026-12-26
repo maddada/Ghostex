@@ -39,9 +39,9 @@ const KNOWN: Duration = Duration::from_secs(60 * 60);
 const AGAIN: Duration = Duration::from_secs(1);
 /// The head start of an app that is in front: the user is at that computer.
 const NOT_IN_FRONT: Duration = Duration::from_secs(5);
-
-/// The computer the ask came from (none: this one), and the ask's id.
-type Key = (Option<String>, String);
+/// Between two such cards. The app shows one at a time: the PIN the user just compared never gives
+/// way to another one in the same place.
+const GAP: Duration = Duration::from_secs(3);
 
 /// How far an ask is. It only moves on, and never back to `Waits`.
 #[derive(Clone)]
@@ -60,8 +60,19 @@ struct Ask {
 
 #[derive(Default)]
 struct Checks {
-    asks: HashMap<Key, Ask>,
+    /// By the ask's id: one computer can be in Devices twice.
+    asks: HashMap<String, Ask>,
+    /// By the computer the ask came through (none: this one).
     given: Vec<(Option<String>, Instant)>,
+    /// When a card was last taken down.
+    card_ended: Option<Instant>,
+}
+
+impl Checks {
+    fn may_draw(&self) -> bool {
+        let shown = |ask: &Ask| matches!(ask.stage, Stage::Checked(_));
+        !self.asks.values().any(shown) && self.card_ended.is_none_or(|at| at.elapsed() >= GAP)
+    }
 }
 
 static CHECKS: LazyLock<Mutex<Checks>> = LazyLock::new(Default::default);
@@ -73,31 +84,29 @@ fn checks() -> MutexGuard<'static, Checks> {
     checks
 }
 
-fn key(machine: Option<&str>, request: &ApprovalRequest) -> Key {
-    (machine.map(str::to_owned), request.id.clone())
-}
-
 fn phone_ask(request: &ApprovalRequest) -> Option<&MeshChange> {
     let asked = request.mesh_change.as_ref()?;
     (asked.change == MeshChangeKind::Phone).then_some(asked)
 }
 
 /// Whether `request` has to go through [`with_pin`] before its card may show.
-pub(crate) fn needs_pin(machine: Option<&str>, request: &ApprovalRequest) -> bool {
-    phone_ask(request).is_some() && checked(machine, request).is_none()
+pub(crate) fn needs_pin(request: &ApprovalRequest) -> bool {
+    phone_ask(request).is_some() && checked(request).is_none()
 }
 
 /// Whether the phone still has to answer `request`, so that there is no card to show yet.
-pub(crate) fn waits(machine: Option<&str>, request: &ApprovalRequest) -> bool {
-    let checks = checks();
-    let ask = checks.asks.get(&key(machine, request));
-    phone_ask(request).is_some() && ask.is_some_and(|ask| matches!(ask.stage, Stage::Waits))
+pub(crate) fn waits(request: &ApprovalRequest) -> bool {
+    phone_ask(request).is_some() && still_waits(&request.id)
 }
 
 /// The card to sign for `request`, if that is exactly what its card showed.
-pub(super) fn checked(machine: Option<&str>, request: &ApprovalRequest) -> Option<Signed> {
+pub(super) fn checked(request: &ApprovalRequest) -> Option<Signed> {
     let checks = checks();
-    let Stage::Checked(known) = &checks.asks.get(&key(machine, request))?.stage else {
+    let ask = checks.asks.get(&request.id)?;
+    if ask.since.elapsed() >= WITHIN {
+        return None;
+    }
+    let Stage::Checked(known) = &ask.stage else {
         return None;
     };
     let (card, shown) = known.as_ref();
@@ -105,10 +114,24 @@ pub(super) fn checked(machine: Option<&str>, request: &ApprovalRequest) -> Optio
 }
 
 /// The ask `request` ended. It never gets a card again, whatever that computer says.
-pub(crate) fn end(machine: Option<&str>, request: &ApprovalRequest) {
-    if let Some(ask) = checks().asks.get_mut(&key(machine, request)) {
-        ask.stage = Stage::Ended;
+pub(crate) fn end(id: &str) {
+    let mut checks = checks();
+    let Some(ask) = checks.asks.get_mut(id) else {
+        return;
+    };
+    let was = std::mem::replace(&mut ask.stage, Stage::Ended);
+    if matches!(was, Stage::Checked(_)) {
+        checks.card_ended = Some(Instant::now());
     }
+}
+
+/// How long the card of the ask `id` may stay.
+pub(crate) fn left(id: &str) -> Duration {
+    let checks = checks();
+    let ask = checks.asks.get(id);
+    ask.map_or(Duration::ZERO, |ask| {
+        WITHIN.saturating_sub(ask.since.elapsed())
+    })
 }
 
 /// What the app shows for such an ask.
@@ -129,10 +152,9 @@ pub(crate) async fn with_pin(
     in_front: bool,
     request: &ApprovalRequest,
 ) -> Shows {
-    let key = key(machine, request);
     {
         let mut checks = checks();
-        if let Some(known) = checks.asks.get(&key) {
+        if let Some(known) = checks.asks.get(&request.id) {
             return match &known.stage {
                 Stage::Checked(known) => Shows::Card(known.1.clone()),
                 Stage::Said(why) => Shows::Notice(why.clone()),
@@ -143,28 +165,40 @@ pub(crate) async fn with_pin(
             since: Instant::now(),
             stage: Stage::Waits,
         };
-        checks.asks.insert(key.clone(), ask);
+        checks.asks.insert(request.id.clone(), ask);
     }
-    let stage = exchange(executor, target, &key, in_front, request).await;
-    let mut checks = checks();
-    let Some(ask) = checks.asks.get_mut(&key) else {
-        return Shows::Nothing;
-    };
-    if !matches!(ask.stage, Stage::Waits) {
-        return Shows::Nothing;
-    }
-    ask.stage = stage;
-    match &ask.stage {
-        Stage::Checked(known) => Shows::Card(known.1.clone()),
-        Stage::Said(why) => Shows::Notice(why.clone()),
-        Stage::Waits | Stage::Ended => Shows::Nothing,
+    let stage = exchange(executor, target, machine, in_front, request).await;
+    loop {
+        {
+            let mut checks = checks();
+            let waits = matches!(stage, Stage::Checked(_)) && !checks.may_draw();
+            let Some(ask) = checks.asks.get_mut(&request.id) else {
+                return Shows::Nothing;
+            };
+            if !matches!(ask.stage, Stage::Waits) {
+                return Shows::Nothing;
+            }
+            if !waits {
+                ask.stage = stage;
+                return match &ask.stage {
+                    Stage::Checked(known) => Shows::Card(known.1.clone()),
+                    Stage::Said(why) => Shows::Notice(why.clone()),
+                    Stage::Waits | Stage::Ended => Shows::Nothing,
+                };
+            }
+            if ask.since.elapsed() >= WITHIN {
+                ask.stage = Stage::Ended;
+                return Shows::Nothing;
+            }
+        }
+        executor.timer(AGAIN).await;
     }
 }
 
 async fn exchange(
     executor: &gpui::BackgroundExecutor,
     target: Option<GpuiRemoteGxserverRequestTarget>,
-    key: &Key,
+    machine: Option<&str>,
     in_front: bool,
     request: &ApprovalRequest,
 ) -> Stage {
@@ -175,20 +209,13 @@ async fn exchange(
         executor.timer(NOT_IN_FRONT).await;
     }
     let since = Instant::now();
-    // One card of a computer at a time: the PIN the user compares never gives way to another one.
-    while others_wait(key) {
-        if since.elapsed() >= WITHIN || !still_waits(key) {
-            return Stage::Ended;
-        }
-        executor.timer(AGAIN).await;
-    }
-    let Some(random) = value(&key.0) else {
+    let Some(random) = value(machine) else {
         return Stage::Said(tr(
             "Phones asked too often. Wait 10 minutes, then ask again from the phone.",
         ));
     };
     let me = crate::app::owner_security::this_computer_name();
-    while since.elapsed() < WITHIN && still_waits(key) {
+    while since.elapsed() < WITHIN && still_waits(&request.id) {
         let params = json!({"action":"phoneCheck","id":request.id,"random":random,"app":me});
         match call(target.clone(), "that computer", params).await {
             Ok(answer) if answer["state"] == "elsewhere" => {
@@ -221,25 +248,10 @@ async fn exchange(
     Stage::Ended
 }
 
-fn still_waits(key: &Key) -> bool {
+fn still_waits(id: &str) -> bool {
     let checks = checks();
-    let ask = checks.asks.get(key);
+    let ask = checks.asks.get(id);
     ask.is_some_and(|ask| matches!(ask.stage, Stage::Waits))
-}
-
-/// Whether an earlier ask of the same computer is still open here.
-fn others_wait(key: &Key) -> bool {
-    let checks = checks();
-    let Some(mine) = checks.asks.get(key).map(|ask| ask.since) else {
-        return false;
-    };
-    checks.asks.iter().any(|(other, ask)| {
-        other != key
-            && other.0 == key.0
-            && (ask.since, &other.1) < (mine, &key.1)
-            && ask.since.elapsed() < WITHIN
-            && matches!(ask.stage, Stage::Waits | Stage::Checked(_))
-    })
 }
 
 fn tr(text: &str) -> String {
@@ -247,12 +259,20 @@ fn tr(text: &str) -> String {
 }
 
 /// This app's value for one ask of `machine`.
-fn value(machine: &Option<String>) -> Option<String> {
+fn value(machine: Option<&str>) -> Option<String> {
     let mut checks = checks();
-    if checks.given.iter().filter(|(at, _)| at == machine).count() >= MOST {
+    if checks
+        .given
+        .iter()
+        .filter(|(at, _)| at.as_deref() == machine)
+        .count()
+        >= MOST
+    {
         return None;
     }
-    checks.given.push((machine.clone(), Instant::now()));
+    checks
+        .given
+        .push((machine.map(str::to_owned), Instant::now()));
     let mut bytes = [0_u8; 32];
     ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut bytes).ok()?;
     Some(hex::encode(bytes))
