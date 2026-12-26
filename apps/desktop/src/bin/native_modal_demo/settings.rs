@@ -602,7 +602,8 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
             json!({ "initialTab": "coordinators", "initialSection": "playbook" })
         }
         "terminal" | "select" => json!({ "initialSection": "terminal" }),
-        // Themes' Terminal colours with the terminal background's Pick Color dialog open.
+        // Terminal's Colors in the open fold (`pick-color`: with the terminal background's Pick
+        // Color dialog), by the link that named Themes while the group was there.
         "pick-color" | "theme-terminal-colours" => {
             json!({ "initialTab": "theme", "initialSection": "terminalColours" })
         }

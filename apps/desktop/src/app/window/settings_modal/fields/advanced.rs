@@ -16,27 +16,37 @@ use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
     StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
-use gpui_component::h_flex;
+use gpui_component::{h_flex, v_flex};
 
-/// The Power User Flags fold row (`ghostex_settings_catalog::power_user_flags::SECTION_TITLE`).
+/// The fold row of page `tab`'s Power User Flags (`ghostex_settings_catalog::power_user_flags`): its
+/// title, and the small line under it on Terminal, whose fold is Customize the terminal.
 ///
 /// CDXC:Settings 2026-12-07 DECISION:
 /// User: "also i want power user flags to be just plain text with a chevron next to it to not entice people to click it. it's basically there to hide features i don't think most people would use". So the row is muted text with a small chevron after it: no card, border, fill or hover wash. Supersedes the 2026-11-27 card look (the fold itself, CDXC:Settings 2026-11-27 in search.rs, is unchanged).
 pub(crate) fn power_user_flags_fold_header<V: SettingsPage>(
     p: &SettingsPalette,
+    tab: super::super::model::SettingsTabId,
     open: bool,
     on_toggle: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
     cx: &mut Context<V>,
 ) -> AnyElement {
     let id = "settings-power-user-flags-fold";
-    let label = ghostex_settings_catalog::power_user_flags::SECTION_TITLE;
-    h_flex()
+    let label = ghostex_i18n::tr(ghostex_settings_catalog::power_user_flags::fold_title(
+        tab.id(),
+    ));
+    let note = ghostex_settings_catalog::power_user_flags::fold_note(
+        tab.id(),
+        ghostex_settings_catalog::Platform::current(),
+    )
+    .map(ghostex_i18n::tr);
+    v_flex()
         .w_full()
         .pt(px(6.0))
+        .items_start()
         .child(
             h_flex()
                 .id(id)
-                .aria_label(label)
+                .aria_label(SharedString::from(label.to_string()))
                 .aria_expanded(open)
                 .accessibility_id(id)
                 .role(gpui::Role::Button)
@@ -51,7 +61,7 @@ pub(crate) fn power_user_flags_fold_header<V: SettingsPage>(
                         .text_size(px(12.5))
                         .line_height(px(17.0))
                         .text_color(hsla(p.muted))
-                        .child(label),
+                        .child(SharedString::from(label.to_string())),
                 )
                 .child(settings_icon(
                     if open {
@@ -63,6 +73,14 @@ pub(crate) fn power_user_flags_fold_header<V: SettingsPage>(
                     p.muted,
                 )),
         )
+        .children(note.map(|note| {
+            div()
+                .px(px(ROW_PADDING_X))
+                .text_size(px(12.0))
+                .line_height(px(16.0))
+                .text_color(hsla(p.muted))
+                .child(SharedString::from(note.to_string()))
+        }))
         .into_any_element()
 }
 
@@ -273,6 +291,7 @@ pub(crate) fn push_power_user_flags<V: SettingsPage>(
         "powerUserFlagsFold",
         power_user_flags_fold_header(
             p,
+            tab,
             open,
             move |page: &mut V, _window, cx| {
                 let store = page.settings_store().clone();

@@ -212,7 +212,6 @@ pub(crate) fn official_icon(id: &str) -> &'static str {
         "ghostexApps" => "titlebar/device-desktop.svg",
         "allAutomations" => "modals/settings/bolt.svg",
         "computerLoadWarnings" => "modals/settings/alert-triangle.svg",
-        "terminalShaders" => "modals/settings/sparkles.svg",
         "islands" => "titlebar/layout-columns.svg",
         "gxAir" => "gbots/ghost.svg",
         "toolCallLines" => "titlebar/list-details.svg",

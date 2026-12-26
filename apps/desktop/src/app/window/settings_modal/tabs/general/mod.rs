@@ -1,6 +1,6 @@
 //! The pages the General page split into (CDXC:Settings 2026-10-29 in model.rs), one `GeneralTab`
 //! per page: Chat; Chat Box and Chat Transcript (chat_look/: each beside a preview); Sidebar (sidebar_look/: the sidebar's look beside a preview); Sidebar & Sessions (Sidebar, Session Cards, Sidebar Tags, Sleeping Sessions);
-//! Terminal (Terminal, Terminal Behavior, Terminal Scrolling); Notifications (Sounds); Files &
+//! Terminal (the font, its size and the cursor in front; Colors, Text and cursor, Width and padding, Behavior, Scrolling, Commands pane and Config file in its fold); Notifications (Sounds); Files &
 //! Links (File opening, Editor, Dev Servers); Grok Bot Embed (the Grok Bot view's rows); Browser (Agents, Links, Pages, Web runtime,
 //! Sign-ins: browser.rs); Power & Sleep (When your computer starts, Memory, Auto Sleep, Power). They
 //! share the General search (`GeneralSearch`). Each page's Power User Flags render in a second pass
@@ -35,6 +35,7 @@ use super::super::palette::SettingsPalette;
 use super::super::rail::{rail_pages, render_no_matches};
 use super::super::search::{GeneralSearch, RowTier};
 use super::super::store::{SettingsStore, SettingsValues};
+use super::theme::ThemeTab;
 use gpui::{
     AnyElement, Context, Entity, IntoElement, ParentElement as _, Render, SharedString,
     Styled as _, Window, div,
@@ -62,19 +63,27 @@ pub(crate) struct GeneralTab {
     /// The preview the Experience, Sidebar, Chat Box or Chat Transcript page drew this frame, kept
     /// in view while only the rows scroll (`PinnedPreview`, page.rs).
     pinned: Option<PinnedPreview>,
+    /// The Terminal page's font, size, colour, text and Commands pane rows, which the Interface
+    /// pages' view draws (theme/terminal_page.rs).
+    terminal_rows: Option<Entity<ThemeTab>>,
 }
 
 impl GeneralTab {
     pub(crate) fn new(
         store: Entity<SettingsStore>,
         tab: SettingsTabId,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         debug_assert!(tab.is_general_page(), "{tab:?} is not a General page");
         cx.observe(&store, |_, _, cx| cx.notify()).detach();
         let preview_state = store.read(cx).request().preview_state.clone();
         let chat = tab == SettingsTabId::Chat;
+        let terminal_rows = (tab == SettingsTabId::Terminal)
+            .then(|| super::theme::terminal_rows_view(&store, window, cx));
+        if let Some(rows) = &terminal_rows {
+            cx.observe(rows, |_, _, cx| cx.notify()).detach();
+        }
         let mut page = Self {
             store,
             page: tab,
@@ -91,6 +100,7 @@ impl GeneralTab {
             sidebar_look: Default::default(),
             chat_look: Default::default(),
             pinned: None,
+            terminal_rows,
         };
         if tab == SettingsTabId::Terminal
             && settings_catalog().flag(module::SEARCH_CATALOG, "IS_WINDOWS_HOST")
@@ -489,6 +499,7 @@ impl Render for GeneralTab {
                 "powerUserFlagsFold",
                 power_user_flags_fold_header(
                     &g.p,
+                    tab,
                     open,
                     move |page: &mut Self, _window, cx| {
                         let store = page.store.clone();
@@ -513,9 +524,7 @@ impl Render for GeneralTab {
                 },
             )));
         }
-        // The preview binary's `select` state opens a dropdown. Its `pick-color` state (and a host
-        // without a system colour panel) opens the terminal background's Pick Color dialog, which
-        // is on Themes since 2026-11-19 (theme/mod.rs); a request for any other key is dropped here.
+        // The preview binary's `select` state opens a dropdown.
         if let Some(id) = self
             .store
             .update(cx, |store, _| store.request_mut().open_select.take())
@@ -523,12 +532,19 @@ impl Render for GeneralTab {
             self.fields.pending_open_select = Some(id.into());
             cx.notify();
         }
-        self.store.update(cx, |store, _| {
-            let request = store.request_mut();
-            if request.open_color_picker.as_deref() != Some("workspaceBackgroundColor") {
-                request.open_color_picker = None;
-            }
-        });
+        // The preview binary's `pick-color` state (and a host without a system colour panel) opens the
+        // terminal background's Pick Color dialog, once its row has drawn. No other General page has
+        // a colour that opens this way.
+        let picker = self
+            .store
+            .update(cx, |store, _| store.request_mut().open_color_picker.take());
+        if picker.as_deref() == Some("workspaceBackgroundColor")
+            && let Some(rows) = self.terminal_rows.clone()
+        {
+            rows.update(cx, |rows, cx| {
+                rows.open_terminal_background_picker(window, cx)
+            });
+        }
         let preview = self.marked_sections_preview(&g, window, cx);
         let uninstall_dialog = (tab == SettingsTabId::Browser)
             .then(|| self.web_runtime_uninstall_dialog(&g.p, window, cx))

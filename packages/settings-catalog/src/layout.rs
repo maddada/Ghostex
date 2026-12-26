@@ -60,7 +60,16 @@ pub const GENERAL_GROUPS: &[GeneralGroup] = &[
     group(
         "terminal",
         "Terminal",
-        &["terminal", "terminalBehavior", "terminalScrolling"],
+        &[
+            "terminal",
+            "terminalColours",
+            "terminalText",
+            "terminalWidth",
+            "terminalBehavior",
+            "terminalScrolling",
+            "terminalCommandsPane",
+            "terminalConfig",
+        ],
     ),
     group(
         "tools",

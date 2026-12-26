@@ -490,7 +490,7 @@ mod tests {
     fn the_monospace_font_is_found_by_its_name_and_its_old_one() {
         for query in ["monospace", "monospace font", "font family", "ghostty font"] {
             assert!(
-                finds_row(query, "textFonts", "terminalFontFamily"),
+                finds_row(query, "terminal", "terminalFontFamily"),
                 "{query}"
             );
         }

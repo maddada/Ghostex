@@ -21,8 +21,33 @@
 use crate::availability;
 use crate::Platform;
 
-/// The section's title on every page.
+/// The section's title on every page but Terminal ([`fold_title`]).
 pub const SECTION_TITLE: &str = "Power User Flags";
+/// The title of Terminal's fold and the small line under it.
+///
+/// CDXC:Settings 2026-12-27 DECISION in general/terminal.rs (`terminal`): the terminal's look is one fold for everyone, so on that page the section is named after what is in it.
+pub const TERMINAL_FOLD_TITLE: &str = "Customize the terminal";
+pub const TERMINAL_FOLD_NOTE: &str = "Colors, background, scrolling, copy and paste, shaders";
+/// The same line where there are no shaders (they are macOS only).
+pub const TERMINAL_FOLD_NOTE_WITHOUT_SHADERS: &str =
+    "Colors, background, scrolling, copy and paste";
+
+/// The title of page `page`'s fold.
+pub fn fold_title(page: &str) -> &'static str {
+    match page {
+        "terminal" => TERMINAL_FOLD_TITLE,
+        _ => SECTION_TITLE,
+    }
+}
+
+/// The small line under page `page`'s fold title, for a page whose fold has one.
+pub fn fold_note(page: &str, platform: Platform) -> Option<&'static str> {
+    match (page, platform) {
+        ("terminal", Platform::MacOs) => Some(TERMINAL_FOLD_NOTE),
+        ("terminal", _) => Some(TERMINAL_FOLD_NOTE_WITHOUT_SHADERS),
+        _ => None,
+    }
+}
 
 /// One Settings page's flags. `page` is the page's tab id (`SettingsTabId::id` on the desktop).
 #[derive(Clone, Copy, Debug)]
@@ -42,25 +67,15 @@ pub const PAGES: &[PageFlags] = &[
             "windowGlassMenuBlurRadius",
             "windowGlassMenuBlurRadiusLight",
             "themeRoles",
-            "terminalBackgroundImage",
-            "terminalBackgroundImageOpacity",
-            "terminalBackgroundOpacity",
         ],
     },
     PageFlags {
         page: "textFonts",
-        keys: &[
-            "terminalBoldUsesHeavierFont",
-            "sessionChatTextStrengthPercent",
-            "sessionChatMutedThinking",
-            "terminalFontWeight",
-            "terminalLineHeight",
-            "terminalLetterSpacing",
-        ],
+        keys: &["sessionChatTextStrengthPercent", "sessionChatMutedThinking"],
     },
     PageFlags {
         page: "sizeZoom",
-        keys: &["sidebarDefaultWidthPx", "commandsPanelDefaultHeightPx"],
+        keys: &["sidebarDefaultWidthPx"],
     },
     PageFlags {
         page: "windowLayout",
@@ -71,7 +86,6 @@ pub const PAGES: &[PageFlags] = &[
             "closeButtonsOnRight",
             "scrollbars",
             "panelAnimationSpeed",
-            "commandsPanelSide",
             "showActivePaneOutline",
             "workspaceActivePaneBorderColor",
             "workspaceActivePaneBorderColorLight",
@@ -179,19 +193,27 @@ pub const PAGES: &[PageFlags] = &[
     PageFlags {
         page: "terminal",
         keys: &[
-            "ghosttySettingsActions",
+            "terminalColorScheme",
+            "terminalGhosttyTheme",
+            "terminalGhosttyLightTheme",
+            "terminalBackgroundMode",
+            "terminalBackgroundModeLight",
+            "workspaceBackgroundColor",
+            "workspaceBackgroundColorLight",
+            "terminalBackgroundOpacity",
+            "terminalBackgroundImage",
+            "terminalBackgroundImageOpacity",
+            "terminalShadersEnabled",
+            "terminalFontWeight",
+            "terminalBoldUsesHeavierFont",
+            "terminalLineHeight",
+            "terminalLetterSpacing",
+            "terminalCursorStyleBlink",
             "terminalViewWidthMode",
             "terminalViewWidthPercent",
             "terminalWidthApplyToCommandPaneTerminals",
             "terminalPaneHorizontalPaddingPx",
             "terminalPaneVerticalPaddingPx",
-            "terminalCursorStyleBlink",
-            "clickToWakeSleepingSessions",
-            "showQuickModelPickerInTerminal",
-            "showSessionIdInTerminalPanes",
-            "commandsPanelAutoMinimize",
-            "commandsPanelAutoMinimizeDelaySeconds",
-            "promptEditorBackend",
             "terminalScrollbackLimitMb",
             "terminalCopyOnSelect",
             "terminalConfirmCloseSurface",
@@ -200,9 +222,18 @@ pub const PAGES: &[PageFlags] = &[
             "terminalPastePreviewableImages",
             "terminalMouseHideWhileTyping",
             "terminalScrollbar",
+            "clickToWakeSleepingSessions",
+            "showQuickModelPickerInTerminal",
+            "showSessionIdInTerminalPanes",
+            "promptEditorBackend",
             "terminalMouseScrollMultiplierPrecision",
             "terminalMouseScrollMultiplierDiscrete",
             "terminalScrollToBottomWhenTyping",
+            "commandsPanelSide",
+            "commandsPanelDefaultHeightPx",
+            "commandsPanelAutoMinimize",
+            "commandsPanelAutoMinimizeDelaySeconds",
+            "ghosttySettingsActions",
         ],
     },
     PageFlags {

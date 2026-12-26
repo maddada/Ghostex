@@ -41,8 +41,13 @@ pub fn sections(platform: Platform) -> Vec<Section> {
         sidebar::sidebar_tags(),
         chat::sounds(),
         terminal::terminal(platform),
+        terminal::terminal_colours(),
+        terminal::terminal_text(),
+        terminal::terminal_width(),
         terminal::terminal_behavior(platform),
         terminal::terminal_scrolling(),
+        terminal::terminal_commands_pane(),
+        terminal::terminal_config(),
         tools::terminal_dev_servers(),
         system::sleeping_sessions(),
     ]
