@@ -1,7 +1,7 @@
 //! What the background loops look for in every chat, closed ones too, kept in memory.
 //!
 //! CDXC:ServerDaemon 2026-12-27 WHY:
-//! Four loops looked through the settings of every chat once a minute, to find a handful: 20 MB each
+//! Several loops looked through the settings of every chat once a minute, to find a handful: 20 MB each
 //! time with 2,300 chats, and more with every chat a person ever had (issue #2587). SQLite still
 //! decides what a chat is marked with (the expressions below), but only for the chats written since.
 
