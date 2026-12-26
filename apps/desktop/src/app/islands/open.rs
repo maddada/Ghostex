@@ -383,6 +383,8 @@ impl GhostexGpuiApp {
         self.host_island_chat(chat.id, &session, view, cx);
         self.refresh_session_chat_runtime_endpoints(false, cx);
         self.island_is_now(island, chat, session, cx);
+        // It belongs to the strip of its new project, and the view goes along.
+        self.islands_follow_lanes(cx);
     }
 
     /// The session of an island is `session` now, in another project or on another computer. The
@@ -411,6 +413,24 @@ impl GhostexGpuiApp {
         self.island_is_now(island, now, session, cx);
         // It belongs to the strip of its new project, and the view goes along.
         self.islands_follow_lanes(cx);
+    }
+
+    /// The first message of the draft in this island made a worktree: the island goes on as the
+    /// session there. The one who asks opens that session right after, which goes to it.
+    ///
+    /// CDXC:Worktrees 2026-12-26 WHY: opened as any other session it came in as a second pane while
+    /// the draft's closed, and the message the user had just sent slid away and came back.
+    pub(crate) fn islands_go_on_in_place(
+        &mut self,
+        draft: TerminalSessionId,
+        row_id: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let island = content_id(draft).filter(|id| self.island_content(*id, cx).is_some());
+        let session = SessionKey::parse_sidebar_session_id(row_id);
+        if let (true, Some(island), Some(session)) = (self.islands_on(), island, session) {
+            self.islands_go_on_as(island, session, cx);
+        }
     }
 
     fn island_is_now(

@@ -252,6 +252,8 @@ pub fn owner(kind: &ActionKind) -> Option<Family> {
         | ActionKind::InboxCatchUp
         | ActionKind::WithdrawPage
         | ActionKind::UndoWithdrawPage
+        | ActionKind::TakeBackAnswer
+        | ActionKind::PutAnswerBack
         | ActionKind::RequestPageChanges
         | ActionKind::RunNeedsYouCommand
         | ActionKind::StopNeedsYouCommand
@@ -280,6 +282,8 @@ pub fn owner(kind: &ActionKind) -> Option<Family> {
         | ActionKind::BringBackSideChat
         | ActionKind::DeleteSideChat
         | ActionKind::AnswerSecretRequest
+        | ActionKind::AnswerOwnerAsk
+        | ActionKind::OwnerAskSettled
         | ActionKind::ComposerCard
         | ActionKind::AnswerRelayedApproval
         | ActionKind::SearchOpen
@@ -495,6 +499,8 @@ fn clears_error(kind: &ActionKind) -> bool {
         | ActionKind::InboxCatchUp
         | ActionKind::WithdrawPage
         | ActionKind::UndoWithdrawPage
+        | ActionKind::TakeBackAnswer
+        | ActionKind::PutAnswerBack
         | ActionKind::RequestPageChanges
         | ActionKind::RunNeedsYouCommand
         | ActionKind::StopNeedsYouCommand
@@ -523,6 +529,8 @@ fn clears_error(kind: &ActionKind) -> bool {
             | ActionKind::BringBackSideChat
             | ActionKind::DeleteSideChat
             | ActionKind::AnswerSecretRequest
+            | ActionKind::AnswerOwnerAsk
+            | ActionKind::OwnerAskSettled
             | ActionKind::ComposerCard
             | ActionKind::AnswerRelayedApproval
             | ActionKind::SearchOpen
@@ -614,6 +622,8 @@ fn publishes_at_once(kind: &ActionKind) -> bool {
             | ActionKind::BringBackSideChat
             | ActionKind::DeleteSideChat
             | ActionKind::AnswerSecretRequest
+            | ActionKind::AnswerOwnerAsk
+            | ActionKind::OwnerAskSettled
             | ActionKind::ComposerCard
             | ActionKind::AnswerRelayedApproval
             | ActionKind::SearchOpen

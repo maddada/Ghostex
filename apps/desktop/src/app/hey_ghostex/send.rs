@@ -7,12 +7,13 @@ use std::time::{Duration, Instant};
 
 use ghostex_gx_chat_core::composer::unsend;
 use ghostex_gx_core::{MachineId, SessionKey};
+use ghostex_hey_ghostex::guess;
 use ghostex_hey_ghostex::words::{self, Ending, Target};
 use gpui::{Context, Task, WeakEntity};
 use image::RgbaImage;
 use serde_json::json;
 
-use super::back;
+use super::back::{self, Shown};
 use super::state::{Outgoing, Pick, Picked, Stage, Talk, Why};
 use crate::GhostexGpuiApp;
 use crate::app::ghostex_capture::{save, send};
@@ -25,9 +26,8 @@ use crate::app::window::toast::{
 
 /// How long a message can be undone while Unsend is off.
 const WAIT_WITHOUT_UNSEND: Duration = Duration::from_secs(5);
-/// When the words or the chat took long: the chat's name stays on the card at least this long before
-/// the message goes there.
-const READ_WHERE: Duration = Duration::from_secs(2);
+/// A voice in the last moment holds the message back this long at the most.
+pub(super) const HEAR_OUT: Duration = Duration::from_millis(1500);
 /// A small model looks for a chat's name in the words. After this long the user picks.
 const PICK_TIMEOUT: Duration = Duration::from_secs(12);
 /// The most chats that model reads.
@@ -115,11 +115,14 @@ impl GhostexGpuiApp {
         if talk.pick.as_ref().is_some_and(|pick| pick.words == words) {
             return;
         }
-        let answer = match (words::named(words, &talk.targets), talk.targets.as_slice()) {
+        let sure = guess::guess(words, &talk.targets, &talk.used, talk.on_screen.as_deref())
+            .filter(|guess| guess.sure)
+            .and_then(|guess| talk.targets.get(guess.index));
+        let answer = match (sure, talk.targets.as_slice()) {
             (Some(target), _) => Some(Picked::One(target.clone())),
             (None, [only]) => Some(Picked::One(only.clone())),
             // Only circles: there is nothing to pick by.
-            (None, _) if words.trim().is_empty() => Some(Picked::Ask),
+            (None, _) if words.trim().is_empty() => Some(Picked::Ask(None)),
             _ => None,
         };
         let asking = if answer.is_some() {
@@ -146,6 +149,7 @@ impl GhostexGpuiApp {
                 let answer =
                     gx_rpc_with_timeout(None, "/api/heyGhostexPick", request, PICK_TIMEOUT).await;
                 let picked = answer.ok();
+                let likely = picked.as_ref().and_then(|answer| answer["guess"].as_str());
                 let picked = picked.as_ref().and_then(|answer| answer["pick"].as_str());
                 let _ = this.update(cx, |app, cx| {
                     if let Some(talk) = app.hey_ghostex.talk.as_mut()
@@ -155,7 +159,7 @@ impl GhostexGpuiApp {
                             .and_then(|id| talk.targets.iter().find(|target| target.id == id));
                         pick.answer = Some(match picked {
                             Some(target) => Picked::One(target.clone()),
-                            None => Picked::Ask,
+                            None => Picked::Ask(likely.map(str::to_string)),
                         });
                     }
                     app.go_on_with_hey_ghostex(cx);
@@ -200,10 +204,16 @@ impl GhostexGpuiApp {
                 cx,
             );
         }
-        let request = Request::new(&said, talk);
         // Asked already with the words as they were spoken; a name that only the final words have counts.
-        let named = words::named(&said, &talk.targets).cloned();
+        let named = guess::guess(&said, &talk.targets, &talk.used, None)
+            .filter(|guess| guess.sure)
+            .and_then(|guess| talk.targets.get(guess.index).cloned());
         let asked = talk.pick.is_some();
+        let words = match &named {
+            Some(target) => words::without_address(&said, target, talk.circles.is_empty()),
+            None => &said,
+        };
+        let request = Request::new(words, talk);
         match (named, asked) {
             (None, true) => {}
             (Some(target), true) => {
@@ -260,18 +270,26 @@ impl GhostexGpuiApp {
         let Some(talk) = self.hey_ghostex.talk.as_mut() else {
             return;
         };
-        let (Stage::Finishing { message }, Some(picked)) = (
-            &mut talk.stage,
-            talk.pick.as_ref().and_then(|pick| pick.answer.clone()),
-        ) else {
+        let Stage::Finishing { message } = &mut talk.stage else {
             return;
         };
         let Some(message) = message.take() else {
             return;
         };
+        // The words name no chat, and the small model hasn't answered yet: nobody waits for it, since
+        // the list is there with the best guess picked.
+        let picked = talk.pick.as_ref().and_then(|pick| pick.answer.clone());
+        let picked = picked.unwrap_or(Picked::Ask(None));
+        if let Picked::One(target) = &picked
+            && talk.change
+        {
+            let mut message = message;
+            aim(&mut message, target.clone());
+            return self.ask_where_hey_ghostex_goes(message, Why::Back, cx);
+        }
         match picked {
             Picked::One(target) => self.send_hey_ghostex_to(target, message, cx),
-            Picked::Ask => self.ask_where_hey_ghostex_goes(message, Why::Unsure, cx),
+            Picked::Ask(_) => self.ask_where_hey_ghostex_goes(message, Why::Unsure, cx),
         }
     }
 
@@ -330,15 +348,67 @@ impl GhostexGpuiApp {
         }
         let now = Instant::now();
         let at = match talk.due {
-            Some(due) => due.max(now + READ_WHERE.min(talk.wait)),
+            Some(due) => {
+                talk.name_going_to(Some(message.target.clone()), now);
+                talk.goes_at(due)
+            }
             // Picked from the list.
             None => now + talk.wait,
         };
+        if talk.shown.is_none() {
+            let previews = talk.circles.iter();
+            talk.shown = Some(Shown {
+                text: message.text.clone(),
+                pictures: previews
+                    .map(|circle| (circle.number, circle.preview.clone()))
+                    .collect(),
+            });
+        }
         talk.stage = Stage::Going { message, at };
-        // Another width: the window is opened anew at its place.
-        talk.window.close(cx);
+        // "Change", or another chat's name.
+        self.listen_for_hey_ghostex_choice();
         self.show_hey_ghostex_tab(cx);
         self.show_hey_ghostex_card(cx);
+    }
+
+    /// "Send it", Enter or a click on the chat that is picked: that was the look at where it goes, so
+    /// no countdown follows. The toast still offers to move it.
+    pub(super) fn confirm_hey_ghostex(&mut self, row: usize, cx: &mut Context<Self>) {
+        let Some(talk) = self.hey_ghostex.talk.as_mut() else {
+            return;
+        };
+        let Stage::Choosing {
+            targets, picked, ..
+        } = &talk.stage
+        else {
+            return;
+        };
+        let Some(target) = targets.get(row).cloned() else {
+            return;
+        };
+        talk.at_once = row == *picked;
+        self.choose_hey_ghostex_target(target, false, cx);
+    }
+
+    /// Change: the list comes at once, or as soon as the words are written down.
+    pub(super) fn change_hey_ghostex(&mut self, cx: &mut Context<Self>) {
+        let Some(talk) = self.hey_ghostex.talk.as_mut() else {
+            return;
+        };
+        match talk.stage {
+            Stage::Going { .. } => {
+                self.undo_hey_ghostex(cx);
+                self.give_hey_ghostex_keyboard(cx);
+            }
+            Stage::Talking | Stage::Finishing { .. } => {
+                talk.change = true;
+                self.hey_ghostex.card.keyboard = true;
+                if matches!(talk.stage, Stage::Talking) {
+                    self.finish_hey_ghostex_talk(Instant::now(), cx);
+                }
+            }
+            _ => {}
+        }
     }
 
     /// A click on the countdown, wherever it is by now.
@@ -440,6 +510,7 @@ impl GhostexGpuiApp {
                     run: Some(Rc::new(move |cx| {
                         let _ = app.update(cx, |app, cx| {
                             app.move_hey_ghostex(message.clone(), cx);
+                            app.give_hey_ghostex_keyboard(cx);
                         });
                     })),
                 }))),
@@ -471,7 +542,7 @@ impl GhostexGpuiApp {
         }
         if matches!(
             self.hey_ghostex.talk.as_ref().map(|talk| &talk.stage),
-            Some(Stage::Moving { .. } | Stage::Leaving { .. })
+            Some(Stage::Moving { .. })
         ) {
             self.end_hey_ghostex_talk(cx);
         }

@@ -154,8 +154,8 @@ impl NativeChatView {
                 cx.stop_propagation();
                 this.open_recent_row(&clicked, window, cx);
             }))
-            // Right-click: the row's menu with Mark as unread, as in the Inbox's Recent drawer.
-            .when(row["markUnread"].is_object(), |el| {
+            // Right-click: the row's menu, as in the Inbox's Recent drawer.
+            .when(!Self::row_menu(row).is_empty(), |el| {
                 let menu_row = row.clone();
                 el.on_mouse_down(
                     gpui::MouseButton::Right,
@@ -442,7 +442,34 @@ impl NativeChatView {
                 .into_any_element()
         });
         let mark = Self::panel_mark(icon, color, &text(row, "availability"), p);
-        let band = self.panel_band(Some(mark), status, back, p, cx);
+        // Its ⋯, for the one thing that is not on the card itself.
+        let more = (!text(row, "detailsBody").is_empty()).then(|| {
+            let menu_row = row.clone();
+            crate::app::window::page_controls::control_button(
+                "recent-answer-more",
+                "titlebar/dots.svg",
+                "More actions",
+                crate::app::window::page_controls::ControlGlass::for_theme(p.light),
+            )
+            .on_click(
+                cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                    cx.stop_propagation();
+                    let rows = this.opened_row_menu(&menu_row);
+                    this.show_dock_row_menu(rows, event.position(), window, cx);
+                }),
+            )
+            .into_any_element()
+        });
+        let controls = (back.is_some() || more.is_some()).then(|| {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.0))
+                .children(back)
+                .children(more)
+                .into_any_element()
+        });
+        let band = self.panel_band(Some(mark), status, controls, p, cx);
         let title_line = PROSE_LINE_HEIGHT + 3.0;
         let body = p.strengthened(p.prose);
         let head = div()
@@ -501,8 +528,8 @@ impl NativeChatView {
             ));
         }
         let details_body = text(row, "detailsBody");
-        if !details_body.is_empty() {
-            column = column.child(self.status_details_fold(
+        if !details_body.is_empty() && self.board.dock_modal_for_agents {
+            column = column.child(self.for_agents_box(
                 &key,
                 &details_body,
                 row["realDetailsBody"].as_str(),

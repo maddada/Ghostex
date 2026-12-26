@@ -10,7 +10,11 @@
 //! SEE-ALSO: `Record::signing_payload` in packages/pair-route/src/mesh.rs.
 use super::{Transport, owner_key_for};
 use ghostex_owner_keys::{DeviceKey, MAX_NOTE, read_note, write_note};
-use ghostex_pair_route::mesh::{Bundle, Record, Signed};
+use ghostex_pair_route::{
+    easy::{Rule, Rules},
+    mesh::{Bundle, Record, Signed},
+    phones::LetIn,
+};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashSet, VecDeque},
@@ -41,6 +45,12 @@ pub(crate) struct Wanted {
     /// Its Agent access switch was on the screen at the click.
     #[serde(default, skip_serializing_if = "is_unset")]
     pub(crate) picked: bool,
+    /// The user turned "Fall back to Easy Connect" on for this click.
+    #[serde(default, skip_serializing_if = "is_unset")]
+    pub(crate) saw_easy: bool,
+    /// The off that was on the screen then ([`EasyPick::seen`](crate::app::window::EasyPick)).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) saw_off: Option<u64>,
     /// The saved connection it was chosen for. Nothing else brings it in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) machine: Option<String>,
@@ -84,6 +94,13 @@ pub(crate) struct MeshNote {
     /// The mesh that pick was for, if there was one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) main_in: Option<String>,
+    /// What the user said on "Fall back to Easy Connect" while no group could be told. An off
+    /// waits here until one is; an on is only for the group this app starts next.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) easy: Option<bool>,
+    /// When that was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) easy_at: Option<u64>,
     /// The computers the card that opens by itself has shown (device_checks/main_card.rs).
     #[serde(default)]
     pub(crate) asked: Vec<String>,
@@ -165,6 +182,16 @@ impl MeshNote {
             }
         }
         self
+    }
+
+    pub(crate) fn say_easy(&mut self, on: Option<bool>) {
+        let now = std::time::UNIX_EPOCH.elapsed().unwrap_or_default();
+        (self.easy, self.easy_at) = (on, on.map(|_| now.as_millis() as u64));
+    }
+
+    /// The off that waits, by when it was said.
+    pub(crate) fn easy_off(&self) -> Option<u64> {
+        (self.easy == Some(false)).then(|| self.easy_at.unwrap_or_default())
     }
 
     pub(crate) fn set_main(&mut self, main: Option<String>, mesh: Option<String>) {
@@ -262,14 +289,33 @@ impl MeshSigner {
         self.0.public_key_b64()
     }
 
+    fn signed(&self, body: String, payload: &[u8]) -> Result<Signed, String> {
+        let signature = self
+            .0
+            .sign_b64(payload)
+            .map_err(|error| error.to_string())?;
+        Ok(Signed { body, signature })
+    }
+
+    /// The rule for a click on "Fall back to Easy Connect".
+    pub(crate) fn sign_rule(&self, rule: &Rule) -> Result<Rules, String> {
+        let body = rule.body().map_err(|error| error.to_string())?;
+        let payload = Rule::signing_payload(&body);
+        self.signed(body, &payload).map(Rules::one)
+    }
+
+    /// That a phone may use all of the computers.
+    pub(crate) fn sign_let_in(&self, let_in: &LetIn) -> Result<Signed, String> {
+        let body = let_in.body().map_err(|error| error.to_string())?;
+        let payload = LetIn::signing_payload(&body);
+        self.signed(body, &payload)
+    }
+
     pub(crate) fn sign(&self, records: &[Record]) -> Result<Bundle, String> {
         let sign = |record: &Record| {
             let body = record.body().map_err(|error| error.to_string())?;
-            let signature = self
-                .0
-                .sign_b64(&Record::signing_payload(&body))
-                .map_err(|error| error.to_string())?;
-            Ok(Signed { body, signature })
+            let payload = Record::signing_payload(&body);
+            self.signed(body, &payload)
         };
         let records = records.iter().map(sign).collect::<Result<_, String>>()?;
         Ok(Bundle { records })

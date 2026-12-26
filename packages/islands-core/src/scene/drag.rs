@@ -193,8 +193,18 @@ impl Scene {
         })
     }
 
+    /// Whether something dragged here can land. Over the sidebar and outside the window it lands
+    /// nowhere, so letting go there puts it back. The islands' bars are at the window's top, so a
+    /// pointer that only slips out past an edge still counts.
+    fn in_reach(&self, pos: Point) -> bool {
+        const SLIP: f32 = HEADER_H;
+        pos.x >= self.view.x - 4.0
+            && pos.x <= self.stage.w + SLIP
+            && (-SLIP..=self.stage.h + SLIP).contains(&pos.y)
+    }
+
     fn drop_at(&self, pos: Point) -> Option<(LaneId, Drop)> {
-        if pos.x < self.view.x - 4.0 {
+        if !self.in_reach(pos) {
             return None;
         }
         let over = self.in_overview();
@@ -360,7 +370,7 @@ impl Scene {
             return false;
         };
         let max = self.layout_of(lane).map_or(0.0, |l| l.max_cam);
-        if self.in_overview() || max == 0.0 || pos.x < view.x {
+        if self.in_overview() || max == 0.0 || !self.in_reach(pos) {
             return false;
         }
         let edge = 64.0;

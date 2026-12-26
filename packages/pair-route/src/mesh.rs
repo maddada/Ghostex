@@ -144,7 +144,7 @@ impl Member {
 }
 
 /// Tailscale's own address ranges.
-fn tailnet(ip: IpAddr) -> bool {
+pub(crate) fn tailnet(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(ip) => ip.octets()[0] == 100 && (64..128).contains(&ip.octets()[1]),
         IpAddr::V6(ip) => ip.segments()[..3] == [0xfd7a, 0x115c, 0xa1e0],
@@ -236,7 +236,7 @@ impl Record {
 }
 
 /// What an owner key signed, byte for byte, so nothing is re-encoded before it is checked.
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Signed {
     pub body: String,
     pub signature: String,
@@ -249,6 +249,11 @@ impl Signed {
     }
 
     fn check(&self, key: Option<&str>) -> Result<()> {
+        self.verify(key, &Record::signing_payload(&self.body))
+    }
+
+    /// Whether `key` signed `payload`, which holds this body under the words for its use.
+    pub(crate) fn verify(&self, key: Option<&str>, payload: &[u8]) -> Result<()> {
         let point = STANDARD
             .decode(key.context("That computer can't change your computers.")?)
             .context("Invalid signer.")?;
@@ -256,7 +261,7 @@ impl Signed {
             .decode(&self.signature)
             .context("Invalid signature.")?;
         UnparsedPublicKey::new(&ECDSA_P256_SHA256_ASN1, point)
-            .verify(&Record::signing_payload(&self.body), &signature)
+            .verify(payload, &signature)
             .map_err(|_| anyhow::anyhow!("The change isn't signed by its owner."))
     }
 }
@@ -438,6 +443,18 @@ impl Mesh {
         self.removed
             .iter()
             .filter_map(|id| Some((id.as_str(), self.everyone.get(id)?)))
+    }
+
+    /// A computer that was ever let in, also when it is out now.
+    pub fn known(&self, id: &str) -> Option<&Member> {
+        self.everyone.get(id)
+    }
+
+    /// Whether `id` took itself out, so nobody has to tell it.
+    pub fn left_by_itself(&self, id: &str) -> bool {
+        self.held.values().any(|held| {
+            matches!(&held.record, Record::Remove { by, gone, .. } if by == gone && gone == id)
+        })
     }
 
     /// Whether a computer called `server_id` was ever removed.
@@ -1070,7 +1087,7 @@ fn newest<'a, K: Ord>(
 /// No hub: the transport never treats this as an address it may hear from.
 const NO_HUB: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0);
 
-fn hash(parts: &[&[u8]]) -> [u8; 32] {
+pub(crate) fn hash(parts: &[&[u8]]) -> [u8; 32] {
     let mut context = digest::Context::new(&digest::SHA256);
     for part in parts {
         context.update(&(part.len() as u64).to_be_bytes());
@@ -1083,9 +1100,9 @@ fn hash(parts: &[&[u8]]) -> [u8; 32] {
         .expect("SHA-256 is 32 bytes")
 }
 
-fn hex(bytes: &[u8]) -> String {
+pub(crate) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

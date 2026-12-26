@@ -440,14 +440,14 @@ a session delta so every client's title follows the typing live.
 
 The durable `title` is deliberately left alone: it is still the agent default.
 Once the draft is sent, `project_session_title` shows the same words until the
-made title arrives (`first_prompt_display_title` in agents/drafts.rs).
+made title arrives (`first_prompt_display_title` in agents/provisional_title.rs).
 Only the DISPLAY title and its tooltip are rewritten, and `titleSource` is set
 to `draft` so a client can tell this string apart from a real session title.
 */
 fn apply_draft_display_title(session: &mut Value, content: &str) {
-    let Some(display_title) = crate::agents::draft_display_title(content) else {
-        return;
-    };
+    // Only a picture, or a pill, says nothing to call it by.
+    let display_title = crate::agents::draft_display_title(content)
+        .unwrap_or_else(|| crate::agents::NEW_CHAT_TITLE.to_string());
     let Some(object) = session.as_object_mut() else {
         return;
     };

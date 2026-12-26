@@ -119,6 +119,7 @@ fn policy_approval(
         params_digest: action.params_digest(),
         nonce: String::new(),
         requested_by: requester_for(caller, label),
+        also_asked_by: Vec::new(),
         created_at_ms: now_ms,
         expires_at_ms: now_ms,
         status: ApprovalStatus::Consumed,
@@ -132,6 +133,7 @@ fn policy_approval(
         choices: Vec::new(),
         approve_label: None,
         decided_choice: None,
+        not_needed: false,
         mesh_change: action.mesh_change.clone(),
         asking_key: action.asking_key.clone(),
     }

@@ -10,6 +10,7 @@ use serde_json::{json, Value};
 
 use super::paths;
 use super::relay;
+use super::service::{self, InCall};
 use super::status::{self, Snapshot};
 
 /// What agents see in front of Executor's tool names, next to Composio's `COMPOSIO_*` ones.
@@ -35,6 +36,15 @@ fn rpc(
 ) -> Result<Value, String> {
     let (found, host) = snapshot.usable().ok_or(NOT_READY)?;
     relay::request(&found.executable, host, method, params, timeout)
+}
+
+/// Holds the local Executor for one call, started first when it isn't running (service.rs).
+/// Nothing to hold for a hosted one.
+fn enter(snapshot: &Snapshot) -> Result<Option<InCall>, String> {
+    match snapshot.usable().ok_or(NOT_READY)? {
+        (found, None) => service::enter(&found.executable).map(Some),
+        _ => Ok(None),
+    }
 }
 
 /// Whether agents get Executor's tools: the CLI is Executor 2, signed in, in model mode, or the
@@ -95,6 +105,7 @@ pub(crate) fn agent_tools() -> Result<Vec<Value>, String> {
             return Ok(tools);
         }
     }
+    let _call = enter(&snapshot)?;
     let listed = rpc(&snapshot, "tools/list", json!({}), LIST_TIMEOUT)?;
     let tools: Vec<Value> = listed
         .get("tools")
@@ -266,6 +277,9 @@ fn settle(snapshot: &Snapshot, mut result: Value) -> Result<Step, String> {
                 let app = snapshot.app(app_id);
                 let slug = app.map(|app| app.slug.as_str()).unwrap_or(app_id);
                 let name = app.map(|app| app.name.as_str()).unwrap_or(slug);
+                if snapshot.local {
+                    service::note_pause(&request_id);
+                }
                 return Ok(Step::Approval {
                     key: format!("executor:{slug}.{tool}"),
                     label: format!("{tool} in {name}"),
@@ -307,6 +321,7 @@ pub(crate) fn call(tool: &str, arguments: &Value) -> Result<Step, String> {
         ));
     }
     let snapshot = status::snapshot();
+    let _call = enter(&snapshot)?;
     let result = rpc(
         &snapshot,
         "tools/call",
@@ -324,6 +339,13 @@ pub(crate) fn resume(request_id: &str, approve: bool) -> Result<Step, String> {
     } else {
         json!({ "action": "decline" })
     };
+    let _call = match snapshot.usable().ok_or(NOT_READY)? {
+        (found, None) => Some(service::enter_to_resume(&found.executable)?),
+        _ => None,
+    };
     let result = resume_rpc(&snapshot, request_id, response)?;
+    if snapshot.local {
+        service::forget_pause(request_id);
+    }
     settle(&snapshot, result)
 }

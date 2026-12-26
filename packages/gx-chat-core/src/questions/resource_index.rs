@@ -156,6 +156,11 @@ pub struct ResourceEntry {
     /// say Dismissed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub over_because: Option<String>,
+    /// When the user took their answers to this page back (epoch ms), until it is sent again: it
+    /// waits, whatever the transcript in front of the reader holds (`settle_loaded_by`). Older
+    /// gxservers and clients leave it out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub taken_back_at_ms: Option<i64>,
 }
 
 impl ResourceEntry {
@@ -220,6 +225,8 @@ pub struct IndexView {
     waiting_linked_page_indices: Vec<usize>,
     /// Indices into `records` of direct worker-published Live pages (`published_pages.rs`).
     direct_published_page_indices: Vec<usize>,
+    /// Indices into `records` of worker pages the reader answered, with a time (`published_pages.rs`).
+    answered_worker_page_indices: Vec<usize>,
     /// Page ids with `kind == "page"` and `linked_from == Some("published")`.
     unpasted_published_pages: HashSet<String>,
     /// First record index for each lowercased `entry.id` with `entry.kind == "page"`.
@@ -232,6 +239,9 @@ pub struct IndexView {
     updating_page_indices: Vec<usize>,
     /// Page ids (lowercased) that the user withdrew via "Withdraw page".
     withdrawn_by_user_indices: Vec<usize>,
+    /// The waiting pages (lowercased ids) whose answers the user took back
+    /// ([`ResourceEntry::taken_back_at_ms`]), and when.
+    taken_back: HashMap<String, i64>,
     /// Deterministic 128-bit digest of everything transcript projection reads from the index
     /// (`forms`, `pages`, `waiting_linked_page_indices`, and page replace/withdraw/updating state).
     /// Unrelated resource index edits keep the same digest and avoid re-projecting the transcript.
@@ -350,12 +360,14 @@ impl IndexView {
         let mut records = Vec::with_capacity(index.len());
         let mut waiting_linked_page_indices = Vec::new();
         let mut direct_published_page_indices = Vec::new();
+        let mut answered_worker_page_indices = Vec::new();
         let mut unpasted_published_pages = HashSet::new();
         let mut first_page_by_id_lower = HashMap::new();
         let mut requested_pages_lower = HashSet::new();
         let mut max_settled_at_by_id_lower: HashMap<String, i64> = HashMap::new();
         let mut updating_page_indices = Vec::new();
         let mut withdrawn_by_user_indices = Vec::new();
+        let mut taken_back = HashMap::new();
 
         for value in index {
             let Some(obj) = value.as_object() else {
@@ -387,6 +399,7 @@ impl IndexView {
             let mut withdraw_undo_until_ms: Option<i64> = None;
             let mut updating: Option<PageUpdatingInfo> = None;
             let mut over_because: Option<String> = None;
+            let mut taken_back_at_ms: Option<i64> = None;
             let mut parse_ok = true;
 
             for (k, v) in obj {
@@ -499,6 +512,7 @@ impl IndexView {
                         _ => replaced_by = parse_replaced_page_ref(v),
                     },
                     "overBecause" => over_because = v.as_str().map(str::to_string),
+                    "takenBackAtMs" => taken_back_at_ms = v.as_i64(),
                     "withdrawnByUser" => {
                         if let Some(b) = v.as_bool() {
                             withdrawn_by_user = b;
@@ -591,6 +605,7 @@ impl IndexView {
                 withdraw_undo_until_ms,
                 updating,
                 over_because,
+                taken_back_at_ms,
             };
             let idx = records.len();
             if entry.kind == "page" {
@@ -607,8 +622,18 @@ impl IndexView {
                 if entry.withdrawn_by_user {
                     withdrawn_by_user_indices.push(idx);
                 }
+                if let Some(at) = entry.taken_back_at_ms.filter(|_| entry.status == "waiting") {
+                    taken_back.insert(lower.clone(), at);
+                }
                 if entry.linked_from.is_some() && entry.status == "waiting" {
                     waiting_linked_page_indices.push(idx);
+                }
+                if entry.status == "answered"
+                    && entry.settled_at_ms.is_some()
+                    && (entry.thread.is_some() || entry.from_thread.is_some())
+                    && !entry.seen_only()
+                {
+                    answered_worker_page_indices.push(idx);
                 }
                 if entry.linked_from.as_deref() == Some("published") {
                     unpasted_published_pages.insert(entry.id.clone());
@@ -707,6 +732,12 @@ impl IndexView {
                 lo = fnv1a_step(lo, entry.id.as_bytes());
                 hi = fnv1a_step(hi, &entry.withdraw_undo_until_ms.unwrap_or(0).to_le_bytes());
             }
+            if let Some(at) = entry.taken_back_at_ms {
+                lo = fnv1a_step(lo, b"tbk");
+                lo = fnv1a_step(lo, entry.id.as_bytes());
+                lo = fnv1a_step(lo, entry.status.as_bytes());
+                hi = fnv1a_step(hi, &at.to_le_bytes());
+            }
             if let Some(ref upd) = entry.updating {
                 lo = fnv1a_step(lo, b"upd");
                 lo = fnv1a_step(lo, entry.id.as_bytes());
@@ -725,12 +756,14 @@ impl IndexView {
             records: std::sync::Arc::new(records),
             waiting_linked_page_indices,
             direct_published_page_indices,
+            answered_worker_page_indices,
             unpasted_published_pages,
             first_page_by_id_lower,
             requested_pages_lower,
             max_settled_at_by_id_lower,
             updating_page_indices,
             withdrawn_by_user_indices,
+            taken_back,
             projection_digest,
             forms_digest,
         }
@@ -773,6 +806,11 @@ impl IndexView {
         &self.direct_published_page_indices
     }
 
+    /// Indices into [`Self::records`] of worker pages the reader answered, with a time.
+    pub fn answered_worker_page_indices(&self) -> &[usize] {
+        &self.answered_worker_page_indices
+    }
+
     /// Whether `id` is a published Live page auto-surfaced via `linkedFrom: "published"`.
     pub fn is_unpasted_published(&self, id: &str) -> bool {
         self.unpasted_published_pages.contains(id)
@@ -809,6 +847,25 @@ impl IndexView {
     pub fn is_withdrawn_by_user(&self, id: &str) -> bool {
         self.page_by_id_ignore_ascii_case(id)
             .is_some_and(|entry| entry.withdrawn_by_user)
+    }
+
+    /// Whether the user took their answers to the page `id` back and has not sent it again.
+    pub fn is_taken_back(&self, id: &str) -> bool {
+        !self.taken_back.is_empty() && self.taken_back.contains_key(&id.to_ascii_lowercase())
+    }
+
+    /// The pages whose answers the reader took back, by lowercase id.
+    pub fn taken_back_ids(&self) -> impl Iterator<Item = &String> {
+        self.taken_back.keys()
+    }
+
+    /// The pages ([`Self::is_taken_back`]) that `before` did not hold yet, or held for an earlier
+    /// time.
+    pub fn newly_taken_back<'a>(&'a self, before: &'a Self) -> impl Iterator<Item = &'a String> {
+        self.taken_back
+            .iter()
+            .filter(|(id, at)| before.taken_back.get(*id) != Some(at))
+            .map(|(id, _)| id)
     }
 
     /// Active "Ask for changes…" state for `id` (only while the page is still waiting).
@@ -942,6 +999,13 @@ pub fn settle_loaded(askers: &mut [Asker], index: &[Value]) {
 /// [`settle_loaded`] with the index's lookups already built (`ResourceIndex::view`).
 pub fn settle_loaded_by(askers: &mut [Asker], view: &IndexView) {
     for asker in askers.iter_mut() {
+        // The transcript keeps an answer the user took back for good.
+        if asker.kind == AskerKind::Page && view.is_taken_back(&asker.id) {
+            asker.answered = false;
+            asker.said.clear();
+            asker.skipped.clear();
+            continue;
+        }
         let settled = match asker.kind {
             AskerKind::Form => &view.forms,
             AskerKind::Page => &view.pages,

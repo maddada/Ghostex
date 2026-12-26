@@ -84,10 +84,10 @@ impl GhostexGpuiApp {
                 let app = app.clone();
                 let pane = pane.clone();
                 let file = drawing.file.clone();
-                move |_: &mut Window, cx: &mut gpui::App| {
+                move |window: &mut Window, cx: &mut gpui::App| {
                     let _ = app.update(cx, |this, cx| {
                         this.in_view_scope(pane.as_ref(), |this| {
-                            this.canvas_open_delete(&file, cx)
+                            this.canvas_open_delete(&file, window, cx)
                         });
                     });
                 }

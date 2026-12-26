@@ -29,7 +29,11 @@ mod mesh_card;
 #[cfg(not(ghostex_web))]
 mod mesh_dialog;
 #[cfg(not(ghostex_web))]
+mod mesh_easy;
+#[cfg(not(ghostex_web))]
 pub(crate) mod mesh_join;
+#[cfg(not(ghostex_web))]
+pub(crate) mod mesh_phones;
 #[cfg(not(ghostex_web))]
 pub(crate) mod mesh_saved;
 mod picker;

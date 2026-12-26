@@ -19,5 +19,6 @@ pub mod project_key;
 pub mod provider;
 pub mod run_box;
 pub mod run_files;
+pub mod services;
 pub mod state;
 pub mod ticket;

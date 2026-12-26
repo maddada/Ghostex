@@ -10,13 +10,13 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use ghostex_hey_ghostex::words;
+use ghostex_hey_ghostex::{guess, words};
 use gpui::{AppContext as _, Context, RenderImage, Task};
 use serde_json::{Value, json};
 
 use super::chats::MOST_LISTED;
 use super::floating::Redraw;
-use super::state::{Last, Outgoing, Stage, Why};
+use super::state::{Last, Outgoing, Picked, Stage, Why};
 use super::{card, flow, picture};
 use crate::GhostexGpuiApp;
 use crate::app::ghostex_capture::platform;
@@ -239,6 +239,7 @@ impl GhostexGpuiApp {
         }
         self.hold_hey_ghostex_message(cx);
         self.ask_where_hey_ghostex_goes(message, Why::Again, cx);
+        self.give_hey_ghostex_keyboard(cx);
     }
 
     /// Opens the list of chats for `message`.
@@ -248,23 +249,38 @@ impl GhostexGpuiApp {
         why: Why,
         cx: &mut Context<Self>,
     ) {
+        // The card only shows something else.
+        let keyboard = self.hey_ghostex.card.keyboard && self.hey_ghostex.talk.is_some();
+        let (on_screen, likely) = match self.hey_ghostex.talk.as_mut() {
+            Some(talk) => (
+                talk.on_screen.take(),
+                match talk.pick.take().and_then(|pick| pick.answer) {
+                    Some(Picked::Ask(likely)) => likely,
+                    _ => None,
+                },
+            ),
+            None => Default::default(),
+        };
         self.end_hey_ghostex_talk(cx);
         self.start_hey_ghostex_stage(Stage::Finishing { message: None }, String::new(), cx);
+        self.hey_ghostex.card.keyboard = keyboard;
         let Some(talk) = self.hey_ghostex.talk.as_mut() else {
             return;
         };
+        talk.on_screen = on_screen.or(talk.on_screen.take());
         let began = talk.began;
         let had_it = match &why {
             Why::Moving(from) => Some(from.target.clone()),
             _ => None,
         };
-        let targets: Vec<_> = talk
+        let (mut targets, used): (Vec<_>, Vec<_>) = talk
             .targets
             .iter()
-            .filter(|target| Some(&target.id) != had_it.as_ref())
-            .take(MOST_LISTED)
             .cloned()
-            .collect();
+            .zip(talk.used.iter().copied())
+            .filter(|(target, _)| Some(&target.id) != had_it.as_ref())
+            .take(MOST_LISTED)
+            .unzip();
         if targets.is_empty() {
             return self.hey_ghostex_note(
                 "There is no chat to send it to",
@@ -272,6 +288,17 @@ impl GhostexGpuiApp {
                 cx,
             );
         }
+        // What the words are about, when the small model said so in time; nobody waits for it.
+        let hint = likely.as_deref().or(talk.on_screen.as_deref());
+        let guess = guess::guess(&message.text, &targets, &used, hint);
+        // Change: it was the wrong one, so another one is picked.
+        let picked = guess
+            .map(|guess| guess.index)
+            .filter(|index| targets[*index].id != message.target)
+            .or_else(|| targets.iter().position(|other| other.id != message.target))
+            .unwrap_or(0);
+        // On top, where it can't be missed.
+        targets[..=picked].rotate_right(1);
         let (text, pictures) = (message.text.clone(), message.pictures.clone());
         talk.shown = Some(Shown {
             text,
@@ -279,12 +306,16 @@ impl GhostexGpuiApp {
         });
         talk.stage = Stage::Choosing {
             targets,
+            picked: 0,
             message,
             since: Instant::now(),
             why,
         };
         self.listen_for_hey_ghostex_choice();
         self.show_hey_ghostex_card(cx);
+        if keyboard {
+            self.give_hey_ghostex_keyboard(cx);
+        }
         let small = cx.background_executor().spawn(async move {
             pictures
                 .into_iter()

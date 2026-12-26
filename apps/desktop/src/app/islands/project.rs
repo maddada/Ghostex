@@ -5,6 +5,7 @@ use ghostex_gx_core::{ProjectKey, SessionKey, project_context_payload, quick_pro
 use ghostex_islands_core::{ContentId, Lane};
 use gpui::{App, Context};
 
+use super::chats::shell_id;
 use crate::GhostexGpuiApp;
 use crate::app::helpers::{
     gpui_active_project_id_from_snapshot, gpui_project_snapshot_from_sidebar_contract_value,
@@ -110,10 +111,17 @@ impl GhostexGpuiApp {
         if let Some(lane) = lane
             && let Some(focused) = lane.focused().map(|tile| tile.content().id)
             && let Some(session) = self.islands.contents.key(focused)
-            && self.islands_counts_for(session, lane)
         {
             let project = session.project_key();
-            self.islands.last_chats.insert(lane.id, (focused, project));
+            let counts = self.islands_counts_for(session, lane);
+            // Notes find a project's chat in whichever strip it is (words.rs).
+            if self.island_agent_icon(shell_id(focused)).is_some() {
+                let agents = &mut self.islands.last_agents;
+                agents.insert(project.clone(), focused);
+            }
+            if counts {
+                self.islands.last_chats.insert(lane.id, (focused, project));
+            }
         }
         let project = lane.and_then(|lane| self.islands_lane_project(lane));
         self.islands.chat_in_front = lane
@@ -144,11 +152,11 @@ impl GhostexGpuiApp {
         self.gx_store_flow_lane_project(lane)
     }
 
-    /// The project of the chat or terminal the user is in or was in last in this strip, else of the
-    /// one its focused page or view was opened from. Once those are closed, the one the user was in
-    /// last while another chat of it is open. Else the strip's own project, on the computer an open
-    /// chat of it is on, else on this one; and only then any other open in it, such as a worktree's,
-    /// which the user has not been in.
+    /// The project of the chat or terminal the user is in or was in last in this strip, also once
+    /// that is closed while another chat of its project is open. Else of the one its focused page or
+    /// view was opened from. Else the strip's own project, on the computer an open chat of it is on,
+    /// else on this one; and only then any other open in it, such as a worktree's, which the user
+    /// has not been in.
     ///
     /// CDXC:Islands 2026-12-25 WHY:
     /// A chat dragged here from another project's strip keeps working in its own project and does not count: Commit or Files beside it would be about another project than the strip's. The page the user approved for one strip per project (Q135) said of New chat, Files, VS Code and Commit "in this one". A worktree has its parent's strip, and a coordinator's threads in other projects have the coordinator's, so those chats do count (`gx_store_flow_works_for`).
@@ -165,13 +173,15 @@ impl GhostexGpuiApp {
             counts.then(|| session.project_key())
         };
         let last_chat = last.map(|(chat, _)| *chat);
-        let mut near = last_chat.into_iter().chain(from).filter(here);
         let open = || lane.contents().map(|content| content.id).chain(from);
-        near.find_map(of_counted)
+        last_chat
+            .filter(here)
+            .and_then(of_counted)
             .or_else(|| {
                 let (_, project) = last?;
                 open().filter_map(of_counted).find(|open| open == project)
             })
+            .or_else(|| from.filter(here).and_then(of_counted))
             .or_else(|| {
                 let own = self.gx_store_flow_projects_of(self.islands.lanes.flow(lane.id)?);
                 open()

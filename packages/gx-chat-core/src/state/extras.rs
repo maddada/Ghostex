@@ -112,6 +112,8 @@ pub struct PanelsState {
     pub secret_attachment_name: String,
     pub secret_request_calls: std::collections::BTreeMap<u64, PendingSecretCall>,
     pub secret_request_errors: std::collections::BTreeMap<String, String>,
+    /// The owner asks this client is answering now (`extras::owner_asks`).
+    pub owner_asks_answering: std::collections::BTreeSet<String>,
     /// Secret requests optimistically closed (dismissed via Got it, or declined) on this client
     /// until gxserver's frame confirms or the RPC fails and rolls back.
     pub secret_request_optimistic_closed: std::collections::BTreeMap<String, String>,
@@ -163,6 +165,10 @@ pub struct PanelsState {
     /// Status note ids (lowercased) optimistically marked unread here (`mark_note_seen(..., false)`),
     /// overriding server `seenAt` until the server clears it or the RPC fails.
     pub status_note_reopening: std::collections::BTreeSet<String>,
+    /// Seen, Approve and Undo of a status whose call before is still on its way, oldest first:
+    /// `(its id lowercased, request id, params)`. Sent side by side over a slow connection, an Undo
+    /// could arrive after the Seen that followed it.
+    pub status_note_calls: Vec<(String, u64, Value)>,
     /// Live page submissions (`Send to agent`, `Submit`, `Seen`, `Archive`) started on
     /// this client, keyed by lowercased `pageId`: hides the page across Inbox, Work panel, Catch
     /// up, Open Questions, and transcript in the same frame and holds until server confirms or
@@ -211,6 +217,7 @@ pub struct PanelsState {
     /// Pages whose gxserver explicitly reported `answered: true` on `readVisualPageSource`,
     /// lowercased by page id, so a remote or compacted chat clears them from Needs you right away.
     pub answered_page_ids: std::collections::BTreeSet<String>,
+    pub taken_back_notice: Option<TakenBackNotice>,
     /// The page count reads in flight, by request id.
     pub page_count_requests: std::collections::BTreeMap<u64, String>,
     /// Each answered page's questions as its gxserver said (`readVisualPageSource` `questions`),
@@ -273,6 +280,7 @@ impl Default for PanelsState {
             secret_attachment_name: String::new(),
             secret_request_calls: Default::default(),
             secret_request_errors: Default::default(),
+            owner_asks_answering: Default::default(),
             secret_request_optimistic_closed: Default::default(),
             secret_request_threads: Default::default(),
             secret_request_keep: Default::default(),
@@ -292,6 +300,7 @@ impl Default for PanelsState {
             board_answers: Default::default(),
             board_answer_versions: Default::default(),
             status_note_reopening: Default::default(),
+            status_note_calls: Vec::new(),
             pending_page_submits: Default::default(),
             pending_page_withdrawals: Default::default(),
             pending_page_updates: Default::default(),
@@ -306,6 +315,7 @@ impl Default for PanelsState {
             board_answer_resent: Default::default(),
             page_question_counts: Default::default(),
             answered_page_ids: Default::default(),
+            taken_back_notice: None,
             page_count_requests: Default::default(),
             page_forms: Default::default(),
             page_forms_revision: 0,
@@ -443,6 +453,21 @@ pub enum PendingBoardChange {
         id_lower: String,
         previous: Option<PendingPageUpdate>,
     },
+    /// Take back answer, or with `undo` Put answer back.
+    TakeBack {
+        id: String,
+        undo: bool,
+    },
+}
+
+/// The answers the reader took back last here, for the notice with its Undo.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TakenBackNotice {
+    pub id: String,
+    pub toast_id: u64,
+    pub until_ms: i64,
+    /// gxserver has done it; the notice shows only then.
+    pub done: bool,
 }
 
 impl PanelsState {

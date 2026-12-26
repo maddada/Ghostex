@@ -158,12 +158,10 @@ pub(crate) struct NativeChatConfig {
     pub(crate) parent_native_view: *mut std::ffi::c_void,
     pub(crate) initial_snapshot: Option<Value>,
     pub(crate) initial_presentation: Option<Value>,
-    /// The chat is an island of Ghostex Flow (app/islands/chats.rs). It says lane and chat where
-    /// Classic says session, and leaves the project, folder, branch and worktree out of what it
-    /// shows; it works in the same folder as ever.
+    /// The chat is an island of Ghostex Flow (app/islands/chats.rs).
     ///
-    /// CDXC:Islands 2026-12-23 DECISION:
-    /// User: "the concept or folders/git branches doesn't matter. we don't need to display it in the ui honestly. agent should manage it for the user automatically."
+    /// CDXC:Islands 2026-12-26 DECISION:
+    /// User: "why are we differentiating classic vs flow here? aren't they mostly the same now? I removed the requirement for no git or folders for flow for now." A chat shows its folder, branch and worktree in Flow as in Classic (Q2985). It replaces the 2026-12-23 decision that left them out.
     pub(crate) in_flow: bool,
     /// The Live page this view is the "Ask for changes" box of (page_box.rs): it draws only its chat
     /// box, whose draft is that page's own.
@@ -1733,6 +1731,11 @@ impl NativeChatView {
             self.catch_up_pop_out(cx);
             return;
         }
+        // A row's or card's ⋯ menu For agents (dock_row_card.rs): only what the card shows.
+        if action.get("type").and_then(Value::as_str) == Some(super::work_cards::FOR_AGENTS) {
+            self.toggle_for_agents(action["key"].as_str().unwrap_or_default(), cx);
+            return;
+        }
         // The long paste toast's Keep inline (long_paste.rs): the chat box's own text.
         if action.get("type").and_then(Value::as_str) == Some(super::long_paste::KEEP_PASTE_INLINE)
         {
@@ -1808,6 +1811,14 @@ impl NativeChatView {
         let next =
             ghostex_gx_chat_core::composer::review_comments::append_to_draft(&self.draft, &content);
         self.replace_draft(&next, false, false, cx);
+    }
+
+    /// The same for a chat the user is not in: the keyboard stays where it is, also when the chat
+    /// is drawn next.
+    pub(crate) fn append_prompt_without_focus(&mut self, content: &str, cx: &mut Context<Self>) {
+        let focus_requested = self.focus_requested;
+        self.append_prompt(content, cx);
+        self.focus_requested = focus_requested;
     }
 
     pub(super) fn replace_draft(
@@ -2325,6 +2336,13 @@ impl NativeChatView {
                 Some("host") if request["method"] == "workReplyFailed" => self.reopen_failed_reply(&request["params"], cx),
                 // The offline-computer card's check and Retry name the chat's machine for the app
                 // (remote_conn/chat_computers.rs).
+                // The user's answer to what only they may allow, which the app gives as this
+                // computer's owner (owner_security/chat_asks.rs).
+                Some("host") if request["method"] == "answerOwnerAsk" => {
+                    let mut answer = request["params"].clone();
+                    answer["machineId"] = json!(self.config.machine_id);
+                    self.host("answerOwnerAsk", answer, cx)
+                }
                 Some("host") if matches!(request["method"].as_str(), Some("checkComputer" | "reconnectComputer")) => {
                     self.host(request["method"].as_str().unwrap_or_default(), json!({"machineId": self.config.machine_id}), cx)
                 }

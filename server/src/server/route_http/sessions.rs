@@ -976,9 +976,22 @@ pub(super) async fn route_sessions_http(
                             )?
                         }
                     };
+                    // A linked computer's app asks every three seconds and names the revision it
+                    // shows, the same rule as a socket's `lastRevision` (ws.rs).
+                    let holds = params.get("unlessRevision").and_then(Value::as_i64);
+                    if holds.is_some() && cached.snapshot(false)["revision"].as_i64() == holds {
+                        return Ok(SnapshotHttpResponse::Owned(
+                            json!({ "unchanged": true, "revision": holds }),
+                        ));
+                    }
                     if !slim {
                         return Ok(SnapshotHttpResponse::Shared {
-                            snapshot: if icon_refs {
+                            // `iconsByRef`: each icon once, in a map beside the projects, as on
+                            // the socket. Its own name, so a gxserver from before it sends the
+                            // icons inline instead of refs without their pictures.
+                            snapshot: if slim_payloads::wants(params, "iconsByRef") {
+                                cached.snapshot(true)
+                            } else if icon_refs {
                                 cached.http_icon_refs_snapshot()
                             } else {
                                 cached.snapshot(false)
@@ -1032,6 +1045,7 @@ pub(super) async fn route_sessions_http(
                 let pre_rev = sidebar_v2_selected.map(|sidebar_v2| {
                     sessions_only_poll_revision(&state, keys, slim, icon_refs, sidebar_v2)
                 });
+                let mut revision = crate::presentation::read_presentation_revision(db)?;
                 let sessions = repository.list_presentation_sessions_for(keys)?;
                 let sessions_changed = run_due_repair_passes(
                     &state,
@@ -1065,6 +1079,7 @@ pub(super) async fn route_sessions_http(
                     }
                 }
                 let sessions = if sessions_changed {
+                    revision = crate::presentation::read_presentation_revision(db)?;
                     repository.list_presentation_sessions_for(keys)?
                 } else {
                     sessions
@@ -1074,7 +1089,9 @@ pub(super) async fn route_sessions_http(
                         &state, db, server_id, sessions,
                     )?
                 } else {
-                    read_presentation_snapshot_in_sequence(&state, db, server_id, sessions)?
+                    read_presentation_snapshot_in_sequence(
+                        &state, db, server_id, revision, sessions,
+                    )?
                 };
                 let mut result = json!({ "snapshot": snapshot });
                 // Opt-in trims for the CLI inventory (slim_payloads.rs).

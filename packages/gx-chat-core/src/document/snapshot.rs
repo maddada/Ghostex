@@ -105,6 +105,19 @@ pub struct Document {
     pub final_ids: Vec<String>,
     /// The published pages (`ghostex show`) whose answers arrived, so their cards read Answered.
     pub answered_pages: Vec<String>,
+    /// When each of [`answered_pages`](Self::answered_pages) was answered, by page id: the words left
+    /// of "Answered" on its card and the full time over them (`{label, title}`, as under a message;
+    /// `transcript::page_answers::answered_times`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub page_answered_at: BTreeMap<String, Value>,
+    /// When each page that still waits, or that asks nothing, was sent, by page id, worded the same
+    /// way for its card (`transcript::page_answers::sent_times`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub page_sent_at: BTreeMap<String, Value>,
+    /// Where the reader's answer to a page is, by page id, `sent` or `takenBack`: its card's menu
+    /// offers Take back answer or Put answer back (`extras::page_menu::answers_of`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub page_answer: BTreeMap<String, String>,
     /// The forms and pages whose answers card is the next row after the reply asking them, so
     /// their own Answered line is left out (`transcript::page_answers::answers_below`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

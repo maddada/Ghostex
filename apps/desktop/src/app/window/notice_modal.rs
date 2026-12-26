@@ -764,15 +764,9 @@ impl Render for GpuiNoticeModalWindow {
         };
         div()
             .id("ghostex-gpui-notice-modal")
-            .relative()
             .size_full()
             .overflow_hidden()
             .bg(hsla(p.surface))
-            // Settings' frosted artwork (CDXC:AppModal 2026-12-26 on `ModalPalette::notice_on_glass`).
-            .children(crate::app::helpers::art_window_glass_backdrop(
-                gpui::Corners::default(),
-                p.light,
-            ))
             .font_family(MODAL_UI_FONT)
             .text_size(px(14.0))
             .line_height(px(20.0))

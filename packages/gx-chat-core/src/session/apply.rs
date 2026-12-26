@@ -160,7 +160,7 @@ pub fn apply_state_frame(
                 .resource_index
                 .share_with(|held| held.share_if_equal(index.clone()))
             {
-                *state.session.resource_index = index.into();
+                take_resource_index(state, index.into());
             }
         }
     }
@@ -210,6 +210,9 @@ pub fn apply_state_frame(
     if !stale_inbox {
         if let Some(requests) = frame.state.secret_requests.clone() {
             crate::extras::secret_requests::receive(state, requests);
+        }
+        if let Some(asks) = frame.state.owner_asks.clone() {
+            crate::extras::owner_asks::receive(state, asks);
         }
         if let Some(needs_you) = frame.state.needs_you.clone() {
             state.session.needs_you = Some(needs_you);
@@ -324,6 +327,25 @@ pub fn apply_agent_identity(state: &mut ChatState, patch: &AgentIdentity) {
 /// Both sides known and different. A field learned for the first time never counts as a change.
 fn differs(current: &Option<String>, next: &Option<String>) -> bool {
     matches!((current, next), (Some(current), Some(next)) if current != next)
+}
+
+/// The chat's new index. A page whose answers the user took back since the last one no longer
+/// counts as answered here, whatever this chat saw arrive before.
+fn take_resource_index(
+    state: &mut ChatState,
+    index: crate::questions::resource_index::ResourceIndex,
+) {
+    let before = std::mem::replace(&mut *state.session.resource_index, index);
+    let reopened: Vec<String> = (state.session.resource_index.view())
+        .newly_taken_back(before.view())
+        .cloned()
+        .collect();
+    for id in reopened {
+        state.extras.panels.answered_page_ids.remove(&id);
+        state.extras.panels.pending_page_submits.remove(&id);
+        state.extras.panels.page_question_counts.remove(&id);
+        crate::extras::inbox_catch_up::reopened(&mut state.extras.panels.inbox_catch_up, &id);
+    }
 }
 
 /// CDXC:AgentScreenDetection 2026-09-08 WHY:
@@ -927,7 +949,7 @@ pub fn apply_authoritative(
                 .resource_index
                 .share_with(|held| held.share_if_equal(index.clone()))
             {
-                *state.session.resource_index = index.into();
+                take_resource_index(state, index.into());
             }
         }
     }
@@ -973,6 +995,9 @@ pub fn apply_authoritative(
     if !stale_inbox {
         if let Some(requests) = result.state.secret_requests.clone() {
             crate::extras::secret_requests::receive(state, requests);
+        }
+        if let Some(asks) = result.state.owner_asks.clone() {
+            crate::extras::owner_asks::receive(state, asks);
         }
         if let Some(needs_you) = result.state.needs_you.clone() {
             state.session.needs_you = Some(needs_you);

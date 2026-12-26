@@ -1,0 +1,174 @@
+//! How a computer gets to another one: its Tailscale address, then its Easy Connect door, then
+//! the main computer, which has the same two ways to it. Whatever the way, the two ends check each
+//! other's certificate over it before anything is said.
+use super::*;
+
+/// Whom a way leads to: the other computer itself, or the main one that passes bytes on to it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum To {
+    Peer,
+    Hub,
+}
+
+/// The ways one computer has to another besides the addresses in their [`Pair`].
+pub trait Ways {
+    /// Where it is on Tailscale. `None` when it has no Tailscale.
+    fn tailscale(&self, _to: To, recorded: SocketAddr) -> Option<SocketAddr> {
+        Some(recorded)
+    }
+    /// A connection to its Easy Connect door, and how long its first answer may take. It opens
+    /// before anybody was reached, so only that answer says whether the way works.
+    fn door(&self, _to: To) -> Option<(TcpStream, Duration)> {
+        None
+    }
+    /// Its door worked a moment ago and Tailscale didn't.
+    fn door_first(&self, _to: To) -> bool {
+        false
+    }
+    fn door_answered(&self, _to: To, _answered: bool) {}
+    /// The way that got an answer in the end.
+    fn went(&self, _route: Route) {}
+    /// How long the main computer may take to get through to the other one.
+    fn hub_patience(&self) -> Duration {
+        HANDSHAKE
+    }
+}
+
+/// Only the addresses in the pair.
+pub struct Recorded;
+impl Ways for Recorded {}
+
+const HANDSHAKE: Duration = Duration::from_secs(5);
+
+fn nobody() -> anyhow::Error {
+    std::io::Error::from(ErrorKind::NotConnected).into()
+}
+
+fn both(ways: &dyn Ways, to: To) -> [bool; 2] {
+    let first = ways.door_first(to);
+    [first, !first]
+}
+
+pub(super) type Tls = StreamOwned<ClientConnection, TcpStream>;
+
+/// Opens the first way that works. Nothing but the greeting and the TLS handshake is sent, so
+/// trying the next one repeats nothing.
+pub(super) fn open_tls(
+    pair: &Pair,
+    me: &Identity,
+    backup: bool,
+    ways: &dyn Ways,
+) -> Result<(Route, Tls)> {
+    let from = pair.side(me)?;
+    let peer = &pair.ends[1 - from];
+    let config =
+        ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+            .with_protocol_versions(&[&rustls::version::TLS13])?
+            .with_root_certificates(roots(peer)?)
+            .with_client_auth_cert(me.certs(), me.key())?;
+    let config = Arc::new(config);
+    let targets = [
+        (To::Peer, peer.address, HOP_DIRECT),
+        (To::Hub, pair.hub, HOP_TO_HUB),
+    ];
+    let mut failed: Option<anyhow::Error> = None;
+    for (to, address, hop) in targets.into_iter().take(1 + usize::from(backup)) {
+        for through_door in both(ways, to) {
+            let route = match (to, through_door) {
+                (To::Hub, _) => Route::Backup,
+                (To::Peer, true) => Route::Easy,
+                (To::Peer, false) => Route::Direct,
+            };
+            let hub_patience = || match to {
+                To::Hub => ways.hub_patience(),
+                To::Peer => HANDSHAKE,
+            };
+            if !through_door {
+                let Some(address) = ways.tailscale(to, address) else {
+                    continue;
+                };
+                match connect(address, pair, from, hop) {
+                    // Somebody is there, so what goes wrong now is the answer.
+                    Ok(socket) => {
+                        return handshake(&config, socket, peer, route, hub_patience())
+                            .map(|tls| (route, tls))
+                    }
+                    Err(error) => failed = failed.or(Some(error)),
+                }
+                continue;
+            }
+            let Some((mut socket, patience)) = ways.door(to) else {
+                continue;
+            };
+            let opened = greet(&mut socket, pair, from, hop).and_then(|()| {
+                handshake(&config, socket, peer, route, patience.max(hub_patience()))
+            });
+            ways.door_answered(to, opened.is_ok());
+            if let Ok(tls) = opened {
+                return Ok((route, tls));
+            }
+        }
+    }
+    let failed = failed.unwrap_or_else(nobody);
+    Err(if backup {
+        failed.context("Neither the direct link nor its backup answered.")
+    } else {
+        failed
+    })
+}
+
+fn handshake(
+    config: &Arc<ClientConfig>,
+    socket: TcpStream,
+    peer: &End,
+    route: Route,
+    patience: Duration,
+) -> Result<Tls> {
+    let mut tls = StreamOwned::new(
+        ClientConnection::new(config.clone(), DNS.try_into()?)?,
+        socket,
+    );
+    let started = Instant::now();
+    let deadline = started + patience;
+    while tls.conn.is_handshaking() {
+        if let Err(e) = tls.conn.complete_io(&mut Handshake {
+            socket: &mut tls.sock,
+            deadline,
+        }) {
+            // The other side hangs up once its own deadline passes; a refusal comes at once.
+            // Through the hub, both can also mean that the computer behind it is off.
+            let late = timed_out(&e) || hung_up(&e) && started.elapsed() >= PREAUTH_DEADLINE;
+            let error = anyhow::Error::from(e);
+            return Err(if late && route == Route::Direct {
+                error.context(NoAnswer::Busy)
+            } else {
+                error
+            });
+        }
+    }
+    tls.sock.set_read_timeout(Some(Duration::from_secs(5)))?;
+    tls.sock.set_write_timeout(Some(Duration::from_secs(5)))?;
+    pin(tls.conn.peer_certificates(), peer)?;
+    Ok(tls)
+}
+
+/// The main computer's way to the one it passes bytes on to, and whether it is that one's door.
+pub(super) fn pass_on(pair: &Pair, from: usize, ways: &dyn Ways) -> Result<(bool, TcpStream)> {
+    let mut failed = None;
+    for through_door in both(ways, To::Peer) {
+        let opened = if through_door {
+            ways.door(To::Peer).map(|(mut socket, _)| {
+                greet(&mut socket, pair, from, HOP_FROM_HUB).map(|()| socket)
+            })
+        } else {
+            ways.tailscale(To::Peer, pair.ends[1 - from].address)
+                .map(|address| connect(address, pair, from, HOP_FROM_HUB))
+        };
+        match opened {
+            Some(Ok(socket)) => return Ok((through_door, socket)),
+            Some(Err(error)) => failed = failed.or(Some(error)),
+            None => {}
+        }
+    }
+    Err(failed.unwrap_or_else(nobody))
+}

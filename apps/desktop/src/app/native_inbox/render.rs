@@ -11,16 +11,17 @@ use gpui::{
 use gpui_component::{ElementExt as _, h_flex, v_flex};
 use serde_json::{Value, json};
 
-use super::menus::{PROJECTS_MENU, all_menu, project_menu, projects_menu};
+use super::menus::{PROJECTS_MENU, all_menu, project_menu, projects_menu, suggestions_menu};
 use super::motion::{Rows, Side, SplitFrame, finished_name, head_name};
 use super::page::{InboxPage, session_of};
 use super::parts::{
-    LOOK_AT_FINISHED, ROW_TEXT, at, finished_to_see, hint_tip, icon_at, icon_button, small_button,
-    suggestions_tile, urgent_tile,
+    LOOK_AT_FINISHED, ROW_TEXT, at, clear_button, finished_to_see, icon_at, icon_button,
+    small_button, suggestions_tile, urgent_tile,
 };
 use super::rows::text;
 use crate::app::element::count_badge;
 use crate::app::gx_store::{InboxSweep, can_sweep};
+use crate::app::helpers::floating_glass_active;
 use crate::app::helpers::workspace_column_background;
 use crate::app::native_chat::card_deck::CardDeck as _;
 use crate::app::native_chat::zoom::chat_scale;
@@ -30,6 +31,7 @@ use crate::app::screenshot_mode::masked_string;
 use crate::app::window::native_modal_kit::{
     ModalPalette, app_vertical_scrollbar, hsla, ui_hover_wash,
 };
+use crate::app::window::toast::{StandingUndo, standing_toast, standing_toast_room};
 
 /// The list stays readable on a wide window: titles and their buttons keep near each other.
 const LIST_WIDTH: f32 = 960.0;
@@ -373,21 +375,15 @@ impl InboxPage {
                     )
                     .when(can_sweep(project, InboxSweep::ClearFinished), |line| {
                         let id = SharedString::from(format!("inbox-finished-clear-{key}"));
-                        line.child(
-                            small_button(id, None, "Clear all", false, p)
-                                .tooltip(hint_tip(InboxSweep::ClearFinished))
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    cx.stop_propagation();
-                                    let project = Some(clear.clone());
-                                    this.with_app(cx, move |app, cx| {
-                                        app.gx_store_sweep_inbox(
-                                            InboxSweep::ClearFinished,
-                                            project,
-                                            cx,
-                                        )
-                                    });
-                                })),
-                        )
+                        line.child(clear_button(id, p).on_click(cx.listener(
+                            move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                let project = Some(clear.clone());
+                                this.with_app(cx, move |app, cx| {
+                                    app.gx_store_sweep_inbox(InboxSweep::ClearFinished, project, cx)
+                                });
+                            },
+                        )))
                     })
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if !this.finished.remove(&finished_key) {
@@ -419,9 +415,11 @@ impl InboxPage {
         let key = group.key();
         let folded = self.folded.contains(key);
         let wash = ui_hover_wash(p.foreground);
-        let read = InboxSweep::DismissSuggestions;
-        let reads = group == Group::Suggestions
-            && (rows.iter()).any(|(project, _)| can_sweep(project, read));
+        let menu = match group {
+            Group::Urgent => Vec::new(),
+            Group::Suggestions => suggestions_menu(rows.iter().map(|(project, _)| *project)),
+        };
+        let hovered = SharedString::from(format!("inbox-group-hover-{key}"));
         let color = match group {
             Group::Urgent => gpui::rgb(QUESTION_COLOR),
             Group::Suggestions => p.muted,
@@ -438,6 +436,7 @@ impl InboxPage {
                     (54.0, 18.0),
                     h_flex()
                         .id(SharedString::from(format!("inbox-group-{key}")))
+                        .group(hovered.clone())
                         .w_full()
                         .h(at(36.0))
                         .pr(at(8.0))
@@ -482,24 +481,9 @@ impl InboxPage {
                                     cx.notify();
                                 })),
                         )
-                        .when(reads, |head| {
-                            head.child(
-                                small_button(
-                                    "inbox-suggestions-dismiss",
-                                    None,
-                                    read.menu_row().0,
-                                    false,
-                                    p,
-                                )
-                                .tooltip(hint_tip(read))
-                                .on_click(cx.listener(
-                                    move |this, _, _, cx| {
-                                        this.with_app(cx, move |app, cx| {
-                                            app.gx_store_sweep_inbox(read, None, cx)
-                                        });
-                                    },
-                                )),
-                            )
+                        .when(!menu.is_empty(), |head| {
+                            let id = "inbox-suggestions-more".into();
+                            head.child(self.more_button(id, hovered, menu, p, cx))
                         }),
                 ),
             );
@@ -660,36 +644,36 @@ impl InboxPage {
         Some(column.into_any_element())
     }
 
-    /// "Allow: Send the test order" with Undo, while it can still be taken back.
-    fn render_undo(&self, p: &ModalPalette, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// The newest thing done from the list, with Undo while it can still be taken back.
+    fn render_done(
+        &self,
+        p: &ModalPalette,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let app = self.app.upgrade()?;
-        let words = app.read(cx).gx_store.inbox.held()?.words.clone();
+        let (what, title, can) = {
+            let app = app.read(cx);
+            let (held, can) = app.gx_store.inbox.held()?;
+            let (what, title) = held.words.split_once(": ").unwrap_or((&held.words, ""));
+            (what.to_string(), title.to_string(), can)
+        };
+        let undo = can.then(|| {
+            let press = cx.listener(|this, _: &(), _, cx| {
+                this.with_app(cx, |app, cx| app.gx_store_undo_inbox_answer(cx))
+            });
+            StandingUndo {
+                key: None,
+                press: Box::new(move |window, cx| press(&(), window, cx)),
+            }
+        });
+        let frosted = floating_glass_active(window);
+        let toast = standing_toast("inbox-undo", &what, &title, undo, frosted);
         Some(
-            h_flex()
-                .flex_shrink_0()
-                .w_full()
-                .px(at(16.0))
-                .py(at(8.0))
-                .gap(at(10.0))
-                .justify_center()
+            standing_toast_room(16.0, Some(toast))
+                .mb(px(12.0))
                 .border_t_1()
                 .border_color(hsla(p.hairline))
-                .child(icon_at("titlebar/check.svg", 15.0, p.muted))
-                .child(
-                    div()
-                        .min_w_0()
-                        .truncate()
-                        .text_size(at(13.0))
-                        .text_color(hsla(p.foreground))
-                        .child(masked_string(words)),
-                )
-                .child(
-                    small_button("inbox-undo", None, "Undo", false, p).on_click(cx.listener(
-                        |this, _, _, cx| {
-                            this.with_app(cx, |app, cx| app.gx_store_undo_inbox_answer(cx))
-                        },
-                    )),
-                )
                 .into_any_element(),
         )
     }
@@ -997,7 +981,10 @@ impl Render for InboxPage {
         }
         let alone = (run.is_none() || split.moving()).then(|| self.render_alone(&split, &p, cx));
         let top = self.render_top(run.as_ref().map(|run| run.phase), split.comes, &p, cx);
-        let undo = run.is_none().then(|| self.render_undo(&p, cx)).flatten();
+        let undo = run
+            .is_none()
+            .then(|| self.render_done(&p, window, cx))
+            .flatten();
         let Some(shown) = run.clone().or_else(|| self.split.leaving().cloned()) else {
             return page
                 .child(top)

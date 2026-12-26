@@ -211,6 +211,18 @@ impl GhostexGpuiApp {
             }
             return;
         }
+        // Import answers in the menu of a page's row (native_chat/work_cards/row_parts.rs).
+        if message.get("type").and_then(serde_json::Value::as_str) == Some("importPageAnswers") {
+            let remote = self
+                .remote_project_for_terminal_target(GpuiEngineTerminalEventTarget::Agents(
+                    session_id,
+                ))
+                .and_then(|project| {
+                    self.gpui_remote_gxserver_request_target(&project.remote_machine_id)
+                });
+            self.import_answers_to_page(remote, cx);
+            return;
+        }
         if message.get("type").and_then(serde_json::Value::as_str) == Some("shareVisualPage") {
             if let Some(page_id) = message
                 .get("pageId")
@@ -452,6 +464,10 @@ impl GhostexGpuiApp {
                     cx,
                 );
             }
+            return;
+        }
+        if action == "answerOwnerAsk" {
+            self.answer_owner_ask_of_chat(session_id, &message, cx);
             return;
         }
         // The offline-computer card (remote_conn/chat_computers.rs): a message to the chat's

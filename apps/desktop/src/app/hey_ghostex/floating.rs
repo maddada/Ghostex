@@ -23,6 +23,15 @@ impl GhostexGpuiApp {
             redraw.update(cx, |_, cx| cx.notify());
         }
     }
+
+    /// What was drawn on the pictures of the screens changed. They are as big as the screens, so
+    /// they don't draw themselves again with every word and every sound.
+    pub(super) fn redraw_hey_ghostex_ink(&self, cx: &mut App) {
+        if let Some(ink) = &self.hey_ghostex.ink {
+            ink.update(cx, |_, cx| cx.notify());
+        }
+        self.redraw_hey_ghostex(cx);
+    }
 }
 
 pub(super) fn watch<V: 'static>(
@@ -32,6 +41,13 @@ pub(super) fn watch<V: 'static>(
     let redraw = app
         .upgrade()
         .and_then(|app| app.read(cx).hey_ghostex.redraw.clone());
+    watch_only(redraw, cx)
+}
+
+pub(super) fn watch_only<V: 'static>(
+    redraw: Option<Entity<Redraw>>,
+    cx: &mut Context<V>,
+) -> Subscription {
     match redraw {
         Some(redraw) => cx.observe(&redraw, |_, _, cx| cx.notify()),
         None => Subscription::new(|| {}),

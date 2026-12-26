@@ -8,9 +8,10 @@
 //! SEE-ALSO: executor@2.0.0-beta.89 packages/app-management/src/implementation/{hosts,node-auth}.ts
 //! and apps/local/server/src/implementation/cli.ts.
 use serde_json::{json, Value};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
+pub(super) const PORT: u16 = 4312;
 pub(super) const LOCAL_DASHBOARD: &str = "http://127.0.0.1:4312";
 const REFUSED: &str = "Local Executor needs its standard loopback service at 127.0.0.1:4312. Check its service settings on this computer. No hosted fallback.";
 
@@ -61,7 +62,7 @@ pub(super) fn choose(local: bool) -> Result<(), String> {
     Ok(())
 }
 
-fn directory() -> Result<PathBuf, String> {
+pub(super) fn directory() -> Result<PathBuf, String> {
     let home = crate::resume_lookup::home_dir();
     if !home.is_absolute() {
         return Err(REFUSED.into());
@@ -140,13 +141,21 @@ pub(super) fn check_service(require_running: bool) -> Result<(), String> {
 
 /// Keep the temporary directory alive for the lifetime of the CLI, including
 /// stdio MCP. The app database and service registration stay in the standard
-/// directory. No hosted origin, pasted bearer, dashboard override or proxy.
+/// directory. The background service itself is started from a folder that stays
+/// (service.rs), before any of these clients run.
 pub(super) fn isolate(command: &mut Command) -> Result<tempfile::TempDir, String> {
     check_service(false)?;
     let client = tempfile::Builder::new()
         .prefix("ghostex-executor-")
         .tempdir()
         .map_err(|_| REFUSED)?;
+    isolate_in(command, client.path())?;
+    Ok(client)
+}
+
+/// Runs `command` in `home`, an empty folder, against the standard local service: no hosted
+/// origin, pasted bearer, dashboard override or proxy.
+pub(super) fn isolate_in(command: &mut Command, home: &Path) -> Result<(), String> {
     for (key, _) in std::env::vars_os() {
         let upper = key.to_string_lossy().to_ascii_uppercase();
         if (upper.starts_with("EXECUTOR_")
@@ -163,13 +172,13 @@ pub(super) fn isolate(command: &mut Command) -> Result<tempfile::TempDir, String
         }
     }
     command
-        .current_dir(client.path())
-        .env("HOME", client.path())
-        .env("USERPROFILE", client.path())
+        .current_dir(home)
+        .env("HOME", home)
+        .env("USERPROFILE", home)
         .env("EXECUTOR_DATA_DIR", directory()?)
-        .env("EXECUTOR_PORT", "4312")
+        .env("EXECUTOR_PORT", PORT.to_string())
         .env("EXECUTOR_NO_UPDATE_CHECK", "1")
         .env("EXECUTOR_DISABLE_ANALYTICS", "1")
         .env("NO_PROXY", "localhost,127.0.0.1,::1");
-    Ok(client)
+    Ok(())
 }

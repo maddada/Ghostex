@@ -8,6 +8,8 @@
 //! User, after a new Linux computer's ask to link its agents with an existing one showed no Approve on the phone: "Yes, add the push". A request that lets a new device or computer in (a phone or a computer pairing through `/api/pairDevice`, a server link: the `pairing.request` entry while it waits) now reaches the bell and pushes the paired phones, as an exception to "a request still waiting for your approval" above; every other waiting request still doesn't, the SSH pairing's ask (`/api/pairOverSsh`) included. Tapping it only opens that computer's Approvals page on the phone (`data.url` `ghostex://approvals`, apps/mobile/app/src/app/deepLinkHandler.ts); it never approves and has no approve action, so approving stays the person's own tap there.
 //! CDXC:Security 2026-12-06 FIX:
 //! Security review of #1253: the push named the asker by the name it chose itself, and its title was the log entry's summary, which on the SSH pairing path carries a diagnostic reason; an agent may start an SSH pairing (`/api/pairOverSsh` takes the token file), so it could have sent a made-up prompt or diagnostic text to the push relay. The push and its bell row now say only fixed words with this computer's own name ("A device asks to pair with M7-Desktop", "A computer asks to link with M7-Desktop"), never the asker's text and never the three words, and only the entries `/api/pairDevice` writes with its fixed summaries (`DEVICE_PAIRING_SUMMARIES`, `SERVER_LINK_SUMMARY`) count; the SSH path's entry is no door request here.
+//! CDXC:Security 2026-12-26 DECISION: User, of the "Raise the cloud box limit?" card: "it has to be a blocker so I can notice it, and it gets a notification on my phone". What agents ask gxserver itself for and only the user may allow alerts as a blocked question of its chat (owner_asks/), not from here; every other waiting approval stays as decided above.
+//!
 //! CDXC:Security 2026-11-08 WHY: the shared token is used by this computer's own app as much as by agents, so on its own it does not make an action "someone else's"; the sensitive ones it can reach go through a signed approval, which the rule above already covers by action.
 
 use std::sync::{Arc, OnceLock};
@@ -53,6 +55,8 @@ const OPENING_ACTIONS: &[&str] = &[
     "easyConnect.allowList",
     "easyConnectPorts",
     "easyConnect.ports",
+    PHONE_KEY_LEFT,
+    PHONE_CAME,
     // Remote screen (remote_screen/switch.rs)
     "remoteScreen.enable",
     // Connected computers (`computers.grant` only when a signed approval let it in, below)
@@ -82,6 +86,14 @@ const OPENING_ACTIONS: &[&str] = &[
     // Installing Collab: downloads a component and runs it
     "installExtensionComponent",
 ];
+
+/// A phone was removed, but its SSH key stays here until somebody clicks Delete the key
+/// (connected_computers/mesh/phone_rows.rs). Nobody may be looking at this computer.
+pub(crate) const PHONE_KEY_LEFT: &str = "computers.phoneKeyLeft";
+
+/// A phone approved for all of the computers can use this one since its update to a Ghostex that
+/// knows of that. Somebody may have removed it here before.
+pub(crate) const PHONE_CAME: &str = "computers.phoneCame";
 
 /// Actor kinds that are not you at this computer: an agent's own session token, a paired phone,
 /// another computer's agents, an extension, a Collab guest.
@@ -325,6 +337,23 @@ pub(crate) fn security_notification_session_id(seq: u64) -> String {
 
 /// The bell row's title, subtitle and body for an entry.
 pub(crate) fn notification_text(entry: &StoredEntry) -> (String, String, String) {
+    if entry.action == PHONE_KEY_LEFT {
+        // SEE-ALSO: `SENT` in packages/i18n/src/sent.rs.
+        let body = "It was removed, but its SSH key is still there. Click Delete the key in Settings › Devices on that computer.";
+        return (
+            entry.summary.clone(),
+            "Check this was you".into(),
+            body.into(),
+        );
+    }
+    if entry.action == PHONE_CAME {
+        // SEE-ALSO: `SENT` in packages/i18n/src/sent.rs.
+        return (
+            entry.summary.clone(),
+            "You approved it for all your computers".into(),
+            "Remove it in Settings › Devices if you don't want that.".into(),
+        );
+    }
     let outcome = match entry.outcome.as_str() {
         "pending" => "Waiting for your approval",
         "approved" => "Approved by you",
@@ -462,6 +491,7 @@ fn notify_feed_and_phones(
                 occurred_at_ms,
                 worker: false,
                 open_session_id: None,
+                inbox_item: None,
                 url: shape.url,
                 screen_target: None,
             });

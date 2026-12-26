@@ -112,7 +112,6 @@ impl GhostexGpuiApp {
                             // Approvals put aside with Escape or Close, as on the desktop
                             // (notice_modal_host.rs).
                             .children(self.render_approvals_waiting_pill(compact, cx))
-                            .children(self.render_web_work_button(cx))
                             .children(self.render_web_session_details_button(cx))
                             .child(self.render_web_header_more_button(cx))
                             // With the side panel open they end its tab strip instead.
@@ -244,81 +243,6 @@ impl GhostexGpuiApp {
         } else {
             workspace_background_color()
         }
-    }
-
-    /// The Work button, as the desktop header draws it (`render/workarea_header/work_button.rs`):
-    /// the open chat's Work panel, no count badge; Session details makes way while
-    /// it opens.
-    fn render_web_work_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let session = self.web_visible_session()?;
-        if self.web_shows_terminal(session) {
-            return None;
-        }
-        let open = {
-            let view = self.native_chats.get(session)?.1.read(cx);
-            if !view.work_panel_available() {
-                return None;
-            }
-            view.work_panel_shown()
-        };
-        let key = session.to_sidebar_session_id();
-        let bounds = self.work_button_bounds.clone();
-        let text = titlebar_active_text_color();
-        Some(
-            div()
-                .id("web-header-work")
-                .role(gpui::Role::Button)
-                .aria_label("Work")
-                .aria_expanded(open)
-                .flex()
-                .flex_none()
-                .items_center()
-                .gap(px(5.0))
-                .px(px(6.0))
-                .py(px(3.0))
-                .rounded(px(6.0))
-                .cursor_pointer()
-                .when(open, |button| button.bg(titlebar_popup_menu_hover_color()))
-                .hover(|button| button.bg(titlebar_popup_menu_hover_color()))
-                .child(
-                    gpui::svg()
-                        .path("titlebar/layout-board-split.svg")
-                        // The desktop header's sizing rule: a solid shape drawn to about 11px
-                        // (render/workarea_header/header_pins.rs `header_icon_size`).
-                        .size(px(15.0))
-                        .flex_none()
-                        .text_color(text),
-                )
-                .child(div().text_size(px(12.0)).text_color(text).child("Work"))
-                .tooltip(move |window, cx| {
-                    Tooltip::new(if open {
-                        "Hide work items"
-                    } else {
-                        "Show work items"
-                    })
-                    .build(window, cx)
-                })
-                .on_click(cx.listener(move |app, _, window, cx| {
-                    let Some(session) = app.web_visible_session().cloned() else {
-                        return;
-                    };
-                    let Some((_, view)) = app.native_chats.get(&session).cloned() else {
-                        return;
-                    };
-                    let details_put_away = !view.read(cx).work_panel_shown_or_closing()
-                        && app.session_details_choices.is_open(&key);
-                    if details_put_away {
-                        app.session_details_choices.set(&key, false);
-                    }
-                    let anchor = app.work_button_bounds.get();
-                    view.update(cx, |view, cx| {
-                        view.toggle_work_panel_from_header(anchor, details_put_away, window, cx)
-                    });
-                    cx.notify();
-                }))
-                .on_prepaint(move |painted, _, _| bounds.set(painted))
-                .into_any_element(),
-        )
     }
 
     /// The Session details button, as the desktop header draws it

@@ -19,7 +19,9 @@ use serde_json::{Value, json};
 use web_time::Instant;
 
 use super::clear_all::{InboxSweep, remove_answers};
-use super::{HeldInboxAnswer, InboxAnswer, InboxHost, InboxItemRef, OUT_OF_REACH, UNDO, gx_rpc};
+use super::{
+    HeldInboxAnswer, InboxAnswer, InboxHost, InboxItemRef, OUT_OF_REACH, UNDO_MANY, gx_rpc,
+};
 use crate::GhostexGpuiApp;
 
 /// A press waiting out its Undo.
@@ -122,12 +124,12 @@ impl GhostexGpuiApp {
         host.leaving
             .extend(answers.iter().map(|answer| answer.item.clone()));
         host.leaving.extend(copies.iter().cloned());
-        host.held.retain(|held| held.until > Instant::now());
-        host.held.push(HeldInboxAnswer {
+        host.note_held(HeldInboxAnswer {
             id: id.clone(),
             answers: Vec::new(),
             words,
-            until: Instant::now() + UNDO,
+            until: Instant::now() + UNDO_MANY,
+            way_back: None,
         });
         host.taking.push(Waiting {
             id: id.clone(),
@@ -137,7 +139,7 @@ impl GhostexGpuiApp {
         });
         self.gx_store_join_inbox(cx);
         cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(UNDO).await;
+            cx.background_executor().timer(UNDO_MANY).await;
             let _ = this.update(cx, |this, cx| {
                 this.gx_store_send_many(&id, cx);
                 cx.notify();
@@ -149,7 +151,6 @@ impl GhostexGpuiApp {
     /// The Undo is over: each row's own command goes out, one after the other on a computer.
     fn gx_store_send_many(&mut self, id: &str, cx: &mut gpui::Context<Self>) {
         let host = &mut self.gx_store.inbox;
-        host.held.retain(|held| held.id != id);
         let Some(at) = host.taking.iter().position(|waiting| waiting.id == id) else {
             return;
         };

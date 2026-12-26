@@ -39,7 +39,7 @@ mod types;
 
 pub use caller::CALLER_SESSION_HEADER;
 pub(crate) use caller::{
-    actor_of_caller, claimed_session, current as current_caller, note_approval, request_approval,
+    actor_of_caller, claimed_session, current as current_caller, note_approval,
     token_file_names_session, with_caller, within as within_caller,
     within_sync as within_caller_sync, Caller,
 };
@@ -49,7 +49,9 @@ pub use http::SECURITY_LOG_ENDPOINT;
 pub(crate) use notify::install_notifier;
 #[cfg(test)]
 pub(crate) use notify::{is_quiet_agent_action, notifies};
-pub(crate) use notify::{DEVICE_PAIRING_SUMMARIES, SERVER_LINK_SUMMARY};
+pub(crate) use notify::{
+    DEVICE_PAIRING_SUMMARIES, PHONE_CAME, PHONE_KEY_LEFT, SERVER_LINK_SUMMARY,
+};
 pub use types::{Action, Actor, ApprovalRef, Outcome};
 
 use std::sync::{Arc, OnceLock};

@@ -112,7 +112,7 @@ impl UpdatesTab {
             p,
             FoldRow {
                 id: "settings-updates-checks-fold",
-                label: "Checking for updates",
+                label: "Checking for updates".into(),
                 open,
                 frame: FoldFrame::PanelHeader,
                 trailing: (!open).then(|| {

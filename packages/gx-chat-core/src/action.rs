@@ -93,6 +93,8 @@ action_kinds! {
     PageChangeFailed => "pageChangeFailed",
     WithdrawPage => "withdrawPage",
     UndoWithdrawPage => "undoWithdrawPage",
+    TakeBackAnswer => "takeBackAnswer",
+    PutAnswerBack => "putAnswerBack",
     RequestPageChanges => "requestPageChanges",
     SnoozeWorkAsk => "snoozeWorkAsk",
     SetWorkTopic => "setWorkTopic",
@@ -133,6 +135,8 @@ action_kinds! {
     BringBackSideChat => "bringBackSideChat",
     DeleteSideChat => "deleteSideChat",
     AnswerSecretRequest => "answerSecretRequest",
+    AnswerOwnerAsk => "answerOwnerAsk",
+    OwnerAskSettled => "ownerAskSettled",
     // The cards above the chat box the core makes itself (extras/composer_cards.rs).
     ComposerCard => "composerCard",
     AnswerRelayedApproval => "answerRelayedApproval",

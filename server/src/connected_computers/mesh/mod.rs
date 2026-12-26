@@ -10,18 +10,32 @@
 //! CDXC:RemotePairing 2026-12-22 WHY:
 //! A computer is known here by its place in the mesh (`MemberId`), not by its server id: another
 //! computer of the mesh can claim any server id, but not the certificate behind a place.
+mod door;
+mod easy;
 mod links;
 mod manage;
+mod phone_lines;
+mod phone_page;
+mod phone_removal;
+mod phone_rows;
+mod phones;
 mod requests;
 mod sync;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use door::use_helpers;
+pub(super) use door::{moved_to, ways_to};
 pub(super) use links::{
     accepts_source, authorizes, checking, is_mesh_link, list, lookup, off, send, shut_out,
     usable_link, CHECKING,
 };
 pub(crate) use manage::manage;
+pub(crate) use phone_page::{phone_page, ENDPOINT as PHONES_ENDPOINT};
+pub(crate) use phone_removal::{
+    has_others, phone_paired, phone_removed, still_open as phones_still_open, wait_for_the_others,
+};
+pub(crate) use phone_rows::{phones_everywhere, use_phones};
 pub(crate) use requests::{
     end_stale as end_stale_requests, requests, ENDPOINT as REQUESTS_ENDPOINT,
 };
@@ -32,7 +46,7 @@ use crate::paths::GxserverPaths;
 use anyhow::{ensure, Context, Result};
 use ghostex_pair_route::{
     mesh::{Access, Listed, MemberId, Mesh},
-    Identity, Pair,
+    Identity, Pair, Route,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -127,7 +141,7 @@ struct View {
 struct Heard {
     at_ms: i64,
     agreement: Id,
-    direct: bool,
+    route: Route,
 }
 
 /// This computer's fresh identity while its owner lets it in.
@@ -152,6 +166,8 @@ struct State {
     /// count either.
     unchecked: u64,
     heard: BTreeMap<MemberId, Heard>,
+    easy: easy::Easy,
+    phones: phones::Book,
 }
 
 static MESH: Mutex<Option<State>> = Mutex::new(None);
@@ -243,7 +259,12 @@ impl State {
             checked_ms: None,
             unchecked: 0,
             heard: BTreeMap::new(),
+            easy: easy::Easy::load(paths),
+            phones: phones::Book::load(paths),
         };
+        if let Some(joined) = &state.saved.joined {
+            state.phones.started_in(&joined.mesh);
+        }
         state.refresh();
         Ok(state)
     }
@@ -253,6 +274,9 @@ impl State {
         if let Some(mesh) = self.mesh().cloned() {
             self.heard.retain(|id, _| mesh.member(id).is_some());
         }
+        let mesh = self.saved.joined.as_ref().map(|j| &j.mesh);
+        self.easy.follow(mesh);
+        self.phones.follow(mesh);
     }
 
     fn mesh(&self) -> Option<&Mesh> {
@@ -478,6 +502,8 @@ impl After {
         }
         cut_older_links(paths, self.cut_off);
         sync::wake();
+        door::wake();
+        phone_rows::wake();
     }
 }
 
@@ -532,9 +558,15 @@ fn start(paths: &GxserverPaths, server_id: &str) -> Result<()> {
     if joined {
         // The records still count while Tailscale is down; the listener comes up on its own.
         let _ = pairs::local_node(paths, server_id);
-        sync::run();
+        run(paths);
     }
     Ok(())
+}
+
+/// The rounds and the door go on until gxserver ends.
+fn run(paths: &GxserverPaths) {
+    sync::run();
+    door::run(paths);
 }
 
 pub(crate) fn restore(paths: &GxserverPaths, server_id: &str) {

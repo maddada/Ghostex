@@ -625,6 +625,23 @@ impl GpuiAppModalKind {
         self.window_size_for_open(open_message)
     }
 
+    /// Whether the window's frame draws the one background of the app's dialogs
+    /// (`card_glass`, CDXC:AppModal 2026-12-26 in helpers/frozen_glass.rs) under a clear content.
+    /// Settings and the windows that share its look, Live pages, the setup window and an
+    /// extension's page draw their own.
+    pub(crate) fn on_card(self) -> bool {
+        !self.uses_settings_slot()
+            && !matches!(
+                self,
+                Self::ThemeEditor
+                    | Self::AgentsHub
+                    | Self::GbotSettings
+                    | Self::Onboarding
+                    | Self::VisualPage
+                    | Self::Extension(_)
+            )
+    }
+
     /// Whether the window opens in Settings' own slot, which other dialogs leave open: Settings in
     /// every entry, and the Docs window, which is "a popup just like settings" (CDXC:GhostexDocs
     /// 2026-12-18 in server/src/docs_site/mod.rs). Docs and Settings take each other's place.

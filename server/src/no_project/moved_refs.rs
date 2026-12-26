@@ -94,6 +94,16 @@ pub(crate) fn followed_ref(session_ref: &str) -> Option<String> {
     Some(format!("{server}:{to_project}:{to_session}"))
 }
 
+/// Where the session `(project, session)` is now.
+pub(crate) fn followed_pair(project: &str, session: &str) -> (String, String) {
+    let pair = (project.to_string(), session.to_string());
+    let moved = moves()
+        .read()
+        .ok()
+        .and_then(|moves| moves.get(&pair).cloned());
+    moved.unwrap_or(pair)
+}
+
 /// Records sessions moved from project `from` to `to` (`(old session id, new session id)`), and
 /// adds each one's old ref to its `movedFromRefs`. Publish the map with load only after commit.
 pub(crate) fn record(

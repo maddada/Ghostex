@@ -385,8 +385,19 @@ impl GhostexGpuiApp {
             .collect()
     }
 
+    /// A chat or terminal can move to a popup, a browser tab can't.
+    pub(crate) fn session_can_pop_out(&self, session_id: TerminalSessionId) -> bool {
+        self.agents_workspace.session(session_id).map_or_else(
+            || self.island_key_for_shell_session(session_id).is_some(),
+            |session| session.agent_icon != Some("browser"),
+        )
+    }
+
     /// The session the header's button and the hotkey act on: the focused pane's.
     pub(crate) fn session_popup_focused_target(&self) -> Option<TerminalSessionId> {
+        if self.islands_on() {
+            return self.islands_focused_shell_session();
+        }
         if !self.agents_workspace_visible() {
             return None;
         }

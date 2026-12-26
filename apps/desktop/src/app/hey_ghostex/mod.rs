@@ -7,8 +7,9 @@
 //! - `pen.rs`: the pictures of the screens the user draws on; `picture.rs` cuts out each circle,
 //!   `early.rs` takes in what is drawn before the pen is there, and `said.rs` finds the word each
 //!   circle belongs to.
-//! - `card.rs`: the card with the words, drawn on the screen being drawn on or in a window of its own
-//!   (`card_window.rs`) while the mouse is free; `card_list.rs` draws the chats to pick from.
+//! - `card_scene.rs`: what the card shows for where the talk is; `card.rs` draws it with the springs
+//!   that carry it from one to the next (`card_motion.rs`), `card_words.rs` the words and
+//!   `card_list.rs` the chats to pick from; `card_window.rs` is its window.
 //! - `tab.rs`: the tab at the screen's edge that shows it is listening.
 //! - `send.rs`: which chat (gxserver's `/api/heyGhostexPick`), the time to undo it, and the
 //!   message; `chats.rs` has every chat there is, and `back.rs` undoes, brings back and moves.
@@ -23,7 +24,10 @@
 mod back;
 mod card;
 mod card_list;
+mod card_motion;
+mod card_scene;
 mod card_window;
+mod card_words;
 mod chats;
 mod early;
 mod floating;

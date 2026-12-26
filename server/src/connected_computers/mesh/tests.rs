@@ -8,6 +8,7 @@ use ring::{
     rand::SystemRandom,
     signature::{EcdsaKeyPair, KeyPair, ECDSA_P256_SHA256_ASN1_SIGNING},
 };
+use serde_json::json;
 
 struct Owner(EcdsaKeyPair);
 impl Owner {
@@ -585,4 +586,134 @@ fn removing_the_saved_connection_here_shuts_the_mesh_link_until_allowed() {
     assert!(!usable_link("S2") && usable_link("S3"));
     // It isn't the mesh saying no, so a connection saved again works on its own.
     assert!(!off("S2"));
+}
+
+#[test]
+fn easy_connect_stays_off_until_the_owner_turns_it_on_again() {
+    use ghostex_pair_route::easy::{Doors, Rule, Rules};
+    let _serial = crate::connected_computers::tests::serial();
+    crate::connected_computers::tests::reset();
+    let mut f = fixture([ON, ON, ON]);
+    let paths = f.state.paths.clone();
+    let rule = |f: &Fixture, on: bool| {
+        let rule = f.state.easy.rules().set(f.mesh(), &f.ids[0], on, 0);
+        let body = rule.unwrap().body().unwrap();
+        let payload = Rule::signing_payload(&body);
+        let signature = f.owner.0.sign(&SystemRandom::new(), &payload).unwrap();
+        Rules::one(Signed {
+            body,
+            signature: STANDARD.encode(signature),
+        })
+    };
+    let take = |f: &mut Fixture, rules: &Rules, app: bool| {
+        let merge =
+            |easy: &mut easy::Easy, mesh: &Mesh| easy.merge(rules, &Doors::default(), mesh, app);
+        f.state.with_easy(merge).unwrap()
+    };
+    assert!(f.state.easy_on() && !f.state.easy.has_to_hear(&f.ids[1]));
+    let off = rule(&f, false);
+    assert!(take(&mut f, &off, false) && !f.state.easy_on());
+    // S2 may still have its door open until it says it knows.
+    assert!(f.state.easy.has_to_hear(&f.ids[1]));
+    let (s2, mesh_now) = (f.ids[1].clone(), f.mesh().clone());
+    let theirs = f.state.easy.part(&mesh_now, false);
+    assert!(f.state.easy.same(&s2, &theirs, &mesh_now));
+    f.state = State::load(&paths, "S1").unwrap();
+    assert!(!f.state.easy_on() && !f.state.easy.has_to_hear(&s2));
+    assert!(f.state.easy.has_to_hear(&f.ids[2]));
+    let on = rule(&f, true);
+    assert!(take(&mut f, &on, false) && f.state.easy_on());
+
+    // A file that can't be read may have said off: only the app here says otherwise.
+    std::fs::write(paths.root_dir.join("pairing/computer-doors.json"), "{").unwrap();
+    f.state = State::load(&paths, "S1").unwrap();
+    assert!(!f.state.easy_on());
+    take(&mut f, &on, false);
+    assert!(!f.state.easy_on());
+    let on = rule(&f, true);
+    take(&mut f, &on, true);
+    assert!(f.state.easy_on());
+}
+
+/// A phone, approved for all of the computers at `at_ms` by this one's owner. Returns its key.
+fn approve_phone(f: &mut Fixture, at_ms: u64) -> String {
+    use ghostex_pair_route::phones::{Card, Hosts, LetIn, Phone, Phones};
+    let phone = Owner::new();
+    let sign = |by: &Owner, body: String, payload: &[u8]| Signed {
+        signature: STANDARD.encode(by.0.sign(&SystemRandom::new(), payload).unwrap()),
+        body,
+    };
+    let card = Card {
+        device_key: phone.public(),
+        name: "iPhone".into(),
+        platform: "ios".into(),
+        ssh_key: "ssh-ed25519 AAAA phone".into(),
+        easy_key: None,
+        approver_key: None,
+        n: 1,
+    };
+    let body = serde_json::to_string(&card).unwrap();
+    let card = sign(&phone, body.clone(), &Card::signing_payload(&body));
+    let known = f.state.phones.phones().clone();
+    let let_in = LetIn::new(f.mesh(), &f.ids[0], &card, &known, at_ms).unwrap();
+    let body = let_in.body().unwrap();
+    let let_in = sign(&f.owner, body.clone(), &LetIn::signing_payload(&body));
+    let one = Phones::one(Phone::new(card, let_in));
+    let merge = |book: &mut phones::Book, mesh: &Mesh| book.merge(&one, &Hosts::default(), mesh);
+    assert!(f.state.with_phones(merge).unwrap());
+    phone.public()
+}
+
+#[test]
+fn a_phone_from_before_the_update_is_said_once_and_a_later_one_never() {
+    let _serial = crate::connected_computers::tests::serial();
+    crate::connected_computers::tests::reset();
+    let mut f = fixture([ON, ON, ON]);
+    let paths = f.state.paths.clone();
+    // It joined while it knew of phones already.
+    let known = approve_phone(&mut f, 1);
+    assert!(!f.state.phones.came_with_the_update(&known));
+
+    // As after an update: in the mesh, without the file.
+    std::fs::remove_file(paths.root_dir.join("pairing/computer-phones.json")).unwrap();
+    f.state = State::load(&paths, "S1").unwrap();
+    let before = approve_phone(&mut f, 1);
+    f.state = State::load(&paths, "S1").unwrap();
+    assert!(f.state.phones.came_with_the_update(&before));
+    assert!(!f.state.phones.came_with_the_update(&before));
+    let after = approve_phone(&mut f, now_ms().unsigned_abs() + 1000);
+    assert!(!f.state.phones.came_with_the_update(&after));
+}
+
+#[test]
+fn a_computer_that_is_out_goes_on_naming_where_a_removed_phone_still_is() {
+    let _serial = crate::connected_computers::tests::serial();
+    crate::connected_computers::tests::reset();
+    let mut f = fixture([ON, ON, ON]);
+    let paths = f.state.paths.clone();
+    let key = approve_phone(&mut f, 1);
+    // S2 has a Ghostex from before phones, which is known without hearing it again.
+    f.state.phones.heard(&f.ids[1], false);
+    f.state = State::load(&paths, "S1").unwrap();
+    assert!(f.state.phones.take_out(&key, "iPhone", false));
+    // This computer has yet to end what else that phone paired here.
+    assert!(f.state.phones.unfollowed().contains_key(&key));
+    f.state.drop_closed();
+    *mesh() = Some(f.state);
+    let line = |why: [&str; 2]| {
+        let at = |n: usize| json!({"name":format!("Computer {}", n + 2),"why":why[n],"sure":false});
+        vec![json!({"phone":"iPhone","at":[at(0), at(1)]})]
+    };
+    assert_eq!(phones_still_open(), line(["update", "offline"]));
+
+    f.state = mesh().take().unwrap();
+    let _ = f.remove("S1");
+    *mesh() = Some(State::load(&paths, "S1").unwrap());
+    mesh().as_mut().unwrap().drop_closed();
+    assert_eq!(phones_still_open(), line(["there", "there"]));
+    // Until it is paired here by hand again.
+    mesh().as_mut().unwrap().phones.paired_again(&key);
+    assert!(phones_still_open().is_empty());
+    assert!(mesh().as_ref().unwrap().phones.unfollowed().is_empty());
+    reset_for_tests();
 }

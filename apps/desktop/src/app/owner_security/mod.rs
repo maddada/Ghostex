@@ -21,6 +21,7 @@
 //! door's calls alone (pairing codes and Approve, [`door_token`]), which gxserver keeps from the
 //! token file once this computer has an owner device.
 
+pub(crate) mod chat_asks;
 mod executor_install;
 pub(crate) mod handover;
 pub(crate) mod mesh_sign;
@@ -1613,6 +1614,12 @@ fn key_id_of(public_key_b64: &str) -> Option<String> {
 /// which two Macs share after Migration Assistant (CDXC:Security 2026-11-10 in `plain.rs`).
 pub(crate) fn asked_by_this_app(request: &ApprovalRequest) -> bool {
     plain::is_own_request(&request.id)
+}
+
+/// What a phone's pairing card also says: the other computers the same Approve lets it use. Read
+/// where the card is drawn, as only what was on the screen counts.
+pub(crate) fn pairing_also_lets(approval_id: &str) -> Option<String> {
+    crate::app::native_sidebar::device_checks::mesh_phones::drawn(approval_id)
 }
 
 /// Whether `request` asks a connected computer to let this very app act as the owner there: only

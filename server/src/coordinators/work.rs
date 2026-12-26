@@ -5361,6 +5361,12 @@ pub fn handle_work_request(
                         {
                             return Err(bad(reason));
                         }
+                        if let Some(reason) = super::done_guard::check_untried_is_told(
+                            line,
+                            incoming_note.as_deref().unwrap_or_default(),
+                        ) {
+                            return Err(bad(reason));
+                        }
                     }
                     item.landed = landed.to_string();
                 } else {
@@ -6264,6 +6270,74 @@ pub fn settle_answered_items_with(
         }
     }
     Ok(changed)
+}
+
+/// Asks again what an answer that was taken back had settled (visual_pages/take_back.rs): the asks
+/// of `key`'s items whose question is one of `tags`, settled at `since` or later, and the waits
+/// that ended on them. An item that was finished only because nothing was asked any more needs the
+/// user again.
+pub fn reopen_page_asks(
+    db: &Connection,
+    key: &SessionKey,
+    tags: &[String],
+    since: &str,
+) -> Result<bool, DomainStateError> {
+    let (Some(since), false) = (parse_time(since), tags.is_empty()) else {
+        return Ok(false);
+    };
+    let named = |tag: &str| tags.iter().any(|known| known.eq_ignore_ascii_case(tag));
+    let after = |at: Option<&str>| at.and_then(parse_time).is_some_and(|at| at >= since);
+    super::playbook::in_write_transaction(db, |db| {
+        let mut changed = false;
+        for mut item in list_work_items(db, key)? {
+            if item.dropped_at.is_some() {
+                continue;
+            }
+            let now = now_iso();
+            let mut touched = false;
+            for index in 0..item.asks.len() {
+                let ask = &item.asks[index];
+                if ask.withdrawn
+                    || !ask.settles_with_chat()
+                    || !after(ask.settled_at.as_deref())
+                    || !item.question_tags(Some(ask)).iter().any(|tag| named(tag))
+                {
+                    continue;
+                }
+                let ask = &mut item.asks[index];
+                ask.settled_at = None;
+                ask.answered = String::new();
+                let words = format!("{} answer taken back", ask.tag);
+                item.record("ask", words.trim().to_string(), &now);
+                touched = true;
+            }
+            for wait in &mut item.waits {
+                if wait.over == "answered" && question_tag(&wait.on).is_some_and(|tag| named(&tag))
+                {
+                    wait.over = String::new();
+                    touched = true;
+                }
+            }
+            if !touched {
+                continue;
+            }
+            let asked_only = item.history.iter().rev().any(|event| {
+                event.kind == "done"
+                    && matches!(
+                        event.text.as_str(),
+                        "Nothing more is asked" | "Its question was answered"
+                    )
+                    && after(Some(&event.at))
+            });
+            if item.status == "finished" && asked_only {
+                item.status = "needs".to_string();
+                item.finished_at = None;
+            }
+            write_work_item(db, key, &item)?;
+            changed = true;
+        }
+        Ok(changed)
+    })
 }
 
 /// The "W7 Q12: words" answers in a message the user sent: each line that starts so begins an

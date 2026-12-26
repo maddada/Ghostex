@@ -462,7 +462,14 @@ pub async fn run_gxserver_foreground(
     };
     // Restore saved Agent access vetoes before accepting any requests.
     crate::connected_computers::pairs::restore(&state.paths, &state.metadata.server_id);
+    crate::connected_computers::mesh::use_helpers(state.tailcat_runtime.clone());
     crate::connected_computers::mesh::restore(&state.paths, &state.metadata.server_id);
+    crate::connected_computers::mesh::use_phones(crate::remote_access::mesh_phones::Tools {
+        paths: state.paths.clone(),
+        tailcat: state.tailcat_runtime.clone(),
+        tokens: state.device_api_tokens.clone(),
+        security: state.security.clone(),
+    });
     let loopback_v6_listener = match bind_loopback_ipv6_twin(address).await {
         Some(Ok(listener)) => Some(listener),
         Some(Err(error)) => {

@@ -17,6 +17,7 @@
 use super::{appearance::ChatAppearance, state::NativeChatView};
 use crate::app::native_chat::cursor::ChatCursor as _;
 use base64::Engine as _;
+use ghostex_gx_chat_core::extras::page_menu::{self, PageAction};
 use ghostex_gx_chat_core::visual as gxv;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -402,6 +403,16 @@ impl NativeChatView {
                 .as_array()
                 .is_some_and(|ids| ids.iter().any(|id| id == page_id))
         });
+        // When, for the words left of Answered (gx-chat-core page_answers.rs `answered_times`).
+        let answered_at = page_id
+            .as_deref()
+            .filter(|_| answered)
+            .and_then(|page_id| self.page_time("pageAnsweredAt", page_id));
+        // An unfinished page's card says when it was sent.
+        let sent_at = page_id
+            .as_deref()
+            .filter(|_| !answered)
+            .and_then(|page_id| self.page_time("pageSentAt", page_id));
         // Answered, with the reader's answers card right under it, which names the page and opens
         // it again (Q2995).
         if answered
@@ -547,6 +558,8 @@ impl NativeChatView {
                 page_id,
                 answered,
                 open_questions,
+                waiting.is_some(),
+                sent_at,
                 p,
                 cx,
             );
@@ -567,9 +580,7 @@ impl NativeChatView {
             "Answered"
         };
         let gxv::PageRef { title, url, .. } = page;
-        let export_url = page_id.as_ref().map(|_| url.clone());
         let other_browser_url = url.clone();
-        let share_target = page_id.as_ref().map(|id| (id.clone(), title.clone()));
         #[cfg(not(ghostex_web))]
         let is_shared = page_id
             .as_deref()
@@ -600,18 +611,14 @@ impl NativeChatView {
                 .is_some_and(|ids| ids.iter().any(|id| id == page_id))
         });
         // The ⋯ menu's rows, which a right-click anywhere on the card opens too.
-        let menu_rows = match page_id.as_deref() {
-            Some(page_id) => page_menu_rows(
-                page_id,
-                starred,
-                share_target.clone(),
-                is_shared,
-                export_url.clone(),
-                &other_browser_url,
-                &crate::app::screenshot_mode::real_piece(&title, real_title.as_deref()),
-            ),
-            None => other_browser_row(&other_browser_url).into_iter().collect(),
-        };
+        let menu_rows = self.page_menu_rows(
+            page_id.as_deref(),
+            &other_browser_url,
+            &crate::app::screenshot_mode::real_piece(&title, real_title.as_deref()),
+            &title,
+            waiting.is_some(),
+            canceled && !replaced && !is_user_withdrawn,
+        );
         let card_menu_rows = menu_rows.clone();
         let compact_picture = resolved.then(|| match &picture {
             Some((image, _)) => img(image.clone())
@@ -629,9 +636,10 @@ impl NativeChatView {
         });
         // CDXC:SessionChat 2026-12-15 DECISION:
         // User, of the one-row finished cards: "i dont liek how the 3 dots shift the open and answered buttons ... show them only on hover for desktop", then picked "B: dots over title end on hover" on the Keep Inbox row buttons aligned page (Q1607). The row keeps no space for the ⋯: Open stays on the card's right edge like a waiting card's Open, and while the pointer is over the card the ⋯ appears at the end of the title, which ends short of it (the user's "fades out under it": a glass card is see-through, so the title is cut, never painted over). GPUI applies hover styles only when painting, so the view keeps the hovered card (`hovered_page_card`) to lay the title out again. Supersedes the ⋯ after Open.
-        let has_compact_menu = resolved && !menu_rows.is_empty();
-        let compact_menu = (has_compact_menu && self.hovered_page_card.as_deref() == Some(key))
-            .then(|| page_menu_button(key, menu_rows.clone(), p, cx));
+        //
+        // CDXC:LivePages 2026-12-26 DECISION:
+        // User, of the ⋯ on an answered page's card: "if we show 3 dots on hover on the answered page (long press on mobile) so i can do the actions that we have for it in finished", and "same for unanswered we ned to show this same hting the ones that make sense on hover in 3 dots that appears to the left of the time basically". So a waiting card has the ⋯ in the same place, before its time, and no longer always in its window bar. Supersedes the place, not the menu, of the 2026-12-09 decision ("please move the share/export/favorite buttons to be in a 3 button menu on the top right of the card in the chat"): the footer still keeps Open and the state chips, and a starred page its small yellow star.
+        let hover_menu = self.hover_menu_button(key, &menu_rows, p, cx);
         let bar = div()
             .flex()
             .items_center()
@@ -676,7 +684,6 @@ impl NativeChatView {
                     .gap(px(2.0 * s))
                     .when(page_id.is_some(), |this| {
                         this.when(starred, |this| this.child(starred_mark(p)))
-                            .child(page_menu_button(key, menu_rows, p, cx))
                     })
                     .when(collapsible, |this| {
                         let key = key.to_string();
@@ -795,7 +802,14 @@ impl NativeChatView {
             .gap(px(if resolved { 8.0 } else { 12.0 } * s))
             .px(px(v.footer_padding_x * s))
             .py(px(if resolved { 7.0 } else { v.footer_padding_y } * s))
-            .children(compact_picture)
+            // On a narrow chat the picture gives way before the title does.
+            .children(compact_picture.map(|picture| {
+                div()
+                    .min_w_0()
+                    .flex_shrink(1.0)
+                    .overflow_hidden()
+                    .child(picture)
+            }))
             .when(resolved && starred, |this| this.child(starred_mark(p)))
             .child(
                 div()
@@ -803,7 +817,7 @@ impl NativeChatView {
                     .flex()
                     .flex_col()
                     .flex_1()
-                    .min_w_0()
+                    .min_w(px(if resolved { 96.0 * s } else { 0.0 }))
                     .child(
                         div()
                             .truncate()
@@ -822,7 +836,12 @@ impl NativeChatView {
                         )
                     }),
             )
-            .children(compact_menu)
+            .children(hover_menu)
+            .children(
+                sent_at
+                    .filter(|_| !resolved)
+                    .map(|time| page_time_label(format!("visual-page-sent-at:{key}"), time, p)),
+            )
             .when_some(withdrawn, |this, (label, hint)| {
                 let hint = SharedString::from(hint);
                 this.child(
@@ -908,6 +927,10 @@ impl NativeChatView {
             .when_some(waiting.zip(page_id.clone()), |this, (_, page_id)| {
                 this.child(later_button(key, &page_id, later, p, cx))
             })
+            .children(
+                answered_at
+                    .map(|time| page_time_label(format!("visual-page-answered-at:{key}"), time, p)),
+            )
             .when(answered, |this| {
                 let good = super::page_answers::answered_color(p);
                 this.child(
@@ -987,18 +1010,8 @@ impl NativeChatView {
             .chat_cursor_pointer()
             .hover(|style| style.border_color(p.muted.opacity(0.6)))
             .on_click(move |_, _, cx| open_card(cx))
-            .when(has_compact_menu, |this| {
-                let hover_key = key.to_string();
-                this.on_hover(cx.listener(move |chat, hovered: &bool, _, cx| {
-                    let was = chat.hovered_page_card.as_deref() == Some(hover_key.as_str());
-                    if *hovered && !was {
-                        chat.hovered_page_card = Some(hover_key.clone());
-                        cx.notify();
-                    } else if !*hovered && was {
-                        chat.hovered_page_card = None;
-                        cx.notify();
-                    }
-                }))
+            .when(!card_menu_rows.is_empty(), |this| {
+                this.on_hover(self.page_card_hover(key, cx))
             })
             .when(!card_menu_rows.is_empty(), |this| {
                 this.on_mouse_down(
@@ -1032,6 +1045,8 @@ impl NativeChatView {
         page_id: Option<String>,
         answered: bool,
         open_questions: usize,
+        waiting: bool,
+        sent_at: Option<(String, String)>,
         p: &ChatAppearance,
         cx: &Context<Self>,
     ) -> AnyElement {
@@ -1043,16 +1058,14 @@ impl NativeChatView {
         } = page;
         let page_title = title.clone();
         let expand_aria = format!("Expand page {title}");
-        let mut menu_rows: Vec<Value> = page_id
-            .as_deref()
-            .map(|page_id| {
-                page_reference_rows(
-                    page_id,
-                    &crate::app::screenshot_mode::real_piece(&title, real_title.as_deref()),
-                )
-            })
-            .unwrap_or_default();
-        menu_rows.extend(other_browser_row(&url));
+        let menu_rows = self.page_menu_rows(
+            page_id.as_deref(),
+            &url,
+            &crate::app::screenshot_mode::real_piece(&title, real_title.as_deref()),
+            &title,
+            waiting,
+            false,
+        );
         let opened_page = page_id.clone();
         let open = move |cx: &mut App| {
             let url = url.clone();
@@ -1091,6 +1104,11 @@ impl NativeChatView {
             };
             head = head.child(shape.pill(None, Some(label), super::ask_card::ask_color(p), p));
         }
+        head = head
+            .children(self.hover_menu_button(key, &menu_rows, p, cx))
+            .children(
+                sent_at.map(|time| page_time_label(format!("visual-page-sent-at:{key}"), time, p)),
+            );
         head = head.child(
             div()
                 .id(SharedString::from(format!("visual-page-open:{key}")))
@@ -1119,7 +1137,7 @@ impl NativeChatView {
             })
         })
         .when(!menu_rows.is_empty(), |this| {
-            this.on_mouse_down(
+            this.on_hover(self.page_card_hover(key, cx)).on_mouse_down(
                 gpui::MouseButton::Right,
                 cx.listener(move |chat, event: &gpui::MouseDownEvent, window, cx| {
                     cx.stop_propagation();
@@ -1132,6 +1150,64 @@ impl NativeChatView {
             .child(head)
             .into_any_element()
     }
+}
+
+impl NativeChatView {
+    /// A page's time in `field` of the document (`pageAnsweredAt`, `pageSentAt`): its words and the
+    /// full time.
+    fn page_time(&self, field: &str, page_id: &str) -> Option<(String, String)> {
+        let time = &self.snapshot[field][page_id];
+        Some((
+            time["label"].as_str()?.to_string(),
+            time["title"].as_str()?.to_string(),
+        ))
+    }
+
+    /// The card's ⋯, while the pointer is over the card.
+    fn hover_menu_button(
+        &self,
+        key: &str,
+        rows: &[Value],
+        p: &ChatAppearance,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
+        (!rows.is_empty() && self.hovered_page_card.as_deref() == Some(key))
+            .then(|| page_menu_button(key, rows.to_vec(), p, cx))
+    }
+
+    /// Keeps which card the pointer is over (`hovered_page_card`).
+    fn page_card_hover(
+        &self,
+        key: &str,
+        cx: &Context<Self>,
+    ) -> Box<dyn Fn(&bool, &mut gpui::Window, &mut App) + 'static> {
+        let key = key.to_string();
+        Box::new(cx.listener(move |chat, hovered: &bool, _, cx| {
+            let was = chat.hovered_page_card.as_deref() == Some(key.as_str());
+            if *hovered && !was {
+                chat.hovered_page_card = Some(key.clone());
+                cx.notify();
+            } else if !*hovered && was {
+                chat.hovered_page_card = None;
+                cx.notify();
+            }
+        }))
+    }
+}
+
+/// When a page was answered or sent, muted, with the full time on hover.
+fn page_time_label(id: String, (label, title): (String, String), p: &ChatAppearance) -> AnyElement {
+    div()
+        .id(SharedString::from(id))
+        .flex_shrink_0()
+        .whitespace_nowrap()
+        .text_size(px(11.0 * p.scale))
+        .text_color(p.muted)
+        .tooltip(move |window, cx| {
+            crate::app::screenshot_mode::tooltip(title.clone()).build(window, cx)
+        })
+        .child(label)
+        .into_any_element()
 }
 
 /// The collapse chevron at the right end of an expanded page card's window bar in Summary view.
@@ -1221,8 +1297,8 @@ fn later_button(
 
 /// The address of the page's exported file (server/src/visual_pages/exported.rs): the page's own
 /// address with `/export`, which the reader's browser downloads.
-#[cfg(ghostex_web)]
-fn exported_page_url(url: &str) -> String {
+#[cfg_attr(not(ghostex_web), allow(dead_code))]
+pub(crate) fn exported_page_url(url: &str) -> String {
     let end = url.find(['?', '#']).unwrap_or(url.len());
     format!("{}/export", url[..end].trim_end_matches('/'))
 }
@@ -1234,41 +1310,88 @@ pub(super) const PAGE_CARD_HOST_COMMAND: &str = "pageCardHost";
 /// The toggle key of a page card's ⋯ menu (menu_toggle.rs).
 const PAGE_MENU_TRIGGER: &str = "chat-page-card-more";
 
-/// The rows of a page card's ⋯ menu: Star or Unstar, Copy reference and Reference in chat, Share
-/// link (the desktop only), Export and the other-browser row.
-///
-/// CDXC:SessionChat 2026-12-09 DECISION:
-/// User, on the Answered Live page cards page (W167): "please move the share/export/favorite buttons to be in a 3 button menu on the top right of the card in the chat". The footer keeps Open and its state chips (Answered, Withdrawn, Shared, For later); a starred page keeps a small yellow star beside the ⋯ so the state still shows. The phone's ⋯ moved to the same corner (PageCard.tsx).
-fn page_menu_rows(
-    page_id: &str,
-    starred: bool,
-    share_target: Option<(String, String)>,
-    is_shared: bool,
-    export_url: Option<String>,
-    page_url: &str,
-    title: &str,
-) -> Vec<Value> {
-    let mut rows = vec![json!({
-        "label": if starred { "Unstar page" } else { "Star page" },
-        "iconPath": if starred { "titlebar/star-filled.svg" } else { "titlebar/star.svg" },
-        "command": {"type": "pageStar", "id": page_id, "starred": !starred},
-    })];
-    rows.extend(page_reference_rows(page_id, title));
-    #[cfg(not(ghostex_web))]
-    if let Some((share_page_id, title)) = share_target {
+impl NativeChatView {
+    /// A Live page card's ⋯ and right-click menu, in the page window's groups
+    /// (window/visual_page_modal/more_menu_panel.rs): Your answer (Take back answer), Off my list (Snooze and Dismiss while it
+    /// waits, Mark as unread once dismissed), Use elsewhere, then More with Star, Export page and
+    /// Import answers. `reference_title` names the page in a copied reference; `title` is the one
+    /// drawn. The page's theme stays in its window, which it acts on.
+    /// SEE-ALSO: the phone's `pageMenuRows` (apps/mobile/app/src/chat/native/cards/CardMoreMenu.tsx).
+    fn page_menu_rows(
+        &self,
+        page_id: Option<&str>,
+        page_url: &str,
+        reference_title: &str,
+        title: &str,
+        waiting: bool,
+        dismissed: bool,
+    ) -> Vec<Value> {
+        let Some(page_id) = page_id else {
+            return other_browser_row(page_url).into_iter().collect();
+        };
+        let mut rows = Vec::new();
+        // Over the headings: it belongs to none of them.
+        if dismissed && !waiting {
+            rows.push(json!({
+                "label": "Mark as unread",
+                "iconPath": "titlebar/arrow-back-up.svg",
+                "command": {"type": "markInboxUnread", "pageId": page_id},
+            }));
+        }
+        let answer = match self.snapshot["pageAnswer"][page_id].as_str() {
+            Some("sent") => Some((PageAction::TakeBack, "takeBackAnswer")),
+            Some("takenBack") => Some((PageAction::PutBack, "putAnswerBack")),
+            _ => None,
+        };
+        if let Some((action, command)) = answer {
+            rows.push(json!({"heading": true, "label": page_menu::ANSWER}));
+            rows.push(json!({
+                "label": action.label(),
+                "iconPath": action.icon(),
+                "command": {"type": command, "id": page_id},
+            }));
+        }
+        if waiting {
+            rows.push(json!({"heading": true, "label": "Off my list"}));
+            rows.push(json!({
+                "label": "Snooze",
+                "iconPath": "modals/settings/moon.svg",
+                "children": super::option_menu::snooze_rows(
+                    &ghostex_gx_protocol::snooze::menu_rows(
+                        &json!({"type": "snoozeQuestion", "id": page_id}),
+                    ),
+                    None,
+                ),
+            }));
+            rows.push(json!({
+                "label": "Dismiss",
+                "iconPath": "titlebar/x.svg",
+                "command": {"type": "cancelQuestion", "id": page_id},
+            }));
+        }
+        rows.push(json!({"heading": true, "label": "Use elsewhere"}));
+        rows.extend(page_reference_rows(page_id, reference_title));
+        #[cfg(not(ghostex_web))]
         rows.push(json!({
-            "label": if is_shared { "Manage shared link" } else { "Share link" },
+            "label": if crate::app::window::share_link_popover::is_page_shared(page_id) {
+                "Manage shared link"
+            } else {
+                "Share link\u{2026}"
+            },
             "iconPath": "titlebar/link.svg",
             "command": {"type": PAGE_CARD_HOST_COMMAND, "event": {
                 "type": "shareVisualPage",
-                "pageId": share_page_id,
+                "pageId": page_id,
                 "title": title,
             }},
         }));
-    }
-    #[cfg(ghostex_web)]
-    let _ = (share_target, is_shared);
-    if let Some(export_url) = export_url {
+        #[cfg(ghostex_web)]
+        let _ = title;
+        rows.extend(other_browser_row(page_url));
+        rows.push(json!({"separator": true}));
+        let starred = self.snapshot["starredPages"]
+            .as_array()
+            .is_some_and(|ids| ids.iter().any(|id| id == page_id));
         // The desktop has its own gxserver build the file and saves it
         // (app/visual_page_modal_lifecycle.rs `export_visual_page_to_file`), which works for a page
         // on a computer with an older Ghostex; the web build hands the page's export address to
@@ -1276,25 +1399,43 @@ fn page_menu_rows(
         // gives the answers as JSON, which the chat box imports (CDXC:SessionChat 2026-11-13
         // DECISION in server/src/visual_pages/exported.rs).
         #[cfg(not(ghostex_web))]
-        let command = json!({"type": PAGE_CARD_HOST_COMMAND, "event": {
+        let export = json!({"type": PAGE_CARD_HOST_COMMAND, "event": {
             "type": "exportVisualPage",
-            "url": export_url,
+            "url": page_url,
         }});
         #[cfg(ghostex_web)]
-        let command = json!({
+        let export = json!({
             "type": "openMarkdownLink",
-            "href": exported_page_url(&export_url),
+            "href": exported_page_url(page_url),
             "external": true,
         });
-        rows.push(json!({
-            "label": "Export page",
-            "iconPath": "titlebar/file-down.svg",
-            "command": command,
+        #[allow(unused_mut)]
+        let mut more = vec![
+            json!({
+                "label": if starred { "Unstar page" } else { "Star page" },
+                "iconPath": if starred { "titlebar/star-filled.svg" } else { "titlebar/star.svg" },
+                "command": {"type": "pageStar", "id": page_id, "starred": !starred},
+            }),
+            json!({
+                "label": "Export page",
+                "iconPath": "titlebar/file-down.svg",
+                "command": export,
+            }),
+        ];
+        // The web build picks no file here: its chat box takes the answers file.
+        #[cfg(not(ghostex_web))]
+        more.push(json!({
+            "label": "Import answers",
+            "iconPath": "titlebar/file-up.svg",
+            "command": {"type": PAGE_CARD_IMPORT_COMMAND},
         }));
+        rows.push(json!({"label": "More", "iconPath": "titlebar/dots.svg", "children": more}));
+        rows
     }
-    rows.extend(other_browser_row(page_url));
-    rows
 }
+
+/// Import answers on the card's menu, which the chat runs itself (composer_attach.rs).
+pub(super) const PAGE_CARD_IMPORT_COMMAND: &str = "pageCardImport";
 
 /// Copy reference and Reference in chat for a Live page: `[<label of its title>](page:<id>)` for
 /// both (gx-chat-core `item_references::page_link`), the pill gxserver quotes for the agent (the
@@ -1409,7 +1550,7 @@ fn page_menu_button(
         .chat_cursor_pointer()
         .hover(move |style| style.bg(hover.opacity(0.08)))
         .tooltip(|window, cx| {
-            crate::app::screenshot_mode::tooltip("Star, share or export").build(window, cx)
+            crate::app::screenshot_mode::tooltip("More actions").build(window, cx)
         })
         .child(
             svg()

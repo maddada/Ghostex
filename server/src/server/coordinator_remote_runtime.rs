@@ -1425,6 +1425,9 @@ fn check_remote_stall(
         None
     };
     watch.record(now, reading, screen);
+    if crate::owner_asks::waits_in_chat(chat.as_ref()) {
+        watch.hold(now);
+    }
 }
 
 /// The message a quiet thread on another computer is nudged with, typed there under a send id

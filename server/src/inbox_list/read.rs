@@ -128,6 +128,16 @@ pub(crate) fn mark_answered(project_id: &str, session_id: &str, item: &str) -> O
     Some(Answering { key, number })
 }
 
+/// Its answer is taken back: it is listed again though the answer was just sent.
+pub(crate) fn unmark(project_id: &str, session_id: &str, item: &str) {
+    let key = (
+        project_id.to_string(),
+        session_id.to_string(),
+        item.to_string(),
+    );
+    marks().answering.remove(&key);
+}
+
 /// Whether an answer to it is on its way, waiting out its Undo or not.
 pub(crate) fn is_answering(project_id: &str, session_id: &str, item: &str) -> bool {
     (marks().answering.keys())
@@ -473,7 +483,7 @@ fn grouped(
 ) -> Value {
     let choice = super::projects::read(&state.paths);
     let Ok(kept) = kept().lock() else {
-        return json!({ "projects": [], "count": 0 });
+        return json!({ "projects": [], "count": 0, "restores": true, "restoresClosed": true, "takesBack": true });
     };
     let mut marks = marks();
     marks
@@ -576,20 +586,21 @@ fn grouped(
             "marksPingsRead": true,
         }));
     }
-    json!({ "projects": listed, "count": count })
+    // This gxserver marks a seen item unread again (`restore`, server/inbox_http.rs).
+    json!({ "projects": listed, "count": count, "restores": true, "restoresClosed": true, "takesBack": true })
 }
 
-/// Secret requests first, the oldest of them first, as the chat's own Pings has them; then what
-/// waits now (an approval names no time), then the newest.
-fn ping_order(item: &Value) -> (bool, i64) {
+/// Secret requests first, the oldest of them first, as the chat's own Pings has them, then what
+/// gxserver itself is asked for; then what waits now (an approval names no time), then the newest.
+fn ping_order(item: &Value) -> (u8, i64) {
     let at = item["at"].as_i64();
-    let secret = item["kind"] == "secret";
-    let order = if secret {
-        at.unwrap_or(0)
+    if item["kind"] == "secret" {
+        (0, at.unwrap_or(0))
+    } else if item["approvalRequest"].is_object() {
+        (1, at.unwrap_or(0))
     } else {
-        at.map_or(i64::MIN, |at| -at)
-    };
-    (!secret, order)
+        (2, at.map_or(i64::MIN, |at| -at))
+    }
 }
 
 /// What a row offered when it was shown, sent back with the answer to it.

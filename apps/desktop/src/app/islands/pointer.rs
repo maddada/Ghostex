@@ -60,6 +60,14 @@ pub(super) fn listen(stage: &Entity<IslandsStage>, lid: Hitbox, window: &mut Win
     let (entity, over) = (stage.clone(), lid);
     window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
         if phase == DispatchPhase::Capture && over.is_hovered(window) {
+            // The strip keeps a press that brings an island forward, so the menu never hears it.
+            if let Some(app) = entity.read(cx).app.upgrade() {
+                app.update(cx, |app, cx| {
+                    if app.native_sidebar.menu.is_some() {
+                        app.dismiss_native_sidebar_menu_by_press(event.position, window, cx);
+                    }
+                });
+            }
             let taken = entity.update(cx, |stage, cx| stage.press(event, window, cx));
             if taken {
                 take(window, cx);

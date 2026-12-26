@@ -202,7 +202,12 @@ fn notice_item(toast: &GpuiAppToast) -> NoticeModalItem {
                 tone: NoticeModalTone::Approval,
                 // Worded in packages/gx-protocol/src/plain_ask.rs; `message` is translated on the card.
                 title: ghostex_i18n::tr_sent(&ask.question),
-                message: ask.body,
+                message: match crate::app::owner_security::pairing_also_lets(&request.id) {
+                    Some(also) => ask
+                        .body
+                        .map(|body| format!("{} {also}", ghostex_i18n::tr_sent(&body))),
+                    None => ask.body,
+                },
                 source: Vec::new(),
                 action_label: Some("Approve".to_string()),
                 deny_label: None,
@@ -220,10 +225,10 @@ fn notice_item(toast: &GpuiAppToast) -> NoticeModalItem {
                 }),
             };
         }
-        let asker = match request.requested_by.kind.as_str() {
-            "owner" => "Ghostex".to_string(),
-            _ if request.requested_by.label.trim().is_empty() => "An agent".to_string(),
-            _ => request.requested_by.label.trim().to_string(),
+        let asker = match (request.requested_by.kind.as_str(), request.asker_names()) {
+            ("owner", _) => "Ghostex".to_string(),
+            (_, names) if names.is_empty() => "An agent".to_string(),
+            (_, names) => names,
         };
         let mut message = sentence(&request.summary);
         if let Some(detail) = request

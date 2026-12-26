@@ -45,7 +45,7 @@ impl GhostexGpuiApp {
             let result = crate::app::gx_store::gx_rpc(
                 Some(target.clone()),
                 "/api/readPresentationSnapshot",
-                serde_json::json!({ "probe": true }),
+                serde_json::json!({ "probe": true, "iconRefs": true }),
             )
             .await;
             let row = result

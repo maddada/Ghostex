@@ -1,5 +1,7 @@
 //! The Inbox's Recent and Snoozed lists.
 
+use ghostex_gx_chat_core::extras::inbox_hints;
+
 use super::*;
 
 impl NativeChatView {
@@ -96,6 +98,13 @@ impl NativeChatView {
                     || row["open"].is_object()
                     || row["readOnly"].is_object();
                 let (icon_path, icon_color) = super::recent_panel::recent_row_mark(row, p);
+                // As a done row in Catch up's list (gx-chat-core `inbox_catch_up/looking.rs`).
+                let restore = row["restore"].clone();
+                let restore_label = inbox_hints::restore_label(&restore);
+                let restore_tip = inbox_hints::restore_tip(&restore);
+                let over = format!("recent:{key}");
+                let restores =
+                    restore.is_object() && self.board.done_hovered.as_ref() == Some(&over);
                 // Its ⋯ over the age on hover and its right-click menu: Mark as unread and the
                 // row's other actions (`row_menu`), as an open row's.
                 let hover = gpui::SharedString::from(format!("dock-recent-hover:{key}:{idx}"));
@@ -109,6 +118,13 @@ impl NativeChatView {
                         // Named after its row, so accessibility clients can find it.
                         .aria_label(title.clone())
                         .group(hover.clone())
+                        .on_hover(cx.listener(move |this, on: &bool, _, cx| {
+                            let own = this.board.done_hovered.as_ref() == Some(&over);
+                            if *on != own {
+                                this.board.done_hovered = on.then(|| over.clone());
+                                this.notify_composer(cx);
+                            }
+                        }))
                         .when(has_menu, |el| {
                             el.on_mouse_down(
                                 gpui::MouseButton::Right,
@@ -187,6 +203,38 @@ impl NativeChatView {
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         cx.stop_propagation();
                                         this.invoke(undo.clone(), cx);
+                                    })),
+                            )
+                        })
+                        .when(restores, |el| {
+                            el.child(
+                                div()
+                                    .id(gpui::SharedString::from(format!(
+                                        "dock-recent-restore:{key}:{idx}"
+                                    )))
+                                    .role(gpui::Role::Button)
+                                    .aria_label(restore_label)
+                                    .flex_shrink_0()
+                                    .size(px(dock_trail_button() * s))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .rounded(px(6.0 * s))
+                                    .chat_cursor_pointer()
+                                    .hover(|style| style.bg(p.foreground.opacity(0.08)))
+                                    .tooltip(move |window, cx| {
+                                        crate::app::screenshot_mode::tooltip(restore_tip)
+                                            .build(window, cx)
+                                    })
+                                    .child(
+                                        svg()
+                                            .path("titlebar/arrow-back-up.svg")
+                                            .size(px(14.0 * s))
+                                            .text_color(p.card_muted),
+                                    )
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        cx.stop_propagation();
+                                        this.invoke(restore.clone(), cx);
                                     })),
                             )
                         })

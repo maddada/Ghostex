@@ -11,6 +11,7 @@ mod paths;
 mod relay;
 mod request;
 pub(crate) use request::request_setup;
+mod service;
 mod setup;
 mod signin;
 pub(crate) use setup::setup;
