@@ -1711,6 +1711,65 @@ pub(crate) fn note_linked_page(
     }
 }
 
+/// Compensates in SQLite when `visual_pages::repoint_page_session` fails post-commit during
+/// coordinator import/handoff, restoring the page onto `source` (matching its unchanged
+/// `<id>.json` `sessionRef` on disk) instead of stranding it off both Inboxes.
+pub(crate) fn restore_failed_page_move_on_db(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    source: &(String, String),
+    dest: &(String, String),
+    page_id: &str,
+    linked_awaits_seen: Option<bool>,
+) {
+    let _ = crate::coordinators::in_write_transaction(db, |db| {
+        let dest_key = if linked_awaits_seen.is_some() {
+            LINKED_KEY
+        } else {
+            PUBLISHED_KEY
+        };
+        let mut dest_ids = read_id_list(db, &dest.0, &dest.1, dest_key);
+        let dest_before = dest_ids.len();
+        dest_ids.retain(|known| !known.eq_ignore_ascii_case(page_id));
+        if dest_ids.len() != dest_before {
+            let _ = write_id_list_changed(state, db, &dest.0, &dest.1, dest_key, &dest_ids);
+        }
+        if linked_awaits_seen == Some(true) {
+            let mut opened = read_opened_page_ids(db, &dest.0, &dest.1);
+            let before = opened.len();
+            opened.retain(|known| !known.eq_ignore_ascii_case(page_id));
+            if opened.len() != before {
+                remove_timestamp_entry(db, &dest.0, &dest.1, OPENED_AT_KEY, page_id);
+                let _ = write_id_list_changed(state, db, &dest.0, &dest.1, OPENED_KEY, &opened);
+            }
+        }
+        let mut removed = read_removed_ids(db, &source.0, &source.1);
+        let removed_before = removed.len();
+        removed.retain(|known| !known.eq_ignore_ascii_case(page_id));
+        if removed.len() != removed_before {
+            remove_timestamp_entry(db, &source.0, &source.1, REMOVED_AT_KEY, page_id);
+            let _ = write_id_list_changed(state, db, &source.0, &source.1, REMOVED_KEY, &removed);
+        }
+        if let Some(awaits_seen) = linked_awaits_seen {
+            note_linked_page_on_db(state, db, &source.0, &source.1, page_id, awaits_seen);
+        } else {
+            let mut src_pub = read_id_list(db, &source.0, &source.1, PUBLISHED_KEY);
+            if !src_pub
+                .iter()
+                .any(|known| known.eq_ignore_ascii_case(page_id))
+            {
+                src_pub.push(page_id.to_string());
+                let _ =
+                    write_id_list_changed(state, db, &source.0, &source.1, PUBLISHED_KEY, &src_pub);
+            }
+        }
+        crate::session_chat_resources::restore_withdrawn_page(db, &source.0, &source.1, page_id);
+        crate::session_chat_resources::invalidate_session(&source.0, &source.1);
+        crate::session_chat_resources::invalidate_session(&dest.0, &dest.1);
+        Ok(())
+    });
+}
+
 fn published_tags_cache() -> &'static Mutex<HashMap<(String, String), HashMap<String, bool>>> {
     static CACHE: OnceLock<Mutex<HashMap<(String, String), HashMap<String, bool>>>> =
         OnceLock::new();

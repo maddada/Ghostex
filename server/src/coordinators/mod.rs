@@ -139,6 +139,10 @@ pub use idle_compaction::*;
 pub use idle_progress::*;
 pub use idle_wait::*;
 pub(crate) use import::{deliver_old_coordinator_note, run_coordinator_import};
+#[cfg(test)]
+pub(crate) use import::{
+    in_flight_summary_reservation_count, run_coordinator_import_in_transaction,
+};
 pub use import::{
     is_reminder_memory_note, ImportOptions, OldCoordinatorNote, IMPORT_COORDINATOR_WORK_ENDPOINT,
 };
