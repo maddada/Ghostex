@@ -676,6 +676,10 @@ impl GhostexGpuiApp {
         // `another_modal_open` (on macOS, `activate_window` runs asynchronously and would otherwise
         // pull key focus away from the newly opened modal).
         crate::app::workspace_windows::schedule_release_all_popups_held_for_return(cx);
+        if self.session_popup_back_after_dialog(cx) {
+            self.app_modal_command_return_focus_target = None;
+            return;
+        }
         self.activate_main_window_after_app_modal(cx);
         if let Some(target) = self.app_modal_command_return_focus_target.take()
             && restore_command_pane_app_modal_return_focus(&mut self.command_pane, target)
