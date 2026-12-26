@@ -466,6 +466,9 @@ impl GhostexGpuiApp {
         recovered_in_flight: bool,
         cx: &mut gpui::Context<Self>,
     ) {
+        if snapshot.is_some() {
+            self.note_remote_contact(id, cx);
+        }
         let Some(row) = self
             .gx_store
             .remote

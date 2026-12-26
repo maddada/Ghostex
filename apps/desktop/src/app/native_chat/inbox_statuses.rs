@@ -309,6 +309,7 @@ impl NativeChatView {
                     let button = super::inbox_pings::dock_header_mark_read_button(
                         kind.mark,
                         &text(&value["markAllRead"], "label"),
+                        &text(&value["markAllRead"], "hint"),
                         mark_all,
                         p,
                         cx,

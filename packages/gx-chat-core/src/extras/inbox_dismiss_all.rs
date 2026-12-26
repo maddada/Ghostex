@@ -159,11 +159,12 @@ impl PressCount {
     }
 }
 
-/// The header's row, `{label, command}`: `null` when no ping has a Dismiss.
+/// The header's row, `{label, hint, command}`: `null` when no ping has a Dismiss.
 pub(super) fn action(rows: &[Value]) -> Value {
     if each(rows).any(|row| row["settled"] != true && stays(row).is_none()) {
         json!({
             "label": "Dismiss all",
+            "hint": super::inbox_hints::PINGS_DISMISS,
             "command": { "type": "inboxPings", "op": "dismissAll" },
         })
     } else {
