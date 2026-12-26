@@ -16,7 +16,7 @@ const ICON_KEY: &str = "modals/settings/key.svg";
 const ICON_EXTERNAL: &str = "modals/settings/external-link.svg";
 const ICON_ROBOT: &str = "modals/settings/robot.svg";
 /// Where Claude lists the tokens made with `claude setup-token`, each with a trash icon.
-const CLAUDE_TOKENS_URL: &str = "https://claude.ai/settings/claude-code";
+pub(crate) const CLAUDE_TOKENS_URL: &str = "https://claude.ai/settings/claude-code";
 const SET_TIMEOUT: Duration = Duration::from_secs(30);
 
 impl CloudBoxesTab {
