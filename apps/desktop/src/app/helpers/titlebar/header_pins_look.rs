@@ -81,7 +81,7 @@ impl HeaderSlot {
 
     /// The chat's and project's own controls start in the header; the rest start in ⋯.
     pub(crate) fn pinned_by_default(self) -> bool {
-        self.can_pin() && !matches!(self, Self::Share | Self::Popout | Self::Voice)
+        ghostex_settings_catalog::header_pins::pinned_by_default(self.key())
     }
 
     /// Work is always in ⋯ (CDXC:Titlebar 2026-12-26 in render/workarea_header/header_pins.rs).

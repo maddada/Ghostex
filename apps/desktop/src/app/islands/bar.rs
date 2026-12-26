@@ -4,7 +4,7 @@
 //! CDXC:Islands 2026-12-26 DECISION:
 //! User: "for the flow panes we should never have them show the close button on the left side, it should always be on the top right pls even no matter the setting about placement of close button". So the close button is last in every bar, after the three dots, and Close buttons on the right (`closeButtonsOnRight`) has no say here. Since it is always in sight in the pane the user is in, it closes only the tab in front, and the pane with its last one; the three dots close all. Supersedes the same day's icon at the bar's start that turned into the close button under the pointer.
 
-use ghostex_islands_core::{Action, ContentId, ContentKind, DragSource, Tile, TileId};
+use ghostex_islands_core::{Action, ContentId, ContentKind, DragSource, Tile, TileId, Width};
 use gpui::{
     AnyElement, App, ClickEvent, Context, Div, Hsla, InteractiveElement as _, IntoElement as _,
     MouseButton, MouseDownEvent, ParentElement as _, Role, SharedString, Stateful,
@@ -18,7 +18,7 @@ use super::page_bar::{OUTSIDE, PageAsked, PageFace, PageWish, page_controls_leas
 use super::stage::{AddTabAsked, CloseAsked, Face, Favicon, IslandsStage};
 use super::tabs::{BETWEEN, readable};
 use crate::GhostexGpuiApp;
-use crate::app::consts::{TITLEBAR_ICON_DOTS, TITLEBAR_ICON_TERMINAL};
+use crate::app::consts::{TITLEBAR_ICON_DOTS, TITLEBAR_ICON_MAXIMIZE, TITLEBAR_ICON_TERMINAL};
 use crate::app::helpers::*;
 use crate::app::model::TabSound;
 use crate::navigation_history::{BACK_FORWARD_WIDTH, GpuiNavigationHistoryState};
@@ -42,9 +42,11 @@ const LEAST: f32 = 0.2;
 /// page's Annotate.
 const NAME_LEAST: f32 = 120.0;
 const BAR_GROUP: &str = "island-bar";
+/// keys.rs's.
+pub(super) const FILL_KEYS: &str = "cmd+alt+enter";
 
 /// CDXC:Islands 2026-12-25 DECISION:
-/// User: "what i wanted to show in these 3 dots at the top is the stuff related to the pane itself only (i saw these appear when i right clicked on the pane basically)" and "the 3 dots at the top need to come after the maximise/tile button there (from the left)". So they open the very menu a right-click on the bar does (`menu_items` in menu.rs). Supersedes 2026-12-24, when a chat's opened the chat's own menu. Since 2026-12-26 (bar_buttons.rs) every island has them, beside its close button, and fill is a row of theirs.
+/// User: "what i wanted to show in these 3 dots at the top is the stuff related to the pane itself only (i saw these appear when i right clicked on the pane basically)" and "the 3 dots at the top need to come after the maximise/tile button there (from the left)". So they open the very menu a right-click on the bar does (`menu_items` in menu.rs). Supersedes 2026-12-24, when a chat's opened the chat's own menu. Since 2026-12-26 (bar_buttons.rs) every island has them, at the end of its bar. Fill was a row of theirs for a day and is a button again (`fill_button`).
 pub(super) fn menu_trigger(id: TileId) -> String {
     format!("island-menu:{}", id.0)
 }
@@ -67,6 +69,7 @@ pub(super) struct BarLook {
     /// The user is in it, and then what it has of the header's controls.
     current: bool,
     slots: Vec<SlotLook>,
+    filled: Option<bool>,
     /// It has Back and Forward, and which of them has somewhere to go.
     back_forward: Option<GpuiNavigationHistoryState>,
     /// The theme's.
@@ -252,8 +255,9 @@ impl IslandsStage {
         // goes last.
         let heard = page.is_some_and(|page| page.sound.is_some());
         let marks = ICON + if heard { ICON_GAP + SPEAKER } else { 0.0 };
-        // The three dots and the close button.
-        let ends = 2.0 * BUTTON + GAP;
+        let filled = self.fills_window(id);
+        // The three dots, fill and the close button.
+        let ends = 2.0 * BUTTON + GAP + filled.map_or(0.0, |_| BUTTON + GAP);
         let free = room - ends - GAP - add_tab_room;
         let name = match (page, alone) {
             (Some(_), true) => page_controls_least(true) + GAP + room * LEAST,
@@ -400,6 +404,7 @@ impl IslandsStage {
                                 }
                             })
                     })
+                    .children(filled.map(|filled| self.fill_button(id, filled, current, cx)))
                     .child({
                         // What the keys do too: of several tabs the one in front.
                         let (label, front) =
@@ -413,6 +418,40 @@ impl IslandsStage {
                         )
                     }),
             )
+    }
+
+    /// Whether the pane has the window to itself, or nothing when it is the only column of its
+    /// strip, which has the window anyway.
+    pub(super) fn fills_window(&self, id: TileId) -> Option<bool> {
+        let lane = self.scene.lanes.lane_of(id)?;
+        if lane.columns.len() < 2 {
+            return None;
+        }
+        let column = lane.columns.get(lane.find(id)?.col)?;
+        Some(column.width == Width::Fill)
+    }
+
+    /// CDXC:Islands 2026-12-27 DECISION:
+    /// User: "please put the maximize button here to the left of the x button exactly". So fill is a button right before the close button, with nothing ever between the two, and it stays in a narrow bar and can't be unpinned, like the three dots and the close button. Supersedes 2026-12-26, when it was a row of the three dots.
+    fn fill_button(
+        &self,
+        id: TileId,
+        filled: bool,
+        current: bool,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let (label, icon) = if filled {
+            ("Share the window", "titlebar/minimize.svg")
+        } else {
+            ("Fill the window", TITLEBAR_ICON_MAXIMIZE)
+        };
+        // The keys fill the pane the user is in.
+        let keys = if current { FILL_KEYS } else { "" };
+        button("fill", icon, 15.0, BUTTON, label, keys).on_click(cx.listener(
+            move |stage, _, _, cx| {
+                stage.toggle_fill(id, cx);
+            },
+        ))
     }
 
     /// Whether the bar has Back and Forward, and which of them has somewhere to go.
@@ -437,6 +476,7 @@ impl IslandsStage {
             active: tile.active,
             current: self.is_current(tile),
             slots: self.bar_slots(tile, cx),
+            filled: self.fills_window(tile.id),
             back_forward: self.bar_back_forward(tile, cx),
             ink: titlebar_text_color(),
         }
