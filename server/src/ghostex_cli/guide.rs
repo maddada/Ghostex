@@ -9,12 +9,12 @@ use crate::ghostex_cli::{skills, usage};
 const GUIDE_CHAPTERS: &[(&str, &str, &str)] = &[
     (
         "overview",
-        "What Ghostex is, its modes, and how the Help skill works",
+        "Window layout, Settings map, core concepts, and doc entry points",
         include_str!("guide/overview.md"),
     ),
     (
         "features",
-        "Every user-facing feature and where to find it",
+        "Compact guide to every user-facing feature, how to enable it, CLI verbs, and gotchas",
         include_str!("guide/features.md"),
     ),
     (
@@ -48,8 +48,14 @@ pub fn guide_command(args: &[String]) -> CliResult<()> {
             &Default::default(),
         );
         let path = super::rpc::storage_paths().config_dir.join("docs/guide.md");
-        println!("Search the downloaded guide with rg -in 'words' {:?}", path);
-        println!("Run ghostex docs search <words> to download or refresh it, or ghostex docs export for all Markdown. The website may be ahead of the installed app. Check installed help and recommend updating if needed. Run ghostex guide list for installed references.");
+        println!("Ghostex documentation entry points:");
+        println!("  ghostex docs             Public ghostex.dev/docs (search, read, export, open; includes For Agents pages)");
+        println!("  ghostex guide <chapter>  Installed-release local guide (overview, features, settings, hotkeys, connectors)");
+        println!("  ghostex help guide       Ghostex Help prompt (answering user questions and changing settings/themes/hotkeys)");
+        println!("  ghostex agent-guide      Compact quickstart for agents running inside Ghostex");
+        println!();
+        println!("Downloaded public guide: rg -in 'words' {:?}", path);
+        println!("Refresh with `ghostex docs search <words>` or `ghostex docs export`. Run `ghostex guide list` for installed chapters.");
         return Ok(());
     }
     match subcommand {
