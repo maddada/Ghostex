@@ -21,6 +21,9 @@
 //! session waits on, not from this list. So its Snooze tells gxserver too (`snoozeWait`,
 //! server/src/session_snoozed_waits.rs): the dots go while the agent stays paused and nothing is
 //! answered. A gxserver from before it refuses the call quietly and its dot stays, as before.
+//! What gxserver then says of a wait (`snoozedWaits`) wins over this chat's own list: the same wait
+//! is a row in the thread's chat, its coordinator's and the full Inbox, and may be put off or
+//! brought back in any of them.
 
 use ghostex_gx_protocol::snooze::SnoozeFor;
 use serde_json::{json, Map, Value};
@@ -122,6 +125,83 @@ fn wait_of(row: &Value) -> Value {
     }
 }
 
+/// What gxserver calls the wait [`wait_of`] gave, in `snoozedWaits`.
+fn wait_name(wait: &Value) -> Option<String> {
+    wait.as_object()?;
+    Some(if let Some(secret) = wait["secret"].as_str() {
+        format!("secret:{secret}")
+    } else if wait["thread"].is_object() {
+        thread_name(
+            text(&wait["thread"], "projectId"),
+            text(&wait["thread"], "sessionId"),
+        )
+    } else {
+        "card".to_string()
+    })
+}
+
+fn thread_name(project_id: &str, session_id: &str) -> String {
+    format!("thread:{project_id}:{session_id}")
+}
+
+/// When gxserver says the wait is back, 0 for one brought back by hand; `None` when it says
+/// nothing of it.
+fn told(state: &ChatState, name: &str) -> Option<i64> {
+    state.session.snoozed_waits.as_ref()?.get(name)?.as_i64()
+}
+
+/// When `id` is back while it is put off: by what gxserver says of its `wait`, else by this chat's
+/// own list.
+fn put_off(state: &ChatState, id: &str, wait: &Value, now_ms: i64) -> Option<i64> {
+    match wait_name(wait).and_then(|name| told(state, &name)) {
+        Some(back) => Some(back),
+        None => crate::questions::later::later_ids_at(state, now_ms)
+            .contains(id)
+            .then(|| crate::questions::later::later_until(state, id))
+            .flatten(),
+    }
+    .filter(|back| *back > now_ms)
+}
+
+/// The rows of `threads` whose wait is snoozed marked so (`snoozed`), which the Workers pill and
+/// panel no longer count as waiting on the user; `None` with nothing to mark.
+pub(super) fn quiet_threads(state: &ChatState, threads: &Value, now_ms: i64) -> Option<Value> {
+    let snoozed = |row: &Value| {
+        thread_is_snoozed(
+            state,
+            text(row, "projectId"),
+            text(row, "sessionId"),
+            now_ms,
+        )
+    };
+    let rows = threads["threads"].as_array().or(threads.as_array())?;
+    if !rows.iter().any(snoozed) {
+        return None;
+    }
+    let mut threads = threads.clone();
+    let rows = if threads.is_array() {
+        threads.as_array_mut()
+    } else {
+        threads["threads"].as_array_mut()
+    };
+    for row in rows.into_iter().flatten() {
+        if snoozed(row) {
+            row["snoozed"] = json!(true);
+        }
+    }
+    Some(threads)
+}
+
+/// Whether all this thread waits on is snoozed.
+pub(super) fn thread_is_snoozed(
+    state: &ChatState,
+    project_id: &str,
+    session_id: &str,
+    now_ms: i64,
+) -> bool {
+    told(state, &thread_name(project_id, session_id)).is_some_and(|back| back > now_ms)
+}
+
 /// Snooze for the question card the agent waits on, which is no row of the dock
 /// (`inbox_catch_up::items`).
 pub(super) fn card_choices(id: &str) -> Value {
@@ -133,11 +213,7 @@ pub(super) fn card_choices(id: &str) -> Value {
 /// The question card `id` while it is snoozed: when it comes back and its Unsnooze.
 pub(super) fn card_snoozed(state: &ChatState, id: &str, now_ms: i64) -> Option<(i64, Value)> {
     let id = card_id(id);
-    let back = crate::questions::later::later_ids_at(state, now_ms)
-        .contains(&id)
-        .then(|| crate::questions::later::later_until(state, &id))
-        .flatten()
-        .filter(|back| *back > now_ms)?;
+    let back = put_off(state, &id, &json!({}), now_ms)?;
     Some((
         back,
         json!({ "type": "questionForLater", "id": id, "later": false, "wait": {} }),
@@ -179,8 +255,10 @@ fn tell_wait(
     length: Option<SnoozeFor>,
     now_ms: i64,
 ) -> Option<Effect> {
-    if !wait.is_object() {
-        return None;
+    let name = wait_name(wait)?;
+    if let Some(waits) = state.session.snoozed_waits.as_mut() {
+        let back = length.and_then(|length| length.ends_at(now_ms).ok());
+        waits[name] = json!(back.unwrap_or(0));
     }
     let mut params = Map::from_iter([
         ("kind".to_string(), json!("snoozeWait")),
@@ -249,28 +327,25 @@ pub(super) fn split(
     snoozed: &mut Vec<(i64, Value)>,
     now_ms: i64,
 ) -> Vec<Value> {
-    if !crate::questions::later::has_any_later_until(state) {
+    let told_any = (state.session.snoozed_waits.as_ref())
+        .and_then(Value::as_object)
+        .is_some_and(|waits| !waits.is_empty());
+    if !told_any && !crate::questions::later::has_any_later_until(state) {
         return rows;
     }
-    let later = crate::questions::later::later_ids_at(state, now_ms);
     rows.into_iter()
         .filter_map(|mut row| {
             if !takes(&row) {
                 return Some(row);
             }
             let id = id_of(&row);
-            let back = later
-                .contains(&id)
-                .then(|| crate::questions::later::later_until(state, &id))
-                .flatten()
-                .filter(|back| *back > now_ms);
-            let Some(back) = back else {
+            let wait = wait_of(&row);
+            let Some(back) = put_off(state, &id, &wait, now_ms) else {
                 return Some(row);
             };
             row["snooze"] = Value::Null;
             row["age"] = json!(super::work_cards::back_in(back, now_ms));
             let mut unsnooze = json!({ "type": "questionForLater", "id": id, "later": false });
-            let wait = wait_of(&row);
             if wait.is_object() {
                 unsnooze["wait"] = wait;
             }

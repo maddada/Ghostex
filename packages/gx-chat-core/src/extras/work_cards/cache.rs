@@ -279,6 +279,7 @@ pub struct DockInputs {
     terminal_notice: Option<Value>,
     prompt: Option<Value>,
     secret_requests: Option<Value>,
+    snoozed_waits: Option<Value>,
     owner_asks: Option<Value>,
     owner_asks_answering: std::collections::BTreeSet<String>,
     agent: Option<String>,
@@ -363,6 +364,7 @@ impl DockInputs {
             terminal_notice: state.session.terminal_notice.clone(),
             prompt: state.session.prompt.clone(),
             secret_requests: state.session.secret_requests.clone(),
+            snoozed_waits: state.session.snoozed_waits.clone(),
             owner_asks: state.session.owner_asks.clone(),
             owner_asks_answering: state.extras.panels.owner_asks_answering.clone(),
             agent: state.session.agent.clone(),
@@ -434,6 +436,7 @@ impl DockInputs {
             terminal_notice,
             prompt,
             secret_requests,
+            snoozed_waits,
             owner_asks,
             owner_asks_answering,
             agent,
@@ -504,6 +507,7 @@ impl DockInputs {
             && *terminal_notice == state.session.terminal_notice
             && *prompt == state.session.prompt
             && *secret_requests == state.session.secret_requests
+            && *snoozed_waits == state.session.snoozed_waits
             && *owner_asks == state.session.owner_asks
             && *owner_asks_answering == state.extras.panels.owner_asks_answering
             && *agent == state.session.agent
