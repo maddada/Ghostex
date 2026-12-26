@@ -267,6 +267,18 @@ fn settle_one(
                     }
                 }
             }
+            crate::state::PendingBoardChange::TakeBack { id, undo } => {
+                let panels = &mut state.extras.panels;
+                if !undo
+                    && crate::extras::inbox_catch_up::taken_back(&mut panels.inbox_catch_up, &id)
+                {
+                    panels.taken_back_notice = None;
+                }
+                if let Some(notice) = &mut panels.taken_back_notice {
+                    notice.done |= notice.toast_id == request_id;
+                }
+                state.core.request_publish();
+            }
             _ => {}
         }
         return Some(Vec::new());
@@ -274,7 +286,20 @@ fn settle_one(
     let err_msg = answer.err().unwrap_or_default();
     state.core.claim_refusal();
     let mut effects = Vec::new();
+    let mut err_msg = err_msg;
     let prefix = match pending {
+        crate::state::PendingBoardChange::TakeBack { undo, .. } => {
+            state.extras.panels.taken_back_notice = None;
+            state.core.request_publish();
+            if super::super::page_menu::is_older_computer(&err_msg) {
+                err_msg = "Update Ghostex on that computer first.".to_string();
+            }
+            if undo {
+                "Answer not put back"
+            } else {
+                "Answer not taken back"
+            }
+        }
         crate::state::PendingBoardChange::Generic => "Board not changed",
         crate::state::PendingBoardChange::Approve => "The agent was not told",
         crate::state::PendingBoardChange::UndoApprove => "Approval not undone",

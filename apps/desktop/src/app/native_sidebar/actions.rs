@@ -36,7 +36,7 @@ impl GhostexGpuiApp {
         } else if action.command["type"] == "islandsMenu" {
             // A row of an island's menu (islands/menu.rs) shown with this menu.
             #[cfg(not(ghostex_web))]
-            self.run_islands_menu_command(&action.command, cx);
+            self.run_islands_menu_command(&action.command, window, cx);
         } else if action.command["type"] == "spaceHolds" {
             // Accounts and connectors in a Space tile's menu (flow/space_panel.rs).
             #[cfg(not(ghostex_web))]
@@ -278,6 +278,11 @@ impl GhostexGpuiApp {
         }
         // The Issues view's briefcase and a session card's work chips (gx_store/work_mode.rs).
         if self.gx_store_run_work_mode(&command, cx) {
+            return;
+        }
+        // The pin of a row of a pane's three dots (islands/menu.rs).
+        #[cfg(not(ghostex_web))]
+        if self.run_islands_menu_pin(&command, cx) {
             return;
         }
         // The rail's ⋯ menu, its pins and its icons' right-click menu (app/sidebar_rail/menu.rs).

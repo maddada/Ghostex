@@ -14,6 +14,7 @@
 //! User, of the Live page window's ⋯ menu ("color of the bg of that menu and it's style in general is bit too basic"), picked from the mockup page (page-window/page.html, Q4904): "A (but bit darker bg in darkmode pls) + D + G". A: raised glass, a thinner grey glass over a stronger blur with a 14% hairline, a lit 1px top edge, 12px corners and a soft shadow (the host window's own, `more_menu.rs`), a 10% hover wash with 8px corners, and in dark mode a fill a step darker than A's.
 
 use crate::app::helpers::menu_letters::{menu_key_cell, menu_row_key};
+use ghostex_gx_chat_core::extras::page_menu::{self, PageAction, PageLine, PageOffers};
 use ghostex_gx_core::menu_letters::{MenuLabel, MenuLetter, menu_letters};
 use ghostex_gx_protocol::snooze::{CUSTOM_LABEL, SNOOZE_CHOICES};
 use gpui::{
@@ -35,22 +36,6 @@ const HEADING_HEIGHT: f32 = 24.0;
 const SEPARATOR_HEIGHT: f32 = 9.0;
 const ROW_PADDING_X: f32 = 10.0;
 
-/// What a row of the menu, or of its More panel, does.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum MoreAction {
-    Snooze,
-    Dismiss,
-    AskForChanges,
-    CopyReference,
-    ShareLink,
-    OpenInBrowser,
-    More,
-    Star,
-    Export,
-    Import,
-    PageTheme,
-}
-
 /// One row: its label, its icon, and whether it opens a panel (a chevron at its right).
 #[derive(Clone, Copy)]
 pub(crate) struct MenuRow {
@@ -58,7 +43,7 @@ pub(crate) struct MenuRow {
     pub(crate) icon: Option<&'static str>,
     pub(crate) submenu: bool,
     /// What a press does; `None` on the Snooze lengths, which go by their place.
-    pub(crate) action: Option<MoreAction>,
+    pub(crate) action: Option<PageAction>,
 }
 
 /// What a panel shows, top to bottom: section headings, lines, and the rows a press picks.
@@ -79,119 +64,41 @@ impl MenuLine {
     }
 }
 
-/// Which rows the page has now.
-#[derive(Clone, Copy, Default)]
-pub(crate) struct MenuOffers {
-    /// The page still waits for answers.
-    pub(crate) snooze: bool,
-    /// The page is still on a list.
-    pub(crate) dismiss: bool,
-    /// The page's bar has no button for it (send_bar.rs).
-    pub(crate) ask_for_changes: bool,
-    pub(crate) copy_reference: bool,
-    /// Whether the page is starred; `None` while its session is not known.
-    pub(crate) starred: Option<bool>,
-    /// Whether the page is light; `None` while its theme can't be switched.
-    pub(crate) light: Option<bool>,
-}
-
-fn row(action: MoreAction, label: &'static str, icon: &'static str) -> MenuLine {
+fn row(action: PageAction) -> MenuLine {
     MenuLine::Row(MenuRow {
-        label,
-        icon: Some(icon),
-        submenu: matches!(action, MoreAction::Snooze | MoreAction::More),
+        label: action.label(),
+        icon: Some(action.icon()),
+        submenu: matches!(action, PageAction::Snooze | PageAction::More),
         action: Some(action),
     })
 }
 
-/// The menu's lines.
-pub(crate) fn menu_lines(offers: MenuOffers) -> Vec<MenuLine> {
-    let mut lines = Vec::with_capacity(12);
-    if offers.snooze || offers.dismiss {
-        lines.push(MenuLine::Heading("Off my list"));
-    }
-    // Snooze first, always (User: "put snooze as top option here").
-    if offers.snooze {
-        lines.push(row(
-            MoreAction::Snooze,
-            "Snooze",
-            "modals/settings/moon.svg",
-        ));
-    }
-    if offers.dismiss {
-        lines.push(row(MoreAction::Dismiss, "Dismiss", "titlebar/x.svg"));
-    }
-    if offers.ask_for_changes {
-        lines.push(MenuLine::Heading("Tell the agent"));
-        lines.push(row(
-            MoreAction::AskForChanges,
-            "Ask for changes\u{2026}",
-            "titlebar/edit.svg",
-        ));
-    }
-    lines.push(MenuLine::Heading("Use elsewhere"));
-    if offers.copy_reference {
-        lines.push(row(
-            MoreAction::CopyReference,
-            "Copy reference",
-            "titlebar/hash.svg",
-        ));
-    }
-    lines.extend([
-        row(
-            MoreAction::ShareLink,
-            "Share link\u{2026}",
-            "titlebar/link.svg",
-        ),
-        row(
-            MoreAction::OpenInBrowser,
-            "Open in browser",
-            "titlebar/external-link.svg",
-        ),
-        MenuLine::Separator,
-        row(MoreAction::More, "More", "titlebar/dots.svg"),
-    ]);
-    lines
+/// The menu's lines, from the list every row of this page has too (gx-chat-core
+/// `extras/page_menu.rs`).
+pub(crate) fn menu_lines(offers: &PageOffers) -> Vec<MenuLine> {
+    page_menu::lines(offers)
+        .into_iter()
+        .map(|line| match line {
+            PageLine::Heading(label) => MenuLine::Heading(label),
+            PageLine::Separator => MenuLine::Separator,
+            PageLine::Row(action) => row(action),
+        })
+        .collect()
 }
 
 /// The lines of the panel More opens.
-///
-/// CDXC:SessionChat 2026-11-16 DECISION: the user picked the ⋯ menu for the page window's star (Q3545 on the star-resources page); the rest is on gx-chat-core questions/later.rs `starred_page_ids`.
-pub(crate) fn more_lines(offers: MenuOffers) -> Vec<MenuLine> {
-    let mut lines = Vec::with_capacity(4);
-    match offers.starred {
-        Some(true) => lines.push(row(
-            MoreAction::Star,
-            "Unstar page",
-            "titlebar/star-filled.svg",
-        )),
-        Some(false) => lines.push(row(MoreAction::Star, "Star page", "titlebar/star.svg")),
-        None => {}
-    }
-    lines.extend([
-        row(MoreAction::Export, "Export page", "titlebar/file-down.svg"),
-        row(MoreAction::Import, "Import answers", "titlebar/file-up.svg"),
-    ]);
-    // The page's theme is switched here, not on the page (CDXC:SessionChat 2026-12-06 DECISION in
-    // server/src/visual_pages/kit.rs).
-    if let Some(light) = offers.light {
-        let (label, icon) = page_theme_row(light);
-        lines.push(row(MoreAction::PageTheme, label, icon));
-    }
-    lines
+pub(crate) fn more_lines(offers: &PageOffers) -> Vec<MenuLine> {
+    page_menu::more(offers).into_iter().map(row).collect()
 }
 
 /// The label and icon of the row that switches a page's theme, named by what a press does.
 pub(crate) fn page_theme_row(light: bool) -> (&'static str, &'static str) {
-    if light {
-        ("Dark theme", "modals/settings/moon.svg")
-    } else {
-        ("Light theme", "modals/settings/sun.svg")
-    }
+    let action = page_menu::theme_action(light);
+    (action.label(), action.icon())
 }
 
 /// What the rows of `lines` do, in order.
-pub(crate) fn row_actions(lines: &[MenuLine]) -> Vec<Option<MoreAction>> {
+pub(crate) fn row_actions(lines: &[MenuLine]) -> Vec<Option<PageAction>> {
     lines
         .iter()
         .filter_map(|line| match line {

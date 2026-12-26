@@ -154,8 +154,8 @@ impl NativeChatView {
                 cx.stop_propagation();
                 this.open_recent_row(&clicked, window, cx);
             }))
-            // Right-click: the row's menu with Mark as unread, as in the Inbox's Recent drawer.
-            .when(row["markUnread"].is_object(), |el| {
+            // Right-click: the row's menu, as in the Inbox's Recent drawer.
+            .when(!Self::row_menu(row).is_empty(), |el| {
                 let menu_row = row.clone();
                 el.on_mouse_down(
                     gpui::MouseButton::Right,

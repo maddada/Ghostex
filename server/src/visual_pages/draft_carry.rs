@@ -359,6 +359,10 @@ pub(super) fn record_has_unsent_edits(gxserver_state_dir: &Path, id: &str, recor
     {
         return false;
     }
+    // An answer that was taken back is the reader's to send again, whatever it says.
+    if super::take_back::taken_back_at(record).is_some() {
+        return true;
+    }
     // A change request that could not be sent waits in the page's box.
     if super::change_send::unsent_words(record).is_some() {
         return true;
@@ -733,6 +737,7 @@ pub(super) fn carry_to_replacement(gxserver_state_dir: &Path, old: &[String], ne
         // From here on the old page takes no more cards, so the ones that go along are all of them.
         note_replaced(gxserver_state_dir, id, newest);
         carry_sent_cards(gxserver_state_dir, id, newest);
+        super::take_back::carry(gxserver_state_dir, id, newest);
         discard_draft(gxserver_state_dir, id);
     }
 }

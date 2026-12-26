@@ -10,7 +10,7 @@ impl GhostexGpuiApp {
     /// `Some(None)` is this computer, `Some(Some(_))` a remote one through its tunnel, `None` a
     /// computer that cannot be reached now.
     #[cfg(not(ghostex_web))]
-    pub(super) fn gx_store_inbox_route(
+    pub(crate) fn gx_store_inbox_route(
         &self,
         machine: &MachineId,
     ) -> Option<Option<GpuiRemoteGxserverRequestTarget>> {
@@ -18,7 +18,7 @@ impl GhostexGpuiApp {
     }
 
     #[cfg(ghostex_web)]
-    pub(super) fn gx_store_inbox_route(
+    pub(crate) fn gx_store_inbox_route(
         &self,
         machine: &MachineId,
     ) -> Option<Option<GpuiRemoteGxserverRequestTarget>> {

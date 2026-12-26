@@ -80,7 +80,12 @@ impl HeaderSlot {
 
     /// The chat's and project's own controls start in the header; the rest start in ⋯.
     pub(crate) fn pinned_by_default(self) -> bool {
-        !matches!(self, Self::Share | Self::Popout | Self::Voice)
+        self.can_pin() && !matches!(self, Self::Share | Self::Popout | Self::Voice)
+    }
+
+    /// Work is always in ⋯ (CDXC:Titlebar 2026-12-26 in render/workarea_header/header_pins.rs).
+    pub(crate) fn can_pin(self) -> bool {
+        self != Self::Work
     }
 
     pub(crate) fn label(self) -> &'static str {
@@ -277,28 +282,34 @@ pub(crate) fn header_more_row(
             )
         })
         .children(menu_row_key(letter, None).map(|key| menu_key_cell(key, foreground.into(), 1.0)))
-        .child(
-            h_flex()
-                .id(gpui::SharedString::from(format!(
-                    "ghostex-gpui-header-pin-{}",
-                    slot.key()
-                )))
-                .flex_shrink_0()
-                .size(px(24.0))
-                .items_center()
-                .justify_center()
-                .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
-                .opacity(0.0)
-                .group_hover(group, |this| this.opacity(1.0))
-                .hover(|this| this.bg(titlebar_button_hover_color()))
-                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                    window.dispatch_action(Box::new(pin.clone()), cx);
-                })
-                .child(titlebar_svg_icon("titlebar/pin-outline.svg", 14.0, muted))
-                .tooltip(|window, cx| {
-                    titlebar_tooltip(ghostex_i18n::tr("Pin to header"), window, cx)
-                }),
-        )
+        // Its place stays, so every row's letter is in one column.
+        .when(!slot.can_pin(), |this| {
+            this.child(div().flex_shrink_0().size(px(24.0)))
+        })
+        .when(slot.can_pin(), |this| {
+            this.child(
+                h_flex()
+                    .id(gpui::SharedString::from(format!(
+                        "ghostex-gpui-header-pin-{}",
+                        slot.key()
+                    )))
+                    .flex_shrink_0()
+                    .size(px(24.0))
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
+                    .opacity(0.0)
+                    .group_hover(group, |this| this.opacity(1.0))
+                    .hover(|this| this.bg(titlebar_button_hover_color()))
+                    .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                        window.prevent_default();
+                        cx.stop_propagation();
+                        window.dispatch_action(Box::new(pin.clone()), cx);
+                    })
+                    .child(titlebar_svg_icon("titlebar/pin-outline.svg", 14.0, muted))
+                    .tooltip(|window, cx| {
+                        titlebar_tooltip(ghostex_i18n::tr("Pin to header"), window, cx)
+                    }),
+            )
+        })
 }

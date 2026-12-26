@@ -402,7 +402,7 @@ impl GhostexGpuiApp {
             }
             Stage::Talking | Stage::Finishing { .. } => {
                 talk.change = true;
-                talk.window.keyboard = true;
+                self.hey_ghostex.card.keyboard = true;
                 if matches!(talk.stage, Stage::Talking) {
                     self.finish_hey_ghostex_talk(Instant::now(), cx);
                 }
@@ -542,7 +542,7 @@ impl GhostexGpuiApp {
         }
         if matches!(
             self.hey_ghostex.talk.as_ref().map(|talk| &talk.stage),
-            Some(Stage::Moving { .. } | Stage::Leaving { .. })
+            Some(Stage::Moving { .. })
         ) {
             self.end_hey_ghostex_talk(cx);
         }

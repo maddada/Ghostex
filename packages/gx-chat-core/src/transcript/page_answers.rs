@@ -307,9 +307,14 @@ impl super::presentation::ProjectionScope<'_> {
     ) -> (Vec<String>, Vec<super::open_questions::Asker>) {
         use super::open_questions::AskerKind;
 
+        let taken_back = |id: &str| {
+            self.resource_index
+                .is_some_and(|index| index.is_taken_back(id))
+        };
         let mut ids: Vec<&str> = answers
             .iter()
             .map(|answer| answer.page_id.as_str())
+            .filter(|id| !taken_back(id))
             .collect();
         if let Some(confirmed) = self.server_answered_pages {
             for id in confirmed {
@@ -371,6 +376,30 @@ pub(super) fn answered_times(
             Some((
                 id.clone(),
                 super::message_time::message_time(Some(at), context),
+            ))
+        })
+        .collect()
+}
+
+/// When each page not yet answered was sent, worded as [`answered_times`] (the document's
+/// `pageSentAt`).
+///
+/// CDXC:LivePages 2026-12-26 DECISION:
+/// User, of the time on a page's card: "time for unanswered one needs to be regarding when it was sent basically".
+pub(super) fn sent_times(
+    index: &crate::questions::resource_index::IndexView,
+    context: &crate::state::ChatContext,
+) -> std::collections::BTreeMap<String, Value> {
+    index
+        .records()
+        .iter()
+        .filter(|entry| {
+            entry.kind == "page" && matches!(entry.status.as_str(), "waiting" | "other")
+        })
+        .filter_map(|entry| {
+            Some((
+                entry.id.clone(),
+                super::message_time::message_time(Some(entry.at_ms?), context),
             ))
         })
         .collect()

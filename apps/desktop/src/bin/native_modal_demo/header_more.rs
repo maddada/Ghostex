@@ -1,7 +1,7 @@
 //! Preview of the chat header's trailing controls and its ⋯ menu (Q4196 C), drawn with the app's
 //! own look file (app/helpers/titlebar/header_pins_look.rs): the 16px icon rule, the icon-only
 //! button and the ⋯ rows with their pin. The header strip around them is laid out as
-//! render/workarea_header/action_buttons.rs lays it out (Start and Commit in one outline, Work,
+//! render/workarea_header/action_buttons.rs lays it out (Start and Commit in one outline,
 //! the context ring, ⋯, the divider, the two panel toggles and the side panel's pop-out button); the
 //! menu shows Share and Open in a popup, a divider, then Claude (on), Grok Bot and Voice, with no
 //! group titles, and last, under a divider, Customize header buttons. Point at a row

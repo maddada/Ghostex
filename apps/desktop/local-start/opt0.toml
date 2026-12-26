@@ -1,0 +1,3 @@
+# Added to incremental.toml unless the start runs with `--optimized`. Dependencies keep release optimization.
+[profile.release.package.ghostex-gpui]
+opt-level = 0
