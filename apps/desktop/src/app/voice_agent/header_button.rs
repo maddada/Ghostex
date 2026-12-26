@@ -119,6 +119,15 @@ impl GhostexGpuiApp {
                     this.toggle_voice_agent_menu(cx);
                 }),
             )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|this, _: &MouseDownEvent, window, cx| {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                    this.header_pins.voice_unpin_row.set(true);
+                    this.toggle_voice_agent_menu(cx);
+                }),
+            )
             .on_a11y_action(gpui::AccessibleAction::Click, {
                 let app = cx.entity().downgrade();
                 move |_, _, cx| {

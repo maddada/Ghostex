@@ -7,7 +7,6 @@ use gpui::{App, Bounds, ClickEvent, Context, Pixels, Point, Window};
 use serde_json::{Value, json};
 
 use super::bar::{FILL_KEYS, menu_trigger};
-use super::bar_buttons::always_in_bar;
 use super::chats::shell_id;
 use super::page_bar::PageAsked;
 use super::page_menu::{page_rows, wish_of_row};
@@ -17,10 +16,15 @@ use crate::GhostexGpuiApp;
 use crate::app::helpers::{HEADER_MORE_GROUPS, HeaderSlot};
 use crate::app::model::{TabSound, TitlebarMode};
 use crate::app::native_sidebar::menus::{SidebarMenuAlign, SidebarMenuOpener, press_position};
+use crate::app::render::workarea_header::header_pins::header_pin_label;
 use crate::hotkey_label::terminal_overlay_hotkey_chord_label;
 
 /// What a picked row says it is for (native_sidebar/actions.rs).
 pub(super) const TYPE: &str = "islandsMenu";
+
+fn pin_command(slot: HeaderSlot, pinned: bool) -> Value {
+    json!({ "type": TYPE, "do": "pin", "slot": slot.key(), "pinned": pinned })
+}
 
 impl IslandsStage {
     pub(super) fn show_menu(
@@ -34,10 +38,52 @@ impl IslandsStage {
         let Some(items) = self.menu_items(of, cx) else {
             return;
         };
+        self.show_items_at(&items, position, window, cx);
+    }
+
+    /// The same menu, from a right-click on one of the header's controls in the bar: first its pin.
+    pub(super) fn show_slot_menu(
+        &mut self,
+        id: TileId,
+        slot: HeaderSlot,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.put_cards_away(DragSource::Tile(id), cx);
+        // The control's own menu, which a press on its button leaves to that button.
+        let _ = self.app.update(cx, |app, cx| {
+            app.close_gpui_titlebar_popup(None, window, cx);
+        });
+        let (Some(app), Some(tile)) = (self.app.upgrade(), self.scene.lanes.tile(id)) else {
+            return;
+        };
+        let app = app.read(cx);
+        let pinned = app.header_slot_pinned(slot);
+        let in_use = app.island_slot_state(tile.content().id, slot, cx).in_use;
+        let mut items = vec![json!({
+            "label": header_pin_label(pinned, in_use),
+            "icon": "pin-outline",
+            "command": pin_command(slot, !pinned),
+        })];
+        if let Some(Value::Array(rest)) = self.menu_items(DragSource::Tile(id), cx) {
+            items.push(json!({ "separator": true }));
+            items.extend(rest);
+        }
+        self.show_items_at(&json!(items), position, window, cx);
+    }
+
+    fn show_items_at(
+        &self,
+        items: &Value,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let room = Bounds::new(self.origin, self.size);
         // Its corner is at the pointer.
         let opener = SidebarMenuOpener::below(Bounds::new(position, Default::default()));
-        GhostexGpuiApp::show_native_menu_in_region(&items, opener, room, window, cx);
+        GhostexGpuiApp::show_native_menu_in_region(items, opener, room, window, cx);
     }
 
     /// The same menu, hung from the bar's three dots.
@@ -212,15 +258,17 @@ impl IslandsStage {
             {
                 row["hotkey"] = json!(popout.hotkey);
             }
-            // One that is pinned is here for want of room in the bar.
-            if slot.can_pin() && !always_in_bar(slot) && !app.header_slot_pinned(slot) {
+            if slot.can_pin() {
+                // One that is pinned is here for want of room in the bar.
+                let pinned = app.header_slot_pinned(slot);
+                let label = header_pin_label(pinned, false);
                 row["secondary"] = json!({
-                    "icon": "pin-outline",
+                    "icon": if pinned { "pin-filled" } else { "pin-outline" },
                     "label": "",
-                    "ariaLabel": "Pin to header",
-                    "tooltip": "Pin to header",
+                    "ariaLabel": label,
+                    "tooltip": label,
                     "hoverOnly": true,
-                    "command": { "type": TYPE, "do": "pin", "slot": slot.key() },
+                    "command": pin_command(slot, !pinned),
                 });
             }
             Some(row)
@@ -289,6 +337,8 @@ impl GhostexGpuiApp {
                     self.islands_show_view(mode, cx);
                 }
             }
+            // Unpin, the first row of a control's right-click menu.
+            Some("pin") => _ = self.run_islands_menu_pin(command, cx),
             Some("customize") => self.open_gpui_settings_header_buttons(Some(window), cx),
             _ => {
                 if let Some(stage) = &self.islands.stage {
@@ -298,14 +348,15 @@ impl GhostexGpuiApp {
         }
     }
 
-    /// The pin of a row was pressed: the control goes to the bar, as Classic's goes to its header.
+    /// The pin of a row was pressed, or a control's Unpin: it goes to the bar or to the three dots,
+    /// as Classic's goes to its header or menu.
     /// Returns whether `command` was that.
     pub(crate) fn run_islands_menu_pin(&mut self, command: &Value, cx: &mut Context<Self>) -> bool {
         if command["type"] != TYPE || command["do"] != "pin" {
             return false;
         }
         if let Some(slot) = command["slot"].as_str().and_then(HeaderSlot::from_key) {
-            self.set_header_slot_pinned(slot, true, cx);
+            self.set_header_slot_pinned(slot, command["pinned"] == true, cx);
         }
         self.dismiss_native_sidebar_menu(cx);
         true

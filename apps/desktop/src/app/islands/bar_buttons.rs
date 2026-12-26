@@ -2,7 +2,10 @@
 //! which are rows of its three dots, and how a row runs.
 //!
 //! CDXC:Islands 2026-12-26 DECISION:
-//! User: "i really hate the current buttons in the top of the chat view in flow mode. how can we make it match exactly what i have in classic? we can move everything under the 3 dots tho except for the actual context % i think that one needs to be always shown on the currently active chat", and of the pictures they picked A. So the pane the user is in has what Classic's header has, in its order and with its pins (`workareaHeaderPins`), then the three dots with the rest; the context % needs no pin and goes last when there is no room. Any other pane shows nothing until the pointer is on it, and then only its three dots and its close button. Supersedes 2026-12-25, when Start, Open and Commit always showed there and the pins chose nothing.
+//! User: "i really hate the current buttons in the top of the chat view in flow mode. how can we make it match exactly what i have in classic? we can move everything under the 3 dots tho except for the actual context % i think that one needs to be always shown on the currently active chat", and of the pictures they picked A. So the pane the user is in has what Classic's header has, in its order and with its pins (`workareaHeaderPins`), then the three dots with the rest; the context % goes last when there is no room. Any other pane shows nothing until the pointer is on it, and then only its three dots and its close button. Supersedes 2026-12-25, when Start, Open and Commit always showed there and the pins chose nothing.
+//!
+//! CDXC:Islands 2026-12-26 DECISION:
+//! User, of a right-click on the context %: "why when i right click on this butotn i can't see unpin instead?" So a right-click on any of these starts the pane's menu with Unpin for that one, and unpinned it sits in the three dots, with its pin. The context % is one of them: pinned until the user unpins it ("always shown on the currently active chat"). Supersedes the same day's context % that needed no pin.
 //!
 //! CDXC:Islands 2026-12-25 DECISION:
 //! User, about a row for Start, Open and Commit over the strip: "i dont like that we're bringing back the strip at the top there please live page about what we can do to keep flow pane's height full like we have now", and on that page they picked "In the bar of the pane you are in". So nothing takes height from the panes.
@@ -14,7 +17,10 @@ use std::rc::Rc;
 
 use ghostex_gx_core::ProjectKey;
 use ghostex_islands_core::{Action, ContentId, Tile, TileId};
-use gpui::{AnyElement, App, Bounds, Context, Pixels, SharedString, Window};
+use gpui::{
+    AnyElement, App, Bounds, Context, InteractiveElement as _, IntoElement as _, MouseButton,
+    MouseDownEvent, ParentElement as _, Pixels, SharedString, Styled as _, Window, div,
+};
 use serde_json::Value;
 
 use super::bar::{GAP, text_width};
@@ -73,11 +79,6 @@ pub(super) struct AskedSlot {
     slot: HeaderSlot,
 }
 
-/// The context %, whatever Classic's pin for it says.
-pub(super) fn always_in_bar(slot: HeaderSlot) -> bool {
-    slot == HeaderSlot::SessionDetails
-}
-
 /// How wide the control is with the space before it, as render/workarea_header draws it.
 fn slot_width((slot, state, words): &SlotLook, named: bool, window: &Window) -> f32 {
     let label = |text: SharedString| 5.0 + text_width(&text, 12.0, window);
@@ -125,8 +126,7 @@ impl IslandsStage {
         let content = tile.content().id;
         let slots = ORDER.into_iter().filter_map(|slot| {
             let state = app.island_slot_state(content, slot, cx);
-            let kept = always_in_bar(slot) || app.header_slot_pinned(slot);
-            let there = state.available && (state.in_use || kept);
+            let there = state.available && (state.in_use || app.header_slot_pinned(slot));
             there.then(|| (slot, state, app.project_button_words(slot)))
         });
         slots.collect()
@@ -171,28 +171,41 @@ impl IslandsStage {
         if slots.is_empty() {
             return Vec::new();
         }
-        let has = |slot| slots.iter().any(|(other, ..)| *other == slot);
         let session = shell_id(tile.content().id);
         let buttons = self.app.update(cx, |app, cx| {
-            let mut buttons = Vec::new();
-            if has(HeaderSlot::Voice) {
-                buttons.push(gpui::IntoElement::into_any_element(
-                    app.render_workarea_header_voice_button(cx),
-                ));
-            }
-            buttons.extend(app.render_project_buttons(!named, has, window, cx));
-            if has(HeaderSlot::SessionDetails) {
-                buttons.extend(app.render_session_details_button(session, cx));
-            }
-            if has(HeaderSlot::Share) {
-                buttons.extend(app.render_share_button(session, cx));
-            }
-            if has(HeaderSlot::Popout) {
-                buttons.extend(app.render_popout_button(session, cx));
-            }
-            buttons
+            let mut button = |slot| match slot {
+                HeaderSlot::Voice => Some(
+                    app.render_workarea_header_voice_button(cx)
+                        .into_any_element(),
+                ),
+                HeaderSlot::SessionDetails => app.render_session_details_button(session, cx),
+                HeaderSlot::Share => app.render_share_button(session, cx),
+                HeaderSlot::Popout => app.render_popout_button(session, cx),
+                _ => {
+                    let this = |other| other == slot;
+                    let buttons = app.render_project_buttons(!named, this, window, cx);
+                    buttons.into_iter().next()
+                }
+            };
+            let slots = slots.iter();
+            let buttons = slots.filter_map(|&(slot, ..)| Some((slot, button(slot)?)));
+            buttons.collect::<Vec<_>>()
         });
-        buttons.unwrap_or_default()
+        let buttons = buttons.unwrap_or_default().into_iter();
+        let id = tile.id;
+        let buttons = buttons.map(|(slot, button)| {
+            // Before the button's own right-click, which is Classic's.
+            let menu = cx.listener(move |stage, press: &MouseDownEvent, window, cx| {
+                if press.button == MouseButton::Right {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                    stage.show_slot_menu(id, slot, press.position, window, cx);
+                }
+            });
+            let button = div().flex_none().child(button);
+            button.capture_any_mouse_down(menu).into_any_element()
+        });
+        buttons.collect()
     }
 
     /// The Work card, and the Session details card without its button in the bar, hang from the

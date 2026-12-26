@@ -149,6 +149,7 @@
 - **A new session no longer gets the same short ID as a session in another project on that computer.** When two shared one, closing a session on your phone could end the wrong one.
 - **Ghostex stays light with thousands of closed chats.** While agents worked, it kept reading the history of every closed chat again from disk: gigabytes a minute with a few thousand of them. Now it reads only what changed.
 - **Opening a page outside closes it in Ghostex.** When you open a page, a Live page or a document in your browser or another app, its tab here closes, and its pane when it was the only tab. It stays when nothing could open it, or when you typed something that isn't sent or saved yet. To keep both, turn on **Keep the page open in Ghostex too** under Power User Flags in Settings.
+- **Unpin any button at the top of a chat.** Right-click it and pick **Unpin from header**, and it moves to the three dots, where its pin brings it back. In Ghostex Flow this was missing on the context %, and now it comes first for every button there. In Classic the small arrows beside Start, Open, Commit and Voice Call have it too. **Customize** in the three dots has a switch for each.
 
 ## 14.2.0 - 2026-12-25
 
