@@ -473,8 +473,9 @@ impl NativeChatView {
             }
         }
         // A suggestion: Dismiss and Later at the left, Reply and Do it at the right
-        // (suggestion_card.rs).
-        if row["suggestion"].is_object() {
+        // (suggestion_card.rs). Catch up has all four itself: its bar's own Later, Dismiss and
+        // Reply, and Do it in the numbered list over it.
+        if row["suggestion"].is_object() && !look.in_catch_up {
             (lead, buttons) = self.suggestion_foot(&key, &row["suggestion"], busy, p, cx);
         }
         RowCardParts {

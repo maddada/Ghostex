@@ -128,6 +128,12 @@ impl GhostexGpuiApp {
             self.show_takeover_page(crate::app::claude_web::TakeoverPage::Storage, cx);
             return;
         }
+        if session_id
+            .starts_with(crate::notification_feed::reset_banners::SHARE_LINKS_BANNER_PREFIX)
+        {
+            self.open_gpui_settings_tab_from_new_thread_picker("sharing", cx);
+            return;
+        }
         if let Some(account_id) = session_id
             .strip_prefix(crate::notification_feed::reset_banners::ACCOUNT_RESET_BANNER_PREFIX)
         {

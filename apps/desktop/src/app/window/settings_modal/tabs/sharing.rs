@@ -13,8 +13,8 @@ use super::super::catalog::SettingOption;
 use super::super::fields::notice::{is_service_unreachable, service_unreachable_state};
 use super::super::fields::{
     ButtonVariant, CONTROL_LANE_WIDTH, FieldStates, ListItemStatus, RowSpec, SettingsPage,
-    segmented_field, setting_row, settings_button, settings_list_item, settings_note_row,
-    settings_section, settings_text_input, static_note, switch_control,
+    segmented_field, setting_row, settings_button, settings_list_item_wrapped_with_status,
+    settings_note_row, settings_section, settings_text_input, static_note, switch_control,
 };
 use super::super::model::SettingsTabId;
 use super::super::page::{PageBlock, settings_page};
@@ -25,7 +25,7 @@ use gpui::{
     AnyView, App, AppContext as _, ClipboardItem, Context, Div, Entity, IntoElement,
     ParentElement as _, Render, SharedString, Styled as _, Task, Window, div, px,
 };
-use gpui_component::h_flex;
+use gpui_component::{h_flex, v_flex};
 use serde_json::{Value, json};
 use std::time::Duration;
 
@@ -346,7 +346,7 @@ impl SharingTab {
                 p,
                 "sharingDefaultExpiry",
                 RowSpec::new("Default link expiry").description(
-                    "Links stop automatically when time runs out or when Ghostex quits. You can pick a different length per share.",
+                    "A link stops when its time runs out or when you stop it. Until then it comes back by itself after a restart. You can pick a different length per share.",
                 ),
                 None,
                 &[
@@ -419,6 +419,15 @@ impl SharingTab {
                 "{passcode_note}OpenTunnel \u{b7} {}",
                 format_remaining(share["expiresAtMs"].as_i64())
             );
+            let offline = share["offline"].as_bool().unwrap_or(false);
+            let detail = if offline {
+                let reason = share["offlineReason"].as_str().unwrap_or_default();
+                v_flex()
+                    .child(format!("Offline \u{b7} {reason}"))
+                    .child(detail)
+            } else {
+                div().child(detail)
+            };
             let copied = self.copied_share.as_deref() == Some(id.as_str());
             let copy_id = id.clone();
             let copy_url = url.clone();
@@ -460,12 +469,15 @@ impl SharingTab {
                 .child(stop_btn)
                 .into_any_element();
             rows.push(
-                settings_list_item(
+                settings_list_item_wrapped_with_status(
                     p,
-                    Some(ListItemStatus::Success),
-                    None,
+                    if offline {
+                        ListItemStatus::Warning
+                    } else {
+                        ListItemStatus::Success
+                    },
                     title,
-                    Some(div().child(detail).into_any_element()),
+                    detail.into_any_element(),
                     Some(actions),
                 )
                 .into_any_element(),
