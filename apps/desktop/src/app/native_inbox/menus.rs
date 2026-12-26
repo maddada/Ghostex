@@ -148,6 +148,8 @@ pub(super) fn item_menu(
         .filter_map(|answer| {
             let label = text(answer, "label");
             let mut entry = item(label, "check", run("answered", label, &answer["command"]))?;
+            // A plain check would say that it is on.
+            entry["iconPath"] = json!("titlebar/shield-check.svg");
             entry["tooltip"] = answer["description"].clone();
             Some(entry)
         })
