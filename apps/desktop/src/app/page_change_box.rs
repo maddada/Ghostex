@@ -523,15 +523,15 @@ impl PageChangeBox {
         .detach();
     }
 
-    /// "Your 2 picks carry over when replaced.", as the page's own box says.
-    fn carry_line(&self) -> String {
+    /// "Your 2 picks are kept.", as the page's own box says; nothing while there are none.
+    fn kept_line(&self) -> Option<String> {
         match self.answers["pickedSoFar"]
             .as_object()
             .map_or(0, serde_json::Map::len)
         {
-            0 => "The new version takes this page\u{2019}s place.".to_string(),
-            1 => "Your pick carries over when replaced.".to_string(),
-            picks => format!("Your {picks} picks carry over when replaced."),
+            0 => None,
+            1 => Some("Your pick is kept.".to_string()),
+            picks => Some(format!("Your {picks} picks are kept.")),
         }
     }
 }
@@ -543,19 +543,36 @@ impl Render for PageChangeBox {
             crate::app::helpers::window_glass_active_in(window),
         );
         let s = p.scale;
+        // Everything around the chat box stands in the box's own centred column.
+        let in_column = |row: gpui::Div, cx: &App| {
+            let column = self.view.read(cx).composer_column(&p, false);
+            div()
+                .flex()
+                .w_full()
+                .justify_center()
+                .child(column.child(row))
+        };
         let line = |words: String| {
             div()
-                .px(px(20.0 * s))
                 .pb(px(10.0 * s))
                 .text_size(px(12.0 * s))
                 .line_height(px(16.0 * s))
                 .child(words)
         };
-        let failure = self.failure.clone().map(|why| {
-            line(format!("Not sent: {why}"))
-                .id("page-change-not-sent")
-                .role(gpui::Role::Alert)
-                .text_color(gpui::rgb(if p.light { 0xb42318 } else { 0xf0a3a3 }))
+        let note = match self.failure.clone() {
+            Some(why) => Some(
+                line(format!("Not sent: {why}")).text_color(gpui::rgb(if p.light {
+                    0xb42318
+                } else {
+                    0xf0a3a3
+                })),
+            ),
+            None => self.kept_line().map(|kept| line(kept).text_color(p.muted)),
+        };
+        let note = note.map(|note| {
+            in_column(note, cx)
+                .id("page-change-note")
+                .when(self.failure.is_some(), |note| note.role(gpui::Role::Alert))
         });
         div()
             .id("page-change-box")
@@ -567,14 +584,12 @@ impl Render for PageChangeBox {
             .font_family(p.font.clone())
             .border_t_1()
             .border_color(p.border)
-            .child(
+            .child(in_column(
                 div()
                     .flex()
                     .items_center()
                     .w_full()
                     .gap(px(6.0 * s))
-                    .pl(px(20.0 * s))
-                    .pr(px(16.0 * s))
                     .pt(px(10.0 * s))
                     .text_size(px(13.0 * s))
                     .line_height(px(20.0 * s))
@@ -599,14 +614,10 @@ impl Render for PageChangeBox {
                             }),
                     )
                     .child(self.cancel_button(&p, cx)),
-            )
+                cx,
+            ))
             .child(self.view.clone())
-            .child(match failure {
-                Some(failure) => failure.into_any_element(),
-                None => line(self.carry_line())
-                    .text_color(p.muted)
-                    .into_any_element(),
-            })
+            .children(note)
     }
 }
 
@@ -621,6 +632,8 @@ impl PageChangeBox {
             .chat_cursor_pointer()
             .flex_shrink_0()
             .px(px(8.0 * s))
+            // The word ends at the box's right edge; its hover fill reaches past it.
+            .mr(px(-8.0 * s))
             .py(px(2.0 * s))
             .rounded(px(6.0 * s))
             .text_size(px(12.0 * s))
