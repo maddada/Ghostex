@@ -1,5 +1,6 @@
 use crate::app::actions::RestartGhostexGpui;
 use crate::app::core::*;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 use crate::prelude::*;
 
 impl GhostexGpuiApp {

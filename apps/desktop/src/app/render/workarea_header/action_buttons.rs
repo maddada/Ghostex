@@ -24,14 +24,11 @@ use crate::app::claude_web::HeaderControl;
 use crate::app::consts::*;
 use crate::app::core::*;
 use crate::app::helpers::titlebar::chrome_colors::*;
-use crate::app::helpers::titlebar::header_pins_look::*;
 use crate::app::helpers::titlebar::popup_rows::*;
 use crate::app::helpers::titlebar::progress_indicators::*;
 use crate::app::helpers::titlebar::titlebar_actions::*;
 use crate::app::helpers::titlebar::tooltips_and_popup_geometry::*;
 use crate::app::helpers::titlebar_split_button::*;
-use crate::app::window::hey_ghostex_setup_modal::*;
-use crate::app::window::space_editor_modal::*;
 use crate::app::window::titlebar_panels::*;
 use crate::prelude::*;
 

@@ -5,13 +5,9 @@
 //! SEE-ALSO: app/modals/modal_messages_and_toasts.rs `flush_gpui_quit_persistence`, app/remote_conn/presentation_and_watchdog.rs `take_all_gpui_remote_gxserver_connections`, app/window/visual_page_modal.rs (the page window's own quit hook).
 
 use crate::app::core::*;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
-use crate::app::helpers::remote::askpass_broker::*;
 use crate::app::model::app_modal_kind::*;
 use crate::app::remote_conn::presentation_and_watchdog::RemoteLinksToClose;
-use crate::app::window::visual_page_modal::*;
 use crate::app::window::visual_page_modal::{FLUSH_ON_QUIT_WAIT, GpuiVisualPageModalWindow};
-use crate::prelude::*;
 use futures::FutureExt as _;
 use futures::future::LocalBoxFuture;
 use gpui::Entity;

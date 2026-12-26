@@ -8,8 +8,11 @@ use gpui::Point;
 
 use super::model::*;
 use crate::app::core::*;
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 use crate::app::element::window_corner_pane::*;
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 use crate::app::helpers::work_area_frame::*;
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 use crate::prelude::*;
 
 unsafe extern "C" {

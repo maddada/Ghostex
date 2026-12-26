@@ -23,12 +23,12 @@ use crate::GpuiWindowCaptionControl;
 use crate::app::consts::*;
 use crate::app::core::*;
 use crate::app::helpers::agents_hub::open_targets::*;
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 use crate::app::helpers::titlebar::chrome_colors::*;
 use crate::app::helpers::titlebar::popup_rows::*;
-#[cfg(any(target_os = "windows", target_os = "linux"))]
-use crate::app::helpers::titlebar::window_caption::*;
 use crate::app::model::focus_and_keyboard::*;
 use crate::app::model::titlebar_mode::*;
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 use crate::prelude::*;
 use crate::shared_settings;
 

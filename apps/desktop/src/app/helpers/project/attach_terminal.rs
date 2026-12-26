@@ -25,7 +25,6 @@ use crate::app::model::terminal_mount_slots::*;
 use crate::app::model::terminal_session_state::*;
 use crate::app::model::workspace::defaults::*;
 use crate::app::model::workspace_tree::*;
-use crate::app::window::hey_ghostex_setup_modal::*;
 use crate::prelude::*;
 
 pub(crate) fn gpui_prepare_local_workspace_attach_terminal_plan(

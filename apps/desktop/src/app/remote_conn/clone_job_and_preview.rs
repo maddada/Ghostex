@@ -5,7 +5,6 @@ use crate::app::helpers::project::status_indicator::*;
 use crate::app::helpers::remote::config::*;
 use crate::app::helpers::remote::tunnel_and_auth::*;
 use crate::app::helpers::remote::types::*;
-use crate::prelude::*;
 use crate::shared_settings;
 
 impl GhostexGpuiApp {

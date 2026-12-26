@@ -19,8 +19,6 @@ use crate::app::model::local_workspace_attach::*;
 use crate::app::model::terminal_mount_slots::*;
 use crate::app::model::titlebar_mode::*;
 use crate::app::model::workspace_tree::*;
-use crate::app::window::agent_update_password_modal::*;
-use crate::prelude::*;
 use crate::shared_settings;
 
 impl GhostexGpuiApp {

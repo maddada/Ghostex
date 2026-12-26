@@ -4,14 +4,13 @@
 use std::path::Path;
 
 use crate::app::core::*;
+#[cfg(target_os = "windows")]
 use crate::app::helpers::project::add_project_dialog::*;
 use crate::app::helpers::remote::config::*;
-use crate::app::helpers::window_glass::*;
 use crate::app_icon;
-use crate::prelude::*;
 use crate::shared_settings;
 use crate::support_logs;
-use crate::support_logs::*;
+#[cfg(target_os = "windows")]
 use crate::windows_terminal_backend;
 
 impl GhostexGpuiApp {

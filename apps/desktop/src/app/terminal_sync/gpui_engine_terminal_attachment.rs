@@ -26,8 +26,6 @@ use crate::app::model::focus_and_keyboard::*;
 use crate::app::model::runtime_state::*;
 use crate::app::model::terminal_clipboard::*;
 use crate::app::model::terminal_session_state::*;
-use crate::app::window::agent_update_password_modal::*;
-use crate::prelude::*;
 use crate::shared_settings;
 use crate::terminal_gpui_engine;
 

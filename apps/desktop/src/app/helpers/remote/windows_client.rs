@@ -16,6 +16,7 @@ use windows_sys::Win32::{
     },
 };
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 use crate::app::helpers::agents_hub::sync;
 use crate::app::helpers::board_gxserver::daemon_status_and_install::*;
 use crate::app::helpers::os_cli::spawn_reaped::*;
@@ -24,6 +25,7 @@ use crate::app::helpers::remote::ssh_process::*;
 use crate::app::helpers::remote::tunnel_and_auth::*;
 use crate::app::helpers::remote::types::*;
 use crate::app::helpers::remote::windows::*;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 use crate::app::window::agent_update_password_modal::*;
 use crate::prelude::*;
 
