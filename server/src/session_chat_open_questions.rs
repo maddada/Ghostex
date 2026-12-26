@@ -3887,7 +3887,10 @@ fn refresh_with_session(
     // One whose page no longer waits (answered, its own Mark as read, withdrawn) is forgotten. A
     // coordinator also keeps the opens of its threads' pages its Inbox still lists.
     let opened = opened_ids(session);
-    let mut keep_opened = if is_coordinator {
+    // Its threads' pages are looked through only for an open its own pages do not account for.
+    let mut keep_opened = if is_coordinator
+        && opened_still_open(&opened, &open, &HashSet::new()).len() != opened.len()
+    {
         crate::session_chat_resources::waiting_thread_page_ids(db, project_id, session_id)
     } else {
         HashSet::new()
