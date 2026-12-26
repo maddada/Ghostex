@@ -927,7 +927,7 @@ function offcentre(){
   });
   return found;
 }
-/* Words and controls left behind at the edge of a block wider than the text column, while the column and the block's own mockups start further right. The kit lines these up inside a wide band (`alignLeads`, visual_pages/fit.rs), so this finds the page's own wide blocks and the rest. */
+/* Words and controls left behind at the edge of a block wider than the text column, while the column and the block's own mockups start further right. The kit lines these up inside a wide band (`alignLeads`, visual_pages/fit.rs), so this finds what the page's own CSS keeps there. */
 function adrift(){
   var found=[],page=document.querySelector("gx-page,gx-questions:not([data-gx-seen])")||document.body,ps=getComputedStyle(page),tracks=ps.gridTemplateColumns.split(/\s+/);
   if(ps.display!=="grid"||tracks.length!==3)return found;
@@ -937,7 +937,7 @@ function adrift(){
     var cs=getComputedStyle(e),r=e.getBoundingClientRect();
     if(e!==page){
       if(painted(e)||cs.position==="absolute"||cs.position==="fixed"||cs.overflowX==="auto"||cs.overflowX==="scroll"||e.matches("gx-question,.gx-options,.gx-grid,p,h1,h2,h3,h4,h5,h6,ul,ol,table,pre"))return;
-      if(r.left<start-40&&r.width>column+40&&(/^(block|flow-root)$/.test(cs.display)||(cs.display==="flex"&&cs.flexDirection==="column")))leads(e,r);
+      if(r.left<start-40&&r.width>column+40&&(/^(block|flow-root)$/.test(cs.display)||(cs.display==="flex"&&cs.flexDirection==="column")||(cs.display==="grid"&&cs.gridTemplateColumns.split(/\s+/).length<2)))leads(e,r);
     }
     if(depth<8)Array.prototype.forEach.call(e.children,function(c){visit(c,depth+1);});
   }
@@ -1255,7 +1255,7 @@ pub(crate) fn adrift_findings(results: &[PageCheckResult]) -> Vec<String> {
                 continue;
             }
             findings.push(format!(
-                "{}: `{element}` (\"{}\") starts {:.0}px left of the page's text and of what it belongs to. Put the block in <gx-wide>, where Ghostex lines it up, or start it at the text column: margin-left:max(0px,(100% - var(--gx-text-width))/2).",
+                "{}: `{element}` (\"{}\") starts {:.0}px left of the page's text and of what it belongs to. Ghostex lines these up inside <gx-wide> unless the page's own CSS holds them: drop the margin or position it sets there, or start it at the text column with margin-left:max(0px,(100% - var(--gx-text-width))/2).",
                 screen_label(result.width, result.text_scale),
                 text("text"),
                 item.get("past").and_then(Value::as_f64).unwrap_or(0.0),

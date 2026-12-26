@@ -282,11 +282,18 @@ function moveLead(e,box,target,end){
   e.style.setProperty("--gx-fit-lead-width",Math.round(Math.max(end,to+(painted(e)?r.width:0))-to)+"px");
   e.classList.add("gx-fit-lead");mark(e,"lead");report.aligned.push(entry(e));
 }
+/* An inline label with a line to itself: nothing inline right before or after it. */
+function ownLine(e){
+  return ["previousSibling","nextSibling"].every(function(way){
+    var n=e[way];while(n&&(n.nodeType===8||(n.nodeType===3&&!n.data.trim())))n=n[way];
+    return !n||(n.nodeType===1&&!/^(inline|contents)/.test(getComputedStyle(n).display));
+  });
+}
 /* One block of a wide band, top to bottom: what is only words and controls lines up with `text` or with what is drawn. A row, a card and a kit part keep their own layout. */
 function alignStack(e,text,plain,depth){
   var cs=getComputedStyle(e),box=e.getBoundingClientRect();
   if(kitOwned(e)||painted(e)||e.matches(".gx-options,.gx-grid,table,pre,p,ul,ol,h1,h2,h3,h4,h5,h6")||box.left>=text.left-8)return;
-  if(!/^(block|flow-root|list-item)$/.test(cs.display)&&!(cs.display==="flex"&&cs.flexDirection==="column"))return;
+  if(!/^(block|flow-root|list-item)$/.test(cs.display)&&!(cs.display==="flex"&&cs.flexDirection==="column")&&!(cs.display==="grid"&&columns(e)<2))return;
   var art=drawn(e);if(!art&&!plain)return;
   var target=art?Math.min(text.left,art.left):text.left,end=Math.max(text.right,art?art.right:0);
   Array.prototype.forEach.call(e.children,function(c){
@@ -294,7 +301,7 @@ function alignStack(e,text,plain,depth){
     var look=getComputedStyle(c);if(look.display==="none"||look.position==="absolute"||look.position==="fixed")return;
     if(c.tagName==="GX-TABS")alignTabs(c,text);
     else if(drawn(c)){if(depth<4)alignStack(c,text,false,depth+1);}
-    else if(look.display!=="inline"&&look.display!=="contents")moveLead(c,box,target,end);
+    else if(look.display!=="contents"&&(look.display!=="inline"||ownLine(c)))moveLead(c,box,target,end);
   });
 }
 /* Every tab is measured, shown for a moment before anything is painted. */
