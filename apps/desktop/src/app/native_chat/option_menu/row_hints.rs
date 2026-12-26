@@ -151,7 +151,8 @@ impl ChatOptionMenuPanel {
         let scale = menu.appearance.scale;
         let m = menu.metrics();
         // Level with the row, as a submenu opens level with its parent row (`activate`).
-        let mut anchor = window.bounds();
+        let panel = window.bounds();
+        let mut anchor = panel;
         anchor.origin.y += px((m.chrome() / 2.0
             + self.heights[..index].iter().sum::<f32>()
             + index as f32 * m.gap)
@@ -161,9 +162,10 @@ impl ChatOptionMenuPanel {
         anchor.size.height = px(row_height * scale);
         self.row_hint = Some(index);
         self.menu.update(cx, |menu, cx| {
-            menu.open_side_panel(
+            menu.open_row_hint(
                 vec![json!({ "rowHint": { "text": text } })],
                 anchor,
+                panel,
                 ROW_HINT_WIDTH,
                 cx,
             );

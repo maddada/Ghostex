@@ -151,6 +151,8 @@ pub(in crate::app::native_chat) struct ChatOptionMenu {
     reopening: bool,
     /// A side panel is opening (`open_side_panel`): it goes left of the menu when there is room.
     side_left: bool,
+    /// The hint card being opened goes under or above the whole menu (`open_row_hint`).
+    side_stacked: bool,
     /// The panel opening is one of the model picker's side lists (`open_side_list`).
     side_list: bool,
     /// Where the open side list (or a plain model menu's mode list) went from the picker, or where
@@ -647,6 +649,27 @@ impl ChatOptionMenu {
         self.side_left = false;
     }
 
+    /// A row's hint card (row_hints.rs) beside the menu's `panel`, level with its row at `anchor`.
+    /// In a chat too narrow for it on either side it opens under the whole menu, or above it, since
+    /// clamped beside it the card covered the rows it explains.
+    pub(super) fn open_row_hint(
+        &mut self,
+        rows: Vec<Value>,
+        anchor: Bounds<Pixels>,
+        panel: Bounds<Pixels>,
+        width: f32,
+        cx: &mut Context<Self>,
+    ) {
+        let scale = self.appearance.scale;
+        let needed = px((width + 4.0 + 12.0) * scale);
+        let available = self.source_bounds;
+        self.side_stacked =
+            panel.left() - available.left() < needed && available.right() - panel.right() <= needed;
+        let anchor = if self.side_stacked { panel } else { anchor };
+        self.open_side_panel(rows, anchor, width, cx);
+        self.side_stacked = false;
+    }
+
     /// One of the model picker's side lists, at `depth`: placed by `side_list_place`, and it takes
     /// the keyboard, unlike `open_side_panel`.
     pub(super) fn open_side_list(
@@ -876,6 +899,8 @@ impl ChatOptionMenu {
             anchor.left()
         } else if depth == 0 {
             anchor.right() - width
+        } else if self.side_stacked {
+            anchor.left()
         } else if self.side_left
             && anchor.left() - px(4.0 * scale) - width >= available.left() + margin
         {
@@ -908,7 +933,7 @@ impl ChatOptionMenu {
             && anchor.top() - px(4.0 * scale) - height >= available.top() + margin
         {
             anchor.top() - height - px(4.0 * scale)
-        } else if depth == 0 || below {
+        } else if depth == 0 || below || self.side_stacked {
             if anchor.bottom() + px(4.0 * scale) + height < available.bottom() - margin {
                 anchor.bottom() + px(4.0 * scale)
             } else {
@@ -1521,6 +1546,7 @@ impl NativeChatView {
             closed: false,
             reopening: false,
             side_left: false,
+            side_stacked: false,
             side_list: false,
             side_list_place: SideListPlace::Right,
             anchors: vec![],
