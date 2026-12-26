@@ -130,7 +130,7 @@ pub(crate) fn freeze_shown_window(window: &Window) -> Option<FrozenGlass> {
 
 /// Whether a window's transparent corners show what is behind them. Without a compositing manager
 /// X11 draws them black (linux_x11_round_window.rs).
-fn see_through_windows() -> bool {
+pub(crate) fn see_through_windows() -> bool {
     #[cfg(target_os = "linux")]
     return crate::linux_x11_round_window::RoundWindow::without_compositor(0).is_none();
     #[cfg(not(target_os = "linux"))]
@@ -167,7 +167,7 @@ fn pixels(
 
 /// CDXC:AppModal 2026-12-26 WHY:
 /// Each small pixel is the average of `SAMPLES` x `SAMPLES` spread over the ones it stands for. `image::imageops::thumbnail` reads all of them, which took over two seconds for a full window in a local start (the app's own crate, generic code included, is not optimized there), so its cards never got their picture. The blur that follows is far wider than what is skipped.
-fn shrink(full: &image::RgbaImage, width: u32, height: u32) -> image::RgbaImage {
+pub(crate) fn shrink(full: &image::RgbaImage, width: u32, height: u32) -> image::RgbaImage {
     const SAMPLES: usize = 3;
     let (from_width, from_height) = (full.width() as usize, full.height() as usize);
     let (width, height) = (width as usize, height as usize);

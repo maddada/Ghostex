@@ -126,6 +126,13 @@ void GhostexGpuiCaptureCoverScreen(void *native_view, double x, double y, double
   GhostexGpuiCaptureSetWindowFrame(native_view, x, y, width, height);
 }
 
+/// Puts a window over the ones `GhostexGpuiCaptureCoverScreen` laid over the screens.
+void GhostexGpuiCaptureRaiseWindow(void *native_view) {
+  NSWindow *window = GhostexGpuiCaptureWindowOfView(native_view);
+  window.level = NSScreenSaverWindowLevel;
+  [window orderFrontRegardless];
+}
+
 /// Lets a borderless Ghostex Capture window be resized from its edges, no smaller than
 /// `min_width` x `min_height` points. GPUI only adds the resizable style to windows with a title bar.
 void GhostexGpuiCaptureMakeResizable(void *native_view, double min_width,

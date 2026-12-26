@@ -50,6 +50,7 @@ unsafe extern "C" {
         width: f64,
         height: f64,
     );
+    fn GhostexGpuiCaptureRaiseWindow(native_view: *mut std::ffi::c_void);
     fn GhostexGpuiCaptureFocusWindow(native_view: *mut std::ffi::c_void);
     fn GhostexGpuiSetWindowStaysOnTop(native_view: *mut std::ffi::c_void, on_top: bool);
     fn GhostexGpuiCaptureHideWindow(native_view: *mut std::ffi::c_void) -> bool;
@@ -130,6 +131,47 @@ pub(crate) fn cover_screen(native: NativeWindow, screen: Bounds<Pixels>) {
     };
     #[cfg(not(target_os = "macos"))]
     let _ = (native, screen);
+}
+
+/// The part of a see-through window that takes clicks: what is drawn there has round corners, and a
+/// shadow `around` it.
+#[derive(Clone, Copy)]
+pub(crate) struct Region {
+    pub(crate) bounds: Bounds<Pixels>,
+    pub(crate) radius: Pixels,
+    pub(crate) around: Pixels,
+    /// Whether what is behind the window shows through it (`own_window::see_through_windows`).
+    pub(crate) see_through: bool,
+}
+
+/// Lets clicks through a see-through window everywhere but in `region`.
+///
+/// macOS does so by itself where nothing is drawn, as long as nobody sets `ignoresMouseEvents`.
+/// Windows cuts the window to the region, so there the shadow takes clicks too. So does X11 without
+/// a compositing manager, where the rest of the window would be black, and there is no shadow.
+pub(crate) fn set_window_region(native: NativeWindow, region: Option<Region>, scale: f32) {
+    #[cfg(target_os = "macos")]
+    let _ = (
+        native,
+        scale,
+        region.map(|it| (it.bounds, it.radius, it.around, it.see_through)),
+    );
+    #[cfg(target_os = "windows")]
+    windows::set_region(native, region, scale);
+    #[cfg(target_os = "linux")]
+    x11::set_region(native, region, scale);
+}
+
+/// Puts a prepared window over the ones `cover_screen` laid on the screens.
+pub(crate) fn raise_window(native: NativeWindow) {
+    #[cfg(target_os = "macos")]
+    unsafe {
+        GhostexGpuiCaptureRaiseWindow(native as *mut std::ffi::c_void)
+    };
+    #[cfg(target_os = "windows")]
+    windows::set_stays_on_top(native, true);
+    #[cfg(target_os = "linux")]
+    x11::raise(native);
 }
 
 /// Lets a window be resized from its edges, no smaller than `min`. GPUI gives a window with no
@@ -473,6 +515,27 @@ mod windows {
         state as u16 & 0x8000 != 0
     }
 
+    pub(super) fn set_region(native: usize, region: Option<super::Region>, scale: f32) {
+        use windows_sys::Win32::Graphics::Gdi::{CreateRectRgn, SetWindowRgn};
+        let device = |value: Pixels| (f32::from(value) * scale).round() as i32;
+        let around = region.map(|region| region.bounds.dilate(region.around));
+        // The system owns the region from here on.
+        unsafe {
+            let cut = around.map_or_else(
+                || CreateRectRgn(0, 0, 0, 0),
+                |bounds| {
+                    CreateRectRgn(
+                        device(bounds.left()),
+                        device(bounds.top()),
+                        device(bounds.right()),
+                        device(bounds.bottom()),
+                    )
+                },
+            );
+            SetWindowRgn(native as HWND, cut, 1);
+        }
+    }
+
     pub(super) fn focus(native: usize) {
         unsafe { SetForegroundWindow(native as HWND) };
     }
@@ -665,6 +728,72 @@ mod x11 {
             .y(device(frame.origin.y))
             .width(device(frame.size.width).max(1) as u32)
             .height(device(frame.size.height).max(1) as u32);
+        let _ = connection.configure_window(native as u32, &aux);
+        let _ = connection.flush();
+    }
+
+    pub(super) fn set_region(native: usize, region: Option<super::Region>, scale: f32) {
+        use x11rb::protocol::shape::{ConnectionExt as _, SK, SO};
+        use x11rb::protocol::xproto::{ClipOrdering, Rectangle};
+        let Some((connection, _)) = connection() else {
+            return;
+        };
+        let device = |value: Pixels| (f32::from(value) * scale).round() as i32;
+        let mut rows = Vec::new();
+        if let Some(region) = region {
+            let (left, top) = (device(region.bounds.left()), device(region.bounds.top()));
+            let (right, bottom) = (
+                device(region.bounds.right()),
+                device(region.bounds.bottom()),
+            );
+            let radius = device(region.radius);
+            let row = |y: i32, high: i32, inset: i32| Rectangle {
+                x: (left + inset) as i16,
+                y: y as i16,
+                width: (right - left - 2 * inset).max(1) as u16,
+                height: high.max(1) as u16,
+            };
+            let insets: Vec<i32> = (0..radius)
+                .map(|line| {
+                    let up = radius as f32 - line as f32 - 0.5;
+                    let across = ((radius * radius) as f32 - up * up).max(0.0).sqrt();
+                    (radius as f32 - across).round() as i32
+                })
+                .collect();
+            rows.extend(
+                (0..)
+                    .zip(&insets)
+                    .map(|(line, inset)| row(top + line, 1, *inset)),
+            );
+            rows.push(row(top + radius, bottom - top - 2 * radius, 0));
+            rows.extend(
+                (bottom - radius..)
+                    .zip(insets.iter().rev())
+                    .map(|(line, inset)| row(line, 1, *inset)),
+            );
+        }
+        let kind = match region {
+            Some(region) if !region.see_through => SK::BOUNDING,
+            _ => SK::INPUT,
+        };
+        let _ = connection.shape_rectangles(
+            SO::SET,
+            kind,
+            ClipOrdering::YX_BANDED,
+            native as u32,
+            0,
+            0,
+            &rows,
+        );
+        let _ = connection.flush();
+    }
+
+    pub(super) fn raise(native: usize) {
+        use x11rb::protocol::xproto::StackMode;
+        let Some((connection, _)) = connection() else {
+            return;
+        };
+        let aux = ConfigureWindowAux::new().stack_mode(StackMode::ABOVE);
         let _ = connection.configure_window(native as u32, &aux);
         let _ = connection.flush();
     }
