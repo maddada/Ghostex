@@ -9,7 +9,9 @@ use ghostex_gx_chat_core::session::appended_notes::with_system_notes;
 use rusqlite::Connection;
 use serde_json::{json, Map, Value};
 
-use crate::agents::{apply_created_session_identity, create_agent_session_params_for_project};
+use crate::agents::{
+    apply_created_session_identity, create_agent_session_params_for_project, FIRST_PROMPT_TITLE_KEY,
+};
 use crate::chief::{default_agent, spawn_start_provider};
 use crate::domain::{DomainRepository, DomainStateError};
 use crate::gbots::bot_agent_rows_from_projects;
@@ -98,7 +100,11 @@ pub(crate) fn start(
         // Only names the chat; the queue below delivers it.
         (
             "runtimeSettings",
-            json!({ "firstUserMessage": text, PROJECT_CHAT_KEY: { "requestId": request } }),
+            json!({
+                "firstUserMessage": text,
+                FIRST_PROMPT_TITLE_KEY: super::name::name_for(text),
+                PROJECT_CHAT_KEY: { "requestId": request },
+            }),
         ),
     ] {
         create.insert(key.to_string(), value);
