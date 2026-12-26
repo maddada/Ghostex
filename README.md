@@ -88,7 +88,7 @@ The recommended choice is marked, and every question opens with the details behi
 
 Projects, coordinators and their threads in one list. Boosts ask the agent to answer with a page, a chart, a form or a browser run.
 
-![Theme settings with a live preview and artwork](media/readme/gx-readme-phones-5.png)
+![Theme settings with a live preview and artwork on one phone, and the chat settings on another](media/readme/gx-readme-phones-5.png)
 
 **Make it yours.**
 
