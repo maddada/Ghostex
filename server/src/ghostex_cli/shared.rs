@@ -16,6 +16,7 @@ pub mod connectors_servers;
 pub mod connectors_setup;
 pub mod flow_limits;
 pub mod launchers;
+mod look_alikes;
 pub mod mcp_stdio;
 pub mod named_files;
 pub mod notify;
@@ -150,6 +151,7 @@ pub const HELP_GATE_EXCLUDED: &[&str] = &[
     "resources",
     "quick-actions",
     "previous-sessions",
+    "project-icon",
     "restore-previous-session",
     "import-chats",
     "saved-prompts",
@@ -285,6 +287,7 @@ pub fn is_known_command(name: &str) -> bool {
         "remove-project",
         "relocate-project",
         "rename-project",
+        "project-icon",
         "project-folder",
         "move-project-folder",
         "restore-recent-project",
@@ -299,6 +302,7 @@ pub fn is_known_command(name: &str) -> bool {
         "fork-session",
         "bring-back-fork",
         "reload-session",
+        "rename",
         "rename-session",
         "request-session-rename",
         "sleep-session",

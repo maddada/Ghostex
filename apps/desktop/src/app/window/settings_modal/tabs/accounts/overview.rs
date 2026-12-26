@@ -771,6 +771,8 @@ impl AccountsTab {
             }
             parts.join(" · ")
         };
+        let sign_in_ends = account.sign_in_ends();
+        let ends_soon = account.sign_in_ends_soon();
         let identity = v_flex()
             .flex_1()
             .min_w(px(120.0))
@@ -812,7 +814,14 @@ impl AccountsTab {
                         .text_color(hsla(p.muted))
                         .child(subtitle),
                 )
-            });
+            })
+            .children(sign_in_ends.map(|ends| {
+                div()
+                    .text_size(px(11.5))
+                    .line_height(px(15.0))
+                    .text_color(hsla(if ends_soon { p.foreground } else { p.muted }))
+                    .child(ends)
+            }));
         let usage = self.render_row_usage(p, account, cx);
         let mut actions: Vec<AnyElement> = Vec::new();
         let signing_in = self
@@ -822,12 +831,17 @@ impl AccountsTab {
                 flow.starting || flow.job.as_ref().is_some_and(super::connect::job_active)
             })
             || self.usage_sign_in_active_for(&id);
-        if needs_sign_in && !signing_in && self.helper_setup_needed(&provider, cx).is_none() {
+        if (needs_sign_in || ends_soon)
+            && !signing_in
+            && self.helper_setup_needed(&provider, cx).is_none()
+        {
             let reconnect = account.clone();
             actions.push(settings_sized_button(
                 p,
                 SharedString::from(format!("account-{id}-overview-reconnect")),
-                if account.synced_from().is_some() {
+                if ends_soon {
+                    "Sign in again"
+                } else if account.synced_from().is_some() {
                     "Sign in here"
                 } else {
                     "Reconnect"
@@ -876,12 +890,19 @@ impl AccountsTab {
             .min_h(px(72.0))
             .px(px(16.0))
             .py(px(13.0))
+            .flex_wrap()
             .gap(px(14.0))
             .items_center()
             .child(mark)
             .child(identity)
             .child(usage)
-            .child(h_flex().flex_shrink_0().gap(px(6.0)).children(actions))
+            .child(
+                h_flex()
+                    .flex_shrink_0()
+                    .ml_auto()
+                    .gap(px(6.0))
+                    .children(actions),
+            )
             .into_any_element()
     }
 

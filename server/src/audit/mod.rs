@@ -39,8 +39,9 @@ mod types;
 
 pub use caller::CALLER_SESSION_HEADER;
 pub(crate) use caller::{
-    actor_of_caller, claimed_session, current as current_caller, note_approval,
-    token_file_names_session, with_caller, within as within_caller, Caller,
+    actor_of_caller, claimed_session, current as current_caller, note_approval, request_approval,
+    token_file_names_session, with_caller, within as within_caller,
+    within_sync as within_caller_sync, Caller,
 };
 pub use chain::{AuditLog, ChainCheck, ChainProblem, StoredEntry};
 pub(crate) use http::handle_security_log_http;

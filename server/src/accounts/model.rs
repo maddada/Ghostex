@@ -302,6 +302,9 @@ pub(crate) struct DiscoveredAccount {
     /// The plan the provider reports for this login, as anonymous analytics names it (`max_20x`,
     /// `team`, `plus`, ...; telemetry/settings_snapshot.rs). Only the daily snapshot reads it.
     pub plan: Option<&'static str>,
+    /// RFC3339: when this Claude sign-in ends and needs a new one (sign_in_ends.rs); `None` when
+    /// Claude Swap does not know, and for Codex.
+    pub login_ends_at: Option<String>,
 }
 impl DiscoveredAccount {
     /// The usage windows whose end stops work on this account.
@@ -401,6 +404,7 @@ mod tests {
             usage_error: None,
             usage_stale: false,
             plan: None,
+            login_ends_at: None,
         };
         for (windows, full) in [
             (&[("5h", 20.), ("7d", 30.), ("spend", 100.)][..], false),

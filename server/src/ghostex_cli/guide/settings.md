@@ -575,7 +575,7 @@ How to use this file:
 - **Approve with** `approvalsRequirePresence` (boolean, default false): One click: Approve on a card (a new phone or computer, a guest's message in Collab, an agent turning on Easy Connect) goes through at once. Touch ID or password: your computer asks for Touch ID, Windows Hello or your password first, and your phone for Face ID or your fingerprint. It applies to every device that approves for this computer.
 ### What still asks
 
-- **What still asks** `stillAsks` (Settings UI row without a settings key; use `ghostex settings open`): What asks for an Approve on this computer: a phone or computer asking to pair, a Collab guest's message in a share set to Ask me, a phone asking to change your mesh or a computer's Agent access, and, when an agent asks, turning on Easy Connect, letting a device connect through it, sharing a chat, turning on Send mode, changing which model new threads use, turning a feature or extension on, or waking a sleeping computer. Everything else works without asking, and your own clicks never ask.
+- **What still asks** `stillAsks` (Settings UI row without a settings key; use `ghostex settings open`): What asks for an Approve on this computer: a phone or computer asking to pair, a Collab guest's message in a share set to Ask me, a phone asking to change your computers or a computer's Agent access, and, when an agent asks, turning on Easy Connect, letting a device connect through it, sharing a chat, turning on Send mode, changing which model new threads use, turning a feature or extension on, or waking a sleeping computer. Everything else works without asking, and your own clicks never ask.
 ### Ghostex in permission prompts
 
 - **Ghostex Server and Ghostex Sessions** `helperNames` (Settings UI row without a settings key; use `ghostex settings open`): The names macOS and Windows show when Ghostex's helpers ask for a permission. Ghostex Server is Ghostex's background service (your projects, phone and other computers). Ghostex Sessions keeps your terminals and agents running, and anything run in a session asks through it. Rows named zmx or gxserver in Privacy & Security are from Ghostex before 10.46 and can be removed. Keep Awake and Remote Login ask for your password in a dialog that names Ghostex. Only on macOS and Windows.
@@ -781,9 +781,14 @@ Turn it off to keep that list to the chats you started in Codex. New ones, coord
 - **Instabox** `cloudBoxesInstabox` (Settings UI row without a settings key; use `ghostex settings open`): Connect your Instabox.sh account in the browser, or paste an API key. Boxes run on your account and bill to it.
 - **Agent 37** `cloudBoxesAgent37` (Settings UI row without a settings key; use `ghostex settings open`): Paste an API key from your Agent 37 dashboard. Agent 37 bills for running time and disk space.
 - **Boat** `cloudBoxesBoat` (Settings UI row without a settings key; use `ghostex settings open`): Connect your Boat.dev account: Ghostex asks for your email, opens Boat's page and shows a 6-digit code to type there. Or paste an API key.
+- **AgentBox** `agentboxStatus` (Settings UI row without a settings key; use `ghostex settings open`): A free, open-source command that makes boxes in Docker on this computer or on your own server, with no account. Install it here, see its version and whether Docker is running, and run its check.
+### Prices
+
+- **Prices** `cloudBoxesPrices` (Settings UI row without a settings key; use `ghostex settings open`): What a box costs an hour at Instabox, Boat and Agent 37 for every size, what each service's plan costs, and what a new account gets for free.
 ### Spending
 
 - **This month** `cloudBoxesSpend` (Settings UI row without a settings key; use `ghostex settings open`): What your Cloud Boxes cost this month, per provider and in total. Instabox and Agent 37 count the whole account. Boat counts only Ghostex boxes.
+- **Daily limit** `cloudBoxesDailyLimit` (Settings UI row without a settings key; use `ghostex settings open`): What the boxes agents run commands on (ghostex cloud run) and the chat boxes agents start may cost together in a day, $20 unless you change it. The commands stop there, and an agent has to ask you before it starts another box. Only you can raise it.
 - **Monthly cap** `cloudBoxesMonthlyCapUsd` (number 0 to 10000 step 1 default 0): Ghostex warns at 80% of this many dollars a month and starts no new box at 100%. Running boxes keep running. 0 turns the cap off.
 ### Stopping and deleting
 
@@ -799,7 +804,6 @@ Turn it off to keep that list to the chats you started in Codex. New ones, coord
 - **Codex on cloud boxes** `cloudBoxesCodexLogins` (Settings UI row without a settings key; use `ghostex settings open`): Allow a Codex account on boxes: each box gets a fresh copy of its login and sends refreshed sign-ins back to this computer.
 ### More providers (agentbox)
 
-- **agentbox** `agentboxStatus` (Settings UI row without a settings key; use `ghostex settings open`): Install agentbox, the free open-source command line tool Ghostex uses to run agent sessions in boxes, see its version and whether Docker is running, and run its check.
 - **Set it up for me** `agentboxSetUpForMe` (Settings UI row without a settings key; use `ghostex settings open`): Start an agent that installs agentbox, asks which clouds you want, creates the API tokens in your browser, and signs Claude and Codex in for boxes. Only on macOS and Linux.
 - **What is a box?** `agentboxWhatIsABox` (Settings UI row without a settings key; use `ghostex settings open`): A box is an isolated copy of your project where an agent works without touching this computer. Your agent's settings, skills and Codex sign-in go with it, and its web app opens on this computer. Only on macOS and Linux.
 ### Where boxes run
@@ -1039,8 +1043,8 @@ Turn it off to keep that list to the chats you started in Codex. New ones, coord
 
 ### Overview
 
-- **Your mesh** `computerMesh` (Settings UI row without a settings key; use `ghostex settings open`): Add a computer to your mesh once and it reaches all your others. Each one needs Tailscale.
-- **Agent access** `computerMeshAgentAccess` (Settings UI row without a settings key; use `ghostex settings open`): While it is on for two computers in your mesh, their agents can read, message and start chats on each other.
+- **Your main computer** `computerMesh` (Settings UI row without a settings key; use `ghostex settings open`): Pick one computer. Every computer you connect can then use all the others. Each one needs Tailscale.
+- **Agent access** `computerMeshAgentAccess` (Settings UI row without a settings key; use `ghostex settings open`): While it is on for two of your computers, their agents can read, message and start chats on each other.
 ### This computer
 
 - **Name** `computerName` (Settings UI row without a settings key; use `ghostex settings open`): The computer's name, set by the system; Ghostex, your phone and other computers show it, and it titles this row.

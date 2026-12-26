@@ -44,16 +44,15 @@ impl GhostexGpuiApp {
         palette.frosted_dialog(frosted_dialog_fill(palette.surface.into()).into())
     }
 
-    /// The palette of the notice window (window/notice_modal.rs): under glass the dialogs' frost
-    /// over the lifted dialog fill of the dialogs inside Settings
-    /// (`ModalPalette::lifted_notice`, CDXC:AppModal 2026-11-20), so a notice never reads black
-    /// over a dark chat; glass off, the solid dialog palette.
+    /// The palette of the notice window (window/notice_modal.rs) and the Docs and Canvas dialogs:
+    /// under glass Settings' look (`ModalPalette::notice_on_glass`, CDXC:AppModal 2026-12-26);
+    /// glass off, the solid dialog palette.
     pub(crate) fn gpui_native_notice_palette(&self) -> ModalPalette {
         let palette = self.gpui_native_modal_solid_palette();
         if !window_glass_active() {
             return palette;
         }
-        palette.lifted_notice()
+        palette.notice_on_glass()
     }
 
     /// The palette of a large panel (Settings and its pages, the Agents Hub, the New Thread
@@ -621,6 +620,10 @@ impl GhostexGpuiApp {
             return;
         }
         self.native_app_modal = None;
+        #[cfg(not(ghostex_web))]
+        if kind == GpuiAppModalKind::MainComputer {
+            self.main_card_closed(cx);
+        }
         self.sync_app_modal_over_chat(cx);
         self.restore_keyboard_focus_after_app_modal(cx);
     }
@@ -682,6 +685,10 @@ impl GhostexGpuiApp {
         if modal.kind == GpuiAppModalKind::TerminalPasteConfirm {
             self.pending_terminal_paste_confirmation = None;
             self.terminal_paste_confirmation_dialog_open = false;
+        }
+        #[cfg(not(ghostex_web))]
+        if modal.kind == GpuiAppModalKind::MainComputer {
+            self.main_card_covered();
         }
         // Quick Access keeps a live controller (quick_access/host.rs); tell it to
         // stop publishing when its window is replaced or dismissed.

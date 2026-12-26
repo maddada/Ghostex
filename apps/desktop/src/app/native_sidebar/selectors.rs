@@ -403,6 +403,17 @@ impl GhostexGpuiApp {
             },
             dot_group.clone(),
         );
+        // The first project's icon, when that is what the tile shows.
+        let project = space
+            .logo
+            .as_deref()
+            .filter(|_| space.logo_is_project)
+            .and_then(|picture| match self.gx_store_tile_of_picture(picture) {
+                Some(tile) => Some(super::project_tile::ProjectMark::Tile(tile)),
+                None => super::images::sidebar_image(picture)
+                    .map(super::project_tile::ProjectMark::Picture),
+            })
+            .map(|mark| (mark, appearance.light));
         let dragged = SidebarDrag {
             kind: "space",
             id: id.clone(),
@@ -417,6 +428,7 @@ impl GhostexGpuiApp {
                 leading,
                 icon: space.icon.clone(),
                 logo: space.logo.clone(),
+                project: project.clone(),
                 color,
                 background: if space.selected {
                     selected_background
@@ -440,6 +452,7 @@ impl GhostexGpuiApp {
         let icon = super::space_drag::space_tile_mark(
             &space.icon,
             space.logo.as_deref(),
+            project.as_ref(),
             color,
             if has_status { 0.8 } else { 1.0 },
             scale,

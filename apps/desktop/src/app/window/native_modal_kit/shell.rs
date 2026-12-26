@@ -432,23 +432,14 @@ pub(crate) fn modal_corner_close_button<V: 'static>(
     on_press: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
     cx: &mut Context<V>,
 ) -> Stateful<Div> {
-    // CDXC:Theming 2026-11-20: under glass the X is the dialog's theme colour lifted
-    // (`lifted_menu_fill`, nearly opaque since half of it sits outside the card), not a dark disc
-    // of the theme chrome. Glass off, unchanged.
-    let (rest, hover) = if p.glass {
-        let lifted = p.lifted_menu_fill();
-        (
-            lifted,
-            css_mix(p.foreground, super::scale::UI_HOVER_WASH_ALPHA, lifted),
-        )
+    let rest = modal_corner_close_fill(p);
+    let hover = if p.glass {
+        css_mix(p.foreground, super::scale::UI_HOVER_WASH_ALPHA, rest)
     } else {
-        (
-            css_mix(p.foreground, 0.08, p.solid_surface),
-            css_mix(
-                p.foreground,
-                0.08 + super::scale::UI_HOVER_WASH_ALPHA,
-                p.solid_surface,
-            ),
+        css_mix(
+            p.foreground,
+            0.08 + super::scale::UI_HOVER_WASH_ALPHA,
+            p.solid_surface,
         )
     };
     let close = div()
@@ -468,6 +459,17 @@ pub(crate) fn modal_corner_close_button<V: 'static>(
     match reveal {
         ModalCornerCloseReveal::Shown => close.hover(move |style| style.bg(hsla(hover))),
         ModalCornerCloseReveal::Hidden => close.opacity(0.0),
+    }
+}
+
+/// The corner X's fill at rest.
+///
+/// CDXC:Theming 2026-11-20: under glass the X is the dialog's theme colour lifted (`lifted_menu_fill`, nearly opaque since half of it sits outside the card), not a dark disc of the theme chrome. Glass off, unchanged.
+pub(crate) fn modal_corner_close_fill(p: &ModalPalette) -> gpui::Rgba {
+    if p.glass {
+        p.lifted_menu_fill()
+    } else {
+        css_mix(p.foreground, 0.08, p.solid_surface)
     }
 }
 

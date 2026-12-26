@@ -509,8 +509,12 @@ impl GhostexGpuiApp {
         let machine = machine_id
             .map(str::to_string)
             .unwrap_or_else(|| self.native_sidebar_selected_machine());
-        let has_chief = self.native_sidebar_chief_of(&machine).is_some();
+        let chief = self.native_sidebar_chief_of(&machine);
+        let has_chief = chief.is_some();
         self.load_native_sidebar_chief_agents(&machine, cx);
+        if let Some(chief) = chief {
+            self.gx_store_prefetch_coordinator_details_for_row(&chief.sidebar_session_id, cx);
+        }
         Value::Array(self.native_sidebar_chief_menu_rows(&machine, has_chief))
     }
 
@@ -893,9 +897,37 @@ impl GhostexGpuiApp {
         .detach();
     }
 
-    /// Earlier Chats: reads Ghostex AI's earlier chats from `/api/chief` status and lists them under
-    /// its row, newest first; a click opens one (waking it). The last row opens Main Hub's History,
-    /// where closed chats are.
+    fn chief_earlier_menu_items(
+        machine: &str,
+        chats: &[super::chief_agents::ChiefEarlierChat],
+        history_group: Option<&str>,
+    ) -> Vec<Value> {
+        let mut items = vec![json!({ "label": "Earlier chats", "disabled": true })];
+        if chats.is_empty() {
+            items.push(json!({ "label": "No earlier chats yet", "disabled": true }));
+        }
+        items.extend(chats.iter().map(|chat| {
+            let row_id =
+                Self::native_sidebar_chief_row_id(machine, &chat.project_id, &chat.session_id);
+            json!({
+                "label": chat.title,
+                "icon": "message-circle",
+                "command": { "type": "chief", "op": "focusOther", "sidebarSessionId": row_id, "machineId": machine },
+            })
+        }));
+        if let Some(group_id) = history_group {
+            items.push(json!({ "separator": true }));
+            items.push(json!({
+                "label": "History",
+                "icon": "history",
+                "command": { "type": "projectAction", "action": "history", "groupId": group_id },
+            }));
+        }
+        items
+    }
+
+    /// Earlier Chats: shows the cached earlier chats from `/api/chief` status right away when
+    /// known (populated when the menu opened), and quietly refreshes in place.
     ///
     /// CDXC:Chief 2026-11-22 WHY: the earlier chats New Chat keeps (server/src/chief/session.rs
     /// `earlier_chats`) were listed nowhere of their own, so the user could not find them among
@@ -918,6 +950,38 @@ impl GhostexGpuiApp {
                 .find(|home| home.machine_id == machine)
                 .map(|home| home.group_id.clone())
         });
+        let cached = self
+            .native_sidebar
+            .chief_agents
+            .get(&machine)
+            .and_then(|known| known.earlier_chats.clone());
+        let trigger = format!("chief-earlier:{machine}");
+        let opened_from_cache = if let Some(chats) = cached.as_deref() {
+            let items = Self::chief_earlier_menu_items(&machine, chats, history_group.as_deref());
+            let position = owner
+                .get()
+                .map(|bounds| bounds.bottom_left())
+                .unwrap_or_default();
+            let scale = self
+                .native_sidebar
+                .snapshot
+                .as_ref()
+                .map(|snapshot| SidebarAppearance::from_hud(&snapshot.hud, window).scale)
+                .unwrap_or(1.0);
+            Self::show_native_sidebar_menu_hung(
+                &json!(items),
+                owner.get(),
+                None,
+                Some((trigger.clone(), None)),
+                position,
+                scale,
+                window,
+                cx,
+            );
+            true
+        } else {
+            false
+        };
         cx.spawn_in(window, async move |this, cx| {
             let status =
                 crate::app::gx_store::gx_rpc(target, "/api/chief", json!({ "op": "status" })).await;
@@ -925,39 +989,39 @@ impl GhostexGpuiApp {
                 let status = match status {
                     Ok(status) => status,
                     Err(error) => {
-                        app.dispatch_gpui_app_modal_toast(
-                            "warning",
-                            "Earlier chats didn't load",
-                            &error.message,
-                            cx,
-                        );
+                        if !opened_from_cache {
+                            app.dispatch_gpui_app_modal_toast(
+                                "warning",
+                                "Earlier chats didn't load",
+                                &error.message,
+                                cx,
+                            );
+                        }
                         return;
                     }
                 };
-                let chats = status["earlierChats"].as_array().cloned().unwrap_or_default();
-                let mut items = vec![json!({ "label": "Earlier chats", "disabled": true })];
-                if chats.is_empty() {
-                    items.push(json!({ "label": "No earlier chats yet", "disabled": true }));
-                }
-                items.extend(chats.iter().filter_map(|chat| {
-                    let row_id = Self::native_sidebar_chief_row_id(
-                        &machine,
-                        chat["projectId"].as_str()?,
-                        chat["sessionId"].as_str()?,
-                    );
-                    Some(json!({
-                        "label": chat["title"].as_str().unwrap_or(super::chief_row_view::CHIEF_LABEL),
-                        "icon": "message-circle",
-                        "command": { "type": "chief", "op": "focusOther", "sidebarSessionId": row_id, "machineId": machine },
-                    }))
-                }));
-                if let Some(group_id) = history_group.as_ref() {
-                    items.push(json!({ "separator": true }));
-                    items.push(json!({
-                        "label": "History",
-                        "icon": "history",
-                        "command": { "type": "projectAction", "action": "history", "groupId": group_id },
-                    }));
+                app.remember_native_sidebar_chief_status(&machine, &status);
+                let chats = app
+                    .native_sidebar
+                    .chief_agents
+                    .get(&machine)
+                    .and_then(|known| known.earlier_chats.clone())
+                    .unwrap_or_default();
+                let items =
+                    Self::chief_earlier_menu_items(&machine, &chats, history_group.as_deref());
+                if opened_from_cache {
+                    if let Some(panel) = app
+                        .native_sidebar
+                        .menu
+                        .as_mut()
+                        .filter(|menu| menu.opened_by(&trigger))
+                        .and_then(|menu| menu.panels.first_mut())
+                        && panel.items != items
+                    {
+                        panel.replace_items(items);
+                        cx.notify();
+                    }
+                    return;
                 }
                 let position = owner
                     .get()
@@ -973,7 +1037,7 @@ impl GhostexGpuiApp {
                     &json!(items),
                     owner.get(),
                     None,
-                    Some(("chief-earlier".to_owned(), None)),
+                    Some((trigger, None)),
                     position,
                     scale,
                     window,

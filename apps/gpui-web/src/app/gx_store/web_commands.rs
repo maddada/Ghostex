@@ -152,8 +152,8 @@ impl GhostexGpuiApp {
         if command["type"] == "openAutomationsPage" {
             self.dispatch_gpui_workspace_action_toast(
                 "info",
-                "Automations are not available in the browser",
-                "Open this from the Ghostex app.",
+                ghostex_i18n::tr("Automations are not available in the browser"),
+                ghostex_i18n::tr("Open this from the Ghostex app."),
                 cx,
             );
             return;
@@ -442,6 +442,7 @@ impl GhostexGpuiApp {
             })
             .unwrap_or_default();
         let items = if action.is_none() {
+            self.gx_store_prefetch_coordinator_details_for_row(session_id, cx);
             let items = self.with_native_sidebar_chief_rows(session_id, items, cx);
             self.gx_store_with_place_rows(session_id, items)
         } else {

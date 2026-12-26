@@ -186,17 +186,24 @@ pub(crate) fn create_started_workspace_terminal(
         zmx_name: zmx_name.clone(),
     };
     let global_session_ref = string_field(&session, "globalRef");
-    let start_command = build_zmx_shell_provider_command(ZmxShellProviderCommandInput {
-        cwd: cwd.clone(),
-        global_session_ref: global_session_ref.clone(),
-        gxserver_auth_token_file: Some(context.auth_token_file.clone()),
-        gxserver_base_url: Some(context.base_url.clone()),
-        gxserver_protocol_version: Some(GXSERVER_PROTOCOL_VERSION),
-        prompt_editor: prompt_editor.clone(),
-        session_name: zmx_name.clone(),
-        zmx_executable_path: zmx.executable_path.clone(),
-        session_token: crate::security::session_token_for_launch(&project_id, &session_id, &[]),
-    });
+    let start_command = |nothing_runs| {
+        build_zmx_shell_provider_command(ZmxShellProviderCommandInput {
+            cwd: cwd.clone(),
+            global_session_ref: global_session_ref.clone(),
+            gxserver_auth_token_file: Some(context.auth_token_file.clone()),
+            gxserver_base_url: Some(context.base_url.clone()),
+            gxserver_protocol_version: Some(GXSERVER_PROTOCOL_VERSION),
+            prompt_editor: prompt_editor.clone(),
+            session_name: zmx_name.clone(),
+            zmx_executable_path: zmx.executable_path.clone(),
+            session_token: crate::security::session_token_for_launch(
+                &project_id,
+                &session_id,
+                &[],
+                nothing_runs,
+            ),
+        })
+    };
     if let Err(error) = run_zmx_start_command(&zmx_name, &zmx.executable_path, start_command) {
         crate::telemetry::reliability_error_at(
             if cfg!(windows) {
@@ -864,7 +871,7 @@ pub(crate) fn sleeping_row_still_runs(session: &Value) -> bool {
 
 /// A live `ghostex acp-host` for `zmx_name` found in its lock or the process table (an unreadable
 /// table finds nothing).
-fn native_host_process_found(zmx_name: &str) -> bool {
+pub(super) fn native_host_process_found(zmx_name: &str) -> bool {
     let mut parts = zmx_name.split('-');
     let (Some(server_id), Some(project_id), Some(session_id), None) =
         (parts.next(), parts.next(), parts.next(), parts.next())
@@ -979,6 +986,10 @@ pub struct ZmxQueuedSessionWrite {
     /// attributing the write to its caller instead of to the queue.
     pub source: String,
     pub text: String,
+    /// `atPromptOnly`: written only while the terminal waits at its shell's prompt, which is
+    /// emptied first.
+    pub at_prompt_only: bool,
+    pub asked: std::time::Instant,
 }
 
 pub fn read_zmx_queued_session_write(
@@ -1002,11 +1013,33 @@ pub fn read_zmx_queued_session_write(
         session,
         source: read_diagnostic_input_source(params).to_string(),
         text,
+        at_prompt_only: at_prompt_only(params),
+        asked: std::time::Instant::now(),
     })
+}
+
+fn at_prompt_only(params: &Map<String, Value>) -> bool {
+    params.get("atPromptOnly").and_then(Value::as_bool) == Some(true)
 }
 
 impl ZmxQueuedSessionWrite {
     fn steps(&self) -> Vec<crate::session_chat_send::SessionChatSendStep> {
+        let mut steps = self.write_steps();
+        if self.at_prompt_only {
+            let asked = self.asked;
+            steps.insert(
+                0,
+                crate::session_chat_send::SessionChatSendStep::GuardShellPrompt { asked },
+            );
+        }
+        steps
+    }
+
+    fn write_steps(&self) -> Vec<crate::session_chat_send::SessionChatSendStep> {
+        if self.at_prompt_only {
+            let text = super::prompt_line_clear::interrupted_prompt_text(&self.text);
+            return vec![crate::session_chat_send::SessionChatSendStep::Write(text)];
+        }
         if crate::session_chat_composer::session_chat_composer_agent_id(&self.session).is_none() {
             return vec![super::prompt_line_clear::plain_shell_text_step(&self.text)];
         }
@@ -1032,7 +1065,15 @@ impl ZmxQueuedSessionWrite {
             steps,
         )
         .await
-        .map_err(|error| ZmxEndpointError::DependencyUnavailable(error.message))?;
+        .map_err(|error| match error.failure {
+            crate::session_chat_send::SessionChatSendFailure::TerminalBusy => {
+                ZmxEndpointError::Domain(DomainStateError {
+                    code: super::TERMINAL_BUSY_CODE,
+                    message: error.message,
+                })
+            }
+            _ => ZmxEndpointError::DependencyUnavailable(error.message),
+        })?;
         Ok(self.into_result())
     }
 
@@ -1355,6 +1396,13 @@ pub fn dispatch_zmx_session_interaction_endpoint(
             output.insert("provider".to_string(), json!("zmx"));
             output.insert("session".to_string(), session);
             output.insert("source".to_string(), json!("history"));
+            // Asked to pick a terminal for a command. A server that answers it also knows
+            // `atPromptOnly` of `/api/sendSessionText`; an older one would type without looking.
+            if params.get("withPrompt").and_then(Value::as_bool) == Some(true) {
+                if let Some(at_prompt) = super::zmx_session_is_at_prompt(&zmx_name) {
+                    output.insert("atPrompt".to_string(), Value::Bool(at_prompt));
+                }
+            }
             let (text, suggestion) = super::read_text_suggestion::mark_claude_input_suggestion(
                 agent.as_deref(),
                 &zmx_name,
@@ -1399,6 +1447,8 @@ pub fn dispatch_zmx_session_interaction_endpoint(
                 session,
                 source: diagnostic_source.to_string(),
                 text,
+                at_prompt_only: at_prompt_only(params),
+                asked: std::time::Instant::now(),
             }
             .enqueue())
         }

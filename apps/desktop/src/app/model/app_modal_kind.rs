@@ -46,6 +46,9 @@ pub(crate) enum GpuiAppModalKind {
     Worktree,
     DeleteWorktree,
     RenameWorktree,
+    /// A project's name and icon (edit_project_modal_lifecycle.rs). Opened directly by the project's
+    /// menu, never by a bridge message.
+    EditProject,
     SidebarSpaceEditor,
     MermaidDiagram,
     MarkdownTable,
@@ -109,6 +112,9 @@ pub(crate) enum GpuiAppModalKind {
     /// The one-time Linux notice that Easy Connect now runs only Ghostex's own helper and phones
     /// need to pair again (easy_connect_helper_notice_lifecycle.rs). Opened when gxserver says so.
     EasyConnectHelperNotice,
+    /// "Pick your main computer" (native_sidebar/device_checks/main_card.rs). Opened when a
+    /// connected computer isn't in with the others yet.
+    MainComputer,
 }
 
 impl GpuiAppModalKind {
@@ -118,6 +124,7 @@ impl GpuiAppModalKind {
             "agentHooksRequired" => Some(Self::AgentHooksRequired),
             "securityUpgrade" => Some(Self::SecurityUpgrade),
             "easyConnectHelperNotice" => Some(Self::EasyConnectHelperNotice),
+            "mainComputer" => Some(Self::MainComputer),
             "settings" => Some(Self::Settings),
             "themeEditor" => Some(Self::ThemeEditor),
             "hotkeys" => Some(Self::Hotkeys),
@@ -144,6 +151,7 @@ impl GpuiAppModalKind {
             "worktree" => Some(Self::Worktree),
             "deleteWorktree" => Some(Self::DeleteWorktree),
             "renameWorktree" => Some(Self::RenameWorktree),
+            "editProject" => Some(Self::EditProject),
             "sidebarSpaceEditor" => Some(Self::SidebarSpaceEditor),
             "mermaidDiagram" => Some(Self::MermaidDiagram),
             "markdownTable" => Some(Self::MarkdownTable),
@@ -185,6 +193,7 @@ impl GpuiAppModalKind {
             Self::AgentHooksRequired => "agentHooksRequired",
             Self::SecurityUpgrade => "securityUpgrade",
             Self::EasyConnectHelperNotice => "easyConnectHelperNotice",
+            Self::MainComputer => "mainComputer",
             Self::Settings => "settings",
             Self::Docs => "docs",
             Self::ThemeEditor => "themeEditor",
@@ -212,6 +221,7 @@ impl GpuiAppModalKind {
             Self::Worktree => "worktree",
             Self::DeleteWorktree => "deleteWorktree",
             Self::RenameWorktree => "renameWorktree",
+            Self::EditProject => "editProject",
             Self::SidebarSpaceEditor => "sidebarSpaceEditor",
             Self::MermaidDiagram => "mermaidDiagram",
             Self::MarkdownTable => "markdownTable",
@@ -251,6 +261,7 @@ impl GpuiAppModalKind {
             Self::AgentHooksRequired => "Ghostex Install Required Hooks",
             Self::SecurityUpgrade => "Ghostex Pair Your Devices Again",
             Self::EasyConnectHelperNotice => "Ghostex Easy Connect Is More Secure",
+            Self::MainComputer => "Ghostex Pick Your Main Computer",
             Self::Settings => "Ghostex Settings",
             Self::Docs => "Ghostex Docs",
             Self::ThemeEditor => "Ghostex Floating Editor",
@@ -277,6 +288,7 @@ impl GpuiAppModalKind {
             Self::Worktree => "Ghostex Add Worktree",
             Self::DeleteWorktree => "Ghostex Delete Worktree",
             Self::RenameWorktree => "Ghostex Rename Worktree",
+            Self::EditProject => "Ghostex Edit Project",
             Self::SidebarSpaceEditor => "Ghostex Space",
             Self::MermaidDiagram | Self::MarkdownTable | Self::VisualPage => "",
             Self::Extension(_) => "Ghostex Extension",
@@ -406,6 +418,10 @@ impl GpuiAppModalKind {
                 px(crate::app::window::SECURITY_UPGRADE_MODAL_WIDTH),
                 px(crate::app::window::SECURITY_UPGRADE_MODAL_INITIAL_HEIGHT),
             ),
+            Self::MainComputer => size(
+                px(crate::app::window::MAIN_COMPUTER_MODAL_WIDTH),
+                px(crate::app::window::MAIN_COMPUTER_MODAL_INITIAL_HEIGHT),
+            ),
             Self::EasyConnectHelperNotice => size(
                 px(crate::app::window::EASY_CONNECT_HELPER_NOTICE_WIDTH),
                 px(crate::app::window::EASY_CONNECT_HELPER_NOTICE_INITIAL_HEIGHT),
@@ -451,6 +467,10 @@ impl GpuiAppModalKind {
             Self::RenameWorktree => size(
                 px(APP_MODAL_HOST_COMPACT_WINDOW_WIDTH),
                 px(APP_MODAL_HOST_DELETE_WORKTREE_WINDOW_HEIGHT),
+            ),
+            Self::EditProject => size(
+                px(crate::app::window::EDIT_PROJECT_MODAL_WIDTH),
+                px(crate::app::window::EDIT_PROJECT_MODAL_INITIAL_HEIGHT),
             ),
             /*
             CDXC:Spaces 2026-09-13 DECISION:
@@ -686,6 +706,7 @@ impl GpuiAppModalKind {
             | Self::CoordinatorsV2Intro
             | Self::TerminalPasteConfirm
             | Self::CloseSessionsConfirm
+            | Self::EditProject
             | Self::ChiefNewChat
             | Self::Docs
             | Self::Onboarding => serde_json::json!({
@@ -740,6 +761,7 @@ impl GpuiAppModalKind {
             | Self::AgentHooksRequired
             | Self::SecurityUpgrade
             | Self::EasyConnectHelperNotice
+            | Self::MainComputer
             | Self::CrashReport
             | Self::DeleteWorktree
             | Self::RenameWorktree

@@ -449,6 +449,8 @@ pub struct ProjectContextView {
     pub project_id: String,
     pub path: String,
     pub icon_data_url: Option<String>,
+    /// The letter or icon chosen for it, which its row draws in place of that picture.
+    pub icon_tile: Option<ghostex_gx_protocol::ProjectIconTile>,
     pub discovered_icon_data_url: Option<String>,
     pub diff_stats: ProjectDiffStats,
     pub worktree: Option<WorktreeView>,
@@ -913,6 +915,17 @@ impl SessionRow {
     /// User, of a coordinator's worker rows: "pls show yellow (working) dot for the workers that are running here in the sidebar". A worker row now draws the yellow working dot while its thread works (`worker_is_working`), and only that dot: its idle, done, white, grey, red and pink dots stay hidden. This replaces the "worker rows draw no dot" part (QA "none") of the 2026-12-04 decision; the rest of it stands. That decision: User: "the status dots of the worker threads don't matter and shouldn't be ever surfaced to the user in the sidebar". On the dots page they picked: while a worker waits on something only the user can fix (an approval, a sign-in that stopped working, every account out of usage: what still notifies, `needs_user_only`) its coordinator's row draws the red dot (QB); computer tabs, Spaces and folded headers stop counting workers (QC), working ones included; the phone does the same (QD, apps/mobile/app src/contract/coordinatorTree.ts and grouping.ts), though it does not draw a worker's yellow working dot yet. It replaces the 2026-10-24 folded stack and the 2026-11-15 team dots (issue #618, Q3275) on coordinators; a lead's linked sessions are not workers and keep their stack. The red approval dot (CDXC:SessionStatus 2026-10-27) stays on every row that is not a worker. On the built page (2026-12-05, Q477) they dropped the coordinator's red dot while its red crew badge shows, since the badge already says a thread waits for approval; the dot stays for the other waits (sign-in, used-up accounts), which leave the badge orange or neutral. Of a coordinator idle for 56 minutes with a thread working, which drew no dot or a white one (2026-12-05): "this one should also show yellow dot not white one when it has workers working". So a coordinator's row draws the yellow working dot while it or any worker under it (any depth) works (`crew_working_dot`): it beats the coordinator's own idle, grey, white and done dots, while the red dot (its own, or a worker waiting on the user alone) and its own pink question still win, and a red crew badge keeps the row's own dot.
     pub fn is_worker(&self) -> bool {
         self.stays_under_coordinator()
+    }
+
+    /// The user started it themselves: not a coordinator's thread on any computer, and not a session
+    /// that an agent opened. Lists the user picks a chat from show only these.
+    ///
+    /// CDXC:Coordinators 2026-12-05 DECISION: User (Q575): "we need to make sure that workers aren't shown in "closed sessions" list or when searching for a session they need to be fully ignored since they aren't launched by the user themselves". On 2026-12-26: "Only top-level coordinators and sessions". So a coordinator is the user's own unless it stands under another one. `started_by_coordinator` says nothing about it: a handover starts the new top-level coordinator that way.
+    /// SEE-ALSO: server/src/coordinators/user_lists.rs (`ThreadSessions`, the same rule for the lists gxserver makes).
+    pub fn is_users_own(&self) -> bool {
+        !self.is_borrowed_thread()
+            && !self.stays_under_coordinator()
+            && (self.is_coordinator || !(self.started_by_coordinator || self.is_subworker))
     }
 
     /// A worker that counts as working for its coordinator's yellow dot (`crew_working_dot`): its

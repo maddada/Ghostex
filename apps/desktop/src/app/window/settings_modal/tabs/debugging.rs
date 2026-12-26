@@ -123,22 +123,29 @@ impl Render for DebuggingTab {
                     "debugging-hidden",
                     "titlebar/info-circle.svg",
                     "Debug tools are hidden",
-                )
-                .body("They show when the experience level is Advanced.")
-                .action(NoticeAction::primary(
-                    "Switch to Advanced",
-                    bind_press(cx, |this: &mut Self, _window, cx| {
-                        this.switch_to_advanced(cx)
-                    }),
-                ))
-                .action(NoticeAction::secondary(
-                    "Open Experience",
-                    bind_press(cx, |this: &mut Self, _window, cx| {
-                        this.store.update(cx, |store, cx| {
-                            store.set_active_tab(SettingsTabId::Experience, cx)
-                        });
-                    }),
-                ))
+                );
+                let open_experience = bind_press(cx, |this: &mut Self, _window, cx| {
+                    this.store.update(cx, |store, cx| {
+                        store.set_active_tab(SettingsTabId::Experience, cx)
+                    });
+                });
+                // The browser can't change the experience level (CDXC:Experience 2026-12-25 in
+                // general/experience/page.rs).
+                let card = if cfg!(ghostex_web) {
+                    card.body(
+                        "They show when the experience level is Advanced. Change it in the Ghostex app.",
+                    )
+                    .action(NoticeAction::primary("Open Experience", open_experience))
+                } else {
+                    card.body("They show when the experience level is Advanced.")
+                        .action(NoticeAction::primary(
+                            "Switch to Advanced",
+                            bind_press(cx, |this: &mut Self, _window, cx| {
+                                this.switch_to_advanced(cx)
+                            }),
+                        ))
+                        .action(NoticeAction::secondary("Open Experience", open_experience))
+                }
                 .render(&settings_notice_colors(&p));
                 let mut block = PageBlock::section("controls", card);
                 block.margin_top += PAGE_TOP_PADDING;

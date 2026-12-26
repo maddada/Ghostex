@@ -604,7 +604,18 @@ pub(super) async fn deliver(
                         .await
                         .unwrap_or(false)
                     });
-                let hold_check = |text: &str| !v2_must_deliver && hold_check(text);
+                let answered_reminder = memory.lock().is_ok_and(|memory| {
+                    memory
+                        .turns
+                        .get(&report.thread.key())
+                        .is_some_and(|turn| turn.answered_reminder)
+                });
+                let hold_check = |text: &str| {
+                    !v2_must_deliver
+                        && (hold_check(text)
+                            || (answered_reminder
+                                && coordinators::reminder_answer_has_nothing_new(text)))
+                };
                 let earlier_for_hold =
                     earlier_queued_replies(&saved_queued_replies, message.as_deref());
                 let has_real_earlier = earlier_for_hold.iter().any(|text| !hold_check(text));

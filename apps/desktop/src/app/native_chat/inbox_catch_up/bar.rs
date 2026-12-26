@@ -98,6 +98,7 @@ impl NativeChatView {
                         // The page has its own Submit, which moves on.
                     } else if foot_buttons.is_empty()
                         && ask["row"]["needs"] == true
+                        && ask["row"]["kind"] != "secret"
                         && !ask["answers"].is_array()
                     {
                         right.push(quiet_text(

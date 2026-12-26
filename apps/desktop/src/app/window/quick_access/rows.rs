@@ -6,7 +6,7 @@
 //! found by a message adds a second line with that message's words. Rows carry no
 //! buttons of their own; what a row can do lives in its actions menu (right-click, or the footer's
 //! Actions panel), which the controller builds (packages/gx-core/src/quick_access/).
-use super::super::native_modal_kit::{LETTERED_MARK_SIZE, MODAL_MONO_FONT, lettered_mark};
+use super::super::native_modal_kit::{COMPUTER_ICON_MIN, MODAL_MONO_FONT, lettered_computer};
 use super::chrome::{asset_icon_path, quick_access_icon, quick_access_tooltip};
 use super::model::{QuickAccessChatMatch, QuickAccessIcon, QuickAccessPromptChip, QuickAccessRow};
 use super::palette::{
@@ -14,6 +14,7 @@ use super::palette::{
     QUICK_ACCESS_ROW_HEIGHT, QUICK_ACCESS_ROW_PADDING_X, QUICK_ACCESS_ROW_RADIUS,
     QuickAccessPalette, hsla, parse_css_color,
 };
+use crate::app::native_sidebar::project_tile::{glass_tile, project_picture};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, ClickEvent, Context, FontWeight, HighlightStyle, InteractiveElement as _,
@@ -106,6 +107,19 @@ fn glyph_tile(p: &QuickAccessPalette, icon: &QuickAccessIcon) -> AnyElement {
             .bg(hsla(p.keycap))
             .child(quick_access_icon(icon, 14.0, p.item))
             .into_any_element(),
+    }
+}
+
+/// A project's glyph: its picture as the sidebar draws it (project_tile.rs), else as every row's.
+fn project_glyph(p: &QuickAccessPalette, icon: &QuickAccessIcon) -> AnyElement {
+    let picture = match icon {
+        QuickAccessIcon::Image { url } => crate::app::native_sidebar::images::sidebar_image(url),
+        QuickAccessIcon::Tile { tile } => return glass_tile(Some(tile), "", p.light, 22.0),
+        _ => None,
+    };
+    match picture {
+        Some(picture) => project_picture(picture, p.light, 22.0),
+        None => glyph_tile(p, icon),
     }
 }
 
@@ -278,18 +292,19 @@ fn row_text_marked(
                 .self_center()
                 .child({
                     // A computer's icon, as large with letters as without, in a 12px line.
-                    let icon = quick_access_icon(subtitle_icon, LETTERED_MARK_SIZE, p.muted);
+                    let icon = quick_access_icon(subtitle_icon, COMPUTER_ICON_MIN, p.muted);
                     div()
                         .flex_shrink_0()
-                        .my(px((12.0 - LETTERED_MARK_SIZE) / 2.0))
+                        .my(px((12.0 - COMPUTER_ICON_MIN) / 2.0))
                         .child(if subtitle_letters.is_empty() {
                             icon
                         } else {
-                            lettered_mark(
+                            lettered_computer(
                                 icon,
                                 subtitle_letters.to_string(),
                                 hsla(p.muted),
                                 MODAL_MONO_FONT,
+                                COMPUTER_ICON_MIN,
                                 1.0,
                             )
                             .into_any_element()
@@ -404,7 +419,7 @@ pub(crate) fn quick_access_row<V: 'static>(
                 let tooltip = tooltip.clone();
                 move |window, cx| quick_access_tooltip(tooltip.clone(), window, cx)
             })
-            .child(glyph_tile(p, icon))
+            .child(project_glyph(p, icon))
             .child(row_text(p, title, &home_relative(tooltip)))
             .child(
                 accessories()
@@ -501,7 +516,7 @@ pub(crate) fn quick_access_row<V: 'static>(
                 let tooltip = tooltip.clone();
                 move |window, cx| quick_access_tooltip(tooltip.clone(), window, cx)
             })
-            .child(glyph_tile(p, &glyph))
+            .child(project_glyph(p, &glyph))
             .child(row_text(p, title, project_name))
             .child(
                 accessories()
