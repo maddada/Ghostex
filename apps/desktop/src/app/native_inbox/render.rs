@@ -989,7 +989,7 @@ impl Render for InboxPage {
             .id("inbox-page")
             .relative()
             .size_full()
-            .when(self.in_flow.is_none() && !self.in_gx_air, |page| {
+            .when(self.in_flow.is_none(), |page| {
                 page.bg(workspace_column_background())
             })
             .font_family(crate::ui_fonts::UI_FONT)

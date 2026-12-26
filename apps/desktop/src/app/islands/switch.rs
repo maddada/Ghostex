@@ -6,8 +6,8 @@ use ghostex_gx_core::{ProjectKey, SessionKey};
 use ghostex_islands_core::{ContentId, LaneId};
 use ghostex_settings_catalog::built_in_extensions::ISLANDS;
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, IntoElement as _, ParentElement as _,
-    Styled as _, Task, Window, div,
+    AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement as _,
+    ParentElement as _, Styled as _, Task, Window, div,
 };
 use serde_json::Value;
 
