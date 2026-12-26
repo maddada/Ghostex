@@ -7,7 +7,9 @@ use ghostex_gx_protocol::approval::{ApprovalRequest, SensitiveAction};
 
 use super::Transport;
 use crate::GhostexGpuiApp;
-use crate::app::native_sidebar::device_checks::{mesh_asked::ON_THE_CARD, mesh_phones};
+use crate::app::native_sidebar::device_checks::{
+    mesh_asked::ON_THE_CARD, mesh_phones, phone_check,
+};
 use crate::app::window::toast::{GpuiAppToast, GpuiAppToastAction, GpuiAppToastLevel};
 
 // CDXC:Security 2026-12-21 WHY: #2006. A request can arrive before the connection or
@@ -732,12 +734,44 @@ impl GhostexGpuiApp {
         );
     }
 
+    /// The card of a phone that asks to use all computers waits until this app and the phone have
+    /// the same PIN.
+    fn owner_security_show_phone_ask(
+        &mut self,
+        machine_id: Option<String>,
+        request: ApprovalRequest,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let target = match machine_id.as_deref() {
+            None => None,
+            Some(machine) => match self.gpui_remote_gxserver_request_target(machine) {
+                Some(target) => Some(target),
+                None => return,
+            },
+        };
+        let in_front = cx.active_window().is_some();
+        cx.spawn(async move |this, cx| {
+            let executor = cx.background_executor().clone();
+            if let Some(request) = phone_check::with_pin(&executor, target, in_front, request).await
+            {
+                let _ = this.update(cx, |this, cx| {
+                    this.owner_security_show_approvable_card(machine_id, request, cx);
+                });
+            }
+        })
+        .detach();
+    }
+
     fn owner_security_show_approvable_card(
         &mut self,
         machine_id: Option<String>,
         request: ApprovalRequest,
         cx: &mut gpui::Context<Self>,
     ) {
+        if phone_check::needs_pin(&request) {
+            self.owner_security_show_phone_ask(machine_id, request, cx);
+            return;
+        }
         let id = card_id(machine_id.as_deref(), &request.id);
         // The notice modal draws the request's own words with who asked and on which computer
         // (app/notice_modal_host.rs `notice_item`); the description is that line for any other

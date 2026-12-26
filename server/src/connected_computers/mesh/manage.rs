@@ -60,6 +60,9 @@ pub(crate) fn manage(
         let guard = mesh();
         return Ok(status(guard.as_ref().context(UPDATE)?));
     }
+    if action == "phoneCheck" {
+        return requests::phone_check(security, params);
+    }
     ensure!(
         params["expected"] == server_id,
         "The computer changed. Check Devices again."

@@ -22,8 +22,8 @@ use crate::{
 };
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use ghostex_gx_protocol::{
-    approval::{ApprovalStatus, MeshChange, MeshChangeKind, SensitiveAction},
-    pairing::{pairing_match_pin, phone_card_pin_input},
+    approval::{ApprovalStatus, MeshChange, MeshChangeKind, PhoneCheck, SensitiveAction},
+    pairing::{is_phone_ask_value, phone_ask_commit_input},
 };
 use ghostex_pair_route::{
     mesh::{Access, Listed, Mesh, NEW_MEMBER_ACCESS_ON},
@@ -39,6 +39,7 @@ use std::{
 pub(crate) const ENDPOINT: &str = "/api/meshChangeRequests";
 
 const PHONES_ONLY: &str = "Only a paired phone can ask for this.";
+const UPDATE_PHONE: &str = "Update Ghostex on the phone to use this.";
 const UPDATE: &str = "Update Ghostex on this computer to use this.";
 /// These two are matched word for word by phones that are out already (src/copy/mesh.ts there), which
 /// show their own words for them.
@@ -101,6 +102,7 @@ pub(crate) fn requests(
     match params["action"].as_str().unwrap_or_default() {
         "read" => {}
         "ask" => ask(security, caller, &phone, &connected, params)?,
+        "reveal" => reveal(security, caller, &phone, params)?,
         "cancel" => {
             let id = params["id"].as_str().unwrap_or_default();
             let ended = security.approvals.withdraw_for_mesh(
@@ -179,6 +181,10 @@ fn about(request: &ApprovalRequest, ended: Option<&str>) -> Value {
         "on":asked.and_then(|a| a.on),
         "easy":asked.and_then(|a| a.easy),
         "expiresAtMs":request.expires_at_ms,
+        // The app's value for the PIN, and where that app is.
+        "check":asked.and_then(|a| a.check.as_ref()).and_then(|check| {
+            Some(json!({"random":check.app_random.as_ref()?, "app":check.app}))
+        }),
     })
 }
 
@@ -208,6 +214,7 @@ fn ask(
         on,
         easy: None,
         phone_key: None,
+        check: None,
         mesh: mesh.id().to_owned(),
         version: version.clone(),
     };
@@ -219,7 +226,6 @@ fn ask(
             .filter(|m| !m.doubled)
             .context(CHANGED)
     };
-    let mut pin = None;
     let asked = match params["change"].as_str().unwrap_or_default() {
         "access" => {
             let (member, on) = (member()?, params["on"].as_bool().context(UPDATE)?);
@@ -263,6 +269,7 @@ fn ask(
                     None => None,
                 },
                 phone_key: None,
+                check: None,
                 mesh: mesh.id().to_owned(),
                 version,
             }
@@ -286,14 +293,20 @@ fn ask(
             let known = state.phones.phones().is_live(&key.public_key);
             let again = state.phones.has_new_card(&key.public_key);
             ensure!(again || !known, CHANGED);
-            pin = Some(pairing_match_pin(&Sha256::digest(phone_card_pin_input(
-                &card.body,
-            ))));
+            // The PIN comes from what the two sides tell each other next, not from here.
+            let commit = params["commit"].as_str().unwrap_or_default();
+            ensure!(is_phone_ask_value(commit), UPDATE_PHONE);
             MeshChange {
                 // As it calls itself on the card, which is what the app signs for.
                 phone: Card::open(card)?.name,
                 member: None,
                 phone_key: Some(key.public_key.clone()),
+                check: Some(PhoneCheck {
+                    commit: commit.to_owned(),
+                    app_random: None,
+                    app: None,
+                    phone_random: None,
+                }),
                 ..change(MeshChangeKind::Phone, own, None)
             }
         }
@@ -306,8 +319,11 @@ fn ask(
         .target(asked.server_id.clone())
         .detail(format!("The phone {phone} asked for this."))
         .mesh_change(asked);
-    if let (Some(pin), Some(key)) = (pin, &device.device_key) {
-        action = action.pin(pin);
+    let is_phone = |asked: &MeshChange| asked.phone_key.is_some();
+    if let (true, Some(key)) = (
+        action.mesh_change.as_ref().is_some_and(is_phone),
+        &device.device_key,
+    ) {
         action.asking_key = Some(key.key_id.clone());
     }
     let request = security
@@ -320,6 +336,74 @@ fn ask(
         Some(crate::audit::ApprovalRef::from(&request)),
     );
     Ok(())
+}
+
+/// The phone says its value, which counts only after an app gave one and if it is the one it
+/// promised.
+fn reveal(
+    security: &SecurityState,
+    caller: &Principal,
+    device: &RemotePairedDeviceRecord,
+    params: &Value,
+) -> Result<()> {
+    let id = params["id"].as_str().unwrap_or_default();
+    let random = params["random"].as_str().unwrap_or_default();
+    let key = device.device_key.as_ref().context(PHONES_ONLY)?;
+    let guard = mesh();
+    let state = guard.as_ref().context(UPDATE)?;
+    let card = state.phones.cards().get(&key.public_key).context(CHANGED)?;
+    let commit = hex::encode(Sha256::digest(phone_ask_commit_input(&card.body, random)));
+    let request =
+        security
+            .approvals
+            .check_for_mesh(id, Some(caller), security::now_ms(), |check| {
+                if is_phone_ask_value(random)
+                    && check.app_random.is_some()
+                    && check.commit == commit
+                {
+                    check.phone_random = Some(random.to_owned());
+                }
+            });
+    let check = request.and_then(|request| request.mesh_change?.check);
+    ensure!(
+        check.is_some_and(|check| check.phone_random.is_some()),
+        CHANGED
+    );
+    Ok(())
+}
+
+/// An owner's app gives its value for the PIN of the ask `id`, and asks again with it until the
+/// phone said its own. The first app that does is the one the phone names.
+pub(super) fn phone_check(security: &SecurityState, params: &Value) -> Result<Value> {
+    let field = |key: &str| params[key].as_str().unwrap_or_default();
+    let (id, random) = (field("id"), field("random"));
+    ensure!(is_phone_ask_value(random), UPDATE);
+    let guard = mesh();
+    let state = guard.as_ref().context(UPDATE)?;
+    let app: String = field("app")
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(128)
+        .collect();
+    let request = security
+        .approvals
+        .check_for_mesh(id, None, security::now_ms(), |check| {
+            if check.app_random.is_none() {
+                check.app_random = Some(random.to_owned());
+                check.app = Some(app);
+            }
+        });
+    let Some(asked) = request.and_then(|request| request.mesh_change) else {
+        return Ok(json!({"version":1,"state":"over"}));
+    };
+    let check = asked.check.context(NOT_ASKED)?;
+    if check.app_random.as_deref() != Some(random) {
+        return Ok(json!({"version":1,"state":"elsewhere"}));
+    }
+    let card = asked
+        .phone_key
+        .and_then(|key| state.phones.cards().get(&key));
+    Ok(json!({"version":1,"state":"waits","random":check.phone_random,"card":card}))
 }
 
 fn ensure_same(seen: Option<bool>, is: bool) -> Result<()> {

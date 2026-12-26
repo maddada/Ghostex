@@ -154,7 +154,9 @@ impl AskedMeshChange {
                 .map_err(|error| error.to_string())?;
         }
         let Some(op) = op else {
-            return change.let_phone_in(&asked, &self.request).await;
+            return change
+                .let_phone_in(&asked, &self.request, self.named.is_some())
+                .await;
         };
         match change.run(op).await? {
             Done::Said(_) => Ok(()),
