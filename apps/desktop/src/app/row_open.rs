@@ -1,6 +1,7 @@
 //! Where a click on a session's row in the sidebar opens the session. The click says it here, and
 //! what puts the session in place (session_pane_placement.rs and sidebar_direct_focus.rs for
-//! Classic, islands/open.rs for Flow) takes it. Whatever else opens a session says nothing.
+//! Classic, islands/open.rs for Flow) takes it. Flow's Back and
+//! Forward say it too (navigation_history/controller.rs). Whatever else opens a session says nothing.
 //!
 //! CDXC:FocusRouting 2026-12-26 DECISION:
 //! User: "please in flow make option + click on a sidebar session open it split (same in classic) while if i just regular click on it then we do similar to what we do in classic and we just replace the last selected session with this new one and go to it" and "if im focused on browser pane we just replace most recently focused chat pane in that project". So in Flow a click puts the session in the place of the chat used last in its project's strip, and Option-click (Alt on Windows and Linux) opens it in a new pane beside the one used last. In Classic Option-click splits the pane in front. Supersedes Option-click opening a window of the session's own; that is Popout in the row's menu, the pane's menu and its hotkey.

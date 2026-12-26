@@ -192,6 +192,10 @@ pub const PAGES: &[PageFlags] = &[
         ],
     },
     PageFlags {
+        page: crate::pages::FLOW_PAGE,
+        keys: &[crate::pages::FLOW_BACK_FORWARD],
+    },
+    PageFlags {
         page: "terminal",
         keys: &[
             "terminalColorScheme",

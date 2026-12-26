@@ -155,7 +155,13 @@ pub(crate) fn hidden_search_hits(store: &SettingsStore) -> Vec<HiddenSearchHit> 
     let mut hits: Vec<HiddenSearchHit> = built_in::settings_gates(platform)
         .into_iter()
         .filter(|gate| {
-            !built_in::enabled_with(gate.id, read) && built_in::gate_open_with(gate.id, read)
+            // Its own switch is a result already, on the page it is on.
+            let listed = built_in::switch_page(gate.id)
+                .and_then(SettingsTabId::from_id)
+                .is_some_and(|tab| store.tab_search(tab).has_matches());
+            !listed
+                && !built_in::enabled_with(gate.id, read)
+                && built_in::gate_open_with(gate.id, read)
         })
         .filter_map(|gate| {
             let others: Vec<&str> = hidden

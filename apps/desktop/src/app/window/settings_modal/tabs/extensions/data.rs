@@ -455,6 +455,14 @@ impl InstalledExtension {
         self.manifest()["sidePanel"].is_object()
     }
 
+    /// It is on and has a view, pop-up, terminal or side panel to open.
+    pub(crate) fn opens(&self) -> bool {
+        self.enabled()
+            && (self.is_terminal_pane()
+                || self.declares_side_panel()
+                || matches!(self.placement().as_str(), "view" | "popup" | "modal"))
+    }
+
     /// The sidebar extension has its own sidebar mode.
     pub(crate) fn declares_sidebar_mode(&self) -> bool {
         self.manifest()["sidebar"]["mode"].is_object()

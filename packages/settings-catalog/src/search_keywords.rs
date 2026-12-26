@@ -93,6 +93,14 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
             "plus",
         ],
         "updatesReleaseNotes" => RELEASE_NOTES,
+        // The row whose Open button shows the Storage page.
+        "storageInstall" => &[
+            "disk space",
+            "disk usage",
+            "what uses space",
+            "what is using my disk space",
+            "free up space",
+        ],
         // Settings > Updates > Downloads (CDXC:Updates 2026-12-10 in download_proxy.rs, #1538).
         "downloadProxy" | "downloadProxyUrl" => &[
             "proxy",
@@ -384,6 +392,22 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
         ],
         "remoteScreenApprovedDevices" => &["remote screen", "trusted devices"],
         // CDXC:Hotkeys 2026-12-24: what people call the keys and the gesture (swipe_keys.rs).
+        "islandsEnabled" => &[
+            "islands",
+            "canvas",
+            "side by side",
+            "classic",
+            "beta",
+            "extension",
+        ],
+        crate::pages::FLOW_BACK_FORWARD => &[
+            "navigation",
+            "history",
+            "arrows",
+            "previous pane",
+            "go back",
+            "go forward",
+        ],
         crate::swipe_keys::FLOW_KEY => &[
             "alt swipe",
             "option swipe",

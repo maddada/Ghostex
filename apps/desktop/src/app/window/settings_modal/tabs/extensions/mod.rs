@@ -24,6 +24,7 @@ mod gx_air_card;
 mod more_pages;
 mod on_tab;
 pub(crate) mod page_tabs;
+pub(crate) mod place;
 mod remembered_form;
 mod remote_machine;
 mod scope_editor;

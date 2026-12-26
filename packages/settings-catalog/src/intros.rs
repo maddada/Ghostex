@@ -19,6 +19,7 @@ pub const PAGE_INTROS: &[(&str, &str)] = &[
     ("textFonts", "The app's font, and how strong text reads in chat."),
     ("sizeZoom", "How big the sidebar, chat, Files and terminal text are drawn, and how wide the sidebar opens."),
     ("windowLayout", "The window's frame, its buttons, the outline of the active pane, and how panels open and dock."),
+    ("flow", "Turn on Ghostex Flow, with your chats, terminals and web pages side by side, and choose how you move around it."),
     ("broadcastMode", "Hide what is private on screen while you stream, record or take screenshots."),
     ("macPermissions", "What macOS lets Ghostex do on this Mac."),
     ("notifications", "Sounds and alerts when an agent finishes or needs you."),

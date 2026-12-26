@@ -8,7 +8,7 @@ use super::super::super::palette::SettingsPalette;
 use super::super::super::search::SectionSearch;
 use super::{HotkeyRowSpec, HotkeysTab};
 use ghostex_settings_catalog::hotkeys::EVERYDAY_HOTKEY_IDS;
-use ghostex_settings_catalog::swipe_keys;
+use ghostex_settings_catalog::{Platform, swipe_keys};
 use gpui::{AnyElement, Context, IntoElement as _, ParentElement as _, Styled as _};
 use gpui_component::h_flex;
 
@@ -69,9 +69,10 @@ impl HotkeysTab {
     /// The Swipe and scroll group has a row the user changed.
     pub(super) fn swipe_keys_changed(&self, cx: &Context<Self>) -> bool {
         let store = self.store.read(cx);
-        swipe_keys::SETTING_KEYS
-            .into_iter()
-            .any(|key| store.is_modified(key))
+        swipe_keys::group(Platform::current())
+            .settings
+            .iter()
+            .any(|row| store.is_modified(row.key))
     }
 
     /// Show all hotkeys (`count` of them), or Show fewer on the full page.
