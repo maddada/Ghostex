@@ -181,7 +181,7 @@ fn a_coordinators_thread_stays_and_is_named() {
     assert_eq!(order_after(&drop), ids(&["x", "a", "b", "c", "d"]));
     assert_eq!(
         drop.stays,
-        vec![("t".to_string(), SelectionStay::Coordinator)]
+        vec![("∗ t".to_string(), SelectionStay::Coordinator)]
     );
     // With its coordinator it simply goes along.
     let commands = into_pinned(&["y", "t"], &[], "a", "before");
