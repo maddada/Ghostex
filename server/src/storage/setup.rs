@@ -146,6 +146,16 @@ pub fn open_gxserver_database_with_busy_timeout(
     borrow_gxserver_database(&paths.state_db_file, Some(busy_timeout))
 }
 
+/// A connection for a caller that knows only the file of a state.db that is already set up. Every
+/// writer has to open it here or through `open_gxserver_database`: rows written by a connection of
+/// its own go unseen by `kept_rows`, whose readers would go on with the old ones.
+pub(crate) fn open_state_db_file(
+    state_db_file: &Path,
+    busy_timeout: Duration,
+) -> Result<GxserverDatabase> {
+    borrow_gxserver_database(state_db_file, Some(busy_timeout))
+}
+
 pub fn run_gxserver_migrations(db: &mut Connection) -> Result<Vec<String>> {
     db.execute_batch(
         r#"

@@ -27,8 +27,10 @@
 //! For one row on its own (a chat, `domain::repository::kept_session`), a reader takes a `Mark` before
 //! it reads and asks `FollowedTable::unchanged` later, by the same rule.
 //!
-//! Only this process writes the file. `RECHECK_EVERY` still reads a table whole now and then, for a
-//! person who edits it by hand.
+//! Only this process writes the file, and every writer must take its connection from the pool: one
+//! opened on its own has no hook. SQLite does not name the row an `INSERT OR REPLACE` removes, so
+//! these tables are never written that way. `RECHECK_EVERY` still reads a table whole now and then,
+//! for a person who edits it by hand.
 
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
