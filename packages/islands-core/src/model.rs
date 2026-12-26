@@ -126,7 +126,6 @@ impl Tile {
         }
     }
 
-    /// Takes a tab out. The one in front goes back to the tab it was opened from, if that is here.
     /// Adds a tab before the one at `at`. The one in front stays in front.
     pub(crate) fn insert(&mut self, at: usize, content: Content) {
         let tab = Tab {
@@ -140,6 +139,7 @@ impl Tile {
         }
     }
 
+    /// Takes a tab out. The one in front goes back to the tab it was opened from, if that is here.
     pub(crate) fn remove(&mut self, index: usize) -> Tab {
         let tab = self.tabs.remove(index);
         let from = tab.from.filter(|_| self.active == index);
