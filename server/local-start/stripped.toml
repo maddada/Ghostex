@@ -1,0 +1,5 @@
+# Added to incremental.toml by the macOS and Linux local starts, except with `--debug-info`.
+# CDXC:Build 2026-12-27 WHY: cargo drops the repository-wide `strip = "symbols"` (CDXC:Build 2026-10-11 DECISION in .cargo/config.toml) for every crate that has a section of its own, as in incremental.toml, so local gxserver builds carried a symbol table (438 MB with it, 262 MB without, and linking is no slower). Only the crate that holds the program needs the line: a program is stripped when it is linked.
+# WHY a file of its own: `--config` wins over the environment that `--debug-info` sets (debug_info_environment in tooling/xtask/src/util.rs), so in incremental.toml this line would strip those builds as well. Windows doesn't read it: rustc ignores `strip` with the MSVC linker.
+[profile.release.package.gxserver]
+strip = "symbols"
