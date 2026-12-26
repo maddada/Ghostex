@@ -45,6 +45,8 @@ const SOFT_PICTURE_WIDTH: u32 = 320;
 
 /// How often the open window checks whether the app's glass or theme changed.
 const GLASS_CHECK_EVERY: Duration = Duration::from_secs(1);
+/// And again this soon while a new picture is being made.
+pub(crate) const GLASS_LOOK_AGAIN: Duration = Duration::from_millis(30);
 
 /// The top of the page's painted dusk (dark) and dawn (light), which the header paints when there
 /// is no picture: `--gx-backdrop-top` in server/src/visual_pages/theme.rs, where the floating
@@ -64,6 +66,21 @@ struct CachedGlassSource {
     fetched_at: Instant,
 }
 
+impl CachedGlassSource {
+    /// The picture as it lies in a window at `bounds`.
+    fn placed(&self, bounds: Bounds<Pixels>) -> Glass {
+        let on_screen = self.screen_origin_offset.map(|delta| bounds.origin + delta);
+        Glass {
+            jpeg: Arc::clone(&self.jpeg),
+            bgra: self.bgra.clone(),
+            rect: picture_rect(bounds.size, self.screen_size, on_screen),
+            tint: self.tint,
+            screen_size: self.screen_size,
+            screen_origin_offset: self.screen_origin_offset,
+        }
+    }
+}
+
 /// What the page was last handed.
 #[derive(Default)]
 pub(super) struct PageGlass {
@@ -75,8 +92,11 @@ pub(super) struct PageGlass {
     shown_look: Option<String>,
     /// What the window paints behind its header, while the page has a picture.
     pub(super) backdrop: Option<Backdrop>,
-    /// Last resolved glass source, reused during drags/resizes on the same display.
+    /// Last resolved glass source, reused during drags/resizes on the same display and shown until
+    /// the next one is ready.
     cached_source: Option<CachedGlassSource>,
+    /// Looks again soon, while a new picture is being made.
+    again: Option<gpui::Task<()>>,
     /// The app's theme as of the last check, which picks the header's colour without a picture.
     pub(super) light: bool,
     /// Whether the window's controls sat on the left at the last check (`close_buttons_on_left`).
@@ -114,9 +134,15 @@ struct PendingSoften {
     remember_source: Option<String>,
 }
 
+/// CDXC:Coordinators 2026-12-26 DECISION:
+/// User, of Catch up: "the background is blurred, but sometimes it becomes unblurred and then it goes back to being blurred. Please let's fix this. I don't like that." So a picture that can't be had this moment (being made, softened or read) is `Later`, not `None`: whoever shows one keeps it until the next is ready to take its place. `None` only says that the theme has no picture.
 enum PageGlassLookup {
     Ready(Glass),
     Pending(PendingSoften),
+    /// `soon`: a new one is on its way. Otherwise the check every second is soon enough.
+    Later {
+        soon: bool,
+    },
     None,
 }
 
@@ -176,13 +202,12 @@ impl GpuiVisualPageModalWindow {
     /// Stops the once-a-second glass check while the page window is hidden (`set_hidden(true)`).
     pub(super) fn pause_page_glass(&mut self) {
         self._glass_watch = None;
-        self.glass.cached_source = None;
+        self.glass.again = None;
     }
 
     /// Brings a page shown again up to date at once (app/visual_page_hidden.rs): the glass check
     /// stops while it is hidden and restarts here.
     pub(crate) fn refresh_page_glass(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.glass.cached_source = None;
         self.sync_page_glass(true, window, cx);
         self.start_glass_watch(window, cx);
     }
@@ -201,23 +226,17 @@ impl GpuiVisualPageModalWindow {
         let controls_on_left = crate::app::window::round_close_button::close_buttons_on_left();
         let bounds = window.bounds();
         let display_bounds = window.display(cx).map(|display| display.bounds());
+        if self.glass.light != light {
+            // The other appearance's picture can't stay under this one's text.
+            self.glass.cached_source = None;
+        }
         let glass = if !keep
             && crate::app::helpers::window_glass_active()
             && let Some(cached) = self.glass.cached_source.as_ref().filter(|cached| {
                 cached.display_bounds == display_bounds
                     && cached.fetched_at.elapsed() < GLASS_CHECK_EVERY
             }) {
-            let on_screen = cached
-                .screen_origin_offset
-                .map(|delta| bounds.origin + delta);
-            Some(Glass {
-                jpeg: Arc::clone(&cached.jpeg),
-                bgra: cached.bgra.clone(),
-                rect: picture_rect(bounds.size, cached.screen_size, on_screen),
-                tint: cached.tint,
-                screen_size: cached.screen_size,
-                screen_origin_offset: cached.screen_origin_offset,
-            })
+            Some(cached.placed(bounds))
         } else {
             match page_glass(window, cx) {
                 PageGlassLookup::Ready(glass) => {
@@ -233,9 +252,15 @@ impl GpuiVisualPageModalWindow {
                     Some(glass)
                 }
                 PageGlassLookup::Pending(pending) => {
-                    self.glass.cached_source = None;
-                    self.schedule_page_glass_soften(pending, keep, window, cx);
-                    None
+                    soften_in_background(pending, cx);
+                    self.look_at_page_glass_soon(keep, window, cx);
+                    self.shown_page_glass(bounds)
+                }
+                PageGlassLookup::Later { soon } => {
+                    if soon {
+                        self.look_at_page_glass_soon(keep, window, cx);
+                    }
+                    self.shown_page_glass(bounds)
                 }
                 PageGlassLookup::None => {
                     self.glass.cached_source = None;
@@ -322,33 +347,23 @@ impl GpuiVisualPageModalWindow {
         }
     }
 
-    fn schedule_page_glass_soften(
-        &mut self,
-        pending: PendingSoften,
-        keep: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if !claim_soften_in_flight(pending.key) {
-            return;
-        }
-        let background = cx.background_executor().clone();
-        let job = background.spawn(async move {
-            let entry =
-                compute_softened_entry(pending.key, &pending.raw_jpeg, pending.screen_width);
-            if let Some(source) = pending.remember_source.as_deref() {
-                remember_picture(&entry.jpeg, source);
-            }
-            entry
-        });
-        cx.spawn_in(window, async move |this, cx| {
-            let entry = job.await;
-            store_softened_entry(entry);
+    /// The picture shown, while the next one can't take its place yet.
+    fn shown_page_glass(&self, bounds: Bounds<Pixels>) -> Option<Glass> {
+        self.glass
+            .cached_source
+            .as_ref()
+            .map(|shown| shown.placed(bounds))
+    }
+
+    fn look_at_page_glass_soon(&mut self, keep: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.glass.again = Some(cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(GLASS_LOOK_AGAIN).await;
             let _ = this.update_in(cx, |this, window, cx| {
-                this.sync_page_glass(keep, window, cx);
+                if !this.hidden {
+                    this.sync_page_glass(keep, window, cx);
+                }
             });
-        })
-        .detach();
+        }));
     }
 }
 
@@ -357,8 +372,12 @@ impl GpuiVisualPageModalWindow {
 /// this window. `last` keeps the decoded picture while its JPEG stays the same.
 pub(crate) enum InWindowGlass {
     Ready(LivePageGlass),
-    /// The picture is being softened; ask again once the task ends.
-    Softening(gpui::Task<()>),
+    /// No picture to give this moment: the one shown stays. `soon`: ask again after
+    /// `GLASS_LOOK_AGAIN`, a new one is on its way.
+    Later {
+        soon: bool,
+    },
+    /// The theme has no picture.
     None,
 }
 
@@ -390,24 +409,14 @@ pub(crate) fn in_window_glass(
                     rect: glass.rect,
                     tint: glass.tint,
                 }),
-                None => InWindowGlass::None,
+                None => InWindowGlass::Later { soon: false },
             }
         }
         PageGlassLookup::Pending(pending) => {
-            if !claim_soften_in_flight(pending.key) {
-                // Another window is softening it: its result is in the cache a moment later.
-                let wait = cx.background_executor().timer(Duration::from_millis(60));
-                return InWindowGlass::Softening(wait);
-            }
-            InWindowGlass::Softening(cx.background_executor().spawn(async move {
-                let entry =
-                    compute_softened_entry(pending.key, &pending.raw_jpeg, pending.screen_width);
-                if let Some(source) = pending.remember_source.as_deref() {
-                    remember_picture(&entry.jpeg, source);
-                }
-                store_softened_entry(entry);
-            }))
+            soften_in_background(pending, cx);
+            InWindowGlass::Later { soon: true }
         }
+        PageGlassLookup::Later { soon } => InWindowGlass::Later { soon },
         PageGlassLookup::None => InWindowGlass::None,
     }
 }
@@ -493,8 +502,11 @@ fn page_glass(window: &Window, cx: &mut App) -> PageGlassLookup {
     // text stay as readable as in the chat behind it. Never fall through to the desktop wallpaper
     // while Art is active.
     if crate::app::helpers::window_art_active() {
-        let Some(art) = crate::app::helpers::window_art_snapshot(cx) else {
-            return PageGlassLookup::None;
+        use crate::app::helpers::WindowArtPreview;
+        let art = match crate::app::helpers::window_art_snapshot(cx) {
+            WindowArtPreview::Ready(art) => art,
+            WindowArtPreview::Making => return PageGlassLookup::Later { soon: true },
+            WindowArtPreview::None => return PageGlassLookup::None,
         };
         let key = softened_key(&art.jpeg, display_width);
         let Some((jpeg, bgra)) = softened_if_cached(key) else {
@@ -563,8 +575,9 @@ fn page_glass(window: &Window, cx: &mut App) -> PageGlassLookup {
     } else {
         main.and_then(|main| main.update(cx, |_, window, _| picture(window)).ok())
     };
+    // The main window is busy drawing.
     let Some((snapshot, main_bounds)) = snapshot else {
-        return PageGlassLookup::None;
+        return PageGlassLookup::Later { soon: false };
     };
     let desktop = desktop_picture_path(bounds.center());
     let source = picture_source(desktop.as_deref());
@@ -573,6 +586,8 @@ fn page_glass(window: &Window, cx: &mut App) -> PageGlassLookup {
             .or_else(|| remembered_glass(bounds.size, tint, &source))
         {
             Some(glass) => PageGlassLookup::Ready(glass),
+            // Nothing names a desktop picture this moment, so none was changed either.
+            None if source.is_empty() => PageGlassLookup::Later { soon: false },
             None => PageGlassLookup::None,
         };
     };
@@ -1020,14 +1035,19 @@ struct SoftenedEntry {
     bgra: Option<Arc<image::RgbaImage>>,
 }
 
+/// The softened pictures kept, the last used at the end. More than one: windows on displays of
+/// different widths each ask for their own copy every second, and with room for only one they would
+/// push each other's out and soften the picture again and again.
 struct SoftenedCache {
-    last: Option<SoftenedEntry>,
-    in_flight: Option<u64>,
+    kept: Vec<SoftenedEntry>,
+    in_flight: Vec<u64>,
 }
 
+const SOFTENED_KEEP: usize = 4;
+
 static SOFTENED_CACHE: std::sync::Mutex<SoftenedCache> = std::sync::Mutex::new(SoftenedCache {
-    last: None,
-    in_flight: None,
+    kept: Vec::new(),
+    in_flight: Vec::new(),
 });
 
 fn softened_key(jpeg: &[u8], screen_width: f32) -> u64 {
@@ -1039,28 +1059,32 @@ fn softened_key(jpeg: &[u8], screen_width: f32) -> u64 {
 }
 
 fn softened_if_cached(key: u64) -> Option<(Arc<Vec<u8>>, Option<Arc<image::RgbaImage>>)> {
-    let cache = SOFTENED_CACHE.lock().ok()?;
-    let last = cache.last.as_ref()?;
-    (last.key == key).then(|| (last.jpeg.clone(), last.bgra.clone()))
+    let mut cache = SOFTENED_CACHE.lock().ok()?;
+    let at = cache.kept.iter().position(|entry| entry.key == key)?;
+    let entry = cache.kept.remove(at);
+    let found = (entry.jpeg.clone(), entry.bgra.clone());
+    cache.kept.push(entry);
+    Some(found)
 }
 
 fn claim_soften_in_flight(key: u64) -> bool {
     let Ok(mut cache) = SOFTENED_CACHE.lock() else {
         return false;
     };
-    if cache.last.as_ref().is_some_and(|last| last.key == key) || cache.in_flight == Some(key) {
+    if cache.kept.iter().any(|entry| entry.key == key) || cache.in_flight.contains(&key) {
         return false;
     }
-    cache.in_flight = Some(key);
+    cache.in_flight.push(key);
     true
 }
 
 fn store_softened_entry(entry: SoftenedEntry) {
     if let Ok(mut cache) = SOFTENED_CACHE.lock() {
-        if cache.in_flight == Some(entry.key) {
-            cache.in_flight = None;
-        }
-        cache.last = Some(entry);
+        cache.in_flight.retain(|key| *key != entry.key);
+        cache.kept.retain(|kept| kept.key != entry.key);
+        cache.kept.push(entry);
+        let over = cache.kept.len().saturating_sub(SOFTENED_KEEP);
+        cache.kept.drain(..over);
     }
 }
 
@@ -1079,19 +1103,36 @@ fn compute_softened_entry(key: u64, jpeg: &[u8], screen_width: f32) -> SoftenedE
     }
 }
 
-/// Pre-softens a raw backdrop JPEG off the UI thread (called as soon as the active window art
-/// finishes encoding its preview) so opening a Live page hits the softened cache on frame 0.
-pub(crate) fn warm_page_glass_picture(raw_jpeg: Arc<Vec<u8>>, screen_width: f32, cx: &mut App) {
-    let key = softened_key(&raw_jpeg, screen_width);
-    if !claim_soften_in_flight(key) {
+/// Softens the picture asked for off the UI thread, unless that runs already. It is in the cache
+/// when done, also if whoever asked is gone by then.
+fn soften_in_background(pending: PendingSoften, cx: &App) {
+    if !claim_soften_in_flight(pending.key) {
         return;
     }
     cx.background_executor()
         .spawn(async move {
-            let entry = compute_softened_entry(key, &raw_jpeg, screen_width);
+            let entry =
+                compute_softened_entry(pending.key, &pending.raw_jpeg, pending.screen_width);
+            if let Some(source) = pending.remember_source.as_deref() {
+                remember_picture(&entry.jpeg, source);
+            }
             store_softened_entry(entry);
         })
         .detach();
+}
+
+/// Pre-softens a raw backdrop JPEG off the UI thread (called as soon as the active window art
+/// finishes encoding its preview) so opening a Live page hits the softened cache on frame 0.
+pub(crate) fn warm_page_glass_picture(raw_jpeg: Arc<Vec<u8>>, screen_width: f32, cx: &mut App) {
+    soften_in_background(
+        PendingSoften {
+            key: softened_key(&raw_jpeg, screen_width),
+            raw_jpeg,
+            screen_width,
+            remember_source: None,
+        },
+        cx,
+    );
 }
 
 /// `jpeg`, the main window's picture of a screen `screen_width` points wide, softened for the page

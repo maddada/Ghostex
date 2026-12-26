@@ -73,6 +73,8 @@
 - **Screen readers say every button in the header by its name.** Open, Commit, the panel buttons and others had none.
 - **`ghostex rename` works,** the same as `ghostex rename-session`. When you mistype a setting's name, Ghostex suggests only names that look alike.
 - **Catch up stays where you are.** After Seen, Approve, Later or an answer, the next item is the one below it in the list, in a chat's Catch up and in the full Inbox. It used to go back to the top when you had opened an item further down. At the end of the list it says what still waits above.
+- **What finished has its own Catch up.** The main one goes through what needs you: Urgent first, then each project's pings and reviews, suggestions last. Then it offers what finished, which you can also start from the play button beside **N finished**. The same in the full Inbox, in a chat's Inbox and on the phone.
+- **Clear whole sections of the Inbox at once.** **Clear all** for what finished, **Approve all** for reviews and **Dismiss all** for suggestions, with Undo, for one project or for all of them. Answers that could not be sent can now be removed too.
 - **Live pages in the Inbox open at full size.** A page you click is there at once, with no small card first. It still grows out of its card when it comes after a question or another card.
 - On Linux, a Live page in a chat’s Catch up is the page itself again, to scroll and answer, not a picture of it.
 

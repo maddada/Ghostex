@@ -6,6 +6,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use ghostex_gx_protocol::coordinator_icon::COORDINATOR_ICON;
 use serde_json::Value;
 
 use super::data::{QuickAccessData, QuickAccessSession, QuickAccessStoreGroup};
@@ -233,6 +234,7 @@ pub(crate) fn sessions_query_key(state: &SessionsTabState) -> String {
 pub(crate) trait SessionFields {
     fn field(&self, key: &str) -> Option<&str>;
     fn is_favorite(&self) -> bool;
+    fn is_coordinator(&self) -> bool;
 }
 
 impl SessionFields for QuickAccessSession {
@@ -254,6 +256,9 @@ impl SessionFields for QuickAccessSession {
     fn is_favorite(&self) -> bool {
         self.is_favorite
     }
+    fn is_coordinator(&self) -> bool {
+        self.is_coordinator
+    }
 }
 
 impl SessionFields for Value {
@@ -262,6 +267,9 @@ impl SessionFields for Value {
     }
     fn is_favorite(&self) -> bool {
         self["isFavorite"] == Value::Bool(true)
+    }
+    fn is_coordinator(&self) -> bool {
+        self["coordinatorRole"] == "coordinator"
     }
 }
 
@@ -593,7 +601,7 @@ fn closed_project_label(session: &Value) -> String {
 }
 
 /// The leading identity glyph, in `SessionFloatingAgentIcon`'s order: the session tag at rest,
-/// then the browser favicon, the colored agent logo, and the terminal glyph for an agentless
+/// then the browser favicon, the coordinator icon or the colored agent logo, and the terminal glyph for an agentless
 /// terminal row.
 pub(crate) fn session_icon(
     session: &dyn SessionFields,
@@ -613,6 +621,9 @@ pub(crate) fn session_icon(
     }
     if let Some(favicon) = QuickAccessIcon::image(session.field("faviconDataUrl")) {
         return favicon;
+    }
+    if session.is_coordinator() {
+        return QuickAccessIcon::asset(COORDINATOR_ICON, None);
     }
     if let Some(agent_icon) = session.field("agentIcon").filter(|icon| !icon.is_empty()) {
         if let Some(logo) = QuickAccessIcon::image(colored_agent_logo(agent_icon)) {

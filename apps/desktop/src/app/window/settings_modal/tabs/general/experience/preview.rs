@@ -239,7 +239,7 @@ fn session_row(index: usize, row: &Row, ink: &Ink, state: &PreviewState) -> AnyE
     let group: SharedString = format!("experience-preview-row-{index}").into();
     let (path, color, hover_part) = match row.agent {
         Agent::Coordinator => (
-            "titlebar/coordinator-crown.svg",
+            ghostex_gx_core::protocol::coordinator_icon::COORDINATOR_ICON_PATH,
             ink.gold,
             Part::AgentIconsOnHover,
         ),
