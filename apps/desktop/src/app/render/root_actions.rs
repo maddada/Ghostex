@@ -830,7 +830,8 @@ impl GhostexGpuiApp {
                 );
             }))
             .on_action(cx.listener(|this, _: &ToggleAnnotate, window, cx| {
-                if this.active_mode == TitlebarMode::Browser {
+                // In Flow this page is Classic's, behind it.
+                if this.active_mode == TitlebarMode::Browser && !this.islands_on() {
                     this.run_browser_feedback_tool_from_toolbar(
                         this.browser_tabs.focused_pane,
                         window,

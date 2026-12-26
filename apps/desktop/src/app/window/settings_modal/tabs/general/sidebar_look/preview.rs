@@ -1000,7 +1000,7 @@ fn session_row(
     let group: SharedString = format!("sidebar-look-preview-row-{index}").into();
     let (path, color, hover_part) = match row.agent {
         Agent::Coordinator => (
-            "titlebar/coordinator-crown.svg",
+            ghostex_gx_core::protocol::coordinator_icon::COORDINATOR_ICON_PATH,
             ink.gold,
             Part::AgentIconsOnHover,
         ),

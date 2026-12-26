@@ -98,6 +98,7 @@ impl GhostexGpuiApp {
                 app.islands_reconcile(cx);
             });
         }
+        self.islands.contents.opener_came_back(closed, now);
         let known = &mut self.islands.closed;
         let at = known.iter().rposition(|known| known.session == *closed);
         let Some(Closed {

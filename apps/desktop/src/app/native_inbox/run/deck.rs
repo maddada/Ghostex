@@ -69,7 +69,7 @@ impl CardDeck for InboxPage {
         let failed = self.live_page_failed();
         let session = self.run_drawn(cx).and_then(|run| {
             let step = run.step()?;
-            run.session(step.entries.first()?)
+            run.session(step.entry)
         });
         let url = page.url.to_string();
         v_flex()

@@ -584,7 +584,10 @@ impl GhostexGpuiApp {
                 self.show_island_page_history(id, cx);
                 false
             }
-            PageEvent::AnnotateRequested => false,
+            PageEvent::AnnotateRequested => {
+                self.ask_island_page(id, PageWish::Annotate, cx);
+                false
+            }
         };
         if let Some(new) = visit {
             self.record_island_page_visit(id, page, new);

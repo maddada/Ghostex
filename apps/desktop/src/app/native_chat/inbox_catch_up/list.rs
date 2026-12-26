@@ -1,4 +1,5 @@
 //! The narrow Inbox beside the current Catch up card.
+use super::super::inbox_pings::dock_header_all_button;
 use super::super::work_cards::{dock_group_label, dock_row_mark, status_look};
 use super::*;
 
@@ -32,6 +33,8 @@ impl NativeChatView {
                 gpui::rgb(crate::app::native_sidebar::status::QUESTION_COLOR).into()
             } else if section["id"] == "review" {
                 super::super::inbox_statuses::review_ink(p)
+            } else if section["id"] == "suggestions" {
+                p.foreground
             } else {
                 status_look("finished", p).1
             };
@@ -53,40 +56,15 @@ impl NativeChatView {
                     ))
                     .when(section["readAll"].is_object(), |header| {
                         let command = section["readAll"]["command"].clone();
-                        header.child(div().flex_1()).child(
-                            div()
-                                .id(gpui::SharedString::from(format!(
-                                    "inbox-catch-up-read-all:{}",
-                                    text(section, "id")
-                                )))
-                                .role(gpui::Role::Button)
-                                .aria_label(text(&section["readAll"], "label"))
-                                .flex_shrink_0()
-                                .size(px(20.0 * s))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .rounded(px(5.0 * s))
-                                .chat_cursor_pointer()
-                                .hover(|style| style.bg(p.foreground.opacity(0.08)))
-                                .managed_tooltip_at(
-                                    gpui_component::Placement::Bottom,
-                                    crate::app::native_chat::inbox_pings::section_button_tip(
-                                        &text(&section["readAll"], "label"),
-                                        &text(&section["readAll"], "hint"),
-                                    ),
-                                )
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    cx.stop_propagation();
-                                    this.invoke(command.clone(), cx);
-                                }))
-                                .child(
-                                    svg()
-                                        .path("titlebar/checks.svg")
-                                        .size(px(14.0 * s))
-                                        .text_color(p.card_muted),
-                                ),
-                        )
+                        let id = format!("inbox-catch-up-read-all:{}", text(section, "id"));
+                        header.child(div().flex_1()).child(dock_header_all_button(
+                            id,
+                            text(&section["readAll"], "label"),
+                            &text(&section["readAll"], "hint"),
+                            command,
+                            p,
+                            cx,
+                        ))
                     })
                     .into_any_element(),
             );
@@ -159,14 +137,24 @@ impl NativeChatView {
                     .id("inbox-catch-up-list")
                     .flex_1()
                     .min_h_0()
-                    .flex()
-                    .flex_col()
-                    .gap(px(1.0 * s))
-                    .pl(px(12.0 * s))
-                    .pr(px(8.0 * s))
-                    .pb(px(12.0 * s))
                     .overflow_y_scroll()
-                    .children(children),
+                    .track_scroll(&self.board.catch_up_list_scroll)
+                    .child(
+                        self.board.catch_up_list.content(
+                            &self.board.catch_up_list_scroll,
+                            true,
+                            div()
+                                .w_full()
+                                .flex()
+                                .flex_col()
+                                .gap(px(1.0 * s))
+                                .pl(px(12.0 * s))
+                                .pr(px(8.0 * s))
+                                .pb(px(12.0 * s))
+                                .children(children)
+                                .into_any_element(),
+                        ),
+                    ),
             )
             .children(footer)
             .into_any_element()
@@ -203,11 +191,10 @@ impl NativeChatView {
             _ if !thread.is_empty() => format!("{title} · {thread}"),
             _ => title.clone(),
         };
-        div()
-            .id(gpui::SharedString::from(format!(
-                "inbox-catch-up-list-row:{}",
-                text(item, "id")
-            )))
+        let name =
+            gpui::SharedString::from(format!("inbox-catch-up-list-row:{}", text(item, "id")));
+        let row = div()
+            .id(name.clone())
             .aria_label(title.clone())
             .w_full()
             .flex_shrink_0()
@@ -251,6 +238,20 @@ impl NativeChatView {
                     })
                     .child(title),
             )
+            .when(item["fresh"] == true, |line| {
+                line.child(
+                    div()
+                        .flex_shrink_0()
+                        .px(px(7.0 * s))
+                        .rounded_full()
+                        .bg(p.foreground.opacity(0.14))
+                        .text_size(px(11.0 * s))
+                        .line_height(px(18.0 * s))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(p.foreground)
+                        .child("New"),
+                )
+            })
             .when(!stamp.is_empty(), |line| {
                 line.child(
                     div()
@@ -259,7 +260,7 @@ impl NativeChatView {
                         .text_color(p.muted)
                         .child(stamp),
                 )
-            })
-            .into_any_element()
+            });
+        self.board.catch_up_list.row(name, row.into_any_element())
     }
 }

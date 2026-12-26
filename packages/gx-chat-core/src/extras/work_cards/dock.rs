@@ -815,6 +815,8 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
     // What Catch up goes through after the pings: everything under Review, then Finished, pages and
     // to-do style statuses alike (`inbox_catch_up::caught_up_statuses`).
     let catch_up_statuses = super::inbox_catch_up::caught_up_statuses(&statuses);
+    let suggestion_asks = super::inbox_catch_up::suggestion_asks(&statuses);
+    let catch_up_rows = || [&rows[..], &suggestion_asks[..]].concat();
     if rows.is_empty()
         && statuses.is_empty()
         && recent_rows.is_empty()
@@ -946,7 +948,9 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
         "statuses": super::inbox_statuses::section(state, &statuses),
         // The header's Catch up button, and the run while it is open (`inbox_catch_up`).
         "catchUpButton": super::inbox_catch_up::button(&rows, &catch_up_statuses),
-        "catchUp": super::inbox_catch_up::value(state, context, &rows, &catch_up_statuses),
+        // The same as two Catch ups, for a client that keeps what finished apart.
+        "catchUpParts": super::inbox_catch_up::parts(&rows, &catch_up_statuses, suggestion_asks.len()),
+        "catchUp": super::inbox_catch_up::value(state, context, &catch_up_rows(), &catch_up_statuses),
         // How many statuses are unread: the header's gray number beside the pings.
         "statusCount": statuses.len(),
         // How many are for review, which the bar says while the Inbox is closed (`inbox_review`).
