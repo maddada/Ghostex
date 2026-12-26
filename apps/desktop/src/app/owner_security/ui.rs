@@ -124,7 +124,7 @@ impl GhostexGpuiApp {
         };
         let id = card_id(machine_id.as_deref(), &request.id);
         if change != "requested" {
-            phone_check::forget(machine_id.as_deref(), &request);
+            phone_check::end(machine_id.as_deref(), &request);
             held_for_phone().remove(&id);
         } else if let Some(wait) = phone_answers_for(&request, now_ms()) {
             self.owner_security_hold_for_phone(machine_id, request, wait, cx);
@@ -881,10 +881,18 @@ impl GhostexGpuiApp {
         machine_id: Option<&str>,
         cx: &mut gpui::Context<Self>,
     ) -> gpui::Task<bool> {
-        // An Inbox row can't show the PIN of this app: the ask's own card comes up instead.
-        if !deny && phone_check::is_phone_ask(request) {
-            let machine_id = machine_id.map(str::to_owned);
-            self.owner_security_show_card(machine_id, request.clone(), cx);
+        // An Inbox row has the words of the gxserver that lists it, so it can't stand for a change
+        // of the user's computers: the ask's own card comes up, worded by this app.
+        if !deny && request.action == SensitiveAction::MeshChange {
+            let id = card_id(machine_id, &request.id);
+            if phone_check::waits(machine_id, request) {
+                let why = ghostex_i18n::tr("Open Ghostex on the phone to go on.").to_owned();
+                self.owner_security_say_about_phone(machine_id, request, why, cx);
+            } else {
+                self.app_notice_bring_back(&id, cx);
+                let machine_id = machine_id.map(str::to_owned);
+                self.owner_security_show_card(machine_id, request.clone(), cx);
+            }
             return gpui::Task::ready(false);
         }
         self.owner_security_decision_on_card(request, deny, machine_id, cx)
@@ -897,6 +905,9 @@ impl GhostexGpuiApp {
         machine_id: Option<&str>,
         cx: &mut gpui::Context<Self>,
     ) -> gpui::Task<bool> {
+        if deny {
+            phone_check::end(machine_id, request);
+        }
         let transport = match machine_id {
             None => Transport::Local,
             Some(machine) => match self.gpui_remote_gxserver_request_target(machine) {

@@ -5363,6 +5363,7 @@
  "Open File/Folder Location",
  "Open Folder",
  "Open Ghostex config",
+ "Open Ghostex on the phone to go on.",
  "Open Ghostex on the phone. It asks to pair with this computer and shows a PIN.",
  "Open Ghostex on the same computer as gxserver (localhost) to sign an account into a hub. OAuth sign-in returns to localhost on the browser's computer.",
  "Open Ghostex on your phone.",
