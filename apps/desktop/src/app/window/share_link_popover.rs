@@ -518,6 +518,20 @@ impl Render for ShareLinkPopoverWindow {
         } else {
             gpui::rgb(0x34d399)
         };
+        let amber = if p.light {
+            gpui::rgb(0xb45309)
+        } else {
+            gpui::rgb(0xfbbf24)
+        };
+        let offline = active
+            .as_ref()
+            .filter(|share| share["offline"].as_bool() == Some(true))
+            .map(|share| {
+                share["offlineReason"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_string()
+            });
 
         let header = h_flex()
             .w_full()
@@ -549,7 +563,9 @@ impl Render for ShareLinkPopoverWindow {
                                         "titlebar/link.svg"
                                     })
                                     .size(px(15.0))
-                                    .text_color(if active.is_some() {
+                                    .text_color(if offline.is_some() {
+                                        amber.into()
+                                    } else if active.is_some() {
                                         green.into()
                                     } else {
                                         hsla(p.foreground)
@@ -577,6 +593,7 @@ impl Render for ShareLinkPopoverWindow {
                                             }),
                                     )
                                     .when(active.is_some(), |this| {
+                                        let color = if offline.is_some() { amber } else { green };
                                         this.child(
                                             h_flex()
                                                 .items_center()
@@ -584,12 +601,16 @@ impl Render for ShareLinkPopoverWindow {
                                                 .px(px(6.0))
                                                 .py(px(1.0))
                                                 .rounded_full()
-                                                .bg(gpui::Hsla::from(green).opacity(0.15))
+                                                .bg(gpui::Hsla::from(color).opacity(0.15))
                                                 .text_size(px(11.0))
                                                 .font_weight(FontWeight::SEMIBOLD)
-                                                .text_color(green)
-                                                .child(div().size(px(6.0)).rounded_full().bg(green))
-                                                .child(ghostex_i18n::tr("Live")),
+                                                .text_color(color)
+                                                .child(div().size(px(6.0)).rounded_full().bg(color))
+                                                .child(ghostex_i18n::tr(if offline.is_some() {
+                                                    "Offline"
+                                                } else {
+                                                    "Live"
+                                                })),
                                         )
                                     }),
                             )
@@ -682,6 +703,16 @@ impl Render for ShareLinkPopoverWindow {
             let copy_url = url.clone();
             let link_copied = self.copied == Some("link");
 
+            if let Some(reason) = offline.filter(|reason| !reason.is_empty()) {
+                body = body.child(
+                    div()
+                        .w_full()
+                        .text_size(px(12.0))
+                        .line_height(px(17.0))
+                        .text_color(amber)
+                        .child(reason),
+                );
+            }
             body = body
                 .child(
                     div()

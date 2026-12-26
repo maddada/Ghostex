@@ -454,7 +454,7 @@ Shares a Live page or local dev-server port over a public HTTPS link directly fr
 - **Open / enable**: Configure in **Settings > Share Links**. Share a Live page from its `⋯ > Share link…`, or a local port from **Dev servers** (desktop) / **Pages & ports** (phone).
 - **Key capabilities**: Default expiry (1h, 24h default, 7d, Until stopped), optional 6-digit passcode, custom self-hosted relay (`OPENTUNNEL_API`), and active-link manager. Visitors on shared Live pages can submit answers (labeled as outside input in chat and Inbox). Isolated local proxy blocks Ghostex's own port, SSH, databases, and `/api/*`.
 - **CLI & settings**: `OPENTUNNEL_API`; managed in **Settings > Share Links**.
-- **Gotchas**: **macOS and Linux only** (not Windows yet). Links stay live only while Ghostex is running. Agents cannot create public share links.
+- **Gotchas**: **macOS and Linux only** (not Windows yet). A link opens only while the computer is awake and Ghostex runs on it. After a restart, an update, sleep or a network change it comes back by itself within seconds at the same address, until its time runs out or the user stops it. One you stopped, or whose time ran out, never comes back. While a link can't be opened, **Settings > Share Links** shows it as Offline and says why; a shared port whose site isn't running shows visitors a "Back in a moment" page. After a restart a port link opens again only for the program that was shared, not for another one on the same port. Links made in a version before this ended with every restart and can't come back: make a new one. Agents cannot create public share links.
 
 ---
 

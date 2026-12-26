@@ -1139,7 +1139,7 @@ Turn it off to keep that list to the chats you started in Codex. New ones, coord
 - **Relay URL** `sharingRelayUrl` (Settings UI row without a settings key; use `ghostex settings open`): Optional self-hosted OpenTunnel API address (OPENTUNNEL_API). Leave blank to use the default hosted relay (https://opentunnel.xyz).
 ### New shares start with
 
-- **Default link expiry** `sharingDefaultExpiry` (Settings UI row without a settings key; use `ghostex settings open`): How long a new share link stays live: 1 hour, 24 hours (the default), 7 days, or Until stopped. Links stop immediately when stopped or when Ghostex quits.
+- **Default link expiry** `sharingDefaultExpiry` (Settings UI row without a settings key; use `ghostex settings open`): How long a new share link stays live: 1 hour, 24 hours (the default), 7 days, or Until stopped. Until then a link comes back by itself, at the same address, after Ghostex, the computer or the network was down.
 - **Require passcode by default** `sharingDefaultPasscode` (Settings UI row without a settings key; use `ghostex settings open`): Protect newly shared Live pages and local ports with a 6-digit passcode by default. Off by default; you can turn a passcode on per share.
 ### Active shares
 
