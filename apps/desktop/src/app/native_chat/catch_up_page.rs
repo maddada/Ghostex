@@ -264,7 +264,7 @@ impl NativeChatView {
         if page.failed || page.making {
             return None;
         }
-        let Some(parent) = self.drawn_native_view else {
+        let Some(parent) = self.drawn_page_parent else {
             return None;
         };
         page.making = true;
