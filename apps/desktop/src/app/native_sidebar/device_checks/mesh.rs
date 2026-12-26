@@ -33,6 +33,7 @@ use ghostex_pair_route::mesh::{
     Access, Bundle, Listed, Member, MemberId, Mesh, NEW_MEMBER_ACCESS_ON, Record,
 };
 use std::{
+    collections::HashMap,
     sync::{
         Arc, LazyLock,
         atomic::{AtomicU64, Ordering},
@@ -46,6 +47,16 @@ pub(super) type Target = Option<GpuiRemoteGxserverRequestTarget>;
 /// taken off that list or out of the mesh: "Don’t add" and a removal either come first, or say
 /// that they came too late.
 static ADDING: LazyLock<futures::lock::Mutex<()>> = LazyLock::new(Default::default);
+
+/// One turn at a time for each computer that is being brought in: a click and the round that runs
+/// when it connects may both start, and a computer keeps only the newest place it was asked for.
+static BRINGING: LazyLock<std::sync::Mutex<HashMap<String, Arc<futures::lock::Mutex<()>>>>> =
+    LazyLock::new(Default::default);
+
+fn turn_of(server: &str) -> Arc<futures::lock::Mutex<()>> {
+    let mut turns = BRINGING.lock().unwrap_or_else(|e| e.into_inner());
+    turns.entry(server.to_owned()).or_default().clone()
+}
 
 #[derive(Default)]
 pub(super) struct Panel {
@@ -703,6 +714,24 @@ impl Change {
     /// next time that computer connects. A computer with others of its own may be the one that
     /// brings this one in instead ([`way`]).
     pub(super) async fn add(&self, new: &Candidate, wish: &Wanted) -> Result<Came, String> {
+        let turn = turn_of(&new.server);
+        if let Some(_turn) = turn.try_lock() {
+            return self.bring(new, wish).await;
+        }
+        let _turn = turn.lock().await;
+        if !self.still(wish).await? {
+            return Ok(self.came_meanwhile(new).await);
+        }
+        // An approved card counts only for what it showed.
+        if self.card.is_some() {
+            return self.bring(new, wish).await;
+        }
+        let shown = look(&self.executor, self.background).await?;
+        let now = Self::new(shown, &self.executor, self.background).await?;
+        now.bring(new, wish).await
+    }
+
+    async fn bring(&self, new: &Candidate, wish: &Wanted) -> Result<Came, String> {
         // The new one with those already in the mesh, or with this one in a new mesh.
         let others = self.shown.mesh.iter().flat_map(|mesh| mesh.members());
         let others = others.filter(|m| m.member.end.server_id != new.server);
@@ -896,6 +925,20 @@ impl Change {
             }
         }
         Err(comes_back())
+    }
+
+    /// The other turn is over and nothing is left to do: whether it brought `new` in.
+    async fn came_meanwhile(&self, new: &Candidate) -> Came {
+        let ours = look(&self.executor, self.background).await;
+        let ours = ours.ok().and_then(|shown| shown.mesh);
+        let mut params = json!({"action":"status","expected":new.server});
+        params["background"] = json!(self.background);
+        let there = call(new.target.clone(), &new.name, params).await;
+        let theirs = there.ok().and_then(|status| group_of(&status));
+        match (ours, theirs) {
+            (Some(ours), Some(theirs)) if ours.id() == theirs.id() => Came::In(vec![]),
+            _ => Came::No,
+        }
     }
 
     fn wish(&self, new: &Candidate, like: Wanted) -> Wanted {

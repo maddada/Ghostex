@@ -296,11 +296,9 @@ pub(super) fn join(params: &Value) -> Result<Changed> {
     let (rules, doors) = easy(params)?;
     let mut guard = mesh();
     let state = guard.as_mut().context(UPDATE)?;
-    let pending = state.pending.take().context(CHANGED)?;
-    ensure!(
-        pending.nonce == nonce && pending.until > Instant::now(),
-        CHANGED
-    );
+    // Another app's older try leaves the newest one alone.
+    let its_own = |p: &mut Pending| p.nonce == nonce && p.until > Instant::now();
+    let pending = state.pending.take_if(its_own).context(CHANGED)?;
     let mut next = state.saved.clone();
     // A damaged settings file still shuts this computer until its owner turns a switch on here.
     let mut settings_recovery = None;
