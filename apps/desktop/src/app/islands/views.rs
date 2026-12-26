@@ -19,6 +19,7 @@ use super::view_pages::{ViewScope, is_of_every_project};
 use super::view_pane::ViewPane;
 use crate::GhostexGpuiApp;
 use crate::app::claude_web::WebPlace;
+use crate::app::helpers::HeaderSlot;
 use crate::app::model::TitlebarMode;
 
 /// Which view tab an island holds. `mode: None` is an empty picker tab waiting for the user to pick
@@ -215,7 +216,7 @@ impl GhostexGpuiApp {
             Some(mode) => (self.island_view_title(id, view, mode), mode.tab_icon()),
             None => (
                 SharedString::from(ghostex_i18n::tr("New pane").to_string()),
-                "titlebar/column-insert-right.svg",
+                HeaderSlot::NewPane.icon(),
             ),
         };
         Face {

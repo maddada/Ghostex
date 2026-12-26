@@ -23,8 +23,9 @@ use ghostex_gx_core::SessionKey;
 use ghostex_gx_core::navigation_history::{
     MAX_NAVIGATION_ATTEMPTS, NAVIGATION_HISTORY_NAVIGATE_ENDPOINT,
     NAVIGATION_HISTORY_READ_ENDPOINT, NAVIGATION_HISTORY_SCOPE_FLOW, NAVIGATION_HISTORY_SCOPE_GPUI,
-    NAVIGATION_HISTORY_VISIT_ENDPOINT, NAVIGATION_VISIT_DEBOUNCE_MS, NavigationHistoryButtons,
-    NavigationHistoryEntry, NavigationTrail, navigation_history_buttons, navigation_history_target,
+    NAVIGATION_HISTORY_VISIT_ENDPOINT, NAVIGATION_PAGE_STOP, NAVIGATION_VISIT_DEBOUNCE_MS,
+    NavigationHistoryButtons, NavigationHistoryEntry, NavigationTrail, navigation_history_buttons,
+    navigation_history_target,
 };
 use serde_json::{Value, json};
 
@@ -64,6 +65,17 @@ impl NavigationHistoryHost {
     }
 }
 
+/// One press.
+#[derive(Clone, Copy)]
+struct Step {
+    direction: &'static str,
+    /// Web pages are stops too; else the walk goes past them.
+    ///
+    /// CDXC:Navigation 2026-12-26 WHY:
+    /// Flow's buttons go through every pane. The hotkeys, mouse 4/5 and swipes belong to a web page that has the focus (CDXC:Navigation 2026-10-01 in mod.rs), so a walk with them that stopped on a page could not leave it again.
+    pages: bool,
+}
+
 /// One trail's client state. The buttons of the layout on screen are `navigation_history_state`.
 #[derive(Default)]
 struct Walk {
@@ -73,9 +85,9 @@ struct Walk {
     visit_timer_armed: bool,
     visit_in_flight: bool,
     navigating: bool,
-    queued: Option<&'static str>,
+    queued: Option<Step>,
     /// A navigation waiting for the visits in flight to land first.
-    after_visit: Option<&'static str>,
+    after_visit: Option<Step>,
     buttons: GpuiNavigationHistoryState,
 }
 
@@ -129,17 +141,12 @@ impl GhostexGpuiApp {
         self.navigation_history_state = self.navigation_history.of(layout).buttons.clone();
     }
 
-    /// The stop the layout on screen is on. Flow's is the chat or terminal with the focus, also one
-    /// Classic's list does not have, such as an ungrouped chat; a web page is none.
+    /// The stop the layout on screen is on. Flow's is the pane with the focus: a chat or terminal,
+    /// also one Classic's list does not have, such as an ungrouped chat, a web page or a view.
     fn navigation_history_stop(&self) -> Option<NavigationHistoryEntry> {
         #[cfg(not(ghostex_web))]
         if self.islands_on() {
-            let session = self.islands_focused_session()?;
-            return Some(NavigationHistoryEntry {
-                project_id: session.project_key().to_workspace_project_id(),
-                session_id: Some(session.to_sidebar_session_id()),
-                ..Default::default()
-            });
+            return self.islands_navigation_stop();
         }
         self.gx_store_navigation_entry()
     }
@@ -163,38 +170,40 @@ impl GhostexGpuiApp {
         walk.trail.session_clicked(session_id);
     }
 
-    /// One arrow click, hotkey or swipe.
+    /// One arrow click, hotkey or swipe. `pages`: whether it stops on Flow's web pages.
     pub(crate) fn navigate_history(
         &mut self,
         direction: &'static str,
+        pages: bool,
         cx: &mut gpui::Context<Self>,
     ) {
-        self.walk_navigation_history(self.navigation_layout(), direction, cx);
+        let step = Step { direction, pages };
+        self.walk_navigation_history(self.navigation_layout(), step, cx);
     }
 
     fn walk_navigation_history(
         &mut self,
         layout: Layout,
-        direction: &'static str,
+        step: Step,
         cx: &mut gpui::Context<Self>,
     ) {
         let host = self.navigation_history.of(layout);
         if host.navigating {
             // One queued click covers a double click while the first hop activates.
-            host.queued = Some(direction);
+            host.queued = Some(step);
             return;
         }
         host.navigating = true;
         host.visit_timer += 1;
         host.visit_timer_armed = false;
         if host.visit_in_flight || host.trail.has_pending() {
-            host.after_visit = Some(direction);
+            host.after_visit = Some(step);
             if !host.visit_in_flight {
                 self.send_navigation_visit(layout, cx);
             }
             return;
         }
-        self.navigation_history_step(layout, direction, Vec::new(), cx);
+        self.navigation_history_step(layout, step, Vec::new(), cx);
     }
 
     fn arm_navigation_visit(&mut self, layout: Layout, cx: &mut gpui::Context<Self>) {
@@ -257,8 +266,8 @@ impl GhostexGpuiApp {
 
     /// No visit is pending or in flight: a navigation that waited for them goes now.
     fn navigation_history_visits_settled(&mut self, layout: Layout, cx: &mut gpui::Context<Self>) {
-        if let Some(direction) = self.navigation_history.of(layout).after_visit.take() {
-            self.navigation_history_step(layout, direction, Vec::new(), cx);
+        if let Some(step) = self.navigation_history.of(layout).after_visit.take() {
+            self.navigation_history_step(layout, step, Vec::new(), cx);
         }
     }
 
@@ -266,11 +275,14 @@ impl GhostexGpuiApp {
     fn navigation_history_step(
         &mut self,
         layout: Layout,
-        direction: &'static str,
+        step: Step,
         forget_keys: Vec<String>,
         cx: &mut gpui::Context<Self>,
     ) {
-        let mut params = json!({ "direction": direction, "scopeId": layout.scope() });
+        let mut params = json!({ "direction": step.direction, "scopeId": layout.scope() });
+        if layout == Layout::Flow && !step.pages {
+            params["skipSessionPrefix"] = json!(NAVIGATION_PAGE_STOP);
+        }
         if !forget_keys.is_empty() {
             params["forgetKeys"] = json!(forget_keys);
         }
@@ -303,7 +315,7 @@ impl GhostexGpuiApp {
                 let mut forget_keys = forget_keys;
                 forget_keys.push(target.key());
                 if forget_keys.len() < MAX_NAVIGATION_ATTEMPTS {
-                    app.navigation_history_step(layout, direction, forget_keys, cx);
+                    app.navigation_history_step(layout, step, forget_keys, cx);
                 } else {
                     app.finish_navigation_history(layout, cx);
                 }
@@ -315,8 +327,8 @@ impl GhostexGpuiApp {
     fn finish_navigation_history(&mut self, layout: Layout, cx: &mut gpui::Context<Self>) {
         let host = self.navigation_history.of(layout);
         host.navigating = false;
-        if let Some(direction) = host.queued.take() {
-            self.walk_navigation_history(layout, direction, cx);
+        if let Some(step) = host.queued.take() {
+            self.walk_navigation_history(layout, step, cx);
         }
     }
 
@@ -329,11 +341,20 @@ impl GhostexGpuiApp {
     ) -> bool {
         #[cfg(not(ghostex_web))]
         if self.islands_on() {
+            if let Some(went) = self.islands_go_to_pane_stop(entry, cx) {
+                return went;
+            }
             let id = entry.session_id.as_deref().unwrap_or_default();
             let session = SessionKey::parse_sidebar_session_id(id);
             let presentation = self.gx_store.core.presentation();
             let exists = session.is_some_and(|key| presentation.session(&key).is_some());
-            return exists && self.gx_store_focus_activated_session(id, cx);
+            if !exists {
+                return false;
+            }
+            // As a click on its row: a chat that a click put another one in the place of comes back in
+            // that place, not in one more pane.
+            self.note_row_click(id, false);
+            return self.gx_store_focus_activated_session(id, cx);
         }
         let groups = self.gx_store.sidebar_list.model().built_groups();
         if let Some(session_id) = entry.session_id.as_deref() {

@@ -126,7 +126,7 @@ impl HeaderSlot {
             Self::Voice => "titlebar/headset.svg",
             Self::BottomPanel => TITLEBAR_ICON_PANEL_BOTTOM,
             Self::SidePanel => TITLEBAR_ICON_PANEL_RIGHT,
-            Self::NewPane => "titlebar/column-insert-right.svg",
+            Self::NewPane => "titlebar/layout-grid.svg",
         }
     }
 }

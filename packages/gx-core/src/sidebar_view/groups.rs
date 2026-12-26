@@ -182,6 +182,7 @@ pub(crate) fn keep_same_groups(before: &[GroupView], groups: &mut [GroupView]) {
 }
 
 /// Builds one group.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn build_group(
     plan: &GroupPlan,
     focus: &FocusKey,
@@ -191,6 +192,8 @@ pub(crate) fn build_group(
     coordinator_titles: &HashMap<SessionKey, String>,
     home_folder: Option<&str>,
     now_ms: u64,
+    reusable_folded_worktrees: Option<Arc<Vec<FoldedWorktree>>>,
+    skip_folded_worktrees: bool,
 ) -> GroupBuild {
     let rows: Vec<Arc<SessionRow>> = plan.rows.iter().map(|row| row.row.clone()).collect();
     let is_active = focus.active_group_id.as_deref() == Some(plan.group_id.as_str());
@@ -318,15 +321,22 @@ pub(crate) fn build_group(
                 project_context: project_context_view(&target.project),
                 remote_machine: target.remote_machine.clone(),
             }),
-            folded_worktrees: plan
-                .folded_worktrees
-                .iter()
-                .map(|folded| FoldedWorktree {
-                    group_id: folded.group_id.clone(),
-                    project_context: project_context_view(&folded.project),
-                    remote_machine: folded.remote_machine.clone(),
-                })
-                .collect(),
+            folded_worktrees: if skip_folded_worktrees {
+                Arc::default()
+            } else if let Some(reused) = reusable_folded_worktrees {
+                reused
+            } else {
+                Arc::new(
+                    plan.folded_worktrees
+                        .iter()
+                        .map(|folded| FoldedWorktree {
+                            group_id: folded.group_id.clone(),
+                            project_context: project_context_view(&folded.project),
+                            remote_machine: folded.remote_machine.clone(),
+                        })
+                        .collect(),
+                )
+            },
         };
     GroupBuild {
         deadline_ms: rows
