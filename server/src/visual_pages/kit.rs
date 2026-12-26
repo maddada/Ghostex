@@ -671,6 +671,7 @@ gx-question.gx-outside-preview .gx-choice[aria-checked=true] .gx-mark{border-col
 [data-gx-preview-hidden]{display:none!important}
 "#,
     include_str!("kit/send_one.css"),
+    include_str!("kit/section_numbers.css"),
     "</style>",
 );
 
@@ -1455,6 +1456,7 @@ function setupTabs(){
 "#,
     include_str!("kit/mentions.js"),
     include_str!("kit/example.js"),
+    include_str!("kit/section_numbers.js"),
     r#"/* SEEN_FOOTER: a page that asks nothing, published to wait until the reader has looked at it (`awaitsSeen`, server/src/visual_pages/publish.rs), ends with a reply box and Archive (which switches live to Send to agent when the reader types a reply), sending `{"seen": true, "reply": …}` as its answers. It goes at the very end of the page, so the reader reaches the end to press it. CDXC:Coordinators 2026-12-23 DECISION: User, on the Catch up page, picked "One Reply and one Read for a Live page": a Catch up whose own bar has both opens the page with `gx-bar=1`, and the page leaves its own out. An older app opens it without, so its page keeps them. */
 function seenFooter(){var r=document.createElement("gx-questions");r.setAttribute("data-gx-seen","");r.setAttribute("submit","Seen");(document.querySelector("gx-page")||document.body).append(r);setup(r);}
 /* CDXC:SessionChat 2026-12-12 DECISION:
@@ -1477,7 +1479,7 @@ function setupFailed(root,err){
   var show=function(){status.classList.add("gx-error");status.textContent=msg;};show();
   document.querySelectorAll(".gx-send-button").forEach(function(b){b.addEventListener("click",function(){show();status.scrollIntoView({block:"nearest"});});});
 }
-function init(){followPaint();addThemeSwitch();setupTabs();setupExamples();if(window.__gxReadOnly)readOnlyInfo();var root=document.querySelector("gx-questions");if(root){try{setup(root);}catch(e){setupFailed(root,e);}}else if(window.ghostex&&ghostex.awaitsSeen&&!/[?&]gx-bar=1(&|$)/.test(location.search))seenFooter();setupMentions();}
+function init(){followPaint();addThemeSwitch();setupTabs();setupExamples();if(window.__gxReadOnly)readOnlyInfo();var root=document.querySelector("gx-questions");if(root){try{setup(root);}catch(e){setupFailed(root,e);}}else if(window.ghostex&&ghostex.awaitsSeen&&!/[?&]gx-bar=1(&|$)/.test(location.search))seenFooter();drawSectionNumbers();setupMentions();}
 if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",init);else init();
 addEventListener("load",followPaint);
 })();</script>"#,
