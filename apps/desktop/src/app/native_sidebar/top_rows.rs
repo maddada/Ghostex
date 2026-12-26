@@ -1,8 +1,8 @@
 //! The rows under the sidebar's top row (New session, New pane, Inbox): one drawing for all of
-//! them, so their edges, icons, words and fills are the same by construction.
+//! them, so their edges, icons and words are the same by construction.
 //!
 //! CDXC:Sidebar 2026-12-26 DECISION:
-//! User, of New session, New pane and Inbox in Ghostex Flow: "these buttons here at the top are abysmal please fix this. They aren't aligned with each other and don't look alike at all". In Flow every one of them is New session's button: its fill, hover and press, its text and its icon's place, with a second button at the end on one line (New session's arrow, Inbox's play). Classic, which has no New pane, keeps a bare Inbox under the filled New session.
+//! User, of New session, New pane and Inbox in Ghostex Flow: "these buttons here at the top are abysmal please fix this. They aren't aligned with each other and don't look alike at all", and of the three filled alike: "but please only new session has the bg". So in Flow they share New session's text, icon place, hover and press, with the second buttons at their ends on one line (New session's arrow, Inbox's play), and New pane and Inbox have no fill until the pointer is there. Classic, which has no New pane, keeps its Inbox as it was.
 //! SEE-ALSO: new_session_row.rs, flow/new_pane_row.rs, inbox_row.rs.
 
 use gpui::prelude::FluentBuilder as _;
@@ -28,20 +28,12 @@ pub(super) const TOP_ROW_TEXT: f32 = 13.0;
 /// The line between a row's own button and the one at its end.
 pub(super) const TOP_ROW_END_GAP: f32 = 1.0;
 
-#[derive(Clone, Copy, PartialEq)]
-enum Look {
-    Filled,
-    /// A filled row whose line shows the selection in place of the fill.
-    Selected,
-    /// Classic's Inbox: nothing under it until the pointer is there.
-    Bare,
-}
-
 /// One of the rows, for as long as it is being drawn.
 #[derive(Clone, Copy)]
 pub(super) struct TopRow<'a> {
     appearance: &'a SidebarAppearance,
-    look: Look,
+    /// New session's fill, also without the pointer.
+    filled: bool,
     flow: bool,
 }
 
@@ -49,10 +41,10 @@ impl TopRow<'_> {
     /// The width of the button at the row's end, before the zoom. In Flow it is the menu button's
     /// above (navigation.rs), so the icons at the rows' ends stand under each other.
     pub(super) fn end_width(self) -> f32 {
-        match self.look {
+        match self.filled {
             _ if self.flow => SIDEBAR_TOP_ROW_BUTTON_WIDTH,
-            Look::Bare => SIDEBAR_TOP_ROW_BUTTON_HEIGHT,
-            _ => 26.0,
+            true => 26.0,
+            false => SIDEBAR_TOP_ROW_BUTTON_HEIGHT,
         }
     }
 
@@ -72,7 +64,7 @@ impl TopRow<'_> {
             .px(px(TOP_ROW_PADDING * scale))
             .gap(px(TOP_ROW_ICON_GAP * scale))
             .rounded_l(radius)
-            .when(!end || self.look == Look::Bare, |row| row.rounded_r(radius))
+            .when(!end || !self.filled, |row| row.rounded_r(radius))
             .child(titlebar_svg_icon(
                 icon,
                 TOP_ROW_ICON * scale,
@@ -107,7 +99,7 @@ impl TopRow<'_> {
             .w(px(self.end_width() * scale))
             .h_full()
             .rounded_r(radius)
-            .when(self.look == Look::Bare, |button| button.rounded_l(radius))
+            .when(!self.filled, |button| button.rounded_l(radius))
             .child(titlebar_svg_icon(
                 icon,
                 icon_size * scale,
@@ -118,24 +110,23 @@ impl TopRow<'_> {
     /// The line the buttons stand on.
     pub(super) fn line(self) -> Div {
         let scale = self.appearance.scale;
-        let bare = self.look == Look::Bare;
         h_flex()
             .relative()
             .flex_1()
             .min_w_0()
             .h(px(SIDEBAR_TOP_ROW_BUTTON_HEIGHT * scale))
-            .when(!bare, |line| line.gap(px(TOP_ROW_END_GAP * scale)))
+            .when(self.filled, |line| line.gap(px(TOP_ROW_END_GAP * scale)))
             .rounded(px(SIDEBAR_TOP_ROW_BUTTON_RADIUS * scale))
             .text_size(px(TOP_ROW_TEXT * scale))
-            .font_weight(if bare {
-                FontWeight::LIGHT
-            } else {
+            .font_weight(if self.filled || self.flow {
                 FontWeight::NORMAL
+            } else {
+                FontWeight::LIGHT
             })
     }
 
     fn fill(self, button: Stateful<Div>, open: bool) -> Stateful<Div> {
-        if self.look == Look::Bare {
+        if !self.filled && !self.flow {
             let hover = self.appearance.session_hover;
             return button.hover(move |button| button.bg(hover));
         }
@@ -143,7 +134,7 @@ impl TopRow<'_> {
         // as those cards in light and dark, with glass on or off.
         let fills = super::usage::usage_card_fills(self.appearance.light);
         button
-            .when(self.look == Look::Filled, |button| button.bg(fills.rest))
+            .when(self.filled, |button| button.bg(fills.rest))
             .when(open, |button| button.bg(fills.open))
             .hover(move |button| button.bg(fills.hover))
             .active(move |button| button.bg(fills.open))
@@ -161,31 +152,20 @@ pub(super) fn top_row_in_sidebar(insets: SidebarSideInsets, line: Div) -> Div {
 }
 
 impl GhostexGpuiApp {
-    /// A row with New session's fill.
-    pub(super) fn top_row<'a>(&self, appearance: &'a SidebarAppearance) -> TopRow<'a> {
+    /// A row of the sidebar. `filled` is New session's.
+    pub(super) fn top_row<'a>(
+        &self,
+        appearance: &'a SidebarAppearance,
+        filled: bool,
+    ) -> TopRow<'a> {
         #[cfg(not(ghostex_web))]
         let flow = self.islands_on();
         #[cfg(ghostex_web)]
         let flow = false;
         TopRow {
             appearance,
-            look: Look::Filled,
+            filled,
             flow,
         }
-    }
-
-    /// The Inbox row: as its neighbours in Flow, bare in Classic.
-    pub(super) fn inbox_top_row<'a>(
-        &self,
-        appearance: &'a SidebarAppearance,
-        showing: bool,
-    ) -> TopRow<'a> {
-        let mut row = self.top_row(appearance);
-        if !row.flow {
-            row.look = Look::Bare;
-        } else if showing {
-            row.look = Look::Selected;
-        }
-        row
     }
 }

@@ -90,7 +90,7 @@ impl GhostexGpuiApp {
         };
         let insets = self.native_sidebar_side_insets(scale);
         let label = ghostex_i18n::tr(LABEL);
-        let row = self.top_row(appearance);
+        let row = self.top_row(appearance, true);
         let width = button_width(sidebar_width, insets, row.end_width(), scale);
         let configured_key = start_shortcut();
         let key_size = 11.5 * scale;

@@ -29,7 +29,7 @@ impl GhostexGpuiApp {
         let waits = list.pings() + list.review() + list.finished() > 0;
         let insets = self.native_sidebar_side_insets(scale);
         let label = ghostex_i18n::tr(LABEL);
-        let top_row = self.inbox_top_row(appearance, showing);
+        let top_row = self.top_row(appearance, false);
         let row = top_row
             .button("native-sidebar-inbox", "titlebar/inbox.svg", waits)
             .role(gpui::Role::Button)

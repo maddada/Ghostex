@@ -24,7 +24,7 @@ impl GhostexGpuiApp {
         }
         let insets = self.native_sidebar_side_insets(appearance.scale);
         let label = ghostex_i18n::tr("New pane");
-        let row = self.top_row(appearance);
+        let row = self.top_row(appearance, false);
         let button = row
             .button(
                 "native-flow-new-pane",
