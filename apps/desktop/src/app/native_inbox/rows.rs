@@ -21,7 +21,9 @@ use serde_json::Value;
 use super::menus::item_menu;
 use super::motion::{Rows, row_name};
 use super::page::{InboxPage, row_key, session_of};
-use super::parts::{COMMAND_TEXT, PILL_TEXT, ROW_TEXT, age, at, icon_at, small_button};
+use super::parts::{
+    COMMAND_TEXT, PILL_TEXT, ROW_TEXT, age, at, icon_at, icon_button, small_button,
+};
 use crate::app::native_chat::fonts::label_width;
 use crate::app::native_chat::{DISMISS_ICON, QUEUE_ICON};
 use crate::app::native_sidebar::status::{APPROVAL_COLOR, QUESTION_COLOR};
