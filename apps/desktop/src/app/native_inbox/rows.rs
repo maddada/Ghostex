@@ -170,7 +170,8 @@ impl InboxPage {
         // every row (Pictures, Page, To check; gx-chat-core `extras/inbox_review.rs`).
         let pill = match text(review, "icon") {
             "git-pull-request" => text(review, "pill").to_string(),
-            _ => String::new(),
+            // How often a suggestion came up, and how many belong with it.
+            _ => text(row, "count").to_string(),
         };
         let from = masked_string(text(row, "from"));
         let detail = match text(review, "what") {

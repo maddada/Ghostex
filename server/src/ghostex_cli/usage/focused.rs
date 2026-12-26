@@ -1078,7 +1078,8 @@ pub fn needs_you_usage() -> String {
   ghostex needs-you add "<what to do>" [--detail <text>] [--command <command>] [--window <id|app>] [--answer <label>]... [--recommended <label>] [--answer-detail "<label>=<text>"]... [--free-text] [--session <alias|id|title>]
   ghostex needs-you status "<what happened>" [--detail <markdown>] [--link <url|label=url>] [--availability <text>] [--review "<what to check>"] [--checkpoint] [--session <alias|id|title>]
   ghostex needs-you answer "<subject>: <short answer>" --detail <markdown> [--link <url|label=url>] [--review "<what to check>"] [--session <alias|id|title>]
-  ghostex needs-you suggest "<what is wrong, one line>" --type "<save time|bug|risk|save usage|clean up|idea>" [--detail <what happened>] [--see <how to see it again>] [--cost <what it cost>] [--same S<n> | --new]
+  ghostex needs-you suggest "<what is wrong, one line>" --type "<save time|bug|risk|save usage|clean up|idea>" [--detail <what happened>] [--see <how to see it again>] [--cost <what it cost>]
+  ghostex needs-you suggest S<n> --same <ref> | --belongs <ref> | --new ["<what is different now>"]
   ghostex needs-you list [--all] [--session <alias|id|title>]
   ghostex needs-you done Q<n> [--session <alias|id|title>]
   ghostex needs-you drop Q<n>|S<n> [--session <alias|id|title>]
@@ -1137,8 +1138,11 @@ presses Do it, so don't fix it yourself. When a task is done, two at most, the w
 tasks have none. No praise, no guesses, nothing your report already says. --type: save time (it
 slowed the work: a flaky test, a broken script, a wrong instruction), bug, risk (works today but could break or lose
 something), save usage (tokens or money for nothing), clean up (old, unused or doubled), idea.
-If it may be there already, it is not sent and you are shown the ones like it: --same S12 adds
-yours to that one's count, --new sends it as something else. One the user dismissed stays away.
+It is compared with everything the project already has: cards, dismissed ones, reports and work. If
+some are close, yours is saved and you are shown them: answer with --same S12 (the same thing, also
+when yours is another example of it), --belongs S12 (one fix or one decision covers both) or --new.
+Joining loses nothing, the card keeps your words. One the user dismissed stays away unless you say
+what is different now.
 list: the open to-dos and unseen statuses (--all adds the to-dos settled lately and how).
 done: you saw it happen yourself (the port answers now), so it leaves the user's list.
 drop: it is no longer needed (a to-do Q<n>, or a status S<n> you sent by mistake).

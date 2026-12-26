@@ -45,7 +45,7 @@ const RETRY_DELAYS: [i64; 5] = [5, 10, 20, 40, 60];
 const REQUEST_PREFIX: &str = "suggestion-answer-";
 const NOTICE_TITLE: &str = "Reply not sent";
 /// How much of a suggestion's detail the Do it message repeats.
-const MAX_DETAIL_CHARS: usize = 1_500;
+const MAX_DETAIL_CHARS: usize = 4_000;
 
 fn text(params: &Map<String, Value>, key: &str) -> String {
     params
@@ -54,6 +54,19 @@ fn text(params: &Map<String, Value>, key: &str) -> String {
         .unwrap_or_default()
         .trim()
         .to_string()
+}
+
+/// Runs `job` on gxserver's runtime, from the synchronous handlers of this module.
+pub(super) fn spawn<F>(job: impl FnOnce(Arc<AppState>) -> F)
+where
+    F: std::future::Future<Output = ()> + Send + 'static,
+{
+    if let Some((state, runtime)) = STATE
+        .get()
+        .and_then(|(state, runtime)| Some((state.upgrade()?, runtime.clone())))
+    {
+        runtime.spawn(job(state));
+    }
 }
 
 fn now_ms() -> i64 {
@@ -76,19 +89,19 @@ fn named(note: &StatusNote, title: &str) -> String {
     }
 }
 
-/// The threads that came across it, for whoever starts the work.
-fn seen_by(note: &StatusNote) -> String {
+/// The other agents that came across it, for whoever starts the work in chat `owner`.
+fn seen_by(note: &StatusNote, owner: &str) -> String {
     let threads: Vec<String> = note
         .reported_by
         .iter()
-        .filter(|report| !report.name.is_empty())
+        .filter(|report| !report.name.is_empty() && report.session != owner)
         .map(|report| format!("\"{}\" ({})", report.name, report.session))
         .collect();
     match threads.as_slice() {
         [] => String::new(),
-        [one] => format!("\n\nFound by thread {one}."),
+        [one] => format!("\n\nFound by {one}."),
         _ => format!(
-            "\n\nFound by {} threads: {}.",
+            "\n\nFound by {} agents: {}.",
             threads.len(),
             threads.join(", ")
         ),
@@ -130,6 +143,7 @@ pub(super) fn answer(
         return Err(bad("This suggestion was already answered."));
     }
     let title = note.plain_title().to_string();
+    let owner = format!("{project_id}:{session_id}");
     let (label, message) = if !suggestion {
         // Any other status's Reply: the words go to the coordinator with the card named (its work
         // item and thread when it has them); the coordinator decides whether to reopen the work.
@@ -148,14 +162,16 @@ pub(super) fn answer(
             ),
         )
     } else if op == "do" {
-        let detail: String = note.detail.trim().chars().take(MAX_DETAIL_CHARS).collect();
+        let detail: String = (note.whole_detail().chars())
+            .take(MAX_DETAIL_CHARS)
+            .collect();
         let mut message = format!("The user said Do it to {}", named(note, &title));
         if detail.is_empty() {
             message.push('.');
         } else {
             message.push_str(&format!(": {detail}"));
         }
-        message.push_str(&seen_by(note));
+        message.push_str(&seen_by(note, &owner));
         ("Do it".to_string(), message)
     } else {
         (
@@ -163,13 +179,14 @@ pub(super) fn answer(
             format!(
                 "The user replied to {}: {words}{}",
                 named(note, &title),
-                seen_by(note)
+                seen_by(note, &owner)
             ),
         )
     };
     note.seen_at = crate::coordinators::now_iso();
     note.answer = label.clone();
-    let handled = suggestion.then(|| super::suggestions::Handled::answered(note, &note.seen_at));
+    let handled =
+        suggestion.then(|| super::suggestion_cards::Handled::answered(note, &words, &note.seen_at));
     note.answer_delivery = Some(AnswerDelivery {
         message,
         request_id: format!("{REQUEST_PREFIX}{project_id}-{session_id}-{id}"),
@@ -222,6 +239,8 @@ fn start(project_id: String, session_id: String, id: String) {
 /// At gxserver start: keeps the state for new answers and picks up the ones still on their way.
 pub(crate) fn resume(state: Arc<AppState>) {
     let _ = STATE.set((Arc::downgrade(&state), tokio::runtime::Handle::current()));
+    let held = state.clone();
+    tokio::task::spawn_blocking(move || super::suggestions::resume(&held));
     tokio::spawn(async move {
         let paths = state.paths.clone();
         let jobs = tokio::task::spawn_blocking(move || pending_jobs(&paths))

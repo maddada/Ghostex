@@ -94,6 +94,9 @@ fn rows_of(row: &Value) -> Vec<Value> {
         } else {
             entry("seen", "Seen")
         });
+        if has("dismissWhy") {
+            off.push(entry("dismissWhy", "Dismiss and say why\u{2026}"));
+        }
     } else if has("dismiss") {
         let label = Some(text(row, "dismissLabel"))
             .filter(|label| !label.is_empty())

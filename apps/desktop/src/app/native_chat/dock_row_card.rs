@@ -283,6 +283,16 @@ impl NativeChatView {
             );
             first_body = false;
         }
+        if let Some(reports) = self.suggestion_reports(&key, &row["reports"], p, cx) {
+            column = column.child(
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .mt(px(if first_body { body_lead } else { 10.0 } * s))
+                    .child(reports),
+            );
+            first_body = false;
+        }
         // What the agent asked to have checked, under a small label of its own.
         let what = text(&row["review"], "what");
         if !what.is_empty() {

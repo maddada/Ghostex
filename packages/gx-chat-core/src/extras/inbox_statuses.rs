@@ -474,7 +474,13 @@ pub fn note_rows(
         let (detail, for_agents) =
             words_of(raw_kind, text(&note, "detail"), text(&note, "details"));
         let availability = text(&note, "availability");
-        let body = crate::transcript::native_markdown::ask_markdown(&detail);
+        // A suggestion others joined draws them on their own (`reports`), under its own words;
+        // `wholeBody` has everything in one text, for whoever shows only that.
+        let whole = crate::transcript::native_markdown::ask_markdown(&detail);
+        let body = match note["words"].as_str() {
+            Some(words) => crate::transcript::native_markdown::ask_markdown(words),
+            None => whole.clone(),
+        };
         let details_body = crate::transcript::native_markdown::ask_markdown(for_agents);
         let status_action = note
             .get("action")
@@ -532,7 +538,7 @@ pub fn note_rows(
                     "outcome": answer,
                     "age": crate::transcript::message_time::age_label(now_ms, at),
                     "at": at,
-                    "body": body,
+                    "body": whole,
                     "availability": availability,
                     "detailsBody": details_body,
                     "statusAction": status_action,
@@ -601,6 +607,7 @@ pub fn note_rows(
             "title": title,
             "titleRuns": crate::questions::form_links::word_runs(title),
             "body": body,
+            "wholeBody": if whole == body { Value::Null } else { json!(whole) },
             "availability": availability,
             "detailsBody": details_body,
             "statusAction": status_action,
@@ -614,12 +621,18 @@ pub fn note_rows(
                 "icon": kind.icon,
             })),
             "foundBy": if note_kind == "suggestion" { found_by(&note) } else { String::new() },
+            "reports": super::suggestion_reports::of(&note, context),
+            "count": super::suggestion_reports::count_label(&note),
+            // When something joined it that brought it back to the top (`row_snooze::id_of`).
+            "raisedAt": text(&note, "raisedAt"),
             "sent": sent_label(sent_at, context),
             "sentTitle": crate::transcript::message_time::message_time(Some(sent_at), context)["title"].clone(),
             // CDXC:Coordinators 2026-12-21 DECISION: Finished shows the same elapsed
             // time as Pings (Q2169). Page rows already carry it. Keep sent for Catch up.
             "age": if note_kind == "suggestion" {
-                sent_label(sent_at, context)
+                Some(super::suggestion_reports::count_label(&note))
+                    .filter(|label| !label.is_empty())
+                    .unwrap_or_else(|| sent_label(sent_at, context))
             } else {
                 crate::transcript::message_time::age_label(now_ms, sent_at)
             },
@@ -631,6 +644,11 @@ pub fn note_rows(
             // Its card's one button, where a to-do's Done stands. A suggestion's card draws its own
             // three (`suggestion`) in place of it; an older renderer keeps this one.
             "buttons": [{ "label": seen_label, "command": seen_command }],
+            "dismissWhy": if answerable {
+                super::suggestion_reports::dismiss_why(state, id, &key, title)
+            } else {
+                Value::Null
+            },
             "suggestion": suggestion,
             "reply": reply,
             "showInChat": Value::Null,
@@ -660,6 +678,10 @@ fn chat_link(state: &ChatState, title: &str) -> String {
 
 /// "Came up 3 times · Fix the sidebar": how many threads sent a suggestion, and the last of them.
 fn found_by(note: &Value) -> String {
+    // Its card lists each of them with its words (`suggestion_reports`).
+    if note["reports"].is_object() {
+        return String::new();
+    }
     let times = note["times"].as_u64().unwrap_or(1);
     let thread = text(note, "thread");
     [
@@ -731,6 +753,8 @@ fn answer_suggestion(
     let op = match answer.as_str() {
         "do" => "do",
         "reply" if !words.is_empty() => "reply",
+        // Dismiss, with why: nothing goes to the agent now, the next one reads it.
+        "dismiss" if !words.is_empty() => "seen",
         _ => return None,
     };
     let note = notes(state).into_iter().find(|note| {
@@ -749,10 +773,10 @@ fn answer_suggestion(
     {
         return None;
     }
-    let mark = if op == "do" {
-        "Do it".to_string()
-    } else {
-        format!("Replied: {words}")
+    let mark = match op {
+        "do" => "Do it".to_string(),
+        "seen" => "Seen".to_string(),
+        _ => format!("Replied: {words}"),
     };
     let previous_answer = state.extras.panels.board_answers.get(&key).cloned();
     let previous_version = state.extras.panels.board_answer_versions.get(&key).cloned();
@@ -778,7 +802,7 @@ fn answer_suggestion(
             key,
             previous_answer,
             previous_version,
-            reply_text: (op == "reply").then(|| words.clone()),
+            reply_text: (op != "do").then(|| words.clone()),
         },
     );
     Some(crate::effect::Effect::SendRpc {
@@ -1295,7 +1319,8 @@ pub fn section_toggle(id: &str, folded: bool) -> Value {
 }
 
 /// `inboxStatuses {op}`: fold or unfold the section, show every status or the first few, or answer
-/// a suggestion (`op: "answer"`, [`answer_suggestion`]).
+/// a suggestion (`op: "answer"`, [`answer_suggestion`]), or take something out of its card
+/// (`suggestion_reports`).
 pub fn handle(
     state: &mut ChatState,
     params: &serde_json::Map<String, Value>,
@@ -1304,6 +1329,11 @@ pub fn handle(
     let op = params.get("op").and_then(Value::as_str).unwrap_or_default();
     if op == "answer" {
         return answer_suggestion(state, params, next_request_id())
+            .into_iter()
+            .collect();
+    }
+    if matches!(op, "apart" | "together") {
+        return super::suggestion_reports::handle(state, params, next_request_id())
             .into_iter()
             .collect();
     }

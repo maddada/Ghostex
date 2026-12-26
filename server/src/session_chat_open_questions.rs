@@ -4139,6 +4139,7 @@ pub(crate) fn observe_activity(state: &AppState, params: &Map<String, Value>, re
         refresh(&state, &project_id, &session_id, turn_end);
         if let Some(ended_idle) = turn_end {
             crate::session_needs_you::turn_ended(&state, &project_id, &session_id, ended_idle);
+            crate::session_needs_you::note_report_suggestions(&state, &project_id, &session_id);
         }
     };
     if let Ok(handle) = tokio::runtime::Handle::try_current() {

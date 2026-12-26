@@ -1402,6 +1402,15 @@ fn stashed_prompt_project_family(
     db: &Connection,
     project_id: &str,
 ) -> DomainResult<HashSet<String>> {
+    project_family(db, project_id).map(|(_, family)| family)
+}
+
+/// The main project of `project_id` (itself unless it is a worktree), and every project that
+/// shares it: the main one and all its worktrees.
+pub(crate) fn project_family(
+    db: &Connection,
+    project_id: &str,
+) -> DomainResult<(String, HashSet<String>)> {
     let mut statement = db
         .prepare("SELECT projectId, worktreeJson FROM projects")
         .map_err(sql_error)?;
@@ -1438,5 +1447,5 @@ fn stashed_prompt_project_family(
             family.insert(id.clone());
         }
     }
-    Ok(family)
+    Ok((root, family))
 }

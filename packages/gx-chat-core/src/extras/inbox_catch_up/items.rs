@@ -70,7 +70,9 @@ fn page_of(row: &Value) -> Value {
 /// (`work_cards::details_fields`), or why a line of work is stuck.
 fn body_of(row: &Value) -> String {
     if row["note"] == true {
-        return cut_at(text(row, "body"), MAX_NOTE_CHARS);
+        // One text here, so what joined a suggestion's card is in it.
+        let words = row["wholeBody"].as_str().unwrap_or(text(row, "body"));
+        return cut_at(words, MAX_NOTE_CHARS);
     }
     if row["details"] == true {
         return cut(text(row, "body"));
@@ -637,6 +639,8 @@ fn suggestion(state: &ChatState, row: &Value) -> Value {
         "id": id,
         "kind": "suggestion",
         "suggestionType": row["suggestionType"],
+        // "3 times +1", when other agents came across it too.
+        "count": row["count"],
         "finished": false,
         "title": row["title"],
         "from": why::from(state, row, "", why::Item::Suggestion),

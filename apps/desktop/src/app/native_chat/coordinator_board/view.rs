@@ -83,6 +83,8 @@ pub(crate) struct CoordinatorBoardView {
     pub(in crate::app::native_chat) dock_modal_replied: String,
     /// Whether the open panel shows its text for agents (`detailsBody`, dock_row_card.rs).
     pub(in crate::app::native_chat) dock_modal_for_agents: bool,
+    /// The suggestion card whose "Came up 3 times" is folded open (suggestion_reports.rs).
+    pub(in crate::app::native_chat) suggestion_reports_open: Option<String>,
     /// The panel's window once open, and while it opens.
     pub(in crate::app::native_chat) dock_modal_window: Option<gpui::AnyWindowHandle>,
     pub(in crate::app::native_chat) dock_modal_opening: bool,
