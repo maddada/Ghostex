@@ -36,6 +36,22 @@ pub(crate) struct MachineChoice {
     pub(crate) unavailable: Option<String>,
 }
 
+impl MachineChoice {
+    /// The choice as the computer dropdown lists it; this computer's id is [`THIS_COMPUTER`].
+    pub(crate) fn option(&self) -> ComputerOption {
+        let machine = self.machine_id.as_deref();
+        ComputerOption {
+            id: machine.unwrap_or(THIS_COMPUTER).to_string(),
+            name: self.name.clone(),
+            icon: Some(machine_icon(
+                machine.unwrap_or(ghostex_gx_core::LOCAL_MACHINE_ID),
+            )),
+            this_computer: machine.is_none(),
+            unavailable: self.unavailable.clone(),
+        }
+    }
+}
+
 /// The words for a machine that is not connected, from its wire state (`remoteMachineConnectStates`).
 fn unavailable_reason(disabled: bool, state: Option<&str>) -> Option<String> {
     if disabled {
@@ -246,24 +262,7 @@ fn picker_card<V: SettingsPage>(
             false
         }
     });
-    let options = choices
-        .iter()
-        .map(|choice| ComputerOption {
-            id: choice
-                .machine_id
-                .clone()
-                .unwrap_or_else(|| THIS_COMPUTER.to_string()),
-            name: choice.name.clone(),
-            icon: Some(machine_icon(
-                choice
-                    .machine_id
-                    .as_deref()
-                    .unwrap_or(ghostex_gx_core::LOCAL_MACHINE_ID),
-            )),
-            this_computer: choice.machine_id.is_none(),
-            unavailable: None,
-        })
-        .collect();
+    let options = choices.iter().map(MachineChoice::option).collect();
     let store_for_change = store.clone();
     let select = computer_dropdown(
         p,
@@ -271,9 +270,9 @@ fn picker_card<V: SettingsPage>(
         options,
         picked.as_deref().unwrap_or(THIS_COMPUTER),
         ComputerDropdownLook {
-            width: Some(PICKER_WIDTH),
             footer: Some("Only connected computers shown".into()),
             open_now,
+            ..ComputerDropdownLook::fixed(PICKER_WIDTH)
         },
         move |_page: &mut V, value: String, _window, cx| {
             let machine = (value != THIS_COMPUTER).then_some(value);

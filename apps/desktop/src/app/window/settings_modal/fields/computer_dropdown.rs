@@ -38,6 +38,17 @@ pub(crate) struct ComputerOption {
 }
 
 impl ComputerOption {
+    /// A choice that is no single computer ("Auto", "No main computer").
+    pub(crate) fn choice(id: impl Into<String>, label: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            name: label.into(),
+            icon: None,
+            this_computer: false,
+            unavailable: None,
+        }
+    }
+
     /// What stands after the name, muted.
     fn note(&self) -> Option<String> {
         if let Some(reason) = &self.unavailable {
@@ -48,16 +59,45 @@ impl ComputerOption {
     }
 }
 
+/// How wide the closed dropdown is.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) enum ComputerDropdownWidth {
+    /// The chosen name's width, up to [`TRIGGER_MAX_WIDTH`]; it gives way in a narrow row.
+    #[default]
+    Name,
+    Fixed(f32),
+    /// The whole row.
+    Fill,
+}
+
 /// How a [`computer_dropdown`] is laid out where it stands.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct ComputerDropdownLook {
-    /// `None` takes the chosen name's width, up to [`TRIGGER_MAX_WIDTH`], and gives way in a
-    /// narrow row.
-    pub(crate) width: Option<f32>,
+    pub(crate) width: ComputerDropdownWidth,
+    /// What the closed dropdown says while no listed computer is chosen; "Choose a computer"
+    /// without one.
+    pub(crate) placeholder: Option<SharedString>,
     /// A quiet line under the list that can't be picked.
     pub(crate) footer: Option<SharedString>,
+    pub(crate) disabled: bool,
     /// Opens the list on this render (a deep link, the preview binary's open state).
     pub(crate) open_now: bool,
+}
+
+impl ComputerDropdownLook {
+    pub(crate) fn fixed(width: f32) -> Self {
+        Self {
+            width: ComputerDropdownWidth::Fixed(width),
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn fill() -> Self {
+        Self {
+            width: ComputerDropdownWidth::Fill,
+            ..Self::default()
+        }
+    }
 }
 
 struct DropdownMenu {
@@ -157,7 +197,7 @@ fn matching(options: &[ComputerOption], query: &str) -> Vec<ComputerOption> {
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn computer_dropdown<V: 'static>(
     p: &SettingsPalette,
-    id: &'static str,
+    id: impl Into<SharedString>,
     options: Vec<ComputerOption>,
     selected: &str,
     look: ComputerDropdownLook,
@@ -169,7 +209,16 @@ pub(crate) fn computer_dropdown<V: 'static>(
     let pick: PickComputer = Rc::new(move |computer, window, cx| {
         let _ = owner.update(cx, |this, cx| on_pick(this, computer, window, cx));
     });
-    dropdown_element(p, id, options.into(), selected, look, pick, window, cx)
+    dropdown_element(
+        p,
+        id.into(),
+        options.into(),
+        selected,
+        look,
+        pick,
+        window,
+        cx,
+    )
 }
 
 type PickComputer = Rc<dyn Fn(String, &mut Window, &mut App)>;
@@ -177,7 +226,7 @@ type PickComputer = Rc<dyn Fn(String, &mut Window, &mut App)>;
 #[allow(clippy::too_many_arguments)]
 fn dropdown_element(
     p: &SettingsPalette,
-    id: &'static str,
+    id: SharedString,
     options: Rc<[ComputerOption]>,
     selected: &str,
     look: ComputerDropdownLook,
@@ -187,7 +236,7 @@ fn dropdown_element(
 ) -> AnyElement {
     let p = *p;
     let menu: Entity<DropdownMenu> =
-        window.use_keyed_state((id, 0usize), cx, |_, cx| DropdownMenu::new(cx));
+        window.use_keyed_state((id.clone(), 0usize), cx, |_, cx| DropdownMenu::new(cx));
     if look.open_now && !menu.read(cx).open {
         menu.update(cx, |menu, cx| menu.open(&options, selected, window, cx));
     }
@@ -213,9 +262,9 @@ fn dropdown_element(
     };
     let keys = key_handler(menu.clone(), options.clone(), pick.clone(), toggle.clone());
     let trigger = h_flex()
-        .id((id, 1usize))
+        .id((id.clone(), 1usize))
         .role(gpui::Role::ComboBox)
-        .accessibility_id(id)
+        .accessibility_id(id.clone())
         .aria_label(ghostex_i18n::tr("Computer"))
         .aria_value(name.clone().unwrap_or_default())
         .aria_expanded(open)
@@ -233,10 +282,24 @@ fn dropdown_element(
         .text_size(px(14.0))
         .line_height(px(20.0))
         .text_color(hsla(p.foreground))
-        .cursor_pointer()
-        .hover(move |this| this.bg(hsla(p.raised_hover)))
-        .on_bound_press(Rc::new(toggle))
-        .on_key_down(keys)
+        .when(look.disabled, |this| this.opacity(0.5))
+        .when(!look.disabled, |this| {
+            this.cursor_pointer()
+                .hover(move |this| this.bg(hsla(p.raised_hover)))
+                // Enter and Space are in `keys`: their click on key up would toggle the list again.
+                .on_click({
+                    let toggle = toggle.clone();
+                    move |event: &gpui::ClickEvent, window, cx| {
+                        if !matches!(event, gpui::ClickEvent::Keyboard(_)) {
+                            toggle(window, cx);
+                        }
+                    }
+                })
+                .on_a11y_action(gpui::AccessibleAction::Click, move |_, window, cx| {
+                    toggle(window, cx)
+                })
+                .on_key_down(keys)
+        })
         .children(
             chosen
                 .as_ref()
@@ -245,13 +308,18 @@ fn dropdown_element(
         )
         .child(
             div()
-                .when(look.width.is_some(), |this| this.flex_1())
+                .when(look.width != ComputerDropdownWidth::Name, |this| {
+                    this.flex_1()
+                })
                 .min_w_0()
                 .truncate()
                 .when(name.is_none(), |this| this.text_color(hsla(p.muted)))
                 .child(match name {
                     Some(name) => crate::app::screenshot_mode::masked_string(name),
-                    None => ghostex_i18n::tr("Choose a computer").to_string(),
+                    None => look
+                        .placeholder
+                        .map(|text| tr_text(text).to_string())
+                        .unwrap_or_else(|| ghostex_i18n::tr("Choose a computer").to_string()),
                 }),
         )
         .children(
@@ -263,8 +331,9 @@ fn dropdown_element(
     let wrapper = div()
         .min_w_0()
         .map(|this| match look.width {
-            Some(width) => this.flex_shrink_0().w(px(width)).max_w_full(),
-            None => this.flex_shrink_1().max_w(px(TRIGGER_MAX_WIDTH)),
+            ComputerDropdownWidth::Name => this.flex_shrink_1().max_w(px(TRIGGER_MAX_WIDTH)),
+            ComputerDropdownWidth::Fixed(width) => this.flex_shrink_0().w(px(width)).max_w_full(),
+            ComputerDropdownWidth::Fill => this.w_full(),
         })
         .on_children_prepainted(capture_child_bounds(bounds.clone(), 0))
         .child(trigger);
@@ -365,7 +434,7 @@ fn key_handler(
 #[allow(clippy::too_many_arguments)]
 fn open_list(
     p: &SettingsPalette,
-    id: &'static str,
+    id: SharedString,
     menu: &Entity<DropdownMenu>,
     options: &Rc<[ComputerOption]>,
     selected: &str,
@@ -407,7 +476,7 @@ fn open_list(
         let after = option.note();
         let (menu, pick, computer) = (menu.clone(), pick.clone(), option.id.clone());
         h_flex()
-            .id((id, row + 2))
+            .id((id.clone(), row + 2))
             .role(gpui::Role::ListBoxOption)
             .aria_label(option.name.clone())
             .aria_selected(chosen)
