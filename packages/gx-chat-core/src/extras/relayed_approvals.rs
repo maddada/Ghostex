@@ -331,23 +331,31 @@ pub(crate) fn choices_in(card: &Value, view: CardView) -> Vec<Choice> {
             .and_then(InteractivePrompt::tool_use_id)
             .unwrap_or_default()
             .to_string();
-        let labels: Vec<String> = prompt
+        let options: Vec<(String, String)> = prompt
             .as_ref()
             .and_then(|prompt| prompt.questions().first())
             .map(|question| {
                 question
                     .options
                     .iter()
-                    .map(|option| option.label.clone())
+                    .map(|option| {
+                        (
+                            option.label.clone(),
+                            option.description.clone().unwrap_or_default(),
+                        )
+                    })
                     .collect()
             })
             .unwrap_or_default();
-        return labels
+        return options
             .into_iter()
             .enumerate()
-            .map(|(index, label)| Choice {
+            .map(|(index, (label, description))| Choice {
                 tone: tone_of(&label, index == 0),
-                tooltip: scope_tooltip(kind, &label),
+                // What the thread's own card says under the answer, else what it changes.
+                tooltip: Some(description.trim())
+                    .filter(|words| !words.is_empty())
+                    .map_or_else(|| scope_tooltip(kind, &label), str::to_string),
                 answer: json!({
                     "kind": "question",
                     "toolUseId": tool_use_id,
@@ -874,7 +882,7 @@ fn listed_cards(state: &ChatState) -> Vec<Value> {
 
 /// The cards, open ones first: `[{ key, projectId, sessionId, threadTitle, kind, status, header,
 /// title, source, code, codePreview, codeMore, codeLabel, reason, choices: [{ label, tone,
-/// tooltip }], note, busy, error, settledTone, settledLead, settledText, settledDetail, settledTime, anchorId }]`.
+/// tooltip, hint }], answerRows, keyed, note, busy, error, settledTone, settledLead, settledText, settledDetail, settledTime, anchorId }]`.
 pub fn project(state: &ChatState, context: &crate::state::ChatContext) -> Value {
     let view = CardView::of(state, context);
     let cards = relayed_cards(state);
@@ -883,6 +891,16 @@ pub fn project(state: &ChatState, context: &crate::state::ChatContext) -> Value 
     }
     let local = &state.extras.relayed_approvals;
     let anchors = report_anchors(state);
+    // The number keys answer one card, the one that waited longest (`relayed_cards`' order).
+    let keyed = cards
+        .iter()
+        .find(|card| {
+            text(card, "status") == "open"
+                && !local.sent.contains_key(text(card, "key"))
+                && answer_rows(card)
+        })
+        .map(|card| text(card, "key").to_string())
+        .unwrap_or_default();
     let cards: Vec<Value> = cards
         .iter()
         .filter(|card| !text(card, "key").is_empty())
@@ -1022,6 +1040,8 @@ pub fn project(state: &ChatState, context: &crate::state::ChatContext) -> Value 
                 // A usage limit's ways out are drawn as one pick list with Continue
                 // (`pick_list`); older renderers ignore it and draw the buttons.
                 "pickList": pick_list(card, &choices),
+                "answerRows": answer_rows(card) && !choices.is_empty(),
+                "keyed": status == "open" && key == keyed,
                 "note": if autopilot.is_some() { "" } else { ONLY_YOU },
                 "autopilot": autopilot,
                 "busy": busy,
@@ -1052,8 +1072,22 @@ fn pick_list(card: &Value, choices: &[Choice]) -> bool {
     text(card, "kind") == "account" && choices.len() > 1
 }
 
-/// The short line under a pick-list row: what the choice does.
+/// Whether a card's answers are rows, each with its number and what it covers under it, as the
+/// thread's own card has them. A usage limit has its pick list, a sign-in its buttons and a screen
+/// Ghostex cannot read its keys.
+///
+/// CDXC:Coordinators 2026-12-26 DECISION:
+/// User, of a worker's approval in the Inbox: "i'm not seeing these approval cards like the one you're showing me on my pings/blockers ... i just see approval red one ... coordinator somehow just shows me simplified thingy please fix this". The card that opens from the Inbox, Catch up, the Needs you menu, the thread's report and the phone all show the whole card: what is asked, its command or arguments, and every answer with what it covers. The Inbox's row only says what is asked (CDXC:Inbox 2026-12-26 in `notice_rows`).
+/// SEE-ALSO: apps/desktop/src/app/native_chat/relayed_answers.rs, apps/mobile/app/src/chat/native/cards/ApprovalAnswers.tsx.
+fn answer_rows(card: &Value) -> bool {
+    !matches!(text(card, "kind"), "account" | "signIn" | "screen")
+}
+
+/// The short line under a pick-list row or an answer row: what the choice does.
 fn choice_hint(card: &Value, choice: &Choice) -> String {
+    if answer_rows(card) {
+        return choice.tooltip.clone();
+    }
     if text(card, "kind") != "account" {
         return String::new();
     }

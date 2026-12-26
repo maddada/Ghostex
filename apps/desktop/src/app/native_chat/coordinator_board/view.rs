@@ -55,6 +55,8 @@ pub(crate) struct CoordinatorBoardView {
     /// `APPROVAL_ARM_MS` after it appears (work_actions.rs `approval_armed`).
     pub(in crate::app::native_chat) approval_seen:
         std::rc::Rc<std::cell::RefCell<std::collections::HashMap<String, web_time::Instant>>>,
+    /// The threads' approvals whose answers are drawn here (relayed_answers.rs).
+    pub(in crate::app::native_chat) relayed_seen: super::super::relayed_answers::RelayedSeen,
     /// Where the window header's Work button was painted (the app's, set every frame): the
     /// floating card opens under it (work_topic.rs).
     pub(in crate::app::native_chat) header_anchor:
@@ -108,6 +110,8 @@ pub(crate) struct CoordinatorBoardView {
     pub(in crate::app::native_chat) done_hovered: Option<String>,
     /// The open run knows that this chat tells it when a page is sent (`hearsPages`).
     pub(in crate::app::native_chat) catch_up_told: bool,
+    /// The notice whose floating card has taken the keyboard (inbox_catch_up/solo.rs).
+    pub(in crate::app::native_chat) notice_with_keys: Option<String>,
     /// Catch up's end card has its close after `closeAfterMs` on the way.
     pub(in crate::app::native_chat) catch_up_closing: Option<gpui::Task<()>>,
     /// The Catch up ask whose Snooze lengths show in the card's bar (inbox_catch_up.rs).

@@ -70,7 +70,7 @@ impl NativeChatView {
             [] => {}
             [only] => {
                 let row = &rows[*only];
-                if dock_row_opens_directly(row) {
+                if dock_row_opens_directly(row) && !row["notice"].is_object() {
                     self.open_work_target(row["open"].clone(), window, cx);
                 } else {
                     self.open_dock_ask_modal(&text(row, "key"), window, cx);

@@ -47,62 +47,9 @@ impl NativeChatView {
         if text(row, "kind") == "computer" {
             return self.computer_row(row, focused, p, cx);
         }
-        if text(row, "kind") == "collab" {
-            self.board
-                .approval_seen
-                .borrow_mut()
-                .entry(text(row, "key"))
-                .or_insert_with(web_time::Instant::now);
-        }
-        if text(row, "kind") == "approval" {
-            self.board
-                .approval_seen
-                .borrow_mut()
-                .entry(text(row, "key"))
-                .or_insert_with(web_time::Instant::now);
-            return self.dock_row_look(
-                row,
-                DockRowLook {
-                    wrap: true,
-                    focused,
-                    quiet,
-                    ..DockRowLook::default()
-                },
-                p,
-                cx,
-            );
-        }
-        // CDXC:Coordinators 2026-12-05 DECISION:
-        // User (Q479): the Needs you row of a thread that waits on an approval or anything else
-        // its card relays answers in the coordinator's chat instead of opening the thread: the
-        // relayed card's own buttons take "Open approval"'s place, as on the Work panel's Needs
-        // you card (coordinator_board/card.rs `board_dock_card`).
-        if text(row, "kind") == "threadWait" {
-            let relayed = Some(text(&row["open"], "sessionId"))
-                .filter(|session| !session.is_empty())
-                .and_then(|session| self.relayed_card_for_thread(&session));
-            if let Some(relayed) = relayed {
-                let buttons = self.board_relay_buttons(
-                    &relayed,
-                    super::coordinator_board::CHIP_SIZE,
-                    true,
-                    p,
-                    cx,
-                );
-                return self.dock_row_look(
-                    row,
-                    DockRowLook {
-                        wrap: true,
-                        focused,
-                        quiet,
-                        buttons: Some(buttons),
-                        ..DockRowLook::default()
-                    },
-                    p,
-                    cx,
-                );
-            }
-        }
+        // Every notice is one plain line that opens its card over the app (`plain_notice`).
+        let plain = Self::plain_notice(row);
+        let row = plain.as_ref().unwrap_or(row);
         self.dock_row_look(
             row,
             DockRowLook {
@@ -113,6 +60,37 @@ impl NativeChatView {
             p,
             cx,
         )
+    }
+
+    /// A notice's row (a secret request, an approval, a pairing, a held message) as the Inbox draws
+    /// it: what is asked, and nothing to answer it with. `None` for every other row.
+    ///
+    /// CDXC:Inbox 2026-12-26 DECISION:
+    /// User: "this kind of notice and ALL kinds of notices should NEVER appear INSIDE the inbox / they should appear as a item in the inbox top of pings / and if i click u show me this floating basically". A click, Enter, the blocked chip and the bell's notice open the floating card (gx-chat-core extras/inbox_catch_up/solo.rs), which has every answer. Supersedes an approval's command and buttons on its row (2026-11-20), a waiting thread's (2026-12-05, Q479) and the secret request's card on top of the pings (2026-12-25).
+    /// SEE-ALSO: packages/gx-chat-core/src/extras/notice_rows.rs.
+    pub(in crate::app::native_chat) fn plain_notice(row: &Value) -> Option<Value> {
+        let title = row["notice"]["title"].as_str()?;
+        let mut plain = row.clone();
+        plain["title"] = json!(title);
+        plain["details"] = json!(true);
+        plain["needs"] = json!(true);
+        for field in [
+            "titleDisplay",
+            "titleRuns",
+            "open",
+            "note",
+            "path",
+            "command",
+            "commandLines",
+            "autopilot",
+            "reply",
+            "error",
+            "preview",
+        ] {
+            plain[field] = Value::Null;
+        }
+        plain["buttons"] = json!([]);
+        Some(plain)
     }
 
     /// A dock row drawn as `look` says: in the dock (one line), or as a Work panel Needs you card

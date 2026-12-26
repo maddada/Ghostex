@@ -223,15 +223,24 @@ impl InboxPage {
         let snooze = row["snooze"].is_array();
         let snooze_button = self.run_view.snooze_button.clone();
         let (snoozed, snoozed_row) = (on.clone(), row.clone());
+        let floats = self.run_floats(cx);
+        // Nothing to go on to from a notice that floats alone, and maybe nothing else to do with it.
+        if floats && !snooze && next.is_none() && !super::secret::takes_reply(&row) {
+            return div().h(at(8.0)).into_any_element();
+        }
         bar()
-            .child(
-                RunButton::new("Later")
-                    .icon("titlebar/clock.svg")
-                    .key(key_of("catchUpLater"))
-                    .tip("Go on. It stays in your Inbox")
-                    .draw("inbox-run-later", p)
-                    .on_click(cx.listener(move |this, _, _, cx| this.run_later(later.clone(), cx))),
-            )
+            .when(!floats, |bar| {
+                bar.child(
+                    RunButton::new("Later")
+                        .icon("titlebar/clock.svg")
+                        .key(key_of("catchUpLater"))
+                        .tip("Go on. It stays in your Inbox")
+                        .draw("inbox-run-later", p)
+                        .on_click(
+                            cx.listener(move |this, _, _, cx| this.run_later(later.clone(), cx)),
+                        ),
+                )
+            })
             .when(snooze, |bar| {
                 bar.child(
                     RunButton::new("Snooze")

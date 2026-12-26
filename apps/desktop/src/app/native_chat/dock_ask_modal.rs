@@ -507,8 +507,9 @@ impl NativeChatView {
             .into_iter()
             .flatten()
             .find(|row| {
-                matches!(row["kind"].as_str(), Some("ask" | "question"))
-                    && (row["details"] == true || !text(row, "body").trim().is_empty())
+                (row["notice"].is_object()
+                    || matches!(row["kind"].as_str(), Some("ask" | "question"))
+                        && (row["details"] == true || !text(row, "body").trim().is_empty()))
                     && row["settled"] != true
                     && item.is_none_or(|item| row["key"] == item)
             })
@@ -604,7 +605,25 @@ impl NativeChatView {
     }
 
     pub(super) fn open_dock_ask_modal_cx(&mut self, key: &str, cx: &mut Context<Self>) {
-        // A secret request is answered on its own card (secret_request.rs), which has no panel.
+        // A notice opens its floating card (gx-chat-core extras/notice_rows.rs), whichever way its
+        // row was opened.
+        let notice = self.snapshot["workDock"]["rows"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|row| row["key"] == key)
+            .map(|row| row["notice"]["open"].clone())
+            .filter(Value::is_object);
+        if let Some(open) = notice {
+            self.invoke(open, cx);
+            return;
+        }
+        self.open_dock_ask_panel(key, cx);
+    }
+
+    /// Opens the panel itself, for a notice too: Catch up's Pop out.
+    pub(super) fn open_dock_ask_panel(&mut self, key: &str, cx: &mut Context<Self>) {
+        // A secret request has no panel (secret_request.rs).
         if key.starts_with(ghostex_gx_chat_core::extras::secret_requests::ROW_KEY) {
             return;
         }

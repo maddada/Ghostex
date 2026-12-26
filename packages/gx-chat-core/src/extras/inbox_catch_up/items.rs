@@ -284,6 +284,8 @@ fn ping(state: &ChatState, context: &ChatContext, row: &Value) -> Value {
         "kind": kind,
         "finished": false,
         "title": if approval.is_object() { text(approval, "title") } else { asked },
+        // What a notice asks in a few words, for its row; `title` heads its card (`notice_rows`).
+        "notice": row["notice"]["title"],
         "from": why::from(state, row, text(approval, "threadTitle"), if only_done { why::Item::ToDo } else { why::Item::Ask }),
         "at": row["since"],
         "unread": row["unread"] == true,

@@ -32,9 +32,11 @@ const APPROVALS_CARD_FLOOR: f32 = 230.0;
 
 /// A choice's label this long may be cut at its button's end, so the hover text says it whole.
 const CUT_LABEL: usize = 32;
+/// A waiting thread's line in the Approvals menu.
+const NOTICE_ROW_HEIGHT: f32 = 36.0;
 
 impl NativeChatView {
-    fn relayed_cards(&self) -> &[Value] {
+    pub(super) fn relayed_cards(&self) -> &[Value] {
         self.snapshot["relayedApprovals"]
             .as_array()
             .map_or(&[][..], Vec::as_slice)
@@ -110,6 +112,9 @@ impl NativeChatView {
         let footer_end = if pick_list {
             body.push(self.relayed_pick_list(card, place, busy, p, cx));
             vec![self.relayed_pick_continue(card, place, busy, p, cx)]
+        } else if card["answerRows"] == true {
+            body.push(self.relayed_answers(card, place, p, cx));
+            Vec::new()
         } else {
             self.relayed_buttons(card, place, busy, p, cx)
         };
@@ -664,13 +669,16 @@ impl NativeChatView {
         }
         let cards: f32 = open
             .iter()
-            .map(|card| self.approvals_card_height(card) + 8.0)
+            .map(|card| match self.notice_of_relayed(card) {
+                Some(_) => NOTICE_ROW_HEIGHT + 2.0,
+                None => self.approvals_card_height(card) + 8.0,
+            })
             .sum();
         Some((super::chat_pills::MENU_HEADER_HEIGHT + 8.0 + cards).min(APPROVALS_MENU_MAX))
     }
 
     /// One open card's height (unscaled) as the menu estimates it.
-    fn approvals_card_height(&self, card: &Value) -> f32 {
+    pub(super) fn approvals_card_height(&self, card: &Value) -> f32 {
         let key = text(card, "key");
         let preview = text(card, "codePreview");
         let expanded = self.expanded.contains(&format!("relay-code:{key}"));
@@ -689,6 +697,9 @@ impl NativeChatView {
             .max(1.0);
         // Header (title rows and the detail line), footer, the card's padding.
         let mut height = 30.0 + title_lines * 20.0 + 18.0 + 48.0;
+        if card["answerRows"] == true {
+            height += 12.0 + Self::relayed_answers_height(card, APPROVALS_MENU_WIDTH - 40.0);
+        }
         if rows > 0.0 {
             height += 12.0
                 + 22.0
@@ -727,6 +738,76 @@ impl NativeChatView {
         height + 4.0
     }
 
+    /// The Inbox notice of an open card (`title`, `open`).
+    fn notice_of_relayed(&self, card: &Value) -> Option<Value> {
+        self.snapshot["workDock"]["rows"]
+            .as_array()?
+            .iter()
+            .find(|row| row["card"] == card["key"] && row["notice"]["open"].is_object())
+            .map(|row| row["notice"].clone())
+    }
+
+    /// One waiting thread in the menu: what it asks and its name. A click opens the floating card.
+    fn approvals_menu_row(
+        &self,
+        card: &Value,
+        notice: &Value,
+        p: &ChatAppearance,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let s = p.scale;
+        let title = crate::app::screenshot_mode::masked_string(text(notice, "title"));
+        let thread = crate::app::screenshot_mode::masked_string(text(card, "threadTitle"));
+        let open = notice["open"].clone();
+        div()
+            .id(gpui::SharedString::from(format!(
+                "relay-menu-row:{}",
+                text(card, "key")
+            )))
+            .role(gpui::Role::Button)
+            .aria_label(format!("{title}. {thread}"))
+            .w_full()
+            .min_w_0()
+            .flex_shrink_0()
+            .h(px(NOTICE_ROW_HEIGHT * s))
+            .px(px(10.0 * s))
+            .flex()
+            .items_center()
+            .gap(px(10.0 * s))
+            .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_PANEL * s))
+            .chat_cursor_pointer()
+            .hover(|style| style.bg(p.foreground.opacity(0.08)))
+            .child(
+                gpui::svg()
+                    .path("titlebar/shield-alert.svg")
+                    .flex_shrink_0()
+                    .size(px(14.0 * s))
+                    .text_color(gpui::rgb(0xec5357)),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(px(14.0 * s))
+                    .text_color(p.foreground)
+                    .child(title),
+            )
+            .child(
+                div()
+                    .max_w(px(150.0 * s))
+                    .truncate()
+                    .text_size(px(12.5 * s))
+                    .text_color(p.muted)
+                    .child(thread),
+            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.close_pill_menu(cx);
+                this.invoke(open.clone(), cx);
+            }))
+            .into_any_element()
+    }
+
     /// The Approvals menu: every open card, oldest asked first.
     pub(super) fn approvals_menu_body(
         &self,
@@ -758,10 +839,22 @@ impl NativeChatView {
             .id("chat-approvals-list")
             .flex()
             .flex_col()
-            .gap(px(8.0 * s))
+            .gap(px(
+                if open
+                    .iter()
+                    .all(|card| self.notice_of_relayed(card).is_some())
+                {
+                    2.0 * s
+                } else {
+                    8.0 * s
+                },
+            ))
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
+            // Each is one line that opens its floating card (CDXC:Inbox 2026-12-26 on
+            // `plain_notice`); what follows is for a card the Inbox has no row for now (a snoozed one).
+            //
             // CDXC:SessionChat 2026-11-16 DECISION: User: a card's Yes / No stay pinned at its
             // bottom and only its command area scrolls. A card taller than the menu shrinks to it
             // and its body scrolls (`tone_card`); with several cards each keeps at least
@@ -770,6 +863,9 @@ impl NativeChatView {
             // scrolling, cutting off the buttons (the user's screenshot of a long expanded
             // command, 2026-11-16).
             .children(open.iter().map(|card| {
+                if let Some(notice) = self.notice_of_relayed(card) {
+                    return self.approvals_menu_row(card, &notice, p, cx);
+                }
                 let floor = self.approvals_card_height(card).min(APPROVALS_CARD_FLOOR);
                 div()
                     .id(gpui::SharedString::from(format!(
@@ -782,6 +878,7 @@ impl NativeChatView {
                     .flex()
                     .flex_col()
                     .child(self.relayed_approval_card(card, "menu", p, cx))
+                    .into_any_element()
             }))
             .into_any_element();
         Some(super::chat_pills::pill_menu_column(
