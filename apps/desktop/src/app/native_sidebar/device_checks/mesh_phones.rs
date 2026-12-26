@@ -168,7 +168,7 @@ fn card(status: &Value, asked: &MeshChange, request: &ApprovalRequest) -> Option
     let id = hex::encode(&Sha256::digest(base64_key(&card.device_key)?)[..16]);
     (card.device_key == key
         && card.name == asked.phone
-        && request.pin.as_ref() == Some(&pin)
+        && request.shown_pin() == Some(pin.as_str())
         && request.asking_key.as_ref() == Some(&id))
     .then_some(signed)
 }
