@@ -203,6 +203,8 @@ html:not([data-gx-app])>body:not(:has(gx-page,gx-questions:not([data-gx-seen])))
 :where(html:not([data-gx-app])>body:not(:has(gx-page,gx-questions:not([data-gx-seen])))>main){display:grid;grid-template-columns:minmax(0,1fr);row-gap:20px;align-content:start}
 :where(html:not([data-gx-app])>body:not(:has(gx-page,gx-questions:not([data-gx-seen])))>main>*){min-width:0}
 gx-wide>*{width:fit-content;max-width:100%;min-width:min(100%,var(--gx-text-width));box-sizing:border-box}
+/* A switch or button straight in the band keeps its own width and starts where the page's text does. */
+gx-wide>:is(.gx-seg,.gx-button){min-width:0;align-self:flex-start;margin-left:max(0px,(100% - var(--gx-text-width))/2)}
 gx-wide>p,gx-wide>*>p,gx-wide figcaption{max-width:var(--gx-text-width)}
 gx-wide,gx-choice{display:block;min-width:0}
 gx-page>gx-wide,gx-questions>gx-wide,html:not([data-gx-app])>body:not(:has(gx-page,gx-questions:not([data-gx-seen])))>gx-wide,html:not([data-gx-app])>body:not(:has(gx-page,gx-questions:not([data-gx-seen])))>:has(>gx-wide)>gx-wide{display:flex}
