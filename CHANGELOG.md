@@ -79,6 +79,7 @@
 - **New items show up while you catch up.** They stand at the top of their section at once, marked **New**, in a chat's Catch up and in the full Inbox. The item you are at stays where it is, and the new ones come after the last one, before Catch up ends.
 - **A computer that drops off for a moment keeps its items in Catch up.** They used to count as answered somewhere else.
 - **Undo stays while you catch up.** What you did last shows in the app's own notice over the buttons of Catch up and of the full Inbox, with **Undo** (Z). It no longer goes away after a few seconds, and Undo goes back step by step. An answer that already went out has no Undo.
+- **Done items open again, and can be restored.** In the list beside a chat's Catch up and the full Inbox, click a done item to look at it: it stays done. **Restore**, on the row under your mouse and on the opened item, makes it unread again on every computer and the phone. Recent has the same button.
 - **Reply no longer pops in late.** A finished item you bring back with Undo has all its buttons at once, also from another computer.
 - **Live pages in the Inbox open at full size.** A page you click is there at once, with no small card first. It still grows out of its card when it comes after a question or another card.
 - On Linux, a Live page in a chat’s Catch up is the page itself again, to scroll and answer, not a picture of it.

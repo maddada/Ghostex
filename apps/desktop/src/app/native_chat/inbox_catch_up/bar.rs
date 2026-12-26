@@ -1,3 +1,5 @@
+use ghostex_gx_chat_core::extras::inbox_hints;
+
 use super::*;
 
 impl NativeChatView {
@@ -18,6 +20,8 @@ impl NativeChatView {
         let mut left: Vec<AnyElement> = Vec::new();
         let mut right: Vec<AnyElement> = Vec::new();
         let (foot_lead, foot_buttons) = foot.unwrap_or_default();
+        // A done item opened again from the list.
+        let looking = value["looking"] == true;
         match phase {
             "status" => {
                 let card = value["card"].clone();
@@ -31,9 +35,13 @@ impl NativeChatView {
                         left.push(key_button(
                             "inbox-catch-up-later",
                             &text(&card, "laterLabel"),
-                            "Keep it in your Inbox for later",
+                            if looking {
+                                "Go back to where you were"
+                            } else {
+                                "Keep it in your Inbox for later"
+                            },
                             &bound_key("catchUpLater"),
-                            true,
+                            !looking,
                             card["later"].clone(),
                             fills,
                             p,
@@ -48,7 +56,11 @@ impl NativeChatView {
                     right.push(key_button(
                         "inbox-catch-up-read",
                         &text(&card, "readLabel"),
-                        if elsewhere {
+                        if looking && elsewhere {
+                            "Go back to where you were"
+                        } else if looking {
+                            inbox_hints::RESTORE
+                        } else if elsewhere {
                             "Go on to the next one"
                         } else if card["review"].is_object() {
                             "Approve it and go on"
@@ -73,13 +85,15 @@ impl NativeChatView {
                     left.push(key_button(
                         "inbox-catch-up-ask-later",
                         &text(&ask["later"], "label"),
-                        if ask["gone"].is_object() {
+                        if looking {
+                            "Go back to where you were"
+                        } else if ask["gone"].is_object() {
                             "Go on to the next one"
                         } else {
                             "Skip it; it stays in your Inbox"
                         },
                         &bound_key("catchUpLater"),
-                        true,
+                        !looking,
                         ask["later"]["command"].clone(),
                         fills,
                         p,
@@ -98,7 +112,19 @@ impl NativeChatView {
                                 .into_any_element(),
                         );
                     }
-                    if ask["gone"].is_object() {
+                    if ask["restore"].is_object() {
+                        right.push(key_button(
+                            "inbox-catch-up-restore",
+                            &text(&ask["restore"], "label"),
+                            inbox_hints::RESTORE,
+                            &bound_key("catchUpRead"),
+                            false,
+                            ask["restore"]["command"].clone(),
+                            next_fills(p),
+                            p,
+                            cx,
+                        ));
+                    } else if ask["gone"].is_object() {
                         // Its page was taken back: Next (the left key) moves on.
                     } else if has_page {
                         // The page has its own Submit, which moves on.

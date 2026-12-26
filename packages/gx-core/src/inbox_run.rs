@@ -272,6 +272,21 @@ pub struct InboxRun {
     known: BTreeSet<String>,
     /// What was done, newest last.
     done: Vec<InboxRunUndo>,
+    /// Where the reader was before they opened a done item to look at it; `None` while none is.
+    looked_from: Option<LookedFrom>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct LookedFrom {
+    phase: InboxRunPhase,
+    current: Option<InboxStepId>,
+    back: bool,
+}
+
+impl LookedFrom {
+    fn is_at(&self, key: &str) -> bool {
+        self.current.as_ref().is_some_and(|on| on.0 == key)
+    }
 }
 
 fn entry_key(project: &InboxProject, row: &Value) -> String {
@@ -304,6 +319,7 @@ impl InboxRun {
             back: false,
             known: BTreeSet::new(),
             done: Vec::new(),
+            looked_from: None,
         };
         run.sync(list);
         let finished = kind == InboxRunKind::Finished && !run.entries.is_empty();
@@ -329,7 +345,6 @@ impl InboxRun {
     /// 2026-12-26, W1083, in gx-chat-core `inbox_catch_up/arrivals.rs`).
     pub fn sync(&mut self, list: &InboxList) {
         let going = self.phase != InboxRunPhase::Start;
-        let current = self.current.clone();
         let mut listed: BTreeSet<String> = BTreeSet::new();
         let mut last = None;
         let mut came = Vec::new();
@@ -406,8 +421,14 @@ impl InboxRun {
             }
             entry.mark = None;
             entry.gone = true;
-            current.as_ref().is_some_and(|on| on.0 == entry.key)
+            self.current.as_ref().is_some_and(|on| on.0 == entry.key)
+                || (self.looked_from.as_ref()).is_some_and(|from| from.is_at(&entry.key))
         });
+        // The done one being looked at is open again: Restore, or an answer that did not go through.
+        if self.looked_from.is_some() && self.step().is_some_and(|step| Self::can_open(step.entry))
+        {
+            self.looked_from = None;
+        }
         let projects = std::mem::take(&mut self.projects);
         self.projects = projects
             .into_iter()
@@ -421,12 +442,18 @@ impl InboxRun {
         if self.phase == InboxRunPhase::Start && self.entries.is_empty() {
             self.phase = InboxRunPhase::End;
         }
-        if self.phase == InboxRunPhase::End {
-            let new = self.came_in().into_iter().next();
-            if new.is_some() {
-                self.back = true;
-                self.go_to(new);
-            }
+        self.leave_end();
+    }
+
+    /// A finished run goes on with what came in.
+    fn leave_end(&mut self) {
+        if self.phase != InboxRunPhase::End {
+            return;
+        }
+        let new = self.came_in().into_iter().next();
+        if new.is_some() {
+            self.back = true;
+            self.go_to(new);
         }
     }
 
@@ -586,7 +613,11 @@ impl InboxRun {
     /// is no part of it, also when it was only put off.
     fn below(&self) -> Vec<InboxStepId> {
         let steps = self.steps();
-        let here = (steps.iter()).position(|step| self.current.as_ref() == Some(&step.id));
+        let on = match &self.looked_from {
+            Some(from) => &from.current,
+            None => &self.current,
+        };
+        let here = (steps.iter()).position(|step| on.as_ref() == Some(&step.id));
         steps
             .into_iter()
             .skip(here.map_or(0, |at| at + 1))
@@ -629,6 +660,89 @@ impl InboxRun {
         self.entry(&id.0).is_some_and(Self::can_open)
     }
 
+    /// Whether the entry is done, so pressing its row shows it as it was.
+    pub fn is_done(&self, id: &InboxStepId) -> bool {
+        (self.entry(&id.0)).is_some_and(|entry| entry.mark.is_some_and(InboxMark::settles))
+    }
+
+    /// Whether the item beside the list is a done one that is only looked at.
+    pub fn looking(&self) -> bool {
+        self.looked_from.is_some()
+    }
+
+    /// Shows a done item again (CDXC:Coordinators 2026-12-26, W1073, in gx-chat-core
+    /// `inbox_catch_up/looking.rs`): it stays done, and the reader keeps their place.
+    pub fn look(&mut self, id: InboxStepId) {
+        if !self.is_done(&id) {
+            return;
+        }
+        if self.looked_from.is_none() {
+            self.looked_from = Some(LookedFrom {
+                phase: self.phase,
+                current: self.current.clone(),
+                back: self.back,
+            });
+        }
+        self.phase = InboxRunPhase::Item;
+        self.current = Some(id);
+    }
+
+    /// Back from a done item to where the reader was.
+    pub fn look_back(&mut self) {
+        let Some(from) = self.looked_from.take() else {
+            return;
+        };
+        self.phase = from.phase;
+        self.current = from.current;
+        self.back = from.back;
+        self.leave_end();
+        self.forget_gone();
+    }
+
+    /// Makes a done item open again, or one kept for later one that is still to come. Whether the
+    /// computer has to be told. The reader stays where they are, or on the item when they were
+    /// looking at it.
+    pub fn restore(&mut self, key: &str) -> bool {
+        let Some(entry) = self.entries.iter_mut().find(|entry| entry.key == key) else {
+            return false;
+        };
+        let Some(mark) = entry.mark.take() else {
+            return false;
+        };
+        entry.returning = mark.settles();
+        if self.is_current(key) {
+            self.looked_from = None;
+            self.back = false;
+        }
+        // Undo has nothing left to take back of it.
+        self.done.retain_mut(|done| {
+            let several = done.before.marks.len() != 1;
+            done.before.marks.retain(|(own, _)| own != key);
+            several || !done.before.marks.is_empty()
+        });
+        mark.settles()
+    }
+
+    /// What was pressed for a done item, while the run remembers it ("Sent: One page").
+    pub fn done_as(&self, key: &str) -> Option<&str> {
+        (self.done.iter().rev())
+            .find(|done| done.before.marks.iter().any(|(own, _)| own == key))
+            .map(|done| done.what.as_str())
+    }
+
+    /// The computer did not make it open again.
+    pub fn restore_failed(&mut self, key: &str, mark: InboxMark) {
+        if let Some(entry) = self.entries.iter_mut().find(|entry| entry.key == key) {
+            entry.returning = false;
+            if entry.mark.is_none() {
+                entry.mark = Some(mark);
+            }
+        }
+        if self.is_current(key) {
+            self.advance();
+        }
+    }
+
     /// A project ticked or unticked at the start.
     pub fn toggle_project(&mut self, key: &str) {
         if !self.off.remove(key) {
@@ -640,6 +754,7 @@ impl InboxRun {
     pub fn begin(&mut self, only: Option<InboxPart>) {
         self.only = only;
         self.current = None;
+        self.looked_from = None;
         self.back = false;
         self.advance();
     }
@@ -647,6 +762,7 @@ impl InboxRun {
     /// The end's Go on: whatever is left, in every part.
     pub fn go_on(&mut self) {
         self.only = None;
+        self.looked_from = None;
         self.back = false;
         self.advance();
     }
@@ -671,6 +787,7 @@ impl InboxRun {
         }
         self.phase = InboxRunPhase::Item;
         self.back = false;
+        self.looked_from = None;
         self.current = Some(id);
         self.forget_gone();
     }
@@ -699,14 +816,18 @@ impl InboxRun {
             entry.fresh &= next.as_ref().is_none_or(|next| next.0 != entry.key);
         }
         self.current = next;
+        self.looked_from = None;
         self.forget_gone();
     }
 
     /// An item answered elsewhere leaves the list once the reader has moved on.
     fn forget_gone(&mut self) {
-        let on = self.current.clone();
-        self.entries
-            .retain(|entry| !entry.gone || on.as_ref().is_some_and(|on| on.0 == entry.key));
+        let (on, from) = (self.current.clone(), self.looked_from.clone());
+        self.entries.retain(|entry| {
+            !entry.gone
+                || on.as_ref().is_some_and(|on| on.0 == entry.key)
+                || from.as_ref().is_some_and(|from| from.is_at(&entry.key))
+        });
     }
 
     fn before(&self, keys: &[String]) -> Before {
@@ -757,6 +878,7 @@ impl InboxRun {
 
     /// Clear all: everything left is seen at once, behind one Undo.
     pub fn clear(&mut self, label: &str, sent: Option<String>) {
+        self.look_back();
         let keys = (self.clearable().iter())
             .map(|entry| entry.key.clone())
             .collect();
@@ -831,7 +953,7 @@ impl InboxRun {
     /// The project Skip leaves out from here, when another one is left to go on with.
     pub fn can_skip(&self) -> Option<&InboxRunProject> {
         let step = self.step()?;
-        if step.urgent || self.answered_elsewhere() {
+        if step.urgent || self.looking() || self.answered_elsewhere() {
             return None;
         }
         let project = self.project(&step.entry.project)?;
@@ -917,12 +1039,16 @@ impl InboxRun {
         self.done.last().filter(|done| !done.over)
     }
 
-    /// What was sent as `sent` is past its Undo. Seen can still be taken back where the computer
-    /// can mark it unread again (`restores`).
+    /// What was sent as `sent` is past its Undo. Seen, Snooze and Dismiss can still be taken back
+    /// where the computer can bring the item back (`restores`).
     pub fn undo_over(&mut self, sent: &str, restores: bool) {
         for done in &mut self.done {
             if done.sent.as_deref() == Some(sent)
-                && !(restores && done.mark == Some(InboxMark::Read))
+                && !(restores
+                    && matches!(
+                        done.mark,
+                        Some(InboxMark::Read | InboxMark::Snoozed | InboxMark::NotNeeded)
+                    ))
             {
                 done.over = true;
             }
@@ -948,6 +1074,7 @@ impl InboxRun {
             }
             entry.fresh |= undo.before.fresh.contains(&entry.key);
         }
+        self.look_back();
         let here = (self.phase, self.current.take());
         self.phase = undo.before.phase;
         self.off = undo.before.off;
