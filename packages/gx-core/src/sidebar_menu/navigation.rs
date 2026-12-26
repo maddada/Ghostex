@@ -409,7 +409,6 @@ pub fn more_menu(input: &MoreMenuInput<'_>) -> Vec<MenuItem> {
         more.extend(new_session_menu(input.settings));
         more.push(MenuItem::separator());
     }
-    // CDXC:Sidebar 2026-11-11 DECISION: User (sidebar bottom page, Q2530 A and Q2531): the row of buttons under the usage meters goes away, and Commands, its lightning button, becomes a row of this menu, above Agents Hub, with its hotkey as the hint. Settings, the gear of that row, is already this menu's last row.
     // CDXC:GxAir 2026-12-26 DECISION: User: "put switch to Gx Air in the hamburger menu in the
     // sidebar pls". Only while the Gx Air beta is on in Settings > Extensions.
     if input.host.gx_air_offered {
@@ -419,6 +418,7 @@ pub fn more_menu(input: &MoreMenuInput<'_>) -> Vec<MenuItem> {
             MenuCommand::command(message::switch_gx_air(true)),
         ));
     }
+    // CDXC:Sidebar 2026-11-11 DECISION: User (sidebar bottom page, Q2530 A and Q2531): the row of buttons under the usage meters goes away, and Commands, its lightning button, becomes a row of this menu, above Agents Hub, with its hotkey as the hint. Settings, the gear of that row, is already this menu's last row.
     more.push(intent("Commands", "bolt", COMMANDS_ACTION));
     more.push(intent("Agents Hub", "users-group", "agentsHub"));
     more.push(MenuItem::row(
