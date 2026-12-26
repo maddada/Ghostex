@@ -158,13 +158,10 @@ pub(crate) struct NativeChatConfig {
     pub(crate) parent_native_view: *mut std::ffi::c_void,
     pub(crate) initial_snapshot: Option<Value>,
     pub(crate) initial_presentation: Option<Value>,
-    /// The chat is an island of Ghostex Flow (app/islands/chats.rs). It says lane and chat where
-    /// Classic says session, and leaves the project, folder, branch and worktree out of what it
-    /// shows; it works in the same folder as ever.
+    /// The chat is an island of Ghostex Flow (app/islands/chats.rs).
     ///
-    /// CDXC:Islands 2026-12-23 DECISION:
-    /// User: "the concept or folders/git branches doesn't matter. we don't need to display it in the ui honestly. agent should manage it for the user automatically." The bar of a new chat is the exception since
-    /// 2026-12-26: it shows them as in Classic (the decision in worktree_tray.rs).
+    /// CDXC:Islands 2026-12-26 DECISION:
+    /// User: "why are we differentiating classic vs flow here? aren't they mostly the same now? I removed the requirement for no git or folders for flow for now." A chat shows its folder, branch and worktree in Flow as in Classic (Q2985). It replaces the 2026-12-23 decision that left them out.
     pub(crate) in_flow: bool,
     /// The Live page this view is the "Ask for changes" box of (page_box.rs): it draws only its chat
     /// box, whose draft is that page's own.

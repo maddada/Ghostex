@@ -249,10 +249,10 @@ impl GhostexGpuiApp {
         why: Why,
         cx: &mut Context<Self>,
     ) {
-        // The card stays where it is and only shows something else.
-        let (window, on_screen, likely) = match self.hey_ghostex.talk.as_mut() {
+        // The card only shows something else.
+        let keyboard = self.hey_ghostex.card.keyboard && self.hey_ghostex.talk.is_some();
+        let (on_screen, likely) = match self.hey_ghostex.talk.as_mut() {
             Some(talk) => (
-                std::mem::take(&mut talk.window),
                 talk.on_screen.take(),
                 match talk.pick.take().and_then(|pick| pick.answer) {
                     Some(Picked::Ask(likely)) => likely,
@@ -263,10 +263,10 @@ impl GhostexGpuiApp {
         };
         self.end_hey_ghostex_talk(cx);
         self.start_hey_ghostex_stage(Stage::Finishing { message: None }, String::new(), cx);
+        self.hey_ghostex.card.keyboard = keyboard;
         let Some(talk) = self.hey_ghostex.talk.as_mut() else {
             return;
         };
-        talk.window = window;
         talk.on_screen = on_screen.or(talk.on_screen.take());
         let began = talk.began;
         let had_it = match &why {
@@ -313,7 +313,9 @@ impl GhostexGpuiApp {
         };
         self.listen_for_hey_ghostex_choice();
         self.show_hey_ghostex_card(cx);
-        self.keep_hey_ghostex_keyboard(cx);
+        if keyboard {
+            self.give_hey_ghostex_keyboard(cx);
+        }
         let small = cx.background_executor().spawn(async move {
             pictures
                 .into_iter()
