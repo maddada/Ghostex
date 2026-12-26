@@ -39,6 +39,15 @@ const root = join(here, '..', '..');
  * on the build computers or a new signing profile: raise it to build and publish the part again.
  */
 const BUILD = {
+  'screen-helper': {
+    revision: 1,
+    inputs: [
+      'apps/screen-helper',
+      'tooling/build-screen-helper.sh',
+      'tooling/build-screen-helper.ps1',
+      'tooling/first-use-parts/recipes/screen-helper.sh',
+    ],
+  },
 };
 
 const RUNNERS = {

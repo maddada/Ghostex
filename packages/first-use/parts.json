@@ -1,3 +1,14 @@
 {
-  "parts": []
+  "parts": [
+    {
+      "name": "screen-helper",
+      "title": "the screen helper",
+      "contract": "1",
+      "holds": {
+        "darwin": "GhostexScreen.app/Contents/MacOS/ghostex-screen",
+        "linux": "ghostex-screen",
+        "windows": "ghostex-screen.exe"
+      }
+    }
+  ]
 }

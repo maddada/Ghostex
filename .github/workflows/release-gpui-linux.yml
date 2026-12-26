@@ -232,8 +232,8 @@ jobs:
             ~/.cache/zig
           key: zig-linux-${{ env.LINUX_ARCH }}-${{ steps.cache_keys.outputs.zig }}
           restore-keys: zig-linux-${{ env.LINUX_ARCH }}-
-      # libx264-dev and libopus-dev build the remote screen helper: tooling/build-screen-helper.sh
-      # --static-libs links them into ghostex-screen.
+      # libx264-dev and libopus-dev build the remote screen helper when a build-only run carries it:
+      # tooling/build-screen-helper.sh --static-libs links them into ghostex-screen.
       - name: Install native packaging dependencies
         run: |
           tooling/release-gpui/retry.sh 3 5 -- sudo apt-get update
@@ -407,7 +407,9 @@ jobs:
           sudo test -x "$RPM_TEST_ROOT/opt/ghostex/Ghostex"
           # The Easy Connect helper is the sealed tailcat component (CDXC:RemotePairing 2026-12-03).
           sudo test ! -e "$RPM_TEST_ROOT/opt/ghostex/gxserver/bin/tailcat"
-          sudo test -x "$RPM_TEST_ROOT/opt/ghostex/gxserver/bin/ghostex-screen"
+          node tooling/first-use-parts/parts.mjs check "linux-$LINUX_ARCH" \
+            "$RPM_TEST_ROOT/opt/ghostex/resources/on-demand-resources.json" \
+            "screen-helper=$RPM_TEST_ROOT/opt/ghostex/gxserver/bin/ghostex-screen"
           sudo test -x "$RPM_TEST_ROOT/usr/bin/ghostex"
           sudo test -L "$RPM_TEST_ROOT/usr/bin/gx"
       - name: Build the portable tarball
@@ -489,7 +491,9 @@ jobs:
           # component, whose version tooling/tailcat/build-component.sh checked against the pin
           # (TOOLCHAIN.tailcat in product-inputs.mjs) when it packed it.
           test ! -e /opt/ghostex/gxserver/bin/tailcat
-          test -x /opt/ghostex/gxserver/bin/ghostex-screen
+          node tooling/first-use-parts/parts.mjs check "linux-$LINUX_ARCH" \
+            /opt/ghostex/resources/on-demand-resources.json \
+            screen-helper=/opt/ghostex/gxserver/bin/ghostex-screen
           test -L /usr/bin/gx
           test "$(dpkg-query --showformat='${Version}' --show ghostex)" = "${{ inputs.version }}"
       - name: Attest the RPM package

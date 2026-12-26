@@ -32,6 +32,14 @@ pub const PORTAL_REFUSED_STEPS: &str = "The desktop on that computer refused or 
 pub const INPUT_UNAVAILABLE_TITLE: &str = "You can watch but not control";
 pub const INPUT_UNAVAILABLE_STEPS: &str = "Ghostex could not take over the mouse and keyboard on that computer. Copy the fix steps and give them to your agent.";
 
+/// The helper downloads the first time a computer's screen is opened.
+pub const HELPER_DOWNLOADING_TITLE: &str = "Screen sharing is still downloading";
+pub const HELPER_DOWNLOADING_STEPS: &str =
+    "That computer is still downloading the part of Ghostex that shares its screen. Try again in a minute.";
+pub const HELPER_NOT_DOWNLOADED_TITLE: &str = "Screen sharing didn't download";
+pub const HELPER_NOT_DOWNLOADED_NETWORK_STEPS: &str = "That computer couldn't download the part of Ghostex that shares its screen. Check its internet connection, or Download proxy in its Settings > Updates, then try again.";
+pub const HELPER_NOT_DOWNLOADED_STEPS: &str = "That computer couldn't download the part of Ghostex that shares its screen. Try again in a few minutes. If it keeps failing, copy the report to send it to us or give it to your agent.";
+
 pub const HELPER_MISSING_TITLE: &str = "Screen sharing isn't included";
 pub const HELPER_MISSING_STEPS: &str =
     "The Ghostex on that computer has no screen sharing. Update Ghostex there and try again.";

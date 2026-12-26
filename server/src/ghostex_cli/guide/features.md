@@ -405,6 +405,7 @@ View and control another connected computer's full screen (plus audio, mic, file
 - **Key capabilities**: **Sharp** / **Balanced** (default) / **Smooth** quality, multi-display switching, sound (on by default), optional **Phone microphone**, **File transfers**, **Clipboard on phones**, **Lock when sharing ends**, **Allow agents to use this screen** (off by default), per-viewer scroll inversion, and macOS window-only notification view (`needs-you add … --window <id|app>`).
 - **CLI & settings**: `ghostex screen enable|disable|status|stop|open|displays|screenshot|click|type|key|scroll`. Settings: `remoteScreenEnabled`, `remoteScreenQuality`, `remoteScreenSound`, `remoteScreenMic`, `remoteScreenClipboard`, `remoteScreenFileTransfer`, `remoteScreenLockOnEnd`, `remoteScreenAgentAccess`.
 - **Gotchas**:
+  - The part that shares a screen (about 4 to 7 MB) downloads on that computer when **Allow remote screen** is turned on. Settings > Devices > Remote screen shows its progress, and **Try again** if it failed; it needs internet that once.
   - **macOS** requires Screen & System Audio Recording + Accessibility for `GhostexScreen` (macOS 15+ re-prompts monthly locally); closed-lid sharing requires Keep Awake closed-lid mode.
   - **Linux / Windows** require Ghostex >13.6.0. Windows cannot receive lock/Ctrl+Alt+Del remotely and needs a virtual mic (e.g., VB-CABLE) for Phone microphone.
   - Agents, Ghostex terminal panes, and phones cannot enable Remote screen; locked computers cannot be unlocked from a phone.

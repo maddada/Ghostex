@@ -163,17 +163,37 @@ pub(super) async fn handle_start(
         StartAccessOutcome::PendingApproval(body) => return Ok(EndpointReply::Accepted(body)),
     };
 
+    let window_plan = window_id.map(|wid| windows::resolve_window_pin_plan(params, Some(wid)));
+    // A window already known to be closed needs no helper to say so.
+    if let Some(WindowPinPlan::Closed(closed_wid)) = &window_plan {
+        return Err(Refusal::new(
+            StatusCode::NOT_FOUND,
+            "remoteScreenWindowClosed",
+            format!("Window {closed_wid} is closed."),
+        ));
+    }
+
+    // The first start on this computer downloads the screen helper; the window check, the
+    // permission check and the start itself all need it.
+    if let Err(error) = helper::fetch_helper().await {
+        let (status, problem) = match error {
+            helper::StartError::Diagnosed(problems) => {
+                (StatusCode::SERVICE_UNAVAILABLE, first_blocking(problems))
+            }
+            _ => (StatusCode::SERVICE_UNAVAILABLE, diagnose::helper_missing()),
+        };
+        diagnose::record(
+            &state.paths,
+            grant.viewer_name.as_deref(),
+            std::slice::from_ref(&problem),
+        );
+        return Err(Refusal::from_problem(status, &problem));
+    }
+
     // Enforce the same window identity pin rule as snapshot/windows before launching a live
     // single-window capture (unknown/mismatched/stale targets fail closed as windowClosed).
-    if let Some(wid) = window_id {
-        match windows::resolve_window_pin_plan(params, Some(wid)) {
-            WindowPinPlan::Closed(closed_wid) => {
-                return Err(Refusal::new(
-                    StatusCode::NOT_FOUND,
-                    "remoteScreenWindowClosed",
-                    format!("Window {closed_wid} is closed."),
-                ));
-            }
+    if let Some(plan) = window_plan {
+        match plan {
             WindowPinPlan::Verify {
                 window_id: verified_wid,
                 expected_pid,
@@ -221,6 +241,8 @@ pub(super) async fn handle_start(
                 require_verify: false,
                 ..
             }
+            // Closed was answered above.
+            | WindowPinPlan::Closed(_)
             | WindowPinPlan::None => {}
         }
     }

@@ -83,15 +83,17 @@ done
 	echo "Linux build is missing bundled ghostex CLI" >&2
 	exit 1
 }
-# CDXC:RemoteScreen 2026-12-17 WHY: this step used to be skipped unless a variable no workflow set
-# was on, so no Linux package through 13.6.0 could share its screen. Every package now carries the
-# remote screen helper (its own GPL program, beside gxserver), and packaging fails without it. It is
+# CDXC:RemoteScreen 2026-12-26 WHY: this step used to be skipped unless a variable no workflow set
+# was on, so no Linux package through 13.6.0 could share its screen, and nothing noticed. The remote
+# screen helper (its own GPL program) is a first-use part now: gxserver downloads the sealed one
+# (server/src/first_use.rs), and packaging fails when a package neither carries nor seals it. It is
 # not in the gxserver package: that one also goes to servers, which have no screen.
-"$REPO_ROOT/tooling/build-screen-helper.sh" --static-libs --dest "$APP_DIR/gxserver/bin"
-[[ -x "$APP_DIR/gxserver/bin/ghostex-screen" ]] || {
-	echo "Linux build is missing the remote screen helper (ghostex-screen)" >&2
-	exit 1
-}
+FIRST_USE_PARTS="$REPO_ROOT/tooling/first-use-parts/parts.mjs"
+if ! node "$FIRST_USE_PARTS" left-out screen-helper "linux-$LINUX_ARCH"; then
+	"$REPO_ROOT/tooling/build-screen-helper.sh" --static-libs --dest "$APP_DIR/gxserver/bin"
+fi
+node "$FIRST_USE_PARTS" check "linux-$LINUX_ARCH" "$APP_DIR/resources/on-demand-resources.json" \
+	"screen-helper=$APP_DIR/gxserver/bin/ghostex-screen"
 # CDXC:RemotePairing 2026-12-03 DECISION:
 # User (Q5944, app-size page): "Linux packages: install the Easy Connect helper (tailcat) only when
 # used?": "Do it". This reverses the 2026-11-02 approval of shipping it (~20 MB installed, ~7 MB of

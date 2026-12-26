@@ -90,6 +90,16 @@ jobs:
           bun-version: 1.4.5
       - name: Install JavaScript dependencies
         run: tooling/release-gpui/retry.sh 3 5 -- bun install --frozen-lockfile
+      # The remote screen helper links x264 and Opus into itself (tooling/build-screen-helper.sh).
+      - name: Install the screen helper's libraries
+        if: ${{ matrix.part == 'screen-helper' && !startsWith(matrix.platform, 'windows-') }}
+        run: |
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            tooling/release-gpui/retry.sh 3 5 -- brew install x264 opus pkg-config
+          else
+            tooling/release-gpui/retry.sh 3 5 -- sudo apt-get update
+            tooling/release-gpui/retry.sh 3 5 -- sudo apt-get install -y pkg-config libx264-dev libopus-dev
+          fi
       - name: Import Developer ID certificate
         if: ${{ startsWith(matrix.platform, 'darwin-') }}
         env:

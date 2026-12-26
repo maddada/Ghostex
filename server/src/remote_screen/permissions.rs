@@ -172,6 +172,12 @@ fn on_off(on: bool) -> &'static str {
 /// Remote screen just turned on: on a Mac with a permission off, show the floating guide and leave a
 /// bell row saying what to turn on. Runs off the async threads.
 pub(crate) fn note_turned_on(state: &AppState) {
+    // Only GhostexScreen can say, and turning Remote screen on is what downloads it.
+    if cfg!(target_os = "macos")
+        && !super::helper::wait_for_helper(std::time::Duration::from_secs(10 * 60))
+    {
+        return;
+    }
     let Some(missing) = check_now().and_then(Permissions::missing_words) else {
         return;
     };

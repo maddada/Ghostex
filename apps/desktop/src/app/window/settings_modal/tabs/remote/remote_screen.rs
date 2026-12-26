@@ -230,6 +230,16 @@ impl RemoteTab {
         );
     }
 
+    fn download_remote_screen_helper(&mut self, cx: &mut Context<Self>) {
+        self.rpc(
+            "/api/remoteScreenDownloadHelper",
+            json!({}),
+            TIMEOUT,
+            cx,
+            |this, _answer, cx| this.refresh_remote_screen(cx),
+        );
+    }
+
     fn reset_remote_screen_permission(&mut self, cx: &mut Context<Self>) {
         self.remote_screen.resetting = true;
         self.remote_screen.reset_error = None;
@@ -610,6 +620,9 @@ fn capture_row(tab: &RemoteTab, t: &RemoteTokens, cx: &mut Context<RemoteTab>) -
             None,
         );
     };
+    if let Some(download) = status.helper_download.as_ref() {
+        return helper_download_row(tab, t, download, cx);
+    }
     if !status.helper_installed {
         return remote_row(
             titled(
@@ -674,6 +687,46 @@ fn capture_row(tab: &RemoteTab, t: &RemoteTokens, cx: &mut Context<RemoteTab>) -
         })
         .into_any_element();
     remote_row(titled(t, TITLE, line.to_string()), Some(value))
+}
+
+/// The part of Ghostex that shares the screen, while it is still to come (it downloads on first use:
+/// CDXC:FirstUseParts 2026-12-26 in packages/first-use/src/lib.rs).
+fn helper_download_row(
+    tab: &RemoteTab,
+    t: &RemoteTokens,
+    download: &ghostex_gx_protocol::remote_screen::RemoteScreenHelperDownload,
+    cx: &mut Context<RemoteTab>,
+) -> AnyElement {
+    let end = if download.phase == "failed" && tab.remote_screen_switch(ENABLED, cx) {
+        compact_button(
+            &t.p,
+            "remote-screen-helper-again",
+            "Try again",
+            None,
+            Look::Filled,
+            24.0,
+            12.0,
+            None,
+            false,
+            None,
+            |tab: &mut RemoteTab, _window, cx| tab.download_remote_screen_helper(cx),
+            cx,
+        )
+    } else {
+        value_text(
+            t,
+            match download.phase.as_str() {
+                "downloading" => "Downloading",
+                "installing" => "Installing",
+                "failed" => "Not downloaded",
+                _ => "Downloads on first use",
+            },
+        )
+    };
+    remote_row(
+        titled(t, "Screen sharing part", download.line("this computer")),
+        Some(end),
+    )
 }
 
 /// What macOS lets GhostexScreen do, with Open on Settings > macOS Permissions, where it is

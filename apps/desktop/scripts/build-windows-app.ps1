@@ -359,10 +359,14 @@ Copy-Item (Join-Path $RepoRoot "server/target/release/gxserver.exe") $NativeReso
 Copy-Item (Join-Path $RepoRoot ".dependencies/wmx/target/release/wmx.exe") $NativeResources
 Copy-Item (Join-Path $RepoRoot "apps/tray-helper/target/release/ghostex-tray.exe") $NativeResources
 # The remote screen helper, which gxserver starts from beside itself (helper_binary in
-# server/src/remote_screen/helper.rs). tooling/build-screen-helper.ps1 builds it: the release runs it
-# and windows.ps1 refuses an app without it; a local start ships it once it was built by hand.
+# server/src/remote_screen/helper/launch.rs). A release leaves it out and seals it as a first-use
+# part (tooling/first-use-parts); a local start ships it once tooling/build-screen-helper.ps1 was run
+# by hand.
 $ScreenHelper = Join-Path $RepoRoot "build/windows-screen-helper"
-if (Test-Path (Join-Path $ScreenHelper "ghostex-screen.exe")) {
+& node (Join-Path $RepoRoot "tooling/first-use-parts/parts.mjs") left-out screen-helper "windows-$ReleaseArch"
+if ($LASTEXITCODE -eq 0) {
+    Write-Host "The remote screen helper downloads on first use."
+} elseif (Test-Path (Join-Path $ScreenHelper "ghostex-screen.exe")) {
     Copy-Item (Join-Path $ScreenHelper "*") $NativeResources
 } else {
     Write-Host "Skipping the remote screen helper: tooling/build-screen-helper.ps1 has not built it."

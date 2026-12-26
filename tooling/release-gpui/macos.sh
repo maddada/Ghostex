@@ -548,6 +548,9 @@ validate_assembled_app() {
 	node --input-type=module -e \
 		'import { validateMacosAppBundle } from "./tooling/validate-macos-app-bundle.mjs"; await validateMacosAppBundle({ appName: "Ghostex", appPath: process.argv[1], arch: "arm64" });' \
 		"$APP_PATH"
+	local resources="$APP_PATH/Contents/Resources"
+	node "$REPO_ROOT/tooling/first-use-parts/parts.mjs" check darwin-arm64 "$resources/Web/on-demand-resources.json" \
+		"screen-helper=$resources/Web/gxserver/GhostexScreen.app"
 }
 
 phase_dmg() {

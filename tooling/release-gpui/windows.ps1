@@ -204,6 +204,9 @@ if ($RunStage) {
     if (-not (Test-Path $OnDemandManifestPath)) {
         throw "Windows staged app is missing its sealed component manifest"
     }
+    & node (Join-Path $RepoRoot "tooling/first-use-parts/parts.mjs") check "windows-$Arch" $OnDemandManifestPath `
+        "screen-helper=$(Join-Path $AppDir 'resources/native/ghostex-screen.exe')"
+    if ($LASTEXITCODE -ne 0) { throw "Windows staged app neither carries nor seals a first-use part" }
     $OnDemandManifest = Get-Content -Raw $OnDemandManifestPath | ConvertFrom-Json
     # CEF (the web runtime) is optional: the app starts without it and downloads this sealed component
     # only when the user installs it from a web view or Plugins, so the entry must be valid and published.

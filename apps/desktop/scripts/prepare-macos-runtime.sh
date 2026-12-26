@@ -486,13 +486,18 @@ build_tray_helper() {
 
 # Builds the remote screen helper (apps/screen-helper, GPL, its own program) with x264 and Opus
 # linked statically, and stages it with its licence texts for the package's GhostexScreen.app
-# (CDXC:RemoteScreen 2026-12-16 in package-macos-gxserver-bundles.sh). Releases require it; a local
-# start without x264 and Opus from pkg-config skips it and says how to add it.
+# (CDXC:RemoteScreen 2026-12-16 in package-macos-gxserver-bundles.sh). A release leaves it out and
+# seals it as a first-use part (tooling/first-use-parts); a local start without x264 and Opus from
+# pkg-config skips it and says how to add it.
 build_screen_helper() {
 	local cargo_target stage_dir
 	cargo_target="$(gxserver_rust_cargo_target)"
 	stage_dir="$BUILD_CACHE_DIR/screen-helper"
 	SCREEN_HELPER_BIN=""
+	if node "$REPO_ROOT/tooling/first-use-parts/parts.mjs" left-out screen-helper "darwin-$GHOSTEX_MACOS_ARCH"; then
+		rm -rf "$stage_dir"
+		return 0
+	fi
 	if [[ "${GHOSTEX_LOCAL_START:-0}" == "1" ]] && ! pkg-config --exists x264 opus 2>/dev/null; then
 		echo "Skipping the remote screen helper: x264 and Opus are not installed (brew install x264 opus pkg-config adds it)." >&2
 		rm -rf "$stage_dir"

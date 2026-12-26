@@ -314,11 +314,7 @@ SOFTWARE.
 
 ## voxl, x264, Opus and libyuv (the remote screen helper only)
 
-`ghostex-screen` (apps/screen-helper), the separate program that streams a computer's screen for Remote screen, is built on voxl and links x264, so it is under the GPL. It is started by gxserver as its own process and is not part of gxserver or the app, which stay under the MIT licence. Release packages link the libraries below into it. It ships in:
-
-- macOS: GhostexScreen.app, inside the gxserver package (Contents/Resources/Web/gxserver), with its licence files in GhostexScreen.app/Contents/Resources.
-- Linux: gxserver/bin in the app's folder, with its licence files beside it.
-- Windows: resources/native in the app's folder, with its licence files beside it.
+`ghostex-screen` (apps/screen-helper), the separate program that streams a computer's screen for Remote screen, is built on voxl and links x264, so it is under the GPL. It is started by gxserver as its own process and is not part of gxserver or the app, which stay under the MIT licence. The copies Ghostex publishes link the libraries below into it. It is not in the app's packages: Ghostex downloads it, with its licence files, the first time a computer shares its screen, as the `screen-helper` component of <https://github.com/maddada/ghostex-components/releases>. On macOS it is GhostexScreen.app, with the licence files in its Contents/Resources; on Linux and Windows they sit beside the program. (Packages through 14.3.0 carried it beside gxserver.)
 
 The licence files are LICENSE.ghostex-screen (the GPL, versions 2 and 3, and where to get the source), SOURCES.ghostex-screen (the exact versions in that copy and links to their source), LICENSE.voxl, LICENSE.opus and, on Windows, LICENSE.libyuv.
 

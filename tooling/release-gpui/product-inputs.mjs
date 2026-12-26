@@ -192,6 +192,17 @@ const DESKTOP_APP_PATHSPECS = Object.freeze([
   { pathspec: 'tsconfig.json' },
 ]);
 
+/*
+ * What the first-use parts are built from (`BUILD` in tooling/first-use-parts/parts.mjs): a package
+ * seals each part's version, which comes from these files.
+ */
+const FIRST_USE_PART_PATHSPECS = Object.freeze([
+  { pathspec: 'apps/screen-helper/**' },
+  { pathspec: ':(exclude)apps/screen-helper/target' },
+  { pathspec: 'tooling/build-screen-helper.sh' },
+  { pathspec: 'tooling/build-screen-helper.ps1' },
+]);
+
 /* Inputs shared by both gxserver Linux architectures. */
 const GXSERVER_PATHSPECS = Object.freeze([
   { pathspec: 'server/**' },
@@ -311,10 +322,7 @@ function linuxDesktopProduct(format, arch = 'x64') {
       /* Linux and Windows stage the completion and copy sounds in resources/sounds. */
       { pathspec: 'media/sounds/**' },
       { pathspec: 'tooling/release-gpui/linux-stage.sh' },
-      /* The remote screen helper beside gxserver (apps/screen-helper). */
-      { pathspec: 'apps/screen-helper/**' },
-      { pathspec: ':(exclude)apps/screen-helper/target' },
-      { pathspec: 'tooling/build-screen-helper.sh' },
+      ...FIRST_USE_PART_PATHSPECS,
       { pathspec: `tooling/release-gpui/linux-${format}.sh` },
       ...(format === 'appimage'
         ? [
@@ -354,10 +362,7 @@ function windowsProduct(arch) {
       ...DESKTOP_APP_PATHSPECS,
       { pathspec: 'media/sounds/**' },
       { pathspec: 'tooling/release-gpui/windows.ps1' },
-      /* The remote screen helper beside gxserver (apps/screen-helper). */
-      { pathspec: 'apps/screen-helper/**' },
-      { pathspec: ':(exclude)apps/screen-helper/target' },
-      { pathspec: 'tooling/build-screen-helper.ps1' },
+      ...FIRST_USE_PART_PATHSPECS,
       { pathspec: 'tooling/release-gpui/windows-build-watchdog.ps1' },
       { pathspec: 'tooling/release-gpui/vpk-signpath-hook.ps1' },
       { pathspec: 'tooling/release-gpui/certum-sign.ps1' },
@@ -583,10 +588,7 @@ const PRODUCT_LIST = [
       { pathspec: 'apps/editor/scripts/**' },
       { pathspec: 'tooling/release-gpui/macos.sh' },
       { pathspec: 'tooling/release-gpui/macos-dmg.sh' },
-      /* The remote screen helper beside gxserver (apps/screen-helper). */
-      { pathspec: 'apps/screen-helper/**' },
-      { pathspec: ':(exclude)apps/screen-helper/target' },
-      { pathspec: 'tooling/build-screen-helper.sh' },
+      ...FIRST_USE_PART_PATHSPECS,
       { pathspec: 'tooling/release-gpui/macos-notary.sh' },
       { pathspec: 'tooling/release-gpui/macos-finalize.sh' },
       { pathspec: 'tooling/release-gpui/macos-prerequisite.sh' },

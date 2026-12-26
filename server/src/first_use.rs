@@ -12,8 +12,11 @@ use ghostex_first_use::{Failure, Host, Part, Parts, Phase, SealedPart};
 
 use crate::components::{self, reason_for_request, DownloadFailureReason};
 
+/// The program that shares this computer's screen.
+pub(crate) const SCREEN_HELPER: &str = "screen-helper";
+
 /// Every part gxserver uses.
-const USED: &[&str] = &[];
+const USED: &[&str] = &[SCREEN_HELPER];
 
 /// gxserver, as the parts see it.
 pub(crate) struct Gxserver;
@@ -100,9 +103,15 @@ impl Host for Gxserver {
     }
 
     fn changed(&self, part: &'static Part) {
+        if part.name == SCREEN_HELPER {
+            crate::remote_screen::helper_download_changed();
+        }
     }
 
     fn log(&self, part: &'static Part, line: &str) {
         eprintln!("[first-use] {}: {line}", part.name);
+        if part.name == SCREEN_HELPER {
+            crate::remote_screen::helper_trail(&format!("screen helper download: {line}"));
+        }
     }
 }
