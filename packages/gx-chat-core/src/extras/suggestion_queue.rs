@@ -232,7 +232,8 @@ fn show_entry(prompt: &mut QueuedPrompt, items: Vec<Value>) {
         ),
         many => (
             format!("{} suggestions: {}", many.len(), many.join(" · ")),
-            many.join("\n"),
+            // A long title takes two lines there.
+            format!("• {}", many.join("\n• ")),
             format!("{} queued suggestions", many.len()),
         ),
     };
