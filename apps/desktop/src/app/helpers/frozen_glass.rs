@@ -31,7 +31,7 @@ pub(crate) const FROSTED_PANEL_ALPHA_LIGHT: f32 = 0.78;
 /// How many points of the app one pixel of the blurred picture covers. The blur is far wider, so
 /// nothing is lost, and the blur itself takes a few milliseconds.
 #[allow(dead_code)] // Only what takes the picture asks; a page and the previews never do.
-const POINTS_PER_PIXEL: f32 = 4.0;
+pub(crate) const POINTS_PER_PIXEL: f32 = 4.0;
 
 /// The brightest the blur may be behind a dark card, and the darkest behind a light one.
 const MOST_LIGHT_ON_DARK: f32 = 0.25;
@@ -82,7 +82,7 @@ impl FrozenGlass {
         }))
     }
 
-    /// Blurs what `take` reads (opaque, blue first, the whole window) by `blur` points, on a thread
+    /// Blurs what `take` reads (opaque, blue first, the whole window at `POINTS_PER_PIXEL`) by `blur` points, on a thread
     /// of its own.
     pub(crate) fn take_in_background(
         &self,
@@ -131,13 +131,7 @@ impl Frozen {
 
     #[allow(dead_code)] // See `POINTS_PER_PIXEL`.
     fn soften(&self, pixels: &image::RgbaImage, blur: f32) -> Arc<RenderImage> {
-        let side = |points: Pixels| (f32::from(points) / POINTS_PER_PIXEL).round().max(1.0) as u32;
-        let small = image::imageops::thumbnail(
-            pixels,
-            side(self.frame.size.width),
-            side(self.frame.size.height),
-        );
-        let mut soft = image::imageops::fast_blur(&small, (blur / POINTS_PER_PIXEL).max(0.1));
+        let mut soft = image::imageops::fast_blur(pixels, (blur / POINTS_PER_PIXEL).max(0.1));
         for pixel in soft.pixels_mut() {
             hold_back(&mut pixel.0, self.light);
         }
@@ -265,6 +259,14 @@ pub(crate) fn card_glass(
             backdrop: None,
         };
     }
+    let rounds = cfg!(target_os = "linux")
+        && place == CardPlace::OwnWindow
+        && frozen.is_some_and(|frozen| frozen.0.round);
+    let radius = if rounds {
+        px(SYSTEM_CARD_RADIUS)
+    } else {
+        radius
+    };
     // Drawn for the other appearance (the theme editor changes it under an open card): not usable.
     let frozen = frozen.map(|frozen| &frozen.0).filter(|frozen| {
         frozen.light == light
@@ -280,12 +282,6 @@ pub(crate) fn card_glass(
             radius,
             backdrop: super::art_window_glass_backdrop(Corners::all(radius), light),
         };
-    };
-    let rounds = cfg!(target_os = "linux") && place == CardPlace::OwnWindow && frozen.round;
-    let radius = if rounds {
-        px(SYSTEM_CARD_RADIUS)
-    } else {
-        radius
     };
     CardGlass {
         fill: color,

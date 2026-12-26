@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use gpui::{AnyWindowHandle, App, Bounds, Pixels, Window};
 
-use crate::app::helpers::FrozenGlass;
+use crate::app::helpers::{FrozenGlass, POINTS_PER_PIXEL};
 
 /// How long to wait for the app's next frame before taking the picture without it.
 const NO_FRAME: Duration = Duration::from_millis(250);
@@ -137,26 +137,31 @@ fn see_through_windows() -> bool {
     true
 }
 
-/// `window` with `over` on it, opaque on `base`, blue first.
+/// `window` with `over` on it, opaque on `base`, blue first, at `POINTS_PER_PIXEL`. Each window is
+/// shrunk before its see-through parts are laid on the others: a glass window is all see-through,
+/// and a big one has millions of pixels.
 fn pixels(
     window: PicturedWindow,
     over: &[PicturedWindow],
     base: [u8; 3],
 ) -> Option<image::RgbaImage> {
-    let mut image = window_pixels(window.native)?;
+    let small = |window: &PicturedWindow| {
+        let side = |points: Pixels| (f32::from(points) / POINTS_PER_PIXEL).round().max(1.0) as u32;
+        let size = window.frame.size;
+        window_pixels(window.native)
+            .map(|full| image::imageops::thumbnail(&full, side(size.width), side(size.height)))
+    };
+    let mut image = small(&window)?;
     for pixel in image.pixels_mut() {
-        if pixel.0[3] != 255 {
-            pixel.0 = blend(pixel.0, base);
-        }
+        pixel.0 = blend(pixel.0, base);
     }
-    let scale = image.width() as f32 / f32::from(window.frame.size.width).max(1.0);
     for dialog in over {
-        let Some(top) = window_pixels(dialog.native) else {
+        let Some(top) = small(dialog) else {
             continue;
         };
         let at = dialog.frame.origin - window.frame.origin;
-        let device = |value: Pixels| (f32::from(value) * scale).round() as i64;
-        lay_over(&mut image, &top, device(at.x), device(at.y));
+        let place = |value: Pixels| (f32::from(value) / POINTS_PER_PIXEL).round() as i64;
+        lay_over(&mut image, &top, place(at.x), place(at.y));
     }
     Some(image)
 }
