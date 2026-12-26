@@ -123,8 +123,12 @@ impl TabStrip {
             let before = strip.0.room.replace(room);
             let changed = (room - before).abs() > 0.5;
             if let Some(shown) = shown.filter(|_| changed && strip.held_width().is_none()) {
-                scroll.scroll_to_item(shown);
-                window.on_next_frame(|window, _| window.refresh());
+                // GPUI scrolls by how wide the strip was in the frame before.
+                let scroll = scroll.clone();
+                window.on_next_frame(move |window, _| {
+                    scroll.scroll_to_item(shown);
+                    window.refresh();
+                });
             }
         })
     }
