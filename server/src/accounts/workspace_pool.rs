@@ -63,7 +63,8 @@ impl std::ops::Deref for Pool {
 }
 
 /// Returns the accounts `session`'s Space ticked, else the account IDs of `provider` pinned by
-/// `project`'s workspace, or `None` when automatic switches should stay unscoped (Workspaces off, workspace-skipped chat, or no accounts pinned on that workspace).
+/// `project`'s workspace, or `None` when automatic switches should stay unscoped (Workspaces off,
+/// workspace-skipped chat, or no accounts pinned on that workspace).
 pub(super) fn session_pool(
     db: &Connection,
     project: &Value,

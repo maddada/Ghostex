@@ -41,6 +41,32 @@ impl AccountsOf {
         }
     }
 
+    // Whole sentences, not built from `label`: each one is looked up in the language files as it is.
+    fn row_label(self) -> &'static str {
+        match self {
+            Self::Claude => "Claude accounts",
+            Self::Codex => "Codex accounts",
+        }
+    }
+
+    fn row_description(self) -> &'static str {
+        match self {
+            Self::Claude => {
+                "Pick one or more Claude accounts for this workspace's projects. Leave none selected to follow Settings > Accounts. Phone and remote sessions follow this choice automatically."
+            }
+            Self::Codex => {
+                "Pick one or more Codex accounts for this workspace's projects. Leave none selected to follow Settings > Accounts. Phone and remote sessions follow this choice automatically."
+            }
+        }
+    }
+
+    fn one_pinned(self) -> &'static str {
+        match self {
+            Self::Claude => "1 Claude account pinned for this workspace",
+            Self::Codex => "1 Codex account pinned for this workspace",
+        }
+    }
+
     /// The workspace's picks, falling back to Claude's legacy `claudeAccountId`.
     fn selected(self, workspace: &Value) -> Vec<String> {
         match self {
@@ -371,7 +397,7 @@ impl WorkspacesTab {
         let summary = if selected_ids.is_empty() {
             "Following Settings > Accounts (Account for new sessions)".to_string()
         } else if selected_ids.len() == 1 {
-            format!("1 {} account pinned for this workspace", of.label())
+            of.one_pinned().to_string()
         } else {
             format!(
                 "{} {} accounts in rotation for this workspace (ranked by your Accounts rule)",
@@ -520,11 +546,8 @@ impl WorkspacesTab {
         setting_row(
             p,
             format!("workspace-{}-{workspace_id}", of.id()),
-            RowSpec::new(format!("{} accounts", of.label()))
-                .description(format!(
-                    "Pick one or more {} accounts for this workspace's projects. Leave none selected to follow Settings > Accounts. Phone and remote sessions follow this choice automatically.",
-                    of.label()
-                ))
+            RowSpec::new(of.row_label())
+                .description(of.row_description())
                 .wide(),
             None,
             control,

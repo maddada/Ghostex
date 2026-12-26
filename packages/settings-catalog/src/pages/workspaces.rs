@@ -75,7 +75,7 @@ pub(crate) fn workspaces() -> Section {
             row(
                 "workspaceCodexAccount",
                 "Codex accounts",
-                "Which of your Codex accounts agents in this workspace's projects use, including automatic rotation and usage-limit switches. Shows once a Codex account is saved in Settings > Accounts.",
+                "Which of your Codex accounts agents in this workspace's projects use, including automatic rotation and usage-limit switches.",
             ),
             row(
                 "workspaceShowSpaces",

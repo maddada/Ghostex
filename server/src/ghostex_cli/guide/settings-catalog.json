@@ -14967,7 +14967,7 @@
     {
       "key": "workspaces",
       "title": "Workspaces",
-      "subtitle": "Keep each company's projects, Spaces, browser sign-ins, Linear key and Claude account in its own workspace, pick each one's primary tracker, and share a team backend for your team's Slack flow.",
+      "subtitle": "Keep each company's projects, Spaces, browser sign-ins, Linear key and Claude and Codex accounts in its own workspace, pick each one's primary tracker, and share a team backend for your team's Slack flow.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
@@ -17364,7 +17364,7 @@
     {
       "key": "workspaceCodexAccount",
       "title": "Codex accounts",
-      "subtitle": "Which of your Codex accounts agents in this workspace's projects use, including automatic rotation and usage-limit switches. Shows once a Codex account is saved in Settings > Accounts.",
+      "subtitle": "Which of your Codex accounts agents in this workspace's projects use, including automatic rotation and usage-limit switches.",
       "tab": "workspaces",
       "tabTitle": "Workspaces",
       "section": "workspaces",
