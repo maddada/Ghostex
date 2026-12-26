@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 
 use crate::state::{ChatContext, ChatState};
 
-use super::Took;
+use super::{Past, Took};
 
 /// How long gxserver holds an approval back (`UNDO_WAIT_MS`, server/src/session_needs_you/review.rs),
 /// less a moment for the call.
@@ -58,9 +58,19 @@ impl Step {
         self
     }
 
+    /// An item that was snoozed or dismissed for real, which its Undo brings back.
+    pub(super) fn is_out(&self) -> bool {
+        self.took == Took::Held && self.until_ms.is_none()
+    }
+
     fn can_undo(&self, now_ms: i64) -> bool {
         self.until_ms.is_none_or(|until| now_ms < until)
     }
+}
+
+/// Whether the newest step took several items at once.
+pub(super) fn took_many(steps: &[Step]) -> bool {
+    steps.last().is_some_and(|step| step.ids.len() > 1)
 }
 
 /// Notes `step`, and has the notice drawn again when its Undo is over.
@@ -96,11 +106,17 @@ pub(super) fn tick(state: &mut ChatState) {
     }
 }
 
-/// The answer that waited out its Undo is on its way.
+/// The answer that waited out its Undo is on its way. A snoozed or dismissed item can still be
+/// brought back, as Restore on its row does (`looking`).
 pub(super) fn went_out(state: &mut ChatState) {
-    for step in &mut state.extras.panels.inbox_catch_up.steps {
+    let run = &mut state.extras.panels.inbox_catch_up;
+    for step in &mut run.steps {
         if step.took == Took::Held && step.until_ms.is_some() {
-            step.until_ms = Some(0);
+            let closed = step.ids.iter().all(|id| {
+                (run.settled.iter())
+                    .any(|(known, how)| known == id && matches!(&**how, "snoozed" | "dismissed"))
+            });
+            step.until_ms = (!closed).then_some(0);
         }
     }
 }
@@ -127,11 +143,12 @@ pub(super) fn take(state: &mut ChatState, context: &ChatContext) -> Option<Step>
 /// `(undo, done)` of the run's document. `done` is the notice: `{what, title, undo}`, its `undo`
 /// `null` once the step went out. `undo` is `{label, command}` for a renderer that only draws what
 /// can be taken back.
-pub(super) fn values(steps: &[Step], now_ms: i64) -> (Value, Value) {
+pub(super) fn values(steps: &[Step], past: &Past, now_ms: i64) -> (Value, Value) {
     let Some(step) = steps.last() else {
         return (Value::Null, Value::Null);
     };
-    let command = if step.can_undo(now_ms) {
+    let comes_back = !step.is_out() || step.ids.iter().all(|id| past.way_back(id).is_some());
+    let command = if step.can_undo(now_ms) && comes_back {
         json!({ "type": "inboxCatchUp", "op": "undo" })
     } else {
         Value::Null

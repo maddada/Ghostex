@@ -777,6 +777,27 @@ impl GpuiConnectDeviceWindow {
         }))
     }
 
+    /// How "Fall back to Easy Connect" is on the user's computers now.
+    pub(crate) fn easy_is(&mut self, now: EasyPick, cx: &mut Context<Self>) {
+        self.easy.read_again(now);
+        cx.notify();
+    }
+
+    /// "Fall back to Easy Connect", on every tab that connects a computer.
+    pub(super) fn easy_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        easy_fallback_row(
+            &self.palette,
+            "connect-computer-easy",
+            self.easy.on,
+            false,
+            |this: &mut Self, cx| {
+                this.easy.flip();
+                (this.host.clone())(ConnectDeviceCommand::EasyFallback(this.easy), cx);
+            },
+            cx,
+        )
+    }
+
     /// What connecting a computer gives it, said before the click.
     pub(super) fn agents_line(&self) -> Div {
         self.muted("Agents on it can then use all your computers.")
@@ -1183,6 +1204,7 @@ impl GpuiConnectDeviceWindow {
             .child(self.or_divider())
             .child(paste)
             .child(self.both_ways_control(cx))
+            .child(self.easy_row(cx))
             .child(self.agents_line())
             .child(
                 self.muted(
@@ -1294,6 +1316,7 @@ impl GpuiConnectDeviceWindow {
             .child(self.numbered_step(3, "Paste the code it prints:"))
             .child(paste)
             .child(self.both_ways_control(cx))
+            .child(self.easy_row(cx))
             .child(self.agents_line())
             .child(self.numbered_step(
                 4,

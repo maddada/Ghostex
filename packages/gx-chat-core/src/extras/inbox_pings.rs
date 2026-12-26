@@ -33,7 +33,9 @@
 //! shown while the pings are unfolded. Every bulk
 //! mark keeps an 8 second Undo toast, Pings included: "make sure we have undo for all of these
 //! please and make sure doing undo is fast". Supersedes, for Mark all read only, the 2026-12-10
-//! rule that put it under the ⋯ on Suggestions and Finished; Snooze all stays in the ⋯.
+//! rule that put it under the ⋯ on Suggestions and Finished; Snooze all stays in the ⋯. Since
+//! 2026-12-26 only Finished has the button and Suggestions has it in the ⋯ again (CDXC:Inbox on
+//! `clear_button` in apps/desktop/src/app/native_inbox/parts.rs).
 //!
 //! CDXC:Coordinators 2026-12-07 DECISION:
 //! User (Q779, "Clear the count"): Mark all read in the Pings header also clears the pink ping
@@ -100,7 +102,8 @@ pub(crate) fn read_keys(state: &ChatState) -> BTreeSet<String> {
 pub(crate) fn unread_keys(rows: &[Value]) -> Vec<String> {
     let unread_rows: Vec<Value> = rows
         .iter()
-        .filter(|row| row["unread"] == true)
+        // What only the user may allow stays until it is answered.
+        .filter(|row| row["unread"] == true && text(row, "kind") != super::owner_asks::KIND)
         .cloned()
         .collect();
     with_duplicates(&unread_rows)

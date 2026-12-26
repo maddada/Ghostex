@@ -24,6 +24,7 @@ mod projects;
 mod read;
 mod watch;
 
+pub(crate) use approvals::row_id as approval_row_id;
 pub(crate) use projects::{set_answers_removed, set_left_out, set_muted};
 use read::list;
 pub(crate) use read::{

@@ -242,8 +242,7 @@
       "id": "new-worktree-with-base-branch",
       "icon": "git-branch",
       "title": "Work on a fresh branch",
-      "body": "In a new chat's bar, pick New worktree and its base branch. Your first message creates it.",
-      "flow": false
+      "body": "In a new chat's bar, pick New worktree and its base branch. Your first message creates it."
     },
     {
       "id": "share-a-chat",

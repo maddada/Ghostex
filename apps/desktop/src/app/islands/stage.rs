@@ -2,7 +2,7 @@
 //! from the app), and what the app hears about it (`StageChanged`).
 
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 use std::time::Instant;
 
@@ -16,6 +16,7 @@ use gpui::{
     Pixels, Render, SharedString, Styled as _, Task, WeakEntity, Window, div,
 };
 
+use super::bar_buttons::DrawnBar;
 use super::body::Body;
 use super::driver::Driver;
 use super::element::StageElement;
@@ -98,7 +99,7 @@ struct Whereabouts {
 }
 
 pub(crate) struct IslandsStage {
-    /// For the buttons of the app's in a bar (`bar_project`).
+    /// For the header's controls in a bar (`bar_buttons`).
     pub(super) app: WeakEntity<GhostexGpuiApp>,
     pub(crate) scene: Scene,
     pub(super) place: Place,
@@ -133,8 +134,7 @@ pub(crate) struct IslandsStage {
     /// The islands slide or change their size, so a terminal keeps the size it has.
     pub(super) busy: Rc<Cell<bool>>,
     pub(super) pictures: RefCell<Pictures>,
-    /// The islands whose bar was drawn with the button that opens its page in the default browser.
-    pub(super) outside_buttons: RefCell<HashSet<TileId>>,
+    pub(super) bars: RefCell<HashMap<TileId, DrawnBar>>,
     /// Where the islands are, for the ground's tint to leave out.
     pub(super) ground_cards: GroundCards,
     /// The trigger id of the currently open native menu, so a chat island's bar keeps its buttons
@@ -183,7 +183,7 @@ impl IslandsStage {
             under_way: false,
             busy: Rc::default(),
             pictures: RefCell::default(),
-            outside_buttons: RefCell::default(),
+            bars: RefCell::default(),
             ground_cards: GroundCards::default(),
             open_menu_trigger: None,
         }
@@ -204,6 +204,9 @@ impl IslandsStage {
     /// Nothing fades any more, and a page plays on for as long as anything holds it.
     pub(super) fn let_closed_pages_go(&mut self) {
         let lanes = &self.scene.lanes;
+        self.bars
+            .get_mut()
+            .retain(|id, _| lanes.tile(*id).is_some());
         self.faces.retain(|id, face| {
             !matches!(face.body, Some(Body::Page(_) | Body::View(_))) || lanes.place(*id).is_some()
         });

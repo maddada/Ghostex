@@ -626,10 +626,12 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
     needs.sort_by(|left, right| left.0.cmp(&right.0).then(right.1.cmp(&left.1)));
     later.sort_by(|left, right| right.0.cmp(&left.0));
     done_entries.sort_by(|left, right| right.0.cmp(&left.0));
-    // Secret requests lead (`secret_requests::dock_rows`), then the approval the agent waits on and
-    // the one just answered (`dock_approvals`).
-    let rows: Vec<Value> = crate::extras::secret_requests::dock_rows(state)
+    // What only the user may allow leads (`owner_asks::dock_rows`), then secret requests
+    // (`secret_requests::dock_rows`), then the approval the agent waits on and the one just
+    // answered (`dock_approvals`).
+    let rows: Vec<Value> = crate::extras::owner_asks::dock_rows(state)
         .into_iter()
+        .chain(crate::extras::secret_requests::dock_rows(state))
         .map(|(at, mut row)| {
             row["age"] = json!(crate::transcript::message_time::age_label(now_ms, at));
             since(row, at, now_ms)
@@ -763,6 +765,10 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
         &mut recent_rows,
     ] {
         crate::extras::inbox_menu::add(rows);
+    }
+    // The Restore a Recent row shows under the pointer, `null` for what can't be open again.
+    for row in &mut recent_rows {
+        row["restore"] = json!(super::inbox_catch_up::reopens(row));
     }
     let done_rows: Vec<Value> = done_entries.into_iter().map(|(_, row)| row).collect();
     // The last Clear Inbox or Withdraw page action while it can be undone: each renderer shows
@@ -950,7 +956,7 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
         "catchUpButton": super::inbox_catch_up::button(&rows, &catch_up_statuses),
         // The same as two Catch ups, for a client that keeps what finished apart.
         "catchUpParts": super::inbox_catch_up::parts(&rows, &catch_up_statuses, suggestion_asks.len()),
-        "catchUp": super::inbox_catch_up::value(state, context, &catch_up_rows(), &catch_up_statuses),
+        "catchUp": super::inbox_catch_up::value(state, context, &catch_up_rows(), &catch_up_statuses, &super::inbox_catch_up::Past { recent: &recent_rows, snoozed: &snoozed_rows }),
         // How many statuses are unread: the header's gray number beside the pings.
         "statusCount": statuses.len(),
         // How many are for review, which the bar says while the Inbox is closed (`inbox_review`).
@@ -974,7 +980,10 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
 
 /// Whether an agent is stopped on this row, so the dock is never hidden over it.
 pub(super) fn stops_agent(row: &Value) -> bool {
-    matches!(text(row, "kind"), "approval" | "secret")
+    matches!(
+        text(row, "kind"),
+        "approval" | "secret" | crate::extras::owner_asks::KIND
+    )
 }
 
 /// The line under Mark everything as read: what it does to which rows, and that nothing is deleted.

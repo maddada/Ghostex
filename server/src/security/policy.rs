@@ -534,11 +534,6 @@ impl SecurityState {
             Some(AsksWhen::AgentAsks) if action.action == SensitiveAction::EasyConnectEnable => {
                 you || self.is_remembered(EASY_CONNECT_ENABLE)
             }
-            // Only a click in the app or on a paired phone: the token file is also what an agent's
-            // shell can read (CDXC:CloudBoxes 2026-12-25 in cloud_boxes/runs/limits.rs).
-            Some(AsksWhen::AgentAsks) if action.action.is_made_on_approval() => {
-                self.makes_owner_clicks(caller)
-            }
             // What an agent changes only after the user's tap (CDXC:AgentControls 2026-12-24 in
             // agent_controls/mod.rs): one in a Ghostex pane that reads the token file is an agent.
             Some(AsksWhen::AgentAsks)
@@ -551,6 +546,11 @@ impl SecurityState {
                 ) =>
             {
                 caller.is_users_own_caller()
+            }
+            // The others gxserver makes itself. Only a click in the app or on a paired phone: the
+            // token file is also what an agent's shell can read (CDXC:CloudBoxes 2026-12-25 in cloud_boxes/runs/limits.rs).
+            Some(AsksWhen::AgentAsks) if action.action.is_made_on_approval() => {
+                self.makes_owner_clicks(caller)
             }
             // Lets someone new in when an agent does it; your own click is the approval.
             Some(AsksWhen::AgentAsks) => you,

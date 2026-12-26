@@ -3,7 +3,7 @@
 
 use std::{
     collections::HashMap,
-    net::{SocketAddr, TcpStream, ToSocketAddrs, UdpSocket},
+    net::{IpAddr, SocketAddr, TcpStream, ToSocketAddrs, UdpSocket},
     path::PathBuf,
     sync::{Mutex, OnceLock},
     time::{Duration, Instant},
@@ -35,21 +35,39 @@ pub fn route_reading() -> RouteReading {
             fingerprint: format!("forced:{online}"),
         };
     }
-    let source = |bind: &str, remote: &str| {
-        UdpSocket::bind(bind)
-            .and_then(|socket| {
-                socket.connect(remote)?;
-                socket.local_addr()
-            })
-            .ok()
-            .map(|address| address.ip())
-    };
-    let v4 = source("0.0.0.0:0", "1.1.1.1:53");
-    let v6 = source("[::]:0", "[2606:4700:4700::1111]:53");
+    let (v4, v6) = (source_v4(), source_v6());
     RouteReading {
         online: v4.is_some() || v6.is_some(),
         fingerprint: format!("{v4:?}|{v6:?}"),
     }
+}
+
+/// The address this computer's packets to the internet leave from right now, or none without a
+/// route (the WHY on `route_reading`). IPv6 counts only without IPv4: its private addresses change
+/// by themselves on the same network.
+pub fn source_address() -> Option<IpAddr> {
+    if forced_state() == Some(false) {
+        return None;
+    }
+    source_v4().or_else(source_v6)
+}
+
+fn source_v4() -> Option<IpAddr> {
+    source("0.0.0.0:0", "1.1.1.1:53")
+}
+
+fn source_v6() -> Option<IpAddr> {
+    source("[::]:0", "[2606:4700:4700::1111]:53")
+}
+
+fn source(bind: &str, remote: &str) -> Option<IpAddr> {
+    UdpSocket::bind(bind)
+        .and_then(|socket| {
+            socket.connect(remote)?;
+            socket.local_addr()
+        })
+        .ok()
+        .map(|address| address.ip())
 }
 
 fn override_file() -> &'static OnceLock<PathBuf> {

@@ -5,8 +5,7 @@
 //! the same everywhere.
 //!
 //! CDXC:Inbox 2026-12-26 DECISION:
-//! User (W1063), of what a section can do at once and of answers to chats that are gone: the buttons
-//! stay "shown", "the same everywhere", and an answer that was never sent may be "remove"d. The ⋯
+//! User (W1063), of what a section can do at once and of answers to chats that are gone: "the same everywhere", and an answer that was never sent may be "remove"d (which button stands on a heading: `clear_button` in native_inbox/parts.rs). The ⋯
 //! rows have icons, and Mute project has no line under it ("It's clear what it does"). Supersedes the 2026-12-25 rule that
 //! such an answer could only be shown and copied.
 //! SEE-ALSO: the phone's src/inbox/clearAll.ts and src/inbox/dismissAll.ts.
@@ -31,7 +30,7 @@ pub(crate) enum InboxSweep {
 
 impl InboxSweep {
     /// The ones a ⋯ offers, in the order the list shows what they are for. The suggestions, which
-    /// are every project's, have theirs on their own header.
+    /// are every project's, have theirs in their own ⋯.
     const IN_MENU: [Self; 4] = [
         Self::DismissPings,
         Self::ApproveReview,

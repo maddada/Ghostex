@@ -241,10 +241,22 @@ impl CatchUpLook {
     }
 }
 
-/// The lighter layer a card lays over the background, at rest and once a page fills it, and the
-/// two cards behind it.
+/// The layer a card lays over the background, at rest and once a page fills it, and the two cards
+/// behind it.
+///
+/// CDXC:Coordinators 2026-12-26 DECISION:
+/// User, of the Inbox cards on macOS: "can't we have the exact same bg but on linux/windows too ... and for light mode just whitish with transparency is good", then yes (Q2960) to one look for every dialog and card, Catch up's cards included. So a card at rest is the card colour at the cover every other card has (`card_glass`, helpers/frozen_glass.rs), over the window's own blurred picture. A card that a page fills still turns into the page's own colour, so the two read as one surface.
 fn card_wash(light: bool) -> Hsla {
-    gpui::white().opacity(if light { 0.62 } else { 0.075 })
+    crate::app::helpers::modal_surface_background().opacity(card_cover(light))
+}
+
+fn card_cover(light: bool) -> f32 {
+    use crate::app::helpers::{FROSTED_PANEL_ALPHA_DARK, FROSTED_PANEL_ALPHA_LIGHT};
+    if light {
+        FROSTED_PANEL_ALPHA_LIGHT
+    } else {
+        FROSTED_PANEL_ALPHA_DARK
+    }
 }
 
 pub(crate) fn page_wash(light: bool) -> Hsla {
@@ -252,11 +264,24 @@ pub(crate) fn page_wash(light: bool) -> Hsla {
 }
 
 fn peek_wash(light: bool, second: bool) -> Hsla {
-    gpui::white().opacity(match (light, second) {
-        (true, false) => 0.42,
-        (true, true) => 0.27,
-        (false, false) => 0.055,
-        (false, true) => 0.034,
+    card_wash(light).opacity(if second { 0.45 } else { 0.7 })
+}
+
+/// The layer on its way from `from` to `to`, mixed as they are seen: by how much each covers.
+fn wash_between(from: Hsla, to: Hsla, t: f32) -> Hsla {
+    let (from, to) = (gpui::Rgba::from(from), gpui::Rgba::from(to));
+    let a = mix(from.a, to.a, t);
+    let channel = |from_c: f32, to_c: f32| {
+        if a <= f32::EPSILON {
+            return to_c;
+        }
+        mix(from_c * from.a, to_c * to.a, t) / a
+    };
+    Hsla::from(gpui::Rgba {
+        r: channel(from.r, to.r),
+        g: channel(from.g, to.g),
+        b: channel(from.b, to.b),
+        a,
     })
 }
 
@@ -1033,12 +1058,11 @@ pub(crate) trait CardDeck: Sized + 'static {
                 .w(card_place.small.size.width - px(2.0 * out))
                 .h(px(out + 2.0 * CARD_RADIUS * s))
         });
-        let wash = card_wash(p.light);
-        let wash = wash.alpha(mix(
-            wash.a,
-            page_wash(p.light).a,
+        let wash = wash_between(
+            card_wash(p.light),
+            page_wash(p.light),
             if at_once { 1.0 } else { page_in },
-        ));
+        );
         let whole_button = (has_list && t > 0.0).then(|| self.catch_up_whole_button(p, cx));
         let card = backed(
             div()

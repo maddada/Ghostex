@@ -25,7 +25,7 @@
 
 use serde_json::{json, Value};
 
-use crate::extras::{row_snooze, work_cards, work_source};
+use crate::extras::{inbox_menu, row_snooze, work_cards, work_source};
 use crate::questions::model::{InteractivePrompt, TerminalNotice};
 use crate::questions::model_switch::is_model_switch;
 use crate::state::{ChatContext, ChatState};
@@ -39,12 +39,20 @@ pub const REPLY: &str = "inboxReply";
 /// The most of an approval's command or an item's details a row carries.
 const MAX_CHARS: usize = 4_000;
 
+/// The most of a finished item's own words: they show whole on its card, so only a runaway text is
+/// cut (an older one can have more than gxserver takes now).
+const MAX_NOTE_CHARS: usize = 20_000;
+
 fn cut(words: &str) -> String {
+    cut_at(words, MAX_CHARS)
+}
+
+fn cut_at(words: &str, most: usize) -> String {
     let words = words.trim();
-    if words.chars().count() <= MAX_CHARS {
+    if words.chars().count() <= most {
         return words.to_string();
     }
-    let mut out: String = words.chars().take(MAX_CHARS).collect();
+    let mut out: String = words.chars().take(most).collect();
     out.push('\u{2026}');
     out
 }
@@ -61,7 +69,10 @@ fn page_of(row: &Value) -> Value {
 /// The words under a row's title, as Markdown: its details when they say more than `detail` has
 /// (`work_cards::details_fields`), or why a line of work is stuck.
 fn body_of(row: &Value) -> String {
-    if row["details"] == true || row["note"] == true {
+    if row["note"] == true {
+        return cut_at(text(row, "body"), MAX_NOTE_CHARS);
+    }
+    if row["details"] == true {
         return cut(text(row, "body"));
     }
     if !text(row, "preview").trim().is_empty() {
@@ -125,12 +136,15 @@ fn dismiss_of(row: &Value) -> Value {
 }
 
 /// The row's own ⋯ (`menu`) for a list outside the chat, where there is always a way into it: a row
-/// without Show in chat gets it here, at its place.
+/// without Show in chat gets it here, at its place. For agents stays out: a client that knows it adds
+/// the row itself from the item's `forAgents`, and a phone from before it would draw a row that does
+/// nothing.
 fn menu_of(row: &Value) -> Value {
     let Some(rows) = row["menu"].as_array() else {
         return Value::Null;
     };
     let mut rows = rows.clone();
+    rows.retain(|entry| entry["action"] != inbox_menu::FOR_AGENTS);
     if !rows.iter().any(|entry| entry["action"] == "showInChat") {
         let elsewhere = "Use elsewhere";
         let headed = rows.iter().any(|entry| entry["heading"] == true);
@@ -518,6 +532,8 @@ fn finished(state: &ChatState, row: &Value) -> Value {
         "page": page_of(row),
         "read": row["seen"],
         "body": body_of(row),
+        // Links and numbers, which its card shows when the ⋯ menu's For agents is picked.
+        "forAgents": cut(text(row, "detailsBody")),
         "why": why::asked(state, row),
         "snooze": row_snooze::choices(row),
         "menu": menu_of(row),
@@ -593,6 +609,9 @@ pub fn items(state: &ChatState, context: &ChatContext) -> Option<Value> {
         .chain(
             ask_rows(&dock_rows)
                 .into_iter()
+                // gxserver lists it itself, once, with what the owner's answer needs
+                // (server/src/inbox_list/approvals.rs).
+                .filter(|row| text(row, "kind") != crate::extras::owner_asks::KIND)
                 .map(|row| ping(state, context, row)),
         )
         .collect();
@@ -625,17 +644,13 @@ pub fn items(state: &ChatState, context: &ChatContext) -> Option<Value> {
     )
 }
 
-/// The Mark as unread of the finished item `id`, as Recent offers it. An approval went to its agent
-/// and has none here.
+/// The command that makes the done item `id` open again ([`super::looking`]).
 pub fn restores(state: &ChatState, context: &ChatContext, id: &str) -> Option<Value> {
     let dock = super::super::work_cards::dock(state, context);
-    let recent = dock["recent"].as_array()?;
-    let of = |command: &Value| match note_status_id(id) {
-        Some(note) => text(command, "statusId").eq_ignore_ascii_case(note),
-        None => text(command, "pageId").eq_ignore_ascii_case(id),
-    };
-    recent
-        .iter()
-        .find(|row| of(&row["markUnread"]) && row["outcome"] != "Approved")
-        .map(|row| row["markUnread"].clone())
+    let rows = |value: &Value| value.as_array().cloned().unwrap_or_default();
+    super::Past {
+        recent: &rows(&dock["recent"]),
+        snoozed: &rows(&dock["snoozed"]),
+    }
+    .way_back(id)
 }

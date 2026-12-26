@@ -763,7 +763,7 @@ impl CoordinatorsTab {
                 p,
                 "coordinatorBoardView",
                 RowSpec::new("Coordinator board opens as")
-                    .description("What the Work button at the top of the window opens for a coordinator: its lines of work as a list beside the chat, or as columns over the chat, one per group. The switch at the top of either view changes this too.")
+                    .description("What Work in the ⋯ menu at the top of a chat opens for a coordinator: its lines of work as a list beside the chat, or as columns over the chat, one per group. The switch at the top of either view changes this too.")
                     .keyed(&values, "coordinatorBoardView"),
                 Some(reset_key::<Self>("coordinatorBoardView")),
                 &options,

@@ -152,6 +152,9 @@ open_string_enum! {
         Remove => "remove",
         /// Let one of the user's computers in.
         Add => "add",
+        /// "Fall back to Easy Connect" for all of them, on or off. It is about no computer, so
+        /// `server_id` and `name` are the asked computer's own.
+        Easy => "easy",
     }
 }
 
@@ -172,6 +175,10 @@ pub struct MeshChange {
     /// Agent access after the change; none for a removal.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub on: Option<bool>,
+    /// What "Fall back to Easy Connect" becomes for all of them with a computer to add, when the
+    /// phone turned it there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub easy: Option<bool>,
     /// The mesh, and the version of it the phone saw (hex). Any change since ends the request.
     pub mesh: String,
     pub version: String,
@@ -365,6 +372,16 @@ pub struct ApprovalRequester {
     pub session_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub device_id: Option<String>,
+    /// When one that joined a waiting request asked for it ([`ApprovalRequest::also_asked_by`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asked_at_ms: Option<u64>,
+}
+
+impl ApprovalRequester {
+    /// The chat that asked, as `(project id, session id)`.
+    pub fn chat(&self) -> Option<(&str, &str)> {
+        Some((self.project_id.as_deref()?, self.session_id.as_deref()?))
+    }
 }
 
 /// The target of a [`SensitiveAction::RaiseCloudLimit`] that is about one box without a known price.
@@ -391,6 +408,27 @@ impl ApprovalRequest {
             None => self.approve_label.as_deref(),
         }
     }
+
+    /// Everyone who waits for its answer, the first one first.
+    pub fn askers(&self) -> impl Iterator<Item = &ApprovalRequester> {
+        std::iter::once(&self.requested_by).chain(&self.also_asked_by)
+    }
+
+    /// The names they asked under, as in "Checkout tests, Photo import".
+    pub fn asker_names(&self) -> String {
+        let names: Vec<&str> = self
+            .askers()
+            .map(|asker| asker.label.trim())
+            .filter(|name| !name.is_empty())
+            .collect();
+        names.join(", ")
+    }
+
+    /// Whether the chat `session_id` is one of [`ApprovalRequest::askers`].
+    pub fn is_asked_by(&self, project_id: &str, session_id: &str) -> bool {
+        self.askers()
+            .any(|asker| asker.chat() == Some((project_id, session_id)))
+    }
 }
 
 /// One request for the owner's approval.
@@ -412,6 +450,10 @@ pub struct ApprovalRequest {
     /// 32 random bytes, base64url without padding.
     pub nonce: String,
     pub requested_by: ApprovalRequester,
+    /// Who else asked for the same while it waited: one answer is for all of them. Older apps
+    /// ignore it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub also_asked_by: Vec<ApprovalRequester>,
     pub created_at_ms: u64,
     /// While pending: when the request lapses. Once approved: when the approval lapses unused.
     pub expires_at_ms: u64,
@@ -457,6 +499,10 @@ pub struct ApprovalRequest {
     /// The id of the one of `choices` the owner took; `None` for plain Approve.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub decided_choice: Option<String>,
+    /// It ended because what it asks for was allowed another way meanwhile: a command that waits
+    /// for it goes on.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub not_needed: bool,
     /// The id of the pairing key a computer asks to connect with, so the app knows that computer
     /// again when it connects back. Older apps ignore it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -611,7 +657,7 @@ impl SensitiveAction {
     /// gxserver makes the change itself at the owner's click, so an approval of it is never handed
     /// to the asker to spend, and only the app or a paired phone gives it.
     pub fn is_made_on_approval(&self) -> bool {
-        matches!(self, Self::RaiseCloudLimit)
+        matches!(self, Self::RaiseCloudLimit | Self::UseCloudBoxes)
     }
 }
 

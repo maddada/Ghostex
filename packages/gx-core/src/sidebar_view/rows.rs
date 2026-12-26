@@ -428,6 +428,7 @@ pub(crate) fn session_row(
             quota_resets_at_ms: session.quota_resets_at.as_deref().and_then(parse_iso_ms),
         },
         last_interaction_at,
+        last_user_message_at: session.last_user_message_at.clone(),
         session_note,
         favicon_data_url: None,
         has_composer_draft: session.has_composer_draft,

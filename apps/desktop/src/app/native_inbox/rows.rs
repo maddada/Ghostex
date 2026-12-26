@@ -171,7 +171,7 @@ impl InboxPage {
         };
         let wash = ui_hover_wash(p.foreground);
         let open_key = key.clone();
-        let menu = item_menu(&session, row, &key, false, false);
+        let menu = item_menu(&session, row, &key, false, false, false);
         let more = menu.clone();
         let menu_name = format!("inbox-row-menu-{key}");
         let refused = text(row, "refused").to_string();
@@ -304,6 +304,10 @@ impl InboxPage {
             .children(self.allows(row, &key, false, p, cx))
             .when(plain, |line| {
                 let words = match short(text(row, "command")).0 {
+                    // Several threads can wait for one answer, so it says which.
+                    preview if preview.is_empty() && row["approvalRequest"].is_object() => {
+                        format!("{}. {detail}", text(row, "from"))
+                    }
                     preview if preview.is_empty() => detail.to_string(),
                     preview => format!("{detail}\n{preview}"),
                 };

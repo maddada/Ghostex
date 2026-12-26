@@ -1,6 +1,7 @@
 //! One item beside the list, as a card: where it comes from, then its Live page, or its words with
 //! the answers under the card.
 
+use ghostex_gx_chat_core::extras::inbox_hints;
 use ghostex_gx_core::{InboxRun, InboxRunEntry, InboxRunStep, InboxStepId};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -11,7 +12,7 @@ use gpui_component::{ElementExt as _, h_flex, v_flex};
 use serde_json::Value;
 
 use super::ANSWER_KEYS;
-use super::deck::{deck_colors, gone_note};
+use super::deck::{GONE, deck_colors, gone_note};
 use super::kind_label;
 use super::parts::{Look, RunButton, key_cap, key_of, tick_box};
 use crate::app::native_chat::card_deck::{CARD_WIDTH, CardDeck as _, PageCard};
@@ -43,10 +44,11 @@ impl InboxPage {
         let Some(step) = run.step() else {
             return div().into_any_element();
         };
-        let gone = run.answered_elsewhere();
+        let note = self.run_note(run, &step, cx);
+        let gone = note.is_some();
         let entry = step.entry;
         let (body, answers) = match entry.row["page"].is_object() {
-            true => (self.run_page(run, &step, gone, p, window, cx), None),
+            true => (self.run_page(run, &step, note, p, window, cx), None),
             false => {
                 let words = self.run_words(entry, p, cx);
                 let card = v_flex()
@@ -59,8 +61,8 @@ impl InboxPage {
                             .pr(at(12.0))
                             .child(self.run_item_head(run, &step, gone, p, cx)),
                     )
-                    .when(gone, |card| {
-                        card.child(div().px(at(22.0)).pt(at(8.0)).child(gone_note(p)))
+                    .when_some(note, |card, note| {
+                        card.child(div().px(at(22.0)).pt(at(8.0)).child(gone_note(note, p)))
                     })
                     .child(words);
                 let card = self.catch_up_deck_card(card.into_any_element(), &deck_colors(p), cx);
@@ -81,8 +83,33 @@ impl InboxPage {
             .child(body)
             .children(answers)
             .child(self.render_run_done(run, p, window, cx))
-            .child(self.render_run_bar(&step, gone, p, window, cx))
+            .child(self.render_run_bar(run, &step, gone, p, window, cx))
             .into_any_element()
+    }
+
+    /// What is said over an item that is not to be answered any more: what was done with it here,
+    /// or that it went somewhere else.
+    fn run_note(
+        &self,
+        run: &InboxRun,
+        step: &InboxRunStep<'_>,
+        cx: &gpui::App,
+    ) -> Option<SharedString> {
+        if !run.looking() {
+            return run.answered_elsewhere().then(|| GONE.into());
+        }
+        let entry = step.entry;
+        Some(match self.run_restores(run, entry, cx) {
+            Ok(()) => inbox_hints::DONE.into(),
+            Err(inbox_hints::STAYS_ANSWERED) => {
+                let answer = (run.done_as(&entry.key))
+                    .and_then(|what| what.strip_prefix("Sent: "))
+                    .map(masked_string)
+                    .unwrap_or_default();
+                inbox_hints::stays_answered(&answer).into()
+            }
+            Err(why) => why.into(),
+        })
     }
 
     /// The project, what the item is and how old, Skip, and ⋯ with the rest.
@@ -112,9 +139,10 @@ impl InboxPage {
         } else {
             "An agent waits for this"
         };
-        let menu = run
-            .session(first)
-            .map(|session| item_menu(&session, &first.row, &first.key, true, gone));
+        let menu = run.session(first).map(|session| {
+            let agents_shown = self.run_shows_for_agents(&first.key, cx);
+            item_menu(&session, &first.row, &first.key, true, gone, agents_shown)
+        });
         let more = self.run_view.more_button.clone();
         let muted = |words: String| {
             div()
@@ -223,7 +251,7 @@ impl InboxPage {
         &mut self,
         run: &InboxRun,
         step: &InboxRunStep<'_>,
-        gone: bool,
+        note: Option<SharedString>,
         p: &ModalPalette,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -234,9 +262,10 @@ impl InboxPage {
             return div().into_any_element();
         };
         let url = text(page, "url");
-        let notice = match gone {
-            true => Some(gone_note(p)),
-            false => self.run_refused(&entry.row, gone, p),
+        let gone = note.is_some();
+        let notice = match note {
+            Some(note) => Some(gone_note(note, p)),
+            None => self.run_refused(&entry.row, gone, p),
         };
         let card = PageCard {
             url,
@@ -267,6 +296,12 @@ impl InboxPage {
         })
     }
 
+    fn run_shows_for_agents(&self, key: &str, cx: &gpui::App) -> bool {
+        self.app
+            .upgrade()
+            .is_some_and(|app| app.read(cx).inbox_run_for_agents(key))
+    }
+
     /// The item's title and words, which its card scrolls when they are long.
     fn run_words(
         &self,
@@ -288,6 +323,9 @@ impl InboxPage {
         let command = text(row, "command").to_string();
         let from = text(row, "from");
         let why = &row["why"];
+        // Its links and numbers, once picked in its ⋯ menu.
+        let for_agents = Some(text(row, "forAgents"))
+            .filter(|words| !words.is_empty() && self.run_shows_for_agents(&entry.key, cx));
         v_flex()
             .w_full()
             .px(at(22.0))
@@ -345,6 +383,27 @@ impl InboxPage {
             })
             .when(!command.is_empty(), |column| {
                 column.child(run_command(command, p, cx))
+            })
+            .when_some(for_agents, |column, words| {
+                column.child(
+                    v_flex()
+                        .w_full()
+                        .px(at(12.0))
+                        .py(at(9.0))
+                        .gap(at(2.0))
+                        .rounded(at(8.0))
+                        .border_1()
+                        .border_color(hsla(p.hairline))
+                        .child(small("For agents".to_string()))
+                        .child(
+                            MarkdownBox::new(
+                                SharedString::from(format!("inbox-run-agents-{}", entry.key)),
+                                words.to_string(),
+                                p,
+                            )
+                            .text_size(ROW_TEXT * chat_scale()),
+                        ),
+                )
             })
             .when(why.is_object(), |column| {
                 column.child(

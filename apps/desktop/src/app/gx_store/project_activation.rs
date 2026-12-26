@@ -138,7 +138,7 @@ impl GhostexGpuiApp {
             let read = gx_rpc(
                 remote,
                 "/api/readPresentationSnapshot",
-                json!({ "probe": true }),
+                json!({ "probe": true, "iconRefs": true }),
             )
             .await;
             // The answer is `{ snapshot }`, as the runtime's `fetchPresentationSnapshot` read it.

@@ -46,7 +46,7 @@ impl GhostexGpuiApp {
                 .main_window_popup_owner()
                 .display_for(window_bounds, cx),
             titlebar: None,
-            window_background: modal_window_glass_background_appearance(),
+            window_background: card_window_background(),
             ..Default::default()
         };
         let view_slot: Rc<RefCell<Option<Entity<GpuiNoticeModalWindow>>>> =
@@ -54,6 +54,13 @@ impl GhostexGpuiApp {
         let view_out = view_slot.clone();
         let window_border = palette.window_border();
         let main_window_native_view = self.parent_ns_view;
+        // With the dialog it opens over (Settings).
+        let over = [&self.settings_window, &self.native_app_modal]
+            .into_iter()
+            .flatten()
+            .map(|modal| modal.window.into())
+            .collect();
+        let frozen = self.freeze_behind_card(over, cx);
         let window = cx
             .open_window(options, move |window, cx| {
                 crate::app::window::popup_frame::frame_app_modal_window(window, window_border);
@@ -76,7 +83,7 @@ impl GhostexGpuiApp {
                 let view =
                     cx.new(|cx| GpuiNoticeModalWindow::new(palette, host, items, window, cx));
                 *view_out.borrow_mut() = Some(view.clone());
-                let frame = cx.new(|_| ModalWindowFrame::new(view, palette));
+                let frame = cx.new(|_| ModalWindowFrame::new(view, palette).on_card(frozen));
                 cx.new(|cx| {
                     Root::new(frame, window, cx)
                         .bordered(false)

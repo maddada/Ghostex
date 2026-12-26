@@ -112,11 +112,13 @@ impl AskedMeshChange {
                 Operation::Remove(gone)
             }
             (MeshChangeKind::Add, Some(on)) => {
-                Operation::Add(candidate(&asked, self.connected)?, on, None)
+                Operation::Add(candidate(&asked, self.connected)?, on, None, None)
             }
+            (MeshChangeKind::Easy, Some(on)) => Operation::Easy(on),
             _ => return Err(NOT_HERE.into()),
         };
         let mut change = Change::new(shown, executor, false).await?;
+        change.card_easy = asked.easy;
         change.card = Some(Card {
             target: self.machine,
             name,
@@ -132,7 +134,7 @@ impl AskedMeshChange {
         }
         match change.run(op).await? {
             Done::Said(_) => Ok(()),
-            Done::Asks(_) => Err(ON_THE_CARD.into()),
+            Done::Asks(..) => Err(ON_THE_CARD.into()),
         }
     }
 }

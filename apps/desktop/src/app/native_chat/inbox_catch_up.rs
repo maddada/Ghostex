@@ -8,7 +8,7 @@
 //! as itself, grown out of its card, to read, scroll and answer there (catch_up_page.rs, one copy per host); anything else
 //! (a to-do style status, an ask, a to-do, a decision, an approval) shows its floating card's content
 //! in its card, its answers numbered right above the bar (answers.rs) and that
-//! card's other buttons in the bar (dock_row_card.rs). 1 to 4 (the answers), ← (Later), → (Seen), O (Open link), R (Reply), D (Details) and Z (Undo),
+//! card's other buttons in the bar (dock_row_card.rs). 1 to 4 (the answers), ← (Later), → (Seen), O (Open link), R (Reply), D (For agents) and Z (Undo),
 //! each rebindable in Settings > Hotkeys, Enter (Pop out) and Escape (close) work while it shows, and a click on the backdrop closes it unless the pin is
 //! on (never the click that brings the window back from another app). Answering any
 //! ask moves on by itself. The end card closes itself after `closeAfterMs`. The GPUI web build
@@ -237,7 +237,7 @@ impl NativeChatView {
             .flatten()
             .map(|after| (after, value["end"]["back"]["command"].clone()));
         if by_itself.is_none() {
-            self.board.catch_up_closing = false;
+            self.board.catch_up_closing = None;
         }
         if phase != "ask" {
             if !value.is_object() {
@@ -264,27 +264,25 @@ impl NativeChatView {
             }
         }
         if let Some((wait, command)) = by_itself
-            && !self.board.catch_up_closing
+            && self.board.catch_up_closing.is_none()
         {
-            self.board.catch_up_closing = true;
             let timer = cx
                 .background_executor()
                 .timer(std::time::Duration::from_millis(wait));
-            cx.spawn(async move |this, cx| {
+            // An Undo leaves the end, which drops this.
+            self.board.catch_up_closing = Some(cx.spawn(async move |this, cx| {
                 timer.await;
                 let _ = this.update(cx, |this, cx| {
-                    if this.board.catch_up_closing && text(this.inbox_catch_up(), "phase") == phase
-                    {
+                    if text(this.inbox_catch_up(), "phase") == phase {
                         this.invoke(command, cx);
                     }
                 });
-            })
-            .detach();
+            }));
         }
     }
 
     /// Catch up's keys while its centered card shows, each as Settings > Hotkeys binds it (Catch
-    /// up: Later ←, Seen →, Open Link O, Reply R, Details D, Undo Z; an ask's Snooze is the Inbox's
+    /// up: Later ←, Seen →, Open Link O, Reply R, For agents D, Undo Z; an ask's Snooze is the Inbox's
     /// S), then Enter pops the page out and Escape closes. Answers whether it took the key.
     pub(super) fn inbox_catch_up_key_down(
         &mut self,
@@ -301,7 +299,7 @@ impl NativeChatView {
         let keys = &event.keystroke;
         let card = &value["card"];
         let ask = &value["ask"];
-        // The row whose link, Reply and Details the bar shows.
+        // The row whose link and Reply the bar shows, and whose text for agents the ⋯ menu does.
         let row = match phase.as_str() {
             "status" => Some(&card["row"]),
             "ask" => Some(&ask["row"]),
@@ -327,6 +325,7 @@ impl NativeChatView {
             ("status", Some("catchUpLater")) => card["later"].clone(),
             (_, Some("catchUpUndo")) => value["undo"]["command"].clone(),
             ("ask", Some("catchUpLater")) => ask["later"]["command"].clone(),
+            ("ask", Some("catchUpRead")) => ask["restore"]["command"].clone(),
             ("status", Some("inboxSnooze")) if card["snooze"].is_array() => {
                 self.board.catch_up_snooze = Some(text(card, "key"));
                 cx.notify();
@@ -378,15 +377,7 @@ impl NativeChatView {
                 if text(&row, "detailsBody").is_empty() {
                     return true;
                 }
-                self.toggle_row_card_details(
-                    super::dock_row_card::RowCardLook {
-                        in_catch_up: true,
-                        answers: false,
-                        reply: false,
-                    },
-                    &text(&row, "key"),
-                );
-                cx.notify();
+                self.toggle_for_agents(&text(&row, "key"), cx);
                 return true;
             }
             _ => Value::Null,
@@ -467,12 +458,27 @@ impl NativeChatView {
             if this.chat_menu_toggled_shut(MORE_TRIGGER, cx) {
                 return;
             }
-            let rows = vec![json!({
+            let mut rows = vec![json!({
                 "label": "Pop out",
-                "icon": "titlebar/external-link.svg",
+                "iconPath": "titlebar/external-link.svg",
                 "description": "In its own window (\u{21b5})",
                 "command": { "type": POP_OUT },
             })];
+            // A finished item's links and numbers, which its card leaves out.
+            let row = &this.inbox_catch_up()["card"]["row"];
+            if !text(row, "detailsBody").is_empty() {
+                let key = text(row, "key");
+                rows.push(json!({
+                    "label": "For agents",
+                    "iconPath": "titlebar/robot.svg",
+                    "description": match bound_key("catchUpDetails").as_str() {
+                        "" => "Links and numbers".to_string(),
+                        bound => format!("Links and numbers ({})", crate::hotkey_label::key_cap_label(bound)),
+                    },
+                    "checked": this.board.catch_up_for_agents.as_deref() == Some(key.as_str()),
+                    "command": { "type": super::work_cards::FOR_AGENTS, "key": key },
+                }));
+            }
             this.menu_side = Some(super::option_menu::MenuSide::Right);
             this.show_chat_menu(rows, more_bounds.get(), 240.0, window, cx);
         }))
@@ -668,11 +674,18 @@ impl NativeChatView {
             );
             let approval = self.catch_up_approval(&item["approval"], p, cx);
             let why = self.catch_up_why(&item["why"], false, p, cx);
+            let notice = self.catch_up_gone_notice(&item["gone"], p, cx);
+            let head = answers::approval_head(&item["approval"], p).unwrap_or(parts.head);
             let content = catch_up_row_card(
                 &row,
                 &from,
                 &age,
-                answers::approval_head(&item["approval"], p).unwrap_or(parts.head),
+                match notice {
+                    Some(notice) => (div().w_full().flex().flex_col().gap(px(12.0 * s)))
+                        .child(notice)
+                        .child(head),
+                    None => head,
+                },
                 parts.has_body.then_some(parts.column),
                 approval.into_iter().chain(why).collect(),
                 p,
@@ -862,9 +875,10 @@ impl NativeChatView {
         self.catch_up_page_card(page, live, has_list, p, cx)
     }
 
-    /// The line over a page its agent retired or replaced while the run was on it (gx-chat-core
-    /// `inbox_catch_up::gone_notice`): Retired or Replaced, what that means, and Open newest when
-    /// the newer copy is known. The page stays until the reader moves on.
+    /// The line over an item that is not open any more: its agent retired or replaced it while the
+    /// run was on it (gx-chat-core `inbox_catch_up::gone_notice`), with Open newest when the newer
+    /// copy is known, or it is a done one opened again (`looking`). It stays until the reader moves
+    /// on.
     fn catch_up_gone_notice(
         &self,
         gone: &Value,
@@ -876,9 +890,11 @@ impl NativeChatView {
         }
         let s = p.scale;
         let newest = gone["newest"]["command"].clone();
+        let line = crate::app::screenshot_mode::masked_string(text(gone, "line"));
         Some(
             div()
                 .id("inbox-catch-up-gone")
+                .with_tip(&line)
                 .w_full()
                 .flex()
                 .items_center()
@@ -905,7 +921,7 @@ impl NativeChatView {
                         .min_w_0()
                         .truncate()
                         .text_color(p.card_muted)
-                        .child(text(gone, "line")),
+                        .child(line),
                 )
                 .when(newest.is_object(), |row| {
                     row.child(
@@ -1353,22 +1369,12 @@ fn quiet_button(id: &'static str, label: &str, p: &ChatAppearance) -> gpui::Stat
         .child(label.to_string())
 }
 
-/// The fills of a quiet bar button (Snooze, Dismiss, Details): none until it is pointed at.
+/// The fills of a quiet bar button (Snooze, Dismiss): none until it is pointed at.
 fn quiet_fills(p: &ChatAppearance) -> super::appearance::ChatButtonFills {
     super::appearance::ChatButtonFills {
         rest: gpui::transparent_black(),
         ..p.neutral_button_fills()
     }
-}
-
-/// The bar's Details, which unfolds what a finished item left out (dock_row_card.rs).
-pub(super) fn details_button(
-    id: gpui::SharedString,
-    label: &str,
-    p: &ChatAppearance,
-) -> gpui::Stateful<gpui::Div> {
-    plain_button(id, label, quiet_fills(p), p)
-        .with_tip_key("Show or hide more about it", "catchUpDetails")
 }
 
 /// The bar's next step (Seen): the neutral fill one step stronger, so it stands out.

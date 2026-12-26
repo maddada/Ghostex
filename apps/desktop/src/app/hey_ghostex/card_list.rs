@@ -1,82 +1,91 @@
-//! The list on the card: the chats a message can go to.
+//! The list on the card: the chats a message can go to. The one that is picked is named in the
+//! bottom row too, beside the button that sends it there.
 
 use ghostex_hey_ghostex::words::Target;
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, FontWeight, Hsla, div, px, rgb};
+use gpui::{AnyElement, Div, FontWeight, Hsla, ScrollHandle, div, px, rgb};
 
-use super::card::{Card, app_icon};
+use super::card::Card;
+use super::card_scene::List;
 use super::chats::{Look, Mark};
-use super::state::{Talk, Why};
 use crate::app::helpers::{chrome_agent_icon_color, workspace_tab_agent_icon_path};
 use crate::app::native_sidebar::threads::{
     COORDINATOR_ROW_ICON, MAIN_COORDINATOR_GOLD_DARK, MAIN_COORDINATOR_GOLD_LIGHT,
 };
 use crate::app::screenshot_mode::masked_string;
 
+const ROW: f32 = 44.0;
 /// Six rows and a half, so it shows that there are more.
-const LIST_HEIGHT: f32 = 302.0;
-const ROW_HEIGHT: f32 = 46.0;
+const MOST: f32 = 6.5 * ROW;
+const LEAST: f32 = 2.5 * ROW;
+const ABOVE: f32 = 6.0;
+/// From the card's edge to the rows' wash.
+const SIDE: f32 = 8.0;
 /// The rows with a number, which can be said.
 const NUMBERED: usize = 9;
 const RUNNING: u32 = 0x34c759;
 
+/// How high the list is with `room` for it.
+pub(super) fn height(list: &List, room: f32) -> f32 {
+    let rows = list.targets.len() as f32 * ROW;
+    ABOVE + rows.min(MOST).min((room - ABOVE).max(LEAST))
+}
+
+pub(super) fn row_top(index: usize) -> f32 {
+    index as f32 * ROW
+}
+
+/// Where the list has to be scrolled to, so the row `index` shows whole.
+pub(super) fn scrolled_to(index: usize, scrolled: f32, high: f32) -> f32 {
+    let top = row_top(index);
+    let high = high - ABOVE;
+    if top < scrolled {
+        top
+    } else if top + ROW > scrolled + high {
+        top + ROW - high
+    } else {
+        scrolled
+    }
+}
+
 impl Card<'_> {
-    pub(super) fn choosing(&self, talk: &Talk, targets: &[Target], why: &Why) -> Div {
-        let how = if talk.recording.is_some() {
-            "Say its name or its number, or click it"
-        } else {
-            "Click one"
-        };
-        let shown = talk.shown.as_ref().filter(|_| !matches!(why, Why::Unsure));
-        let head = match shown {
-            None => self.row().child(app_icon(30.0)).child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(self.title("Who is this for?", ""))
-                    .child(self.detail(how)),
-            ),
-            Some(shown) => self.said_so(&shown.text, &shown.pictures),
-        };
-        let where_to = shown.map(|_| {
-            let said = match why {
-                Why::Moving(from) => format!(
-                    "{} will be told to drop it. Send it to:",
-                    masked_string(from.title.clone())
-                ),
-                Why::Back => "Nothing was sent. Send it to:".to_string(),
-                Why::Unsure | Why::Again => "Send it to:".to_string(),
-            };
-            self.row()
-                .mt(px(10.0))
-                .pt(px(10.0))
-                .border_t_1()
-                .border_color(self.c.hairline)
-                .justify_between()
-                .child(self.detail(&said).min_w_0().truncate())
-                .child(self.detail(how).flex_none())
-        });
-        let rows = targets
+    pub(super) fn chats(&self, list: &List, rows: &ScrollHandle) -> impl IntoElement + use<> {
+        let chats = list
+            .targets
             .iter()
             .enumerate()
-            .map(|(index, target)| self.choice(index, target, talk.looks.get(&target.id)));
+            .map(|(index, target)| self.choice(index, target, list.looks.get(&target.id)));
+        let high = self.motion.list.target.max(self.motion.list.value) - ABOVE;
         div()
-            .child(head.child(self.cancel()))
-            .children(where_to)
+            .id("hey-ghostex-chats")
+            .absolute()
+            .left(px(SIDE))
+            .right(px(SIDE))
+            .top(px(ABOVE))
+            .h(px(high.max(0.0)))
+            .overflow_y_scroll()
+            .track_scroll(rows)
             .child(
                 div()
-                    .id("hey-ghostex-chats")
-                    .mt(px(8.0))
-                    // The rows' wash reaches to the card's edge.
-                    .mx(px(-8.0))
-                    .max_h(px(LIST_HEIGHT))
-                    .overflow_y_scroll()
-                    .children(rows),
+                    .relative()
+                    // The one "Send it" sends to.
+                    .child(
+                        div()
+                            .absolute()
+                            .left_0()
+                            .right_0()
+                            .top(px(self.motion.picked.value))
+                            .h(px(ROW))
+                            .rounded(px(9.0))
+                            .bg(self.c.raised)
+                            .border_1()
+                            .border_color(self.c.hairline),
+                    )
+                    .children(chats),
             )
     }
 
     fn choice(&self, index: usize, target: &Target, look: Option<&Look>) -> AnyElement {
-        let to = target.clone();
         let place = look.map_or(target.project.as_str(), |look| look.place.as_str());
         let number = div()
             .flex()
@@ -95,14 +104,17 @@ impl Card<'_> {
             });
         let title = masked_string(target.title.clone());
         self.pressable(("hey-ghostex-chat", index), move |app, cx| {
-            app.choose_hey_ghostex_target(to.clone(), false, cx)
+            app.confirm_hey_ghostex(index, cx)
         })
         .aria_label(title.clone())
+        .relative()
         .justify_start()
-        .h(px(ROW_HEIGHT))
+        .h(px(ROW))
         .w_full()
-        .px(px(8.0))
-        .gap(px(10.0))
+        .rounded(px(9.0))
+        .pl(px(14.0))
+        .pr(px(12.0))
+        .gap(px(12.0))
         .child(number)
         .child(self.mark(look.map(|look| &look.mark)))
         .child(
@@ -115,6 +127,7 @@ impl Card<'_> {
                         .items_center()
                         .gap(px(6.0))
                         .text_size(px(13.0))
+                        .line_height(px(18.0))
                         .text_color(self.c.strong)
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(div().min_w_0().truncate().child(title))
@@ -130,16 +143,15 @@ impl Card<'_> {
                 )
                 .child(self.detail(&masked_string(place.to_string())).truncate()),
         )
-        .children(look.and_then(|look| self.computer(look)))
+        // Its computer's icon, without a name.
+        .children(
+            look.and_then(|look| look.computer)
+                .map(|glyph| glyph.element(15.0, 1.0, self.c.muted)),
+        )
         .into_any_element()
     }
 
-    /// Its computer's icon, without a name.
-    pub(super) fn computer(&self, look: &Look) -> Option<AnyElement> {
-        Some(look.computer?.element(15.0, 1.0, self.c.muted))
-    }
-
-    fn mark(&self, mark: Option<&Mark>) -> AnyElement {
+    pub(super) fn mark(&self, mark: Option<&Mark>) -> AnyElement {
         let icon = |path: &'static str, color: Hsla| {
             gpui::svg()
                 .path(path)
@@ -148,6 +160,7 @@ impl Card<'_> {
                 .text_color(color)
                 .into_any_element()
         };
+        let none = || -> Div { div().flex_none().size(px(16.0)) };
         match mark {
             Some(Mark::Crown { leads: true }) => {
                 let gold = if self.c.light {
@@ -157,12 +170,12 @@ impl Card<'_> {
                 };
                 icon(COORDINATOR_ROW_ICON, rgb(gold).into())
             }
-            Some(Mark::Crown { leads: false }) => icon(COORDINATOR_ROW_ICON, self.c.body),
+            Some(Mark::Crown { leads: false }) => icon(COORDINATOR_ROW_ICON, self.c.muted),
             Some(Mark::Agent(agent)) => match workspace_tab_agent_icon_path(agent) {
                 Some(path) => icon(path, chrome_agent_icon_color(agent).into()),
-                None => div().flex_none().size(px(16.0)).into_any_element(),
+                None => none().into_any_element(),
             },
-            None => div().flex_none().size(px(16.0)).into_any_element(),
+            None => none().into_any_element(),
         }
     }
 }

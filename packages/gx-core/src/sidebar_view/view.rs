@@ -1188,6 +1188,8 @@ pub struct SessionRow {
     pub effective_tag: Option<String>,
     pub tag_presentation: Option<TagPresentation>,
     pub last_interaction_at: Option<String>,
+    /// When the user last wrote to it (gxserver's `lastUserMessageAt`).
+    pub last_user_message_at: Option<String>,
     pub session_note: Option<String>,
     pub favicon_data_url: Option<String>,
     pub has_composer_draft: bool,

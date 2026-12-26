@@ -246,7 +246,9 @@ impl IdleWatch {
         answered: bool,
         now: i64,
     ) -> Option<IdleDue> {
-        if crate::network_status::session_offline(session) {
+        if crate::network_status::session_offline(session)
+            || crate::owner_asks::waits_for_user(session)
+        {
             self.hold(now);
             return None;
         }

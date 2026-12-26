@@ -122,6 +122,9 @@ pub fn quiet_report_stale_reason(
     if super::task_wait::active(session) {
         return Some("the thread is waiting on its own background task");
     }
+    if crate::owner_asks::waits_for_user(session) {
+        return Some("the thread is waiting for the user's answer");
+    }
     let state = super::classify_thread_live(Some(session), ThreadProgress::of(thread), now_iso);
     let holds = match report.kind {
         QuietReportKind::Stalled => state == ThreadState::Working,

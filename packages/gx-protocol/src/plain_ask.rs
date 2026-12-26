@@ -256,6 +256,24 @@ fn mesh_ask(asked: &MeshChange) -> Option<PlainAsk> {
             format!("Connect {name} to all your computers?"),
             "Agent access stays off for that computer.".to_string(),
         ),
+        (MeshChangeKind::Easy, Some(true)) => (
+            "Turn on Fall back to Easy Connect?".to_string(),
+            "Your computers then also reach each other while Tailscale is off.".to_string(),
+        ),
+        (MeshChangeKind::Easy, Some(false)) => (
+            "Turn off Fall back to Easy Connect?".to_string(),
+            "Your computers then need Tailscale to reach each other.".to_string(),
+        ),
+        _ => return None,
+    };
+    let then = match (&asked.change, asked.easy) {
+        (_, None) => then,
+        (MeshChangeKind::Add, Some(true)) => format!(
+            "{then} Fall back to Easy Connect goes on: your computers then also reach each other while Tailscale is off."
+        ),
+        (MeshChangeKind::Add, Some(false)) => format!(
+            "{then} Fall back to Easy Connect goes off: your computers then need Tailscale to reach each other."
+        ),
         _ => return None,
     };
     Some(PlainAsk {

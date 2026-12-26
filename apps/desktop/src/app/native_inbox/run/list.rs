@@ -1,6 +1,7 @@
 //! The Inbox beside an item: Urgent, every project, then Suggestions, with what is open now
 //! highlighted, what is done checked, and a section that is done folded to one line.
 
+use ghostex_gx_chat_core::extras::inbox_hints;
 use ghostex_gx_core::{
     InboxMark, InboxPart, InboxRun, InboxRunEntry, InboxRunGroup, InboxRunPhase, InboxRunProject,
     InboxRunSection, InboxSectionState, InboxStepId,
@@ -10,17 +11,21 @@ use gpui::{
     AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement as _, ParentElement as _,
     SharedString, StatefulInteractiveElement as _, Styled as _, div, px,
 };
+use gpui_component::tooltip::ManagedTooltipExt as _;
 use gpui_component::{ElementExt as _, h_flex, v_flex};
 
-use super::parts::tick_box;
+use super::parts::{key_of, tick_box};
 use super::{LIST_WIDTH, LIST_WIDTH_NARROW};
 use crate::app::element::count_badge;
 use crate::app::native_chat::zoom::chat_scale;
+use crate::app::native_inbox::menus::done_menu;
 use crate::app::native_inbox::motion::{
     Rows, Side, SplitFrame, finished_name, head_name, row_name,
 };
 use crate::app::native_inbox::page::InboxPage;
-use crate::app::native_inbox::parts::{ROW_TEXT, age, at, icon_at, suggestions_tile, urgent_tile};
+use crate::app::native_inbox::parts::{
+    ROW_TEXT, age, at, icon_at, icon_button_saying, suggestions_tile, urgent_tile,
+};
 use crate::app::native_inbox::rows::{mark, suggestion_word, text};
 use crate::app::native_sidebar::status::QUESTION_COLOR;
 use crate::app::screenshot_mode::masked_string;
@@ -455,7 +460,7 @@ impl InboxPage {
         let name = format!("inbox-run-row-{}", id.0);
         let wash = ui_hover_wash(p.foreground);
         let ring = p.focus_border;
-        let opens = run.opens(&id);
+        let opens = run.opens(&id) || run.is_done(&id);
         let (reveal, scroll, scroll_to) = (
             self.run_view.reveal.clone(),
             self.run_view.list_scroll.clone(),
@@ -543,8 +548,86 @@ impl InboxPage {
                     .child(title),
             )
             .when(entry.fresh && !done, |row| row.child(new_tag(p)))
-            .child(row_age(entry.row["at"].as_i64(), p));
+            .map(|row| match entry.mark {
+                Some(_) => self.done_row(run, entry, row, p, cx),
+                None => row.child(row_age(entry.row["at"].as_i64(), p)),
+            });
         (self.run_view.steady).row(row_name(&entry.key), row.into_any_element())
+    }
+}
+
+impl InboxPage {
+    /// The end of a done row: its age, and Restore in its place while the pointer is on the row,
+    /// which its right-click has too. One that can't be restored says why in its tip.
+    fn done_row(
+        &self,
+        run: &InboxRun,
+        entry: &InboxRunEntry,
+        row: gpui::Stateful<gpui::Div>,
+        p: &ModalPalette,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let key = entry.key.clone();
+        let restores = self.run_restores(run, entry, cx);
+        let hovered = self.run_view.hovered.as_ref() == Some(&key);
+        let menu = run.session(entry).map(|session| {
+            let restore = restores.is_ok().then_some(key.as_str());
+            done_menu(&session, &entry.row, restore)
+        });
+        let (over, menu_name) = (key.clone(), format!("inbox-run-done-menu-{key}"));
+        row.when_some(menu, |row, menu| {
+            row.on_mouse_down(
+                gpui::MouseButton::Right,
+                cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
+                    let at = gpui::Bounds::new(event.position, gpui::size(px(1.0), px(1.0)));
+                    this.show_menu(menu_name.clone(), menu.clone(), at, None, window, cx);
+                }),
+            )
+        })
+        // A tip listens for the pointer itself, so the row has one or the other.
+        .map(|row| match restores.err() {
+            Some(why) => row
+                .managed_tooltip_at(gpui_component::Placement::Bottom, move |window, cx| {
+                    crate::app::screenshot_mode::tooltip(why).build(window, cx)
+                }),
+            None => row.on_hover(cx.listener(move |this, on: &bool, _, cx| {
+                let own = this.run_view.hovered.as_ref() == Some(&over);
+                if *on != own {
+                    this.run_view.hovered = on.then(|| over.clone());
+                    cx.notify();
+                }
+            })),
+        })
+        .child(if hovered && restores.is_ok() {
+            // The key works on the row that is open.
+            let keys = match run.looking() && run.current() == Some(&InboxStepId(key.clone())) {
+                true => key_of("catchUpRead"),
+                false => String::new(),
+            };
+            h_flex()
+                .flex_shrink_0()
+                .min_w(at(28.0))
+                .justify_end()
+                .child(
+                    icon_button_saying(
+                        format!("inbox-run-restore-{key}"),
+                        "titlebar/arrow-back-up.svg",
+                        "Restore",
+                        (inbox_hints::RESTORE_ICON, keys),
+                        gpui_component::Placement::Bottom,
+                        p,
+                    )
+                    .size(at(24.0))
+                    .mr(at(-4.0))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.restore_run_item(key.clone(), cx);
+                    })),
+                )
+                .into_any_element()
+        } else {
+            row_age(entry.row["at"].as_i64(), p)
+        })
     }
 }
 

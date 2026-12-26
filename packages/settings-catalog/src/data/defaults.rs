@@ -213,6 +213,7 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("devServersTitlebarButtonHidden", J::Bool(false)),
     ("extensionsTitlebarButtonHidden", J::Bool(false)),
     ("gitActionsTitlebarButtonHidden", J::Bool(false)),
+    ("workTitlebarButtonHidden", J::Bool(false)),
     // CDXC:Extensions 2026-10-01 DECISION: Actions is off by default (built_in_extensions.rs).
     ("actionsHidden", J::Bool(true)),
     // CDXC:CloudBoxes 2026-11-02 DECISION: Cloud Boxes is on by default everywhere (D11, official_extensions.rs); `cloudBoxesEnabled` replaces `cloudBoxesHidden`, whose saved `true` default would have kept it off.

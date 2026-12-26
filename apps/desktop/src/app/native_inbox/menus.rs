@@ -14,7 +14,9 @@ use super::page::InboxPage;
 use super::parts::{icon_button, small_button};
 use super::rows::text;
 use crate::GhostexGpuiApp;
-use crate::app::gx_store::{InboxItemRef, InboxSweep, InboxWrite, can_read_pings, offered};
+use crate::app::gx_store::{
+    InboxItemRef, InboxSweep, InboxWrite, can_read_pings, can_sweep, offered,
+};
 use crate::app::native_sidebar::menus::{
     MenuOwner, SidebarMenuAlign, SidebarMenuOpener, press_position, record_menu_owner,
 };
@@ -71,7 +73,8 @@ pub(super) fn choices(session: &SessionKey, row: &Value) -> Vec<Value> {
 
 /// What a row's ⋯ and right-click have, and with `on_screen` the ⋯ of the item that is open in
 /// Catch up, whose bar has Approve, Reply, Snooze and Seen, and whose page has its own Ask for
-/// changes. `key` names the item; `gone` when it was answered somewhere else.
+/// changes. `key` names the item; `gone` when it was answered somewhere else; `agents_shown` when its
+/// card shows its links and numbers.
 ///
 /// Which rows and in what order is the item's own `menu` (gx-chat-core `extras/inbox_menu.rs`), the
 /// same one its row has in the chat.
@@ -81,6 +84,7 @@ pub(super) fn item_menu(
     key: &str,
     on_screen: bool,
     gone: bool,
+    agents_shown: bool,
 ) -> Vec<Value> {
     let command = |op: &str| {
         json!({
@@ -114,6 +118,17 @@ pub(super) fn item_menu(
     let item = |label: &str, icon: &str, command: Value| {
         Some(json!({ "label": label, "icon": icon, "command": command }))
     };
+    // Named here and not in the item's own `menu`, where a phone from before it would draw a row that
+    // does nothing (gx-chat-core `extras/inbox_catch_up/items.rs` `menu_of`).
+    let for_agents = (!text(row, "forAgents").is_empty()).then(|| {
+        json!({
+            "label": "For agents",
+            "icon": "robot",
+            "tooltip": "Show the links and numbers agents use, such as pull requests and work numbers.",
+            "checked": on_screen && agents_shown,
+            "command": write("forAgents"),
+        })
+    });
     let menu = row["menu"].as_array().filter(|_| !answered);
     let Some(menu) = menu else {
         // Sending, answered elsewhere, or from a Ghostex that lists no menu with its items yet.
@@ -126,6 +141,7 @@ pub(super) fn item_menu(
             .into_iter()
             .chain(own_page)
             .chain(dismiss)
+            .chain(for_agents.filter(|_| on_screen))
             .collect();
     };
     let rows = menu.iter().filter_map(|entry| {
@@ -170,7 +186,22 @@ pub(super) fn item_menu(
             _ => None,
         }
     });
-    headed(rows.chain(own_page).collect())
+    headed(rows.chain(own_page).chain(for_agents).collect())
+}
+
+/// The right-click menu of a done row in Catch up's list. `restore` names the item when it can be
+/// open again.
+pub(super) fn done_menu(session: &SessionKey, row: &Value, restore: Option<&str>) -> Vec<Value> {
+    let restore = restore.map(|key| {
+        json!({
+            "label": "Restore",
+            "icon": "arrow-back-up",
+            "command": { "type": "inboxMenu", "op": "restore", "key": key },
+        })
+    });
+    (restore.into_iter())
+        .chain(item_menu(session, row, "", false, true, false))
+        .collect()
 }
 
 /// Leaves out a heading with nothing under it, and the only one there is.
@@ -241,10 +272,27 @@ fn sweep_rows<'a>(
     });
     let sweeps = offered(projects).into_iter().map(|sweep| {
         let (label, icon) = sweep.menu_row();
-        let command = json!({ "type": "inboxMenu", "op": "sweep", "sweep": sweep.name() });
-        row(label, icon, sweep.hint(), command)
+        row(label, icon, sweep.hint(), sweep_command(sweep))
     });
     read.into_iter().chain(sweeps).collect()
+}
+
+fn sweep_command(sweep: InboxSweep) -> Value {
+    json!({ "type": "inboxMenu", "op": "sweep", "sweep": sweep.name() })
+}
+
+/// The ⋯ of Suggestions, which are every project's.
+pub(super) fn suggestions_menu<'a>(
+    mut projects: impl Iterator<Item = &'a InboxProject>,
+) -> Vec<Value> {
+    let sweep = InboxSweep::DismissSuggestions;
+    if !projects.any(|project| can_sweep(project, sweep)) {
+        return Vec::new();
+    }
+    let (label, icon) = sweep.menu_row();
+    let mut command = sweep_command(sweep);
+    command["all"] = json!(true);
+    vec![json!({ "label": label, "icon": icon, "tooltip": sweep.hint(), "command": command })]
 }
 
 /// The top bar's ⋯: what goes for every project shown.
@@ -449,6 +497,8 @@ impl GhostexGpuiApp {
                 };
                 self.write_in_inbox_run(text(command, "key"), write, cx);
             }
+            "forAgents" => self.toggle_inbox_run_for_agents(text(command, "key"), cx),
+            "restore" => self.inbox_run_restore(text(command, "key"), cx),
             "copy" => {
                 let words = text(command, "text").to_string();
                 cx.write_to_clipboard(gpui::ClipboardItem::new_string(words));

@@ -398,7 +398,9 @@ impl GhostexGpuiApp {
                 let view =
                     cx.new(|cx| GpuiNoticeModalWindow::new(palette, host, items, window, cx));
                 *out.borrow_mut() = Some(view.clone());
-                let frame = cx.new(|_| crate::app::window::ModalWindowFrame::new(view, palette));
+                let frame = cx.new(|_| {
+                    crate::app::window::ModalWindowFrame::new(view, palette).on_card(None)
+                });
                 cx.new(|cx| {
                     gpui_component::Root::new(frame, window, cx).bg(gpui::transparent_black())
                 })

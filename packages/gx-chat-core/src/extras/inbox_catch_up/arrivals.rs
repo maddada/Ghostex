@@ -44,6 +44,10 @@ fn note_card(
     statuses: &[Value],
     retired: &std::collections::BTreeSet<String>,
 ) {
+    // Behind a done one that is being looked at, the card is not on screen.
+    if run.looking.is_some() {
+        return;
+    }
     let current = now(run, rows, statuses, retired)
         .current
         .map(str::to_string);
