@@ -94,7 +94,16 @@ impl NativeChatView {
             PillLabel::Short => pill["shortLabel"].as_str(),
             PillLabel::IconOnly => None,
         }
-        .map(str::to_owned);
+        .and_then(|label| {
+            self.band_label(
+                super::pills_strip::SQUEEZE_CHIPS,
+                label,
+                FontWeight::NORMAL,
+                13.0,
+                p,
+                cx,
+            )
+        });
         let open = self.chat_menu_is_open(SAVED_DRAFT_TRIGGER);
         let bounds = self.pill_bounds.saved_draft.clone();
         let measured = bounds.clone();

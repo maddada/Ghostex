@@ -158,7 +158,6 @@ pub fn mask_document(document: &mut crate::document::Document, kept: &mut Masked
         pending_attachments,
         incoming_draft,
         saved_draft_pill,
-        compact_hint,
         compact_before_send,
         clear_armed,
         native_switch,
@@ -443,7 +442,6 @@ pub fn mask_document(document: &mut crate::document::Document, kept: &mut Masked
     );
     part(kept, "suggestions", &[], suggestions, &mut twins);
     part(kept, "savedDraftPill", &[], saved_draft_pill, &mut twins);
-    part(kept, "compactHint", &[], compact_hint, &mut twins);
     part(
         kept,
         "compactBeforeSend",

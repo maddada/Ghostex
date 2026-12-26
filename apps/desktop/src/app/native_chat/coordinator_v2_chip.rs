@@ -115,7 +115,14 @@ impl NativeChatView {
                         .flex_shrink_0()
                         .text_color(ink.opacity(0.9)),
                 )
-                .child(label)
+                .children(self.band_label(
+                    super::pills_strip::SQUEEZE_CHIPS,
+                    label,
+                    FontWeight::MEDIUM,
+                    12.5,
+                    p,
+                    cx,
+                ))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
                     if queued {
