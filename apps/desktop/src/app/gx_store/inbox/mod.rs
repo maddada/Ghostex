@@ -35,6 +35,9 @@ use crate::app::model::GpuiRemoteGxserverRequestTarget;
 
 /// How long an answer can be taken back, as Catch up's (gx-chat-core `inbox_catch_up/held.rs`).
 pub(crate) const UNDO: Duration = Duration::from_millis(5_000);
+/// How long a press that takes many rows can be taken back from the list, as in the chat
+/// (gx-chat-core `UNDO_TOAST_MS`) and on the phone; in Catch up, as long as it is open.
+const UNDO_MANY: Duration = Duration::from_millis(8_000);
 /// How soon a list that could not be read is asked for again, and the longest it comes to wait.
 const RETRY_FIRST: Duration = Duration::from_secs(2);
 const RETRY_LONGEST: Duration = Duration::from_secs(60);

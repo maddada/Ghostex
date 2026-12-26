@@ -68,6 +68,11 @@ impl Step {
     }
 }
 
+/// Whether the newest step took several items at once.
+pub(super) fn took_many(steps: &[Step]) -> bool {
+    steps.last().is_some_and(|step| step.ids.len() > 1)
+}
+
 /// Notes `step`, and has the notice drawn again when its Undo is over.
 pub(super) fn note(state: &mut ChatState, context: &ChatContext, mut step: Step) {
     if !step.approval.is_empty() {
