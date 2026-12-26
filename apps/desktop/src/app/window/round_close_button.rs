@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 static CLOSE_BUTTONS_ON_RIGHT: AtomicBool = AtomicBool::new(false);
 
 /// Reads `closeButtonsOnRight` from the settings object (off when unset: the catalog default).
-pub(crate) fn refresh_close_button_side(object: &serde_json::Map<String, serde_json::Value>) {
+pub fn refresh_close_button_side(object: &serde_json::Map<String, serde_json::Value>) {
     CLOSE_BUTTONS_ON_RIGHT.store(
         object
             .get("closeButtonsOnRight")
@@ -24,7 +24,7 @@ pub(crate) fn refresh_close_button_side(object: &serde_json::Map<String, serde_j
 
 /// Whether dialogs and toasts draw their close X at the top left: macOS, unless Close buttons on
 /// the right is on.
-pub(crate) fn close_buttons_on_left() -> bool {
+pub fn close_buttons_on_left() -> bool {
     cfg!(target_os = "macos") && !CLOSE_BUTTONS_ON_RIGHT.load(Ordering::Relaxed)
 }
 
@@ -34,7 +34,7 @@ pub(crate) fn close_buttons_on_left() -> bool {
 /// 2026-11-08 follow-up, User: "the x button here is so dim i can't tell there's an x without squinting please make it 1px thicker here and for the toasts in the gpui app". The × is drawn 1px thicker on both buttons (`round-close-x.svg`: 1.83px at its 11px size; the toast's was 0.67px at 8px) and its gray is a step darker (dark: 0x2b2b2b to 0x151515; light: 0x4a4a4a to 0x2a2a2a) so it separates from the circle; the circle keeps its fill and border.
 /// 2026-11-08 follow-up, User: "make both have the same as the board remove one". The toast's dismiss button is the board card's remove button: the same 20px circle, 11px × and colours, from this one module.
 /// User, of the toast's close button: solid black stood out against the frosted toasts; it should be light gray so it fits the see-through UI. The fill keeps some of what is behind it in dark and light alike, its hover is a step stronger, and the × is dark gray so it still reads on the light fill.
-pub(crate) fn gpui_app_toast_close_button_color(light: bool) -> Hsla {
+pub fn gpui_app_toast_close_button_color(light: bool) -> Hsla {
     if light {
         rgb(0xe2e2e2).opacity(0.80).into()
     } else {
@@ -42,7 +42,7 @@ pub(crate) fn gpui_app_toast_close_button_color(light: bool) -> Hsla {
     }
 }
 
-pub(crate) fn gpui_app_toast_close_button_hover_color(light: bool) -> Hsla {
+pub fn gpui_app_toast_close_button_hover_color(light: bool) -> Hsla {
     if light {
         rgb(0xd2d2d2).opacity(0.92).into()
     } else {
@@ -50,7 +50,7 @@ pub(crate) fn gpui_app_toast_close_button_hover_color(light: bool) -> Hsla {
     }
 }
 
-pub(crate) fn gpui_app_toast_close_button_border_color(light: bool) -> Hsla {
+pub fn gpui_app_toast_close_button_border_color(light: bool) -> Hsla {
     if light {
         rgb(0x000000).opacity(0.10).into()
     } else {
@@ -58,7 +58,7 @@ pub(crate) fn gpui_app_toast_close_button_border_color(light: bool) -> Hsla {
     }
 }
 
-pub(crate) fn gpui_app_toast_close_button_icon_color(light: bool) -> Hsla {
+pub fn gpui_app_toast_close_button_icon_color(light: bool) -> Hsla {
     if light {
         rgb(0x2a2a2a).into()
     } else {
@@ -67,10 +67,10 @@ pub(crate) fn gpui_app_toast_close_button_icon_color(light: bool) -> Hsla {
 }
 
 /// The circle's size, shared by the board card's remove button and the toast's dismiss button.
-pub(crate) const ROUND_CLOSE_BUTTON_SIZE: f32 = 20.0;
+pub const ROUND_CLOSE_BUTTON_SIZE: f32 = 20.0;
 
 /// The × inside the circle, scaled by `scale` (the board's chat scale; the toast draws at 1.0).
-pub(crate) fn round_close_x_icon(scale: f32, color: Hsla) -> Svg {
+pub fn round_close_x_icon(scale: f32, color: Hsla) -> Svg {
     svg()
         .size(px(11.0 * scale))
         .path("titlebar/round-close-x.svg")

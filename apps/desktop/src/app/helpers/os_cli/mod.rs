@@ -11,11 +11,11 @@ pub(crate) mod attention_and_menu_bar;
 pub(crate) mod cli_install;
 pub(crate) mod cli_settings_actions;
 pub(crate) mod cli_status;
-pub(crate) mod command_exec;
+pub(crate) use ghostex_desktop_base::app::helpers::os_cli::command_exec;
 pub(crate) mod cua_driver_job;
 pub(crate) mod cua_driver_skill;
 pub(crate) mod cua_driver_status;
-pub(crate) mod disclaimed_spawn;
+pub(crate) use ghostex_desktop_base::app::helpers::os_cli::disclaimed_spawn;
 pub(crate) mod folder_stats_and_zmx;
 pub(crate) mod install_job;
 pub(crate) mod keyboard_router;
@@ -31,13 +31,13 @@ pub(crate) mod source_code_server_port_holder;
 pub(crate) mod source_code_server_spawn;
 pub(crate) mod spaceo_job;
 pub(crate) mod spaceo_status;
-pub(crate) mod spawn_reaped;
+pub(crate) use ghostex_desktop_base::app::helpers::os_cli::spawn_reaped;
 pub(crate) mod tool_permissions;
-pub(crate) mod tool_updates;
+pub(crate) use ghostex_desktop_base::app::helpers::os_cli::tool_updates;
 #[cfg(target_os = "windows")]
 pub(crate) mod windows_notifications;
 #[cfg(target_os = "windows")]
-pub(crate) mod windows_open_with;
+pub(crate) use ghostex_desktop_base::app::helpers::os_cli::windows_open_with;
 
 pub(crate) use app_state_persistence::*;
 pub(crate) use attention_and_menu_bar::*;

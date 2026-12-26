@@ -14,7 +14,7 @@ const SERVER: &str = "gxserver.exe";
 const CLI: &str = "ghostex.exe";
 
 /// Links the installed app's `resources\native\ghostex.exe`, after Velopack installs or updates the app and on every start.
-pub(crate) fn link_installed_cli() {
+pub fn link_installed_cli() {
     let Some(app_dir) = std::env::current_exe()
         .ok()
         .and_then(|executable| executable.parent().map(Path::to_path_buf))
@@ -39,7 +39,7 @@ pub(crate) fn link_installed_cli() {
 /// CDXC:Release 2026-10-23 WHY:
 /// The installer package cannot hold links, so the CLI is made on the user's PC. A hard link needs no admin rights or Developer Mode, unlike a symbolic link, and Windows reports it under its own name, so the program still starts as the CLI. It keeps the program it was made from when gxserver.exe is replaced, so every place that replaces gxserver.exe links again; checking on every start also repairs a portable copy and a link an antivirus removed. A running CLI keeps its image open, and Windows lets that be renamed but not deleted or overwritten, so an old one moves into `retired_root` first. A drive without hard links (FAT, exFAT) gets a copy.
 /// SEE-ALSO: windows_updater.rs, windows_terminal_backend/native_package.rs, tooling/install-windows-gpui.ps1.
-pub(crate) fn link_cli(bin_dir: &Path, retired_root: &Path) -> io::Result<()> {
+pub fn link_cli(bin_dir: &Path, retired_root: &Path) -> io::Result<()> {
     const ERROR_INVALID_FUNCTION: i32 = 1;
     const ERROR_NOT_SUPPORTED: i32 = 50;
     let server = bin_dir.join(SERVER);

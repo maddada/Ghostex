@@ -12,17 +12,17 @@
 use gpui::{Bounds, Pixels, Point, point, px};
 
 /// A native window reference: the NSView on macOS, the HWND on Windows, the X11 window id on Linux.
-pub(crate) type NativeWindow = usize;
+pub type NativeWindow = usize;
 
 /// The app the user was in before Ghostex Capture was used, to capture as "current app".
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct FrontmostApp {
+pub struct FrontmostApp {
     /// macOS process id, Windows HWND, or X11 window id; 0 when unknown.
-    pub(crate) id: i64,
+    pub id: i64,
 }
 
 /// Whether this desktop session can host the floating button.
-pub(crate) fn supported() -> bool {
+pub fn supported() -> bool {
     #[cfg(target_os = "linux")]
     {
         std::env::var_os("WAYLAND_DISPLAY").is_none() && std::env::var_os("DISPLAY").is_some()
@@ -90,7 +90,7 @@ unsafe extern "C" {
 
 /// Makes a freshly opened window float over other apps and every desktop; `keyable` windows take
 /// the keyboard.
-pub(crate) fn prepare_floating_window(native: NativeWindow, keyable: bool) {
+pub fn prepare_floating_window(native: NativeWindow, keyable: bool) {
     #[cfg(target_os = "macos")]
     unsafe {
         GhostexGpuiCapturePrepareFloatingWindow(native as *mut std::ffi::c_void, keyable)
@@ -103,7 +103,7 @@ pub(crate) fn prepare_floating_window(native: NativeWindow, keyable: bool) {
 
 /// Moves and sizes a window to `frame` in GPUI's global space. `scale` is the window's scale
 /// factor (device pixels per point) for the backends that place windows in device pixels.
-pub(crate) fn set_window_frame(native: NativeWindow, frame: Bounds<Pixels>, scale: f32) {
+pub fn set_window_frame(native: NativeWindow, frame: Bounds<Pixels>, scale: f32) {
     #[cfg(target_os = "macos")]
     {
         let _ = scale;
@@ -125,7 +125,7 @@ pub(crate) fn set_window_frame(native: NativeWindow, frame: Bounds<Pixels>, scal
 
 /// Lays a prepared window over the whole of `screen` (GPUI's global space), above the menu bar and
 /// the Dock: the area-selection overlay. Elsewhere the window already opened at that frame.
-pub(crate) fn cover_screen(native: NativeWindow, screen: Bounds<Pixels>) {
+pub fn cover_screen(native: NativeWindow, screen: Bounds<Pixels>) {
     #[cfg(target_os = "macos")]
     unsafe {
         GhostexGpuiCaptureCoverScreen(
@@ -143,12 +143,12 @@ pub(crate) fn cover_screen(native: NativeWindow, screen: Bounds<Pixels>) {
 /// The part of a see-through window that takes clicks: what is drawn there has round corners, and a
 /// shadow `around` it.
 #[derive(Clone, Copy)]
-pub(crate) struct Region {
-    pub(crate) bounds: Bounds<Pixels>,
-    pub(crate) radius: Pixels,
-    pub(crate) around: Pixels,
+pub struct Region {
+    pub bounds: Bounds<Pixels>,
+    pub radius: Pixels,
+    pub around: Pixels,
     /// Whether what is behind the window shows through it (`own_window::see_through_windows`).
-    pub(crate) see_through: bool,
+    pub see_through: bool,
 }
 
 /// Lets clicks through a see-through window everywhere but in `region`.
@@ -156,7 +156,7 @@ pub(crate) struct Region {
 /// macOS has no such region, so there the window takes the mouse only while it is over it.
 /// Windows cuts the window to the region, so there the shadow takes clicks too. So does X11 without
 /// a compositing manager, where the rest of the window would be black, and there is no shadow.
-pub(crate) fn set_window_region(native: NativeWindow, region: Option<Region>, scale: f32) {
+pub fn set_window_region(native: NativeWindow, region: Option<Region>, scale: f32) {
     #[cfg(target_os = "macos")]
     {
         let bounds = region.map(|it| it.bounds).unwrap_or_default();
@@ -182,7 +182,7 @@ pub(crate) fn set_window_region(native: NativeWindow, region: Option<Region>, sc
 }
 
 /// Puts a prepared window over the ones `cover_screen` laid on the screens.
-pub(crate) fn raise_window(native: NativeWindow) {
+pub fn raise_window(native: NativeWindow) {
     #[cfg(target_os = "macos")]
     unsafe {
         GhostexGpuiCaptureRaiseWindow(native as *mut std::ffi::c_void)
@@ -195,7 +195,7 @@ pub(crate) fn raise_window(native: NativeWindow) {
 
 /// Lets a window be resized from its edges, no smaller than `min`. GPUI gives a window with no
 /// title bar no resize edges on macOS, whatever `is_resizable` says; elsewhere that option does it.
-pub(crate) fn make_resizable(native: NativeWindow, min: gpui::Size<Pixels>) {
+pub fn make_resizable(native: NativeWindow, min: gpui::Size<Pixels>) {
     #[cfg(target_os = "macos")]
     unsafe {
         GhostexGpuiCaptureMakeResizable(
@@ -211,7 +211,7 @@ pub(crate) fn make_resizable(native: NativeWindow, min: gpui::Size<Pixels>) {
 /// Where a window is and how big, in the space `set_window_frame` places it in, read from the OS
 /// so it works from inside the window's own event handlers too. `None` where GPUI's own
 /// `Window::bounds` is used instead.
-pub(crate) fn window_frame(native: NativeWindow) -> Option<Bounds<Pixels>> {
+pub fn window_frame(native: NativeWindow) -> Option<Bounds<Pixels>> {
     #[cfg(target_os = "macos")]
     {
         let [mut x, mut y, mut width, mut height] = [0f64; 4];
@@ -240,7 +240,7 @@ pub(crate) fn window_frame(native: NativeWindow) -> Option<Bounds<Pixels>> {
 
 /// Whether the window is minimised. Only Windows minimises the floating page window on its own
 /// (it is a child window everywhere else), so elsewhere this is false.
-pub(crate) fn window_minimized(native: NativeWindow) -> bool {
+pub fn window_minimized(native: NativeWindow) -> bool {
     #[cfg(target_os = "windows")]
     return unsafe { windows_sys::Win32::UI::WindowsAndMessaging::IsIconic(native as _) } != 0;
     #[cfg(not(target_os = "windows"))]
@@ -252,7 +252,7 @@ pub(crate) fn window_minimized(native: NativeWindow) -> bool {
 
 /// Whether each display has its own Spaces, where a window that belongs to another (a child
 /// window) can only be shown on its owner's display. False where displays share one desktop.
-pub(crate) fn screens_have_separate_spaces() -> bool {
+pub fn screens_have_separate_spaces() -> bool {
     #[cfg(target_os = "macos")]
     {
         unsafe { GhostexGpuiScreensHaveSeparateSpaces() }
@@ -265,7 +265,7 @@ pub(crate) fn screens_have_separate_spaces() -> bool {
 
 /// Whether the primary mouse button is held, so a window drag may still be going. False where it
 /// cannot be read.
-pub(crate) fn primary_mouse_button_down() -> bool {
+pub fn primary_mouse_button_down() -> bool {
     #[cfg(target_os = "macos")]
     {
         unsafe { GhostexGpuiPrimaryMouseButtonDown() }
@@ -282,7 +282,7 @@ pub(crate) fn primary_mouse_button_down() -> bool {
 
 /// Takes a child window off the window it belongs to (macOS), so the owner coming to the front
 /// never shows it while it is hidden. Elsewhere a hidden window stays hidden on its own.
-pub(crate) fn detach_from_parent(native: NativeWindow) {
+pub fn detach_from_parent(native: NativeWindow) {
     #[cfg(target_os = "macos")]
     unsafe {
         GhostexGpuiDetachChildWindow(native as *mut std::ffi::c_void)
@@ -295,14 +295,14 @@ pub(crate) fn detach_from_parent(native: NativeWindow) {
 /// button is up (CDXC:AppModal 2026-11-25 in GpuiGhostexCapture.m). Nothing for a window without
 /// a parent. macOS only, as its one caller (`child_window_drag_region`) is.
 #[cfg(all(target_os = "macos", not(ghostex_web)))]
-pub(crate) fn detach_from_parent_while_dragged(native: NativeWindow) {
+pub fn detach_from_parent_while_dragged(native: NativeWindow) {
     unsafe { GhostexGpuiDetachChildWindowWhileDragged(native as *mut std::ffi::c_void) };
 }
 
 /// Whether the window is a child window of another now (macOS). A page window left on a display
 /// its parent's child cannot be shown on is not (CDXC:SessionChat 2026-12-01 in
 /// GpuiGhostexCapture.m); elsewhere windows are never taken off their owner, so this is true.
-pub(crate) fn has_parent(native: NativeWindow) -> bool {
+pub fn has_parent(native: NativeWindow) -> bool {
     #[cfg(target_os = "macos")]
     {
         unsafe { GhostexGpuiWindowHasParent(native as *mut std::ffi::c_void) }
@@ -318,7 +318,7 @@ pub(crate) fn has_parent(native: NativeWindow) -> bool {
 /// carried by it when it sits on a display a child window cannot be shown on (CDXC:SessionChat
 /// 2026-12-01 in GpuiGhostexCapture.m).
 #[cfg(all(target_os = "macos", not(ghostex_web)))]
-pub(crate) fn attach_page_window_to_main_window(
+pub fn attach_page_window_to_main_window(
     native: NativeWindow,
     main_native_view: *mut std::ffi::c_void,
 ) {
@@ -331,7 +331,7 @@ pub(crate) fn attach_page_window_to_main_window(
 /// Unlike `prepare_floating_window` the window keeps its titlebar, its buttons and its place in
 /// the taskbar and on its own desktop: a session's own window's Pin (app/session_popup/). Not
 /// offered on Wayland (`supported`), which has no such state.
-pub(crate) fn set_window_stays_on_top(native: NativeWindow, on_top: bool) {
+pub fn set_window_stays_on_top(native: NativeWindow, on_top: bool) {
     #[cfg(target_os = "macos")]
     unsafe {
         GhostexGpuiSetWindowStaysOnTop(native as *mut std::ffi::c_void, on_top)
@@ -345,7 +345,7 @@ pub(crate) fn set_window_stays_on_top(native: NativeWindow, on_top: bool) {
 /// Lets a window opened at a fixed size be resized again, no smaller than `min` (device pixels).
 /// Linux only: a tiling window manager floats a window whose size is fixed when it maps, and keeps
 /// it floating once the limit is lifted; elsewhere the window was never fixed.
-pub(crate) fn release_fixed_size(native: NativeWindow, min: (u32, u32)) {
+pub fn release_fixed_size(native: NativeWindow, min: (u32, u32)) {
     #[cfg(target_os = "linux")]
     x11::release_fixed_size(native, min);
     #[cfg(not(target_os = "linux"))]
@@ -353,7 +353,7 @@ pub(crate) fn release_fixed_size(native: NativeWindow, min: (u32, u32)) {
 }
 
 /// Gives a keyable window the keyboard again.
-pub(crate) fn focus_window(native: NativeWindow) {
+pub fn focus_window(native: NativeWindow) {
     #[cfg(target_os = "macos")]
     unsafe {
         GhostexGpuiCaptureFocusWindow(native as *mut std::ffi::c_void)
@@ -366,7 +366,7 @@ pub(crate) fn focus_window(native: NativeWindow) {
 
 /// Hides a window for a capture, so no part of it can show in the picture. Returns whether it had
 /// the keyboard, for `show_window` to give it back.
-pub(crate) fn hide_window(native: NativeWindow) -> bool {
+pub fn hide_window(native: NativeWindow) -> bool {
     #[cfg(target_os = "macos")]
     return unsafe { GhostexGpuiCaptureHideWindow(native as *mut std::ffi::c_void) };
     #[cfg(target_os = "windows")]
@@ -376,7 +376,7 @@ pub(crate) fn hide_window(native: NativeWindow) -> bool {
 }
 
 /// Shows a window `hide_window` hid, giving it the keyboard when `focus`.
-pub(crate) fn show_window(native: NativeWindow, focus: bool) {
+pub fn show_window(native: NativeWindow, focus: bool) {
     #[cfg(target_os = "macos")]
     unsafe {
         GhostexGpuiCaptureShowWindow(native as *mut std::ffi::c_void, focus)
@@ -388,7 +388,7 @@ pub(crate) fn show_window(native: NativeWindow, focus: bool) {
 }
 
 /// The pointer in GPUI's global space, read from the OS.
-pub(crate) fn pointer(scale: f32) -> Option<Point<Pixels>> {
+pub fn pointer(scale: f32) -> Option<Point<Pixels>> {
     #[cfg(target_os = "macos")]
     {
         let _ = scale;
@@ -408,7 +408,7 @@ pub(crate) fn pointer(scale: f32) -> Option<Point<Pixels>> {
 
 /// [`pointer`], and whether its primary button is held. For any thread. On Wayland it follows the
 /// pointer only over X11 windows.
-pub(crate) fn pen_pointer(scale: f32) -> Option<(Point<Pixels>, bool)> {
+pub fn pen_pointer(scale: f32) -> Option<(Point<Pixels>, bool)> {
     #[cfg(target_os = "macos")]
     {
         let _ = scale;
@@ -430,7 +430,7 @@ pub(crate) fn pen_pointer(scale: f32) -> Option<(Point<Pixels>, bool)> {
 }
 
 /// The app the user is in right now, unless it is Ghostex itself: then the last other app.
-pub(crate) fn frontmost_app() -> FrontmostApp {
+pub fn frontmost_app() -> FrontmostApp {
     #[cfg(target_os = "macos")]
     {
         FrontmostApp {
@@ -449,7 +449,7 @@ pub(crate) fn frontmost_app() -> FrontmostApp {
 
 /// Starts remembering the last app in front that is not Ghostex, where the OS cannot tell it after
 /// a click on the floating button activated Ghostex.
-pub(crate) fn start_frontmost_tracking() {
+pub fn start_frontmost_tracking() {
     #[cfg(target_os = "windows")]
     windows::start_foreground_tracking();
 }
@@ -473,7 +473,7 @@ mod windows {
     static LAST_FOREGROUND: AtomicIsize = AtomicIsize::new(0);
     static TRACKING: AtomicBool = AtomicBool::new(false);
 
-    pub(super) fn prepare(native: usize, _keyable: bool) {
+    pub fn prepare(native: usize, _keyable: bool) {
         let hwnd = native as HWND;
         unsafe {
             // GPUI makes a pop-up owned by the Ghostex window that was active when it opened;
@@ -493,7 +493,7 @@ mod windows {
 
     /// CDXC:PlatformSupport 2026-11-19 WHY:
     /// Moving a window leaves it in its band, as the macOS move does. This always passed `HWND_TOPMOST`, so the floating page window, once a drag ended where it had to be put back (`frame::settle`), and an unpinned session window resized by Expand or Shrink became topmost: they floated over other apps, and the page window's ⋯ menu, a non-topmost pop-up it owns, stacked behind it. A floating capture window is topmost from `prepare` and is still raised to the top of that band here.
-    pub(super) fn set_frame(native: usize, frame: Bounds<Pixels>, scale: f32) {
+    pub fn set_frame(native: usize, frame: Bounds<Pixels>, scale: f32) {
         use windows_sys::Win32::UI::WindowsAndMessaging::{
             GWL_EXSTYLE, GetWindowLongPtrW, SWP_NOZORDER, WS_EX_TOPMOST,
         };
@@ -520,7 +520,7 @@ mod windows {
 
     /// CDXC:SessionChat 2026-11-26 WHY:
     /// This always answered "not held" on Windows, so a Live page window dragged or resized and then held still for half a second mid-drag was "put back" (`frame::settle`) while the button was still down. `GetAsyncKeyState` reads the physical buttons, so with the buttons swapped in Settings the primary one is the right button.
-    pub(super) fn primary_mouse_button_down() -> bool {
+    pub fn primary_mouse_button_down() -> bool {
         use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
             GetAsyncKeyState, VK_LBUTTON, VK_RBUTTON,
         };
@@ -534,7 +534,7 @@ mod windows {
         state as u16 & 0x8000 != 0
     }
 
-    pub(super) fn set_region(native: usize, region: Option<super::Region>, scale: f32) {
+    pub fn set_region(native: usize, region: Option<super::Region>, scale: f32) {
         use windows_sys::Win32::Graphics::Gdi::{CreateRectRgn, SetWindowRgn};
         let device = |value: Pixels| (f32::from(value) * scale).round() as i32;
         let around = region.map(|region| region.bounds.dilate(region.around));
@@ -555,11 +555,11 @@ mod windows {
         }
     }
 
-    pub(super) fn focus(native: usize) {
+    pub fn focus(native: usize) {
         unsafe { SetForegroundWindow(native as HWND) };
     }
 
-    pub(super) fn set_stays_on_top(native: usize, on_top: bool) {
+    pub fn set_stays_on_top(native: usize, on_top: bool) {
         unsafe {
             SetWindowPos(
                 native as HWND,
@@ -573,14 +573,14 @@ mod windows {
         }
     }
 
-    pub(super) fn hide(native: usize) -> bool {
+    pub fn hide(native: usize) -> bool {
         let hwnd = native as HWND;
         let had_focus = unsafe { GetForegroundWindow() } == hwnd;
         unsafe { ShowWindow(hwnd, SW_HIDE) };
         had_focus
     }
 
-    pub(super) fn show(native: usize, focus: bool) {
+    pub fn show(native: usize, focus: bool) {
         let hwnd = native as HWND;
         unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
         if focus {
@@ -588,7 +588,7 @@ mod windows {
         }
     }
 
-    pub(super) fn pointer(scale: f32) -> Option<Point<Pixels>> {
+    pub fn pointer(scale: f32) -> Option<Point<Pixels>> {
         let mut position = POINT { x: 0, y: 0 };
         (unsafe { GetCursorPos(&mut position) } != 0)
             .then(|| point(px(position.x as f32 / scale), px(position.y as f32 / scale)))
@@ -600,7 +600,7 @@ mod windows {
         pid == unsafe { GetCurrentProcessId() }
     }
 
-    pub(super) fn frontmost() -> FrontmostApp {
+    pub fn frontmost() -> FrontmostApp {
         let hwnd = unsafe { GetForegroundWindow() };
         if !hwnd.is_null() && !is_own(hwnd) {
             return FrontmostApp { id: hwnd as i64 };
@@ -610,7 +610,7 @@ mod windows {
         }
     }
 
-    pub(super) fn start_foreground_tracking() {
+    pub fn start_foreground_tracking() {
         if TRACKING.swap(true, Ordering::Relaxed) {
             return;
         }
@@ -657,7 +657,7 @@ mod x11 {
         Some(connection.intern_atom(false, name).ok()?.reply().ok()?.atom)
     }
 
-    pub(super) fn release_fixed_size(native: usize, min: (u32, u32)) {
+    pub fn release_fixed_size(native: usize, min: (u32, u32)) {
         use x11rb::wrapper::ConnectionExt as _;
         let Some((connection, _)) = connection() else {
             return;
@@ -681,7 +681,7 @@ mod x11 {
         let _ = connection.flush();
     }
 
-    pub(super) fn prepare(native: usize, keyable: bool) {
+    pub fn prepare(native: usize, keyable: bool) {
         // The button is an override-redirect pop-up the window manager leaves alone; keyable
         // windows are managed, so they ask to stay above and on every desktop.
         if !keyable {
@@ -711,7 +711,7 @@ mod x11 {
         let _ = connection.flush();
     }
 
-    pub(super) fn set_stays_on_top(native: usize, on_top: bool) {
+    pub fn set_stays_on_top(native: usize, on_top: bool) {
         let Some((connection, root)) = connection() else {
             return;
         };
@@ -737,7 +737,7 @@ mod x11 {
         let _ = connection.flush();
     }
 
-    pub(super) fn set_frame(native: usize, frame: Bounds<Pixels>, scale: f32) {
+    pub fn set_frame(native: usize, frame: Bounds<Pixels>, scale: f32) {
         let Some((connection, _)) = connection() else {
             return;
         };
@@ -751,7 +751,7 @@ mod x11 {
         let _ = connection.flush();
     }
 
-    pub(super) fn set_region(native: usize, region: Option<super::Region>, scale: f32) {
+    pub fn set_region(native: usize, region: Option<super::Region>, scale: f32) {
         use x11rb::protocol::shape::{ConnectionExt as _, SK, SO};
         use x11rb::protocol::xproto::{ClipOrdering, Rectangle};
         let Some((connection, _)) = connection() else {
@@ -807,7 +807,7 @@ mod x11 {
         let _ = connection.flush();
     }
 
-    pub(super) fn raise(native: usize) {
+    pub fn raise(native: usize) {
         use x11rb::protocol::xproto::StackMode;
         let Some((connection, _)) = connection() else {
             return;
@@ -817,7 +817,7 @@ mod x11 {
         let _ = connection.flush();
     }
 
-    pub(super) fn hide(native: usize) -> bool {
+    pub fn hide(native: usize) -> bool {
         let Some((connection, _)) = connection() else {
             return false;
         };
@@ -831,7 +831,7 @@ mod x11 {
         had_focus
     }
 
-    pub(super) fn show(native: usize, focus: bool) {
+    pub fn show(native: usize, focus: bool) {
         let Some((connection, _)) = connection() else {
             return;
         };
@@ -843,11 +843,11 @@ mod x11 {
         let _ = connection.flush();
     }
 
-    pub(super) fn pointer(scale: f32) -> Option<Point<Pixels>> {
+    pub fn pointer(scale: f32) -> Option<Point<Pixels>> {
         pen_pointer(scale).map(|(at, _)| at)
     }
 
-    pub(super) fn pen_pointer(scale: f32) -> Option<(Point<Pixels>, bool)> {
+    pub fn pen_pointer(scale: f32) -> Option<(Point<Pixels>, bool)> {
         let (connection, root) = connection()?;
         let reply = connection.query_pointer(*root).ok()?.reply().ok()?;
         let at = point(
@@ -857,7 +857,7 @@ mod x11 {
         Some((at, reply.mask.contains(KeyButMask::BUTTON1)))
     }
 
-    pub(super) fn frontmost() -> FrontmostApp {
+    pub fn frontmost() -> FrontmostApp {
         let Some((connection, root)) = connection() else {
             return FrontmostApp::default();
         };

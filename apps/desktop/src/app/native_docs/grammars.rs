@@ -10,7 +10,7 @@ use gpui_component::highlighter::{LanguageConfig, LanguageRegistry};
 /// so a ```dockerfile fence in chat or a Docs/Agents Hub editor colours seamlessly.
 /// Thread-safe and idempotent so startup can warm it off the main thread after `firstFrame`
 /// while any view opening earlier can call it synchronously on demand.
-pub(crate) fn register() {
+pub fn register() {
     static REGISTERED: std::sync::Once = std::sync::Once::new();
     REGISTERED.call_once(|| {
         let registry = LanguageRegistry::singleton();

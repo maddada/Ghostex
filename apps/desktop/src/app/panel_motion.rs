@@ -7,7 +7,7 @@ use gpui::{Context, Window};
 
 use crate::GhostexGpuiApp;
 
-mod tween;
+use ghostex_desktop_base::app::panel_motion::tween;
 pub(crate) use tween::*;
 
 /// Whether the view panel itself is sliding open or shut this frame. Its page is the only one a

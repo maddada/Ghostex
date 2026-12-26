@@ -25,7 +25,7 @@ fn public_key() -> Option<[u8; 32]> {
     decode_public_key(COMPONENT_SIGNING_PUBLIC_KEY_HEX)
 }
 
-pub(crate) fn verify_component_signature(
+pub fn verify_component_signature(
     component: &ComponentDefinition,
     platform: &str,
     asset: &ComponentPlatformAsset,

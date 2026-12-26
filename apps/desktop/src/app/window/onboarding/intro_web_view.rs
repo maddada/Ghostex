@@ -6,17 +6,17 @@
 use gpui::{Bounds, Pixels, Window};
 use std::cell::Cell;
 
-pub(crate) struct IntroWebView {
+pub struct IntroWebView {
     backend: backend::Backend,
     frame: Cell<Option<Bounds<Pixels>>>,
 }
 
 impl IntroWebView {
-    pub(crate) const SUPPORTED: bool = backend::SUPPORTED;
+    pub const SUPPORTED: bool = backend::SUPPORTED;
 
     /// Starts showing `html` as a page with a real https origin (so the YouTube iframe in it sends
     /// a Referer), hidden until the first `place`.
-    pub(crate) fn new(window: &Window, html: &str) -> Result<Self, String> {
+    pub fn new(window: &Window, html: &str) -> Result<Self, String> {
         Ok(Self {
             backend: backend::Backend::new(window, html)?,
             frame: Cell::new(None),
@@ -24,7 +24,7 @@ impl IntroWebView {
     }
 
     /// Moves the view onto `bounds` (window coordinates, logical pixels); unchanged bounds cost nothing.
-    pub(crate) fn place(&self, bounds: Bounds<Pixels>) {
+    pub fn place(&self, bounds: Bounds<Pixels>) {
         if self.frame.get() == Some(bounds) {
             return;
         }
@@ -39,7 +39,7 @@ impl IntroWebView {
 
     /// Links the player asked to open in a new window, for the host to open in the default browser
     /// (the macOS shim opens them itself).
-    pub(crate) fn take_opened_links(&self) -> Vec<String> {
+    pub fn take_opened_links(&self) -> Vec<String> {
         self.backend.take_opened_links()
     }
 }
@@ -49,7 +49,7 @@ mod backend {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use std::ffi::{CString, c_char, c_void};
 
-    pub(super) const SUPPORTED: bool = true;
+    pub const SUPPORTED: bool = true;
 
     /// The page's origin: WKWebView takes any https base URL for an HTML string.
     const PAGE_BASE_URL: &str = "https://ghostex.dev/";
@@ -70,12 +70,12 @@ mod backend {
         fn GhostexGpuiIntroVideoWebViewDestroy(handle: *mut c_void);
     }
 
-    pub(super) struct Backend {
+    pub struct Backend {
         handle: *mut c_void,
     }
 
     impl Backend {
-        pub(super) fn new(window: &gpui::Window, html: &str) -> Result<Self, String> {
+        pub fn new(window: &gpui::Window, html: &str) -> Result<Self, String> {
             // gpui's own `Window::window_handle` is its app-level handle, so the trait is named.
             let parent = match HasWindowHandle::window_handle(window)
                 .map_err(|error| error.to_string())?
@@ -95,11 +95,11 @@ mod backend {
             Ok(Self { handle })
         }
 
-        pub(super) fn set_frame(&self, x: f64, y: f64, width: f64, height: f64) {
+        pub fn set_frame(&self, x: f64, y: f64, width: f64, height: f64) {
             unsafe { GhostexGpuiIntroVideoWebViewSetFrame(self.handle, x, y, width, height) };
         }
 
-        pub(super) fn take_opened_links(&self) -> Vec<String> {
+        pub fn take_opened_links(&self) -> Vec<String> {
             Vec::new()
         }
     }
@@ -120,7 +120,7 @@ mod backend {
     use wry::dpi::{LogicalPosition, LogicalSize};
     use wry::http::{HeaderValue, Response, header::CONTENT_TYPE};
 
-    pub(super) const SUPPORTED: bool = true;
+    pub const SUPPORTED: bool = true;
 
     /// wry serves this custom protocol at `https://ghostex.localhost/`, a secure origin YouTube
     /// accepts as the embedding site (NavigateToString pages are `about:blank`, which it refuses).
@@ -134,7 +134,7 @@ mod backend {
             .join("intro-webview2")
     }
 
-    pub(super) struct Backend {
+    pub struct Backend {
         web_view: wry::WebView,
         opened_links: Rc<RefCell<Vec<String>>>,
         /// Kept for the web view's lifetime; WebView2 reads it while it creates its environment.
@@ -142,7 +142,7 @@ mod backend {
     }
 
     impl Backend {
-        pub(super) fn new(window: &gpui::Window, html: &str) -> Result<Self, String> {
+        pub fn new(window: &gpui::Window, html: &str) -> Result<Self, String> {
             let page: Cow<'static, [u8]> = Cow::Owned(html.as_bytes().to_vec());
             let opened_links = Rc::new(RefCell::new(Vec::new()));
             let queue = opened_links.clone();
@@ -176,7 +176,7 @@ mod backend {
             })
         }
 
-        pub(super) fn set_frame(&self, x: f64, y: f64, width: f64, height: f64) {
+        pub fn set_frame(&self, x: f64, y: f64, width: f64, height: f64) {
             let _ = self.web_view.set_bounds(wry::Rect {
                 position: LogicalPosition::new(x, y).into(),
                 size: LogicalSize::new(width.max(0.0), height.max(0.0)).into(),
@@ -184,7 +184,7 @@ mod backend {
             let _ = self.web_view.set_visible(true);
         }
 
-        pub(super) fn take_opened_links(&self) -> Vec<String> {
+        pub fn take_opened_links(&self) -> Vec<String> {
             std::mem::take(&mut *self.opened_links.borrow_mut())
         }
     }
@@ -192,18 +192,18 @@ mod backend {
 
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
 mod backend {
-    pub(super) const SUPPORTED: bool = false;
+    pub const SUPPORTED: bool = false;
 
-    pub(super) struct Backend;
+    pub struct Backend;
 
     impl Backend {
-        pub(super) fn new(_window: &gpui::Window, _html: &str) -> Result<Self, String> {
+        pub fn new(_window: &gpui::Window, _html: &str) -> Result<Self, String> {
             Err("this platform has no system web view".to_string())
         }
 
-        pub(super) fn set_frame(&self, _x: f64, _y: f64, _width: f64, _height: f64) {}
+        pub fn set_frame(&self, _x: f64, _y: f64, _width: f64, _height: f64) {}
 
-        pub(super) fn take_opened_links(&self) -> Vec<String> {
+        pub fn take_opened_links(&self) -> Vec<String> {
             Vec::new()
         }
     }

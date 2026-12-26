@@ -6,7 +6,7 @@ use serde::Deserialize;
 /// Where the Hub opens when its open message names a place (`initialTab`, kept from the tabbed
 /// Hub so the Session details panel and Settings > Agents still land somewhere useful).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum AgentsHubTab {
+pub enum AgentsHubTab {
     Skills,
     Mds,
     Hooks,
@@ -16,7 +16,7 @@ pub(crate) enum AgentsHubTab {
 
 impl AgentsHubTab {
     /// The `initialTab` ids the React modal accepted.
-    pub(crate) fn from_id(value: &str) -> Option<Self> {
+    pub fn from_id(value: &str) -> Option<Self> {
         match value {
             "skills" => Some(AgentsHubTab::Skills),
             "mds" => Some(AgentsHubTab::Mds),
@@ -28,7 +28,7 @@ impl AgentsHubTab {
     }
 
     /// The view that place is in the library.
-    pub(crate) fn view(self) -> HubView {
+    pub fn view(self) -> HubView {
         match self {
             AgentsHubTab::Skills | AgentsHubTab::Mds => HubView::Home,
             AgentsHubTab::Hooks => HubView::Hooks,
@@ -40,7 +40,7 @@ impl AgentsHubTab {
 
 /// A view of the library. Home sits at the bottom of the Hub's stack and "‹ <previous>" pops.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) enum HubView {
+pub enum HubView {
     Home,
     Skill(String),
     File(HubFileTarget),
@@ -54,7 +54,7 @@ pub(crate) enum HubView {
 
 impl HubView {
     /// What the back link names when this view is the one under the current view.
-    pub(crate) fn back_label(&self) -> String {
+    pub fn back_label(&self) -> String {
         match self {
             HubView::Home => "Agents Hub".into(),
             HubView::Skill(name) => name.clone(),
@@ -72,207 +72,207 @@ impl HubView {
 /// A file the editor view opens: its path, the name it's shown under, one line about where it
 /// lives, and the agents expected to read it (instructions only).
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct HubFileTarget {
-    pub(crate) path: String,
-    pub(crate) title: String,
-    pub(crate) subtitle: String,
-    pub(crate) readers: Vec<String>,
+pub struct HubFileTarget {
+    pub path: String,
+    pub title: String,
+    pub subtitle: String,
+    pub readers: Vec<String>,
     /// Instruction files say who reads them; other files don't.
-    pub(crate) instructions: bool,
+    pub instructions: bool,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
-pub(crate) struct HubProject {
-    pub(crate) path: String,
-    pub(crate) name: String,
+pub struct HubProject {
+    pub path: String,
+    pub name: String,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
-pub(crate) struct HubAgent {
-    pub(crate) id: String,
-    pub(crate) sync_id: String,
-    pub(crate) name: String,
-    pub(crate) icon: String,
-    pub(crate) can_turn_off: bool,
+pub struct HubAgent {
+    pub id: String,
+    pub sync_id: String,
+    pub name: String,
+    pub icon: String,
+    pub can_turn_off: bool,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
-pub(crate) struct HubProblem {
-    pub(crate) id: String,
-    pub(crate) kind: String,
-    pub(crate) title: String,
-    pub(crate) detail: String,
-    pub(crate) agent_id: Option<String>,
-    pub(crate) action: Option<String>,
-    pub(crate) action_label: Option<String>,
+pub struct HubProblem {
+    pub id: String,
+    pub kind: String,
+    pub title: String,
+    pub detail: String,
+    pub agent_id: Option<String>,
+    pub action: Option<String>,
+    pub action_label: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
-pub(crate) struct HubInstructionFile {
-    pub(crate) path: String,
-    pub(crate) name: String,
+pub struct HubInstructionFile {
+    pub path: String,
+    pub name: String,
     /// "" for the project's own folder, else the folder relative to it.
-    pub(crate) folder: String,
-    pub(crate) readers: Vec<String>,
-    pub(crate) modified_ms: Option<u64>,
+    pub folder: String,
+    pub readers: Vec<String>,
+    pub modified_ms: Option<u64>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
-pub(crate) struct HubEveryProject {
-    pub(crate) path: String,
-    pub(crate) exists: bool,
-    pub(crate) readers: Vec<String>,
-    pub(crate) not_reading: Vec<String>,
-    pub(crate) modified_ms: Option<u64>,
+pub struct HubEveryProject {
+    pub path: String,
+    pub exists: bool,
+    pub readers: Vec<String>,
+    pub not_reading: Vec<String>,
+    pub modified_ms: Option<u64>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
-pub(crate) struct HubInstructions {
-    pub(crate) project: Vec<HubInstructionFile>,
-    pub(crate) folders: Vec<HubInstructionFile>,
-    pub(crate) every_project: HubEveryProject,
+pub struct HubInstructions {
+    pub project: Vec<HubInstructionFile>,
+    pub folders: Vec<HubInstructionFile>,
+    pub every_project: HubEveryProject,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
-pub(crate) struct HubSkillAgent {
-    pub(crate) agent_id: String,
+pub struct HubSkillAgent {
+    pub agent_id: String,
     /// `shared`, `project` or `own`.
-    pub(crate) copy: String,
-    pub(crate) differs: bool,
+    pub copy: String,
+    pub differs: bool,
     /// `auto`, `typed` or `off`.
-    pub(crate) mode: String,
-    pub(crate) skill_file: String,
+    pub mode: String,
+    pub skill_file: String,
     /// An own copy in another agent's folder (Cursor and OpenCode read Claude's).
-    pub(crate) folder_of: Option<String>,
+    pub folder_of: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
-pub(crate) struct HubSkill {
-    pub(crate) name: String,
-    pub(crate) description: String,
+pub struct HubSkill {
+    pub name: String,
+    pub description: String,
     /// `project`, `shared` or `agent`.
-    pub(crate) scope: String,
-    pub(crate) skill_file: String,
+    pub scope: String,
+    pub skill_file: String,
     /// `auto`, `typed`, `off` or `varies`.
-    pub(crate) mode: String,
-    pub(crate) agents: Vec<HubSkillAgent>,
-    pub(crate) ghostex: bool,
+    pub mode: String,
+    pub agents: Vec<HubSkillAgent>,
+    pub ghostex: bool,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
-pub(crate) struct HubBuiltInSkill {
-    pub(crate) name: String,
-    pub(crate) description: String,
-    pub(crate) plugin: Option<String>,
-    pub(crate) skill_file: String,
+pub struct HubBuiltInSkill {
+    pub name: String,
+    pub description: String,
+    pub plugin: Option<String>,
+    pub skill_file: String,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
-pub(crate) struct HubBuiltIn {
-    pub(crate) agent_id: String,
-    pub(crate) skills: Vec<HubBuiltInSkill>,
+pub struct HubBuiltIn {
+    pub agent_id: String,
+    pub skills: Vec<HubBuiltInSkill>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
-pub(crate) struct HubCommand {
-    pub(crate) agent_id: String,
-    pub(crate) name: String,
+pub struct HubCommand {
+    pub agent_id: String,
+    pub name: String,
     /// `command` or `subagent`.
-    pub(crate) kind: String,
-    pub(crate) path: String,
+    pub kind: String,
+    pub path: String,
     /// `project` or `user`.
-    pub(crate) scope: String,
+    pub scope: String,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
-pub(crate) struct HubHook {
-    pub(crate) agent_id: String,
-    pub(crate) event: String,
-    pub(crate) command: String,
-    pub(crate) path: String,
+pub struct HubHook {
+    pub agent_id: String,
+    pub event: String,
+    pub command: String,
+    pub path: String,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
-pub(crate) struct HubGhostexHooks {
-    pub(crate) agent_id: String,
+pub struct HubGhostexHooks {
+    pub agent_id: String,
     /// `installed`, `outdated` or `missing`.
-    pub(crate) state: String,
-    pub(crate) paths: Vec<String>,
+    pub state: String,
+    pub paths: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
-pub(crate) struct HubHooks {
-    pub(crate) yours: Vec<HubHook>,
-    pub(crate) ghostex: Vec<HubGhostexHooks>,
+pub struct HubHooks {
+    pub yours: Vec<HubHook>,
+    pub ghostex: Vec<HubGhostexHooks>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
-pub(crate) struct HubSettingsFile {
-    pub(crate) agent_id: String,
-    pub(crate) name: String,
-    pub(crate) path: String,
-    pub(crate) language: String,
-    pub(crate) internal: bool,
+pub struct HubSettingsFile {
+    pub agent_id: String,
+    pub name: String,
+    pub path: String,
+    pub language: String,
+    pub internal: bool,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
-pub(crate) struct HubSharing {
-    pub(crate) agents_in_step: usize,
-    pub(crate) agents_needing_changes: usize,
-    pub(crate) own_copies: Vec<(String, usize)>,
+pub struct HubSharing {
+    pub agents_in_step: usize,
+    pub agents_needing_changes: usize,
+    pub own_copies: Vec<(String, usize)>,
 }
 
 /// One `/api/readAgentsHub` answer.
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
-pub(crate) struct HubAnswer {
-    pub(crate) generated_at: String,
-    pub(crate) project: Option<HubProject>,
-    pub(crate) agents: Vec<HubAgent>,
-    pub(crate) attention: Vec<HubProblem>,
-    pub(crate) instructions: HubInstructions,
-    pub(crate) skills: Vec<HubSkill>,
-    pub(crate) built_in: Vec<HubBuiltIn>,
-    pub(crate) commands: Vec<HubCommand>,
-    pub(crate) hooks: HubHooks,
-    pub(crate) settings_files: Vec<HubSettingsFile>,
-    pub(crate) sharing: HubSharing,
+pub struct HubAnswer {
+    pub generated_at: String,
+    pub project: Option<HubProject>,
+    pub agents: Vec<HubAgent>,
+    pub attention: Vec<HubProblem>,
+    pub instructions: HubInstructions,
+    pub skills: Vec<HubSkill>,
+    pub built_in: Vec<HubBuiltIn>,
+    pub commands: Vec<HubCommand>,
+    pub hooks: HubHooks,
+    pub settings_files: Vec<HubSettingsFile>,
+    pub sharing: HubSharing,
 }
 
 impl HubAnswer {
-    pub(crate) fn agent(&self, id: &str) -> Option<&HubAgent> {
+    pub fn agent(&self, id: &str) -> Option<&HubAgent> {
         self.agents.iter().find(|agent| agent.id == id)
     }
 
     /// An agent's name as people know it, or its id when it isn't installed.
-    pub(crate) fn agent_name(&self, id: &str) -> String {
+    pub fn agent_name(&self, id: &str) -> String {
         self.agent(id)
             .map_or_else(|| id.to_string(), |agent| agent.name.clone())
     }
 
-    pub(crate) fn skill(&self, name: &str) -> Option<&HubSkill> {
+    pub fn skill(&self, name: &str) -> Option<&HubSkill> {
         self.skills.iter().find(|skill| skill.name == name)
     }
 
     /// The library's skills in the order Home lists them: this project's, then the shared ones,
     /// then those only in an agent's own folder, each by name; filtered by `query`.
-    pub(crate) fn ordered_skills(&self, query: &str) -> Vec<&HubSkill> {
+    pub fn ordered_skills(&self, query: &str) -> Vec<&HubSkill> {
         let needle = query.trim().to_lowercase();
         let mut skills: Vec<&HubSkill> = self
             .skills
@@ -295,7 +295,7 @@ impl HubAnswer {
     }
 
     /// How many skills the agents brought with them, all agents together.
-    pub(crate) fn built_in_count(&self) -> usize {
+    pub fn built_in_count(&self) -> usize {
         self.built_in.iter().map(|agent| agent.skills.len()).sum()
     }
 }
@@ -303,67 +303,67 @@ impl HubAnswer {
 /// One `/api/readAgentsHubSkill` answer.
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
-pub(crate) struct HubSkillDetail {
-    pub(crate) skill: HubSkill,
-    pub(crate) folder: String,
-    pub(crate) files: Vec<HubSkillFile>,
-    pub(crate) cannot_turn_off: Vec<String>,
+pub struct HubSkillDetail {
+    pub skill: HubSkill,
+    pub folder: String,
+    pub files: Vec<HubSkillFile>,
+    pub cannot_turn_off: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
-pub(crate) struct HubSkillFile {
-    pub(crate) path: String,
-    pub(crate) relative: String,
-    pub(crate) modified_ms: Option<u64>,
+pub struct HubSkillFile {
+    pub path: String,
+    pub relative: String,
+    pub modified_ms: Option<u64>,
 }
 
 /// One `/api/compareAgentsHubSkill` answer.
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
-pub(crate) struct HubCompare {
-    pub(crate) shared: HubCompareSide,
-    pub(crate) own: HubCompareSide,
-    pub(crate) changed_files: Vec<String>,
+pub struct HubCompare {
+    pub shared: HubCompareSide,
+    pub own: HubCompareSide,
+    pub changed_files: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
-pub(crate) struct HubCompareSide {
-    pub(crate) skill_file: String,
-    pub(crate) content: String,
+pub struct HubCompareSide {
+    pub skill_file: String,
+    pub content: String,
 }
 
 /// One skills.sh result (`/api/searchAgentsHubSkills`).
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
-pub(crate) struct HubSearchResult {
-    pub(crate) id: String,
-    pub(crate) name: String,
-    pub(crate) source: String,
-    pub(crate) installs: u64,
+pub struct HubSearchResult {
+    pub id: String,
+    pub name: String,
+    pub source: String,
+    pub installs: u64,
 }
 
 /// One `/api/previewAgentsHubSkill` answer.
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
-pub(crate) struct HubPreview {
-    pub(crate) repository: String,
-    pub(crate) skills: Vec<HubPreviewSkill>,
+pub struct HubPreview {
+    pub repository: String,
+    pub skills: Vec<HubPreviewSkill>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
-pub(crate) struct HubPreviewSkill {
-    pub(crate) folder: String,
-    pub(crate) name: String,
-    pub(crate) description: String,
-    pub(crate) content: String,
-    pub(crate) file_count: usize,
+pub struct HubPreviewSkill {
+    pub folder: String,
+    pub name: String,
+    pub description: String,
+    pub content: String,
+    pub file_count: usize,
 }
 
 /// How a skill's mode reads in a row: nothing for the usual "when it fits".
-pub(crate) fn mode_label(mode: &str) -> Option<&'static str> {
+pub fn mode_label(mode: &str) -> Option<&'static str> {
     match mode {
         "typed" => Some("Only when typed"),
         "off" => Some("Off"),
@@ -373,7 +373,7 @@ pub(crate) fn mode_label(mode: &str) -> Option<&'static str> {
 }
 
 /// Which copy an agent gets, as its row on a skill's page says it.
-pub(crate) fn copy_label(row: &HubSkillAgent, answer: &HubAnswer) -> String {
+pub fn copy_label(row: &HubSkillAgent, answer: &HubAnswer) -> String {
     match row.copy.as_str() {
         "shared" => "Shared copy".into(),
         "project" => "This project's copy".into(),
@@ -386,7 +386,7 @@ pub(crate) fn copy_label(row: &HubSkillAgent, answer: &HubAnswer) -> String {
 }
 
 /// "Claude, Codex and Pi"; "All agents" when every installed agent is named.
-pub(crate) fn agent_names(ids: &[String], answer: &HubAnswer) -> String {
+pub fn agent_names(ids: &[String], answer: &HubAnswer) -> String {
     if !answer.agents.is_empty()
         && answer
             .agents
@@ -405,7 +405,7 @@ pub(crate) fn agent_names(ids: &[String], answer: &HubAnswer) -> String {
 }
 
 /// "A", "A and B", "A, B and C".
-pub(crate) fn join_names(names: &[String]) -> String {
+pub fn join_names(names: &[String]) -> String {
     match names.len() {
         0 => String::new(),
         1 => names[0].clone(),
@@ -414,7 +414,7 @@ pub(crate) fn join_names(names: &[String]) -> String {
 }
 
 /// "a, b, c and 4 more".
-pub(crate) fn some_names(names: &[String], shown: usize) -> String {
+pub fn some_names(names: &[String], shown: usize) -> String {
     if names.len() <= shown {
         return names.join(", ");
     }
@@ -426,7 +426,7 @@ pub(crate) fn some_names(names: &[String], shown: usize) -> String {
 }
 
 /// "Edited 2h ago" style age of a file's last change.
-pub(crate) fn edited_ago(modified_ms: Option<u64>) -> Option<String> {
+pub fn edited_ago(modified_ms: Option<u64>) -> Option<String> {
     let modified = modified_ms?;
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -442,7 +442,7 @@ pub(crate) fn edited_ago(modified_ms: Option<u64>) -> Option<String> {
 }
 
 /// The Kit highlighter's language for a file path.
-pub(crate) fn editor_language_for_path(path: &str) -> &'static str {
+pub fn editor_language_for_path(path: &str) -> &'static str {
     let extension = path
         .rsplit_once('.')
         .map(|(_, ext)| ext.to_ascii_lowercase())

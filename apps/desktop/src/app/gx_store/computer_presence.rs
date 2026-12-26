@@ -5,7 +5,7 @@
 use ghostex_gx_core::user_presence::ComputerPresence;
 
 /// Reads off the main thread: on Linux the answer comes over a socket.
-pub(crate) async fn read(executor: &gpui::BackgroundExecutor) -> ComputerPresence {
+pub async fn read(executor: &gpui::BackgroundExecutor) -> ComputerPresence {
     executor.spawn(async { platform::read() }).await
 }
 
@@ -45,7 +45,7 @@ mod platform {
         fn CFRelease(value: *const c_void);
     }
 
-    pub(super) fn read() -> ComputerPresence {
+    pub fn read() -> ComputerPresence {
         let idle_seconds =
             unsafe { CGEventSourceSecondsSinceLastEventType(HID_SYSTEM_STATE, ANY_INPUT) };
         ComputerPresence {
@@ -88,7 +88,7 @@ mod platform {
     use super::ComputerPresence;
     use ghostex_gx_core::user_presence::SEEN_INPUT_LIMIT;
 
-    pub(super) fn read() -> ComputerPresence {
+    pub fn read() -> ComputerPresence {
         let mut last = LASTINPUTINFO {
             cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32,
             dwTime: 0,
@@ -157,7 +157,7 @@ mod platform {
 
     static SOURCES: Mutex<Option<Sources>> = Mutex::new(None);
 
-    pub(super) fn read() -> ComputerPresence {
+    pub fn read() -> ComputerPresence {
         let mut sources = SOURCES.lock().unwrap_or_else(PoisonError::into_inner);
         let sources = sources.get_or_insert_with(|| Sources {
             idle: find_idle_source(),

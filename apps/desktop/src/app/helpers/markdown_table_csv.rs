@@ -57,7 +57,7 @@ fn is_table_delimiter_row(line: &str) -> bool {
 }
 
 /// React's `sessionChatTableToCsv`: the cells as they read, quoted only when they have to be.
-pub(crate) fn table_csv(source: &str) -> String {
+pub fn table_csv(source: &str) -> String {
     source
         .lines()
         .filter(|line| line.contains('|') && !is_table_delimiter_row(line))
@@ -80,7 +80,7 @@ pub(crate) fn table_csv(source: &str) -> String {
 }
 
 /// The table's rows as their cells read (header first), without the delimiter row.
-pub(crate) fn table_rows(source: &str) -> Vec<Vec<String>> {
+pub fn table_rows(source: &str) -> Vec<Vec<String>> {
     source
         .lines()
         .filter(|line| line.contains('|') && !is_table_delimiter_row(line))
@@ -94,7 +94,7 @@ pub(crate) fn table_rows(source: &str) -> Vec<Vec<String>> {
 }
 
 /// Which columns the delimiter row aligns to the right (`--:`), by column.
-pub(crate) fn table_right_aligned(source: &str) -> Vec<bool> {
+pub fn table_right_aligned(source: &str) -> Vec<bool> {
     source
         .lines()
         .find(|line| line.contains('|') && is_table_delimiter_row(line))
@@ -137,7 +137,7 @@ fn monospace_width(text: &str) -> usize {
 ///
 /// CDXC:SessionChat 2026-12-03 DECISION:
 /// User picked "Build now" for "Copy a table as a picture or for chat apps" (Q5380, 28 Nov proposal: "A small menu on tables with For chat apps and As picture"). For chat apps pastes "Lined-up columns in a code block" (options page Q5872, the user's pick): the header, a dashed rule, then one line per row, two spaces between columns, columns the delimiter row aligns right padded on the left.
-pub(crate) fn table_chat_text(source: &str) -> String {
+pub fn table_chat_text(source: &str) -> String {
     let rows = table_rows(source);
     let columns = rows.iter().map(Vec::len).max().unwrap_or(0);
     let mut widths = vec![0usize; columns];

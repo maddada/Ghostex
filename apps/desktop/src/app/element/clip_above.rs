@@ -7,14 +7,14 @@ use gpui::{
 };
 
 /// Paints `child` only below `top` (window coordinates); `None` leaves it untouched.
-pub(crate) fn clip_above(top: Option<Pixels>, child: impl IntoElement) -> ClipAbove {
+pub fn clip_above(top: Option<Pixels>, child: impl IntoElement) -> ClipAbove {
     ClipAbove {
         top,
         child: child.into_any_element(),
     }
 }
 
-pub(crate) struct ClipAbove {
+pub struct ClipAbove {
     top: Option<Pixels>,
     child: AnyElement,
 }

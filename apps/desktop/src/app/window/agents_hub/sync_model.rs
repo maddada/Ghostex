@@ -11,274 +11,274 @@ use serde::Deserialize;
 
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct SyncSkillEntry {
+pub struct SyncSkillEntry {
     #[serde(default)]
-    pub(crate) ghostex_bundled: bool,
+    pub ghostex_bundled: bool,
     #[serde(default)]
-    pub(crate) link_target: Option<String>,
+    pub link_target: Option<String>,
     #[serde(default)]
-    pub(crate) name: String,
+    pub name: String,
     #[serde(default)]
-    pub(crate) state: String,
+    pub state: String,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct SyncSkillCounts {
+pub struct SyncSkillCounts {
     #[serde(default)]
-    pub(crate) copies_drifted: usize,
+    pub copies_drifted: usize,
     #[serde(default)]
-    pub(crate) copies_identical: usize,
+    pub copies_identical: usize,
     #[serde(default)]
-    pub(crate) dangling: usize,
+    pub dangling: usize,
     #[serde(default)]
-    pub(crate) linked: usize,
+    pub linked: usize,
     #[serde(default)]
-    pub(crate) linked_elsewhere: usize,
+    pub linked_elsewhere: usize,
     #[serde(default)]
-    pub(crate) missing: usize,
+    pub missing: usize,
     #[serde(default)]
-    pub(crate) only_here: usize,
+    pub only_here: usize,
     #[serde(default)]
-    pub(crate) via_whole_folder: usize,
+    pub via_whole_folder: usize,
     #[serde(default)]
-    pub(crate) redundant_links: usize,
+    pub redundant_links: usize,
     #[serde(default)]
-    pub(crate) backups: usize,
+    pub backups: usize,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct SyncSkillsReport {
+pub struct SyncSkillsReport {
     #[serde(default)]
-    pub(crate) counts: SyncSkillCounts,
+    pub counts: SyncSkillCounts,
     #[serde(default)]
-    pub(crate) dir_state: String,
+    pub dir_state: String,
     #[serde(default)]
-    pub(crate) entries: Vec<SyncSkillEntry>,
+    pub entries: Vec<SyncSkillEntry>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct SyncInstructionReport {
+pub struct SyncInstructionReport {
     #[serde(default)]
-    pub(crate) path: String,
+    pub path: String,
     #[serde(default)]
-    pub(crate) state: String,
+    pub state: String,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct SyncHooksReport {
+pub struct SyncHooksReport {
     #[serde(default)]
-    pub(crate) dir: String,
+    pub dir: String,
     #[serde(default)]
-    pub(crate) state: String,
+    pub state: String,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct SyncLockLinkReport {
+pub struct SyncLockLinkReport {
     #[serde(default)]
-    pub(crate) state: String,
+    pub state: String,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct SyncAgentReport {
+pub struct SyncAgentReport {
     #[serde(default)]
-    pub(crate) detected: bool,
+    pub detected: bool,
     #[serde(default)]
-    pub(crate) display_name: String,
+    pub display_name: String,
     #[serde(default)]
-    pub(crate) hooks: Option<SyncHooksReport>,
+    pub hooks: Option<SyncHooksReport>,
     #[serde(default)]
-    pub(crate) icon: Option<String>,
-    pub(crate) id: String,
+    pub icon: Option<String>,
+    pub id: String,
     #[serde(default)]
-    pub(crate) instructions: Option<SyncInstructionReport>,
+    pub instructions: Option<SyncInstructionReport>,
     #[serde(default)]
-    pub(crate) kind: String,
+    pub kind: String,
     #[serde(default)]
-    pub(crate) lock: Option<SyncLockLinkReport>,
+    pub lock: Option<SyncLockLinkReport>,
     #[serde(default)]
-    pub(crate) root: String,
+    pub root: String,
     #[serde(default)]
-    pub(crate) skills: Option<SyncSkillsReport>,
+    pub skills: Option<SyncSkillsReport>,
     #[serde(default)]
-    pub(crate) status: String,
+    pub status: String,
     #[serde(default)]
-    pub(crate) universal: bool,
+    pub universal: bool,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct SyncSourceSkill {
+pub struct SyncSourceSkill {
     #[serde(default)]
-    pub(crate) broken: bool,
+    pub broken: bool,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct SyncSeedCandidate {
+pub struct SyncSeedCandidate {
     #[serde(default)]
-    pub(crate) agent_id: String,
+    pub agent_id: String,
     #[serde(default)]
-    pub(crate) display_name: String,
+    pub display_name: String,
     #[serde(default)]
-    pub(crate) path: String,
+    pub path: String,
     #[serde(default)]
-    pub(crate) bytes: usize,
+    pub bytes: usize,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct SyncSourceInfo {
+pub struct SyncSourceInfo {
     #[serde(default)]
-    pub(crate) hook_script_count: usize,
+    pub hook_script_count: usize,
     #[serde(default)]
-    pub(crate) main_md_exists: bool,
+    pub main_md_exists: bool,
     #[serde(default)]
-    pub(crate) main_md_empty: bool,
+    pub main_md_empty: bool,
     #[serde(default)]
-    pub(crate) main_md_seed_candidates: Vec<SyncSeedCandidate>,
+    pub main_md_seed_candidates: Vec<SyncSeedCandidate>,
     #[serde(default)]
-    pub(crate) md_files: Vec<String>,
+    pub md_files: Vec<String>,
     #[serde(default)]
-    pub(crate) path: String,
+    pub path: String,
     #[serde(default)]
-    pub(crate) skills: Vec<SyncSourceSkill>,
+    pub skills: Vec<SyncSourceSkill>,
 }
 
 impl SyncSourceInfo {
-    pub(crate) fn main_md_ready(&self) -> bool {
+    pub fn main_md_ready(&self) -> bool {
         self.main_md_exists && !self.main_md_empty
     }
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct SyncProblem {
+pub struct SyncProblem {
     #[serde(default)]
-    pub(crate) count: usize,
+    pub count: usize,
     #[serde(default)]
-    pub(crate) detail: String,
+    pub detail: String,
     #[serde(default)]
-    pub(crate) fixable: bool,
+    pub fixable: bool,
     #[serde(default)]
-    pub(crate) items: Vec<String>,
+    pub items: Vec<String>,
     #[serde(default)]
-    pub(crate) kind: String,
+    pub kind: String,
     #[serde(default)]
-    pub(crate) title: String,
+    pub title: String,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct SyncReportSummary {
+pub struct SyncReportSummary {
     #[serde(default)]
-    pub(crate) agents_attention: usize,
+    pub agents_attention: usize,
     #[serde(default)]
-    pub(crate) agents_detected: usize,
+    pub agents_detected: usize,
     #[serde(default)]
-    pub(crate) agents_linked: usize,
+    pub agents_linked: usize,
 }
 
 /// `agentSyncReport`, or its `errorMessage` when the scan could not run.
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct SyncReport {
+pub struct SyncReport {
     #[serde(default)]
-    pub(crate) agents: Vec<SyncAgentReport>,
+    pub agents: Vec<SyncAgentReport>,
     #[serde(default)]
-    pub(crate) generated_at: String,
+    pub generated_at: String,
     #[serde(default)]
-    pub(crate) home: String,
+    pub home: String,
     #[serde(default)]
-    pub(crate) problems: Vec<SyncProblem>,
+    pub problems: Vec<SyncProblem>,
     #[serde(default)]
-    pub(crate) source: SyncSourceInfo,
+    pub source: SyncSourceInfo,
     #[serde(default)]
-    pub(crate) summary: SyncReportSummary,
+    pub summary: SyncReportSummary,
     #[serde(default)]
-    pub(crate) error_message: Option<String>,
+    pub error_message: Option<String>,
 }
 
 impl SyncReport {
-    pub(crate) fn from_json(value: serde_json::Value) -> Option<Self> {
+    pub fn from_json(value: serde_json::Value) -> Option<Self> {
         serde_json::from_value(value).ok()
     }
 
-    pub(crate) fn agent(&self, id: &str) -> Option<&SyncAgentReport> {
+    pub fn agent(&self, id: &str) -> Option<&SyncAgentReport> {
         self.agents.iter().find(|agent| agent.id == id)
     }
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct SyncPlanOp {
+pub struct SyncPlanOp {
     #[serde(default)]
-    pub(crate) content: Option<String>,
+    pub content: Option<String>,
     #[serde(default)]
-    pub(crate) note: Option<String>,
+    pub note: Option<String>,
     #[serde(default)]
-    pub(crate) path: String,
+    pub path: String,
     #[serde(default)]
-    pub(crate) target: Option<String>,
+    pub target: Option<String>,
     #[serde(default)]
-    pub(crate) verb: String,
+    pub verb: String,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct SyncPlanGroup {
+pub struct SyncPlanGroup {
     #[serde(default)]
-    pub(crate) change_count: usize,
+    pub change_count: usize,
     #[serde(default)]
-    pub(crate) enabled_by_default: bool,
+    pub enabled_by_default: bool,
     #[serde(default)]
-    pub(crate) kind: String,
+    pub kind: String,
     #[serde(default)]
-    pub(crate) ops: Vec<SyncPlanOp>,
+    pub ops: Vec<SyncPlanOp>,
     #[serde(default)]
-    pub(crate) title: String,
+    pub title: String,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct SyncPlanSummary {
+pub struct SyncPlanSummary {
     #[serde(default)]
-    pub(crate) backups: usize,
+    pub backups: usize,
     #[serde(default)]
-    pub(crate) links: usize,
+    pub links: usize,
     #[serde(default)]
-    pub(crate) unlinks: usize,
+    pub unlinks: usize,
     #[serde(default)]
-    pub(crate) writes: usize,
+    pub writes: usize,
 }
 
 /// `agentSyncPlan`, or its `errorMessage`.
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct SyncPlan {
+pub struct SyncPlan {
     #[serde(default)]
-    pub(crate) groups: Vec<SyncPlanGroup>,
+    pub groups: Vec<SyncPlanGroup>,
     #[serde(default)]
-    pub(crate) scope: String,
+    pub scope: String,
     #[serde(default)]
-    pub(crate) backup_dir: String,
+    pub backup_dir: String,
     #[serde(default)]
-    pub(crate) main_md_blocked: bool,
+    pub main_md_blocked: bool,
     #[serde(default)]
-    pub(crate) seed_recommendation: Option<SyncSeedCandidate>,
+    pub seed_recommendation: Option<SyncSeedCandidate>,
     #[serde(default)]
-    pub(crate) seed_candidates: Vec<SyncSeedCandidate>,
+    pub seed_candidates: Vec<SyncSeedCandidate>,
     #[serde(default)]
-    pub(crate) warnings: Vec<String>,
+    pub warnings: Vec<String>,
     #[serde(default)]
-    pub(crate) summary: SyncPlanSummary,
+    pub summary: SyncPlanSummary,
     #[serde(default)]
-    pub(crate) error_message: Option<String>,
+    pub error_message: Option<String>,
 }
 
 impl SyncPlan {
@@ -286,7 +286,7 @@ impl SyncPlan {
     /// already fixed with 'nothing to do'". A group with nothing to change is dropped here, where
     /// the plan becomes the sheet's state, so the drawing, "Copy as shell script", the Apply count,
     /// the header pills and the groups sent to Apply all see the same list.
-    pub(crate) fn from_json(value: serde_json::Value) -> Option<Self> {
+    pub fn from_json(value: serde_json::Value) -> Option<Self> {
         let mut plan: Self = serde_json::from_value(value).ok()?;
         plan.groups
             .retain(|group| group.change_count > 0 || group.ops.iter().any(|op| op.verb != "keep"));
@@ -310,38 +310,38 @@ impl SyncPlan {
 
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct SyncApplyFailure {
+pub struct SyncApplyFailure {
     #[serde(default)]
-    pub(crate) error: String,
+    pub error: String,
     #[serde(default)]
-    pub(crate) op: SyncPlanOp,
+    pub op: SyncPlanOp,
 }
 
 /// `agentSyncApplyResult`, or its `errorMessage`.
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct SyncApplyResult {
+pub struct SyncApplyResult {
     #[serde(default)]
-    pub(crate) done: Vec<SyncPlanOp>,
+    pub done: Vec<SyncPlanOp>,
     #[serde(default)]
-    pub(crate) failed: Vec<SyncApplyFailure>,
+    pub failed: Vec<SyncApplyFailure>,
     #[serde(default)]
-    pub(crate) scope: String,
+    pub scope: String,
     #[serde(default)]
-    pub(crate) skipped_keeps: usize,
+    pub skipped_keeps: usize,
     #[serde(default)]
-    pub(crate) error_message: Option<String>,
+    pub error_message: Option<String>,
 }
 
 impl SyncApplyResult {
-    pub(crate) fn from_json(value: serde_json::Value) -> Option<Self> {
+    pub fn from_json(value: serde_json::Value) -> Option<Self> {
         serde_json::from_value(value).ok()
     }
 }
 
 /// Skills, Instructions, Hook scripts: the three things Agent Sync shares, one tone each.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum SyncTone {
+pub enum SyncTone {
     Ok,
     Warn,
     Err,
@@ -349,16 +349,15 @@ pub(crate) enum SyncTone {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum SyncPart {
+pub enum SyncPart {
     Skills,
     Instructions,
     Hooks,
 }
 
-pub(crate) const SYNC_PARTS: [SyncPart; 3] =
-    [SyncPart::Skills, SyncPart::Instructions, SyncPart::Hooks];
+pub const SYNC_PARTS: [SyncPart; 3] = [SyncPart::Skills, SyncPart::Instructions, SyncPart::Hooks];
 
-pub(crate) const PLAN_GROUP_KINDS: [&str; 9] = [
+pub const PLAN_GROUP_KINDS: [&str; 9] = [
     "seedMainMd",
     "removeDangling",
     "removeRedundantLinks",
@@ -371,7 +370,7 @@ pub(crate) const PLAN_GROUP_KINDS: [&str; 9] = [
 ];
 
 /// The plan groups a problem row's fix button enables.
-pub(crate) fn problem_fix_groups(kind: &str) -> Vec<&'static str> {
+pub fn problem_fix_groups(kind: &str) -> Vec<&'static str> {
     match kind {
         "danglingPointers" | "missingMainMd" => vec!["seedMainMd", "pointerFiles"],
         "danglingLinks" | "sourceBrokenLinks" => vec!["removeDangling"],
@@ -385,7 +384,7 @@ pub(crate) fn problem_fix_groups(kind: &str) -> Vec<&'static str> {
     }
 }
 
-pub(crate) fn default_plan_groups(plan: Option<&SyncPlan>) -> Vec<String> {
+pub fn default_plan_groups(plan: Option<&SyncPlan>) -> Vec<String> {
     match plan {
         None => PLAN_GROUP_KINDS
             .iter()
@@ -401,7 +400,7 @@ pub(crate) fn default_plan_groups(plan: Option<&SyncPlan>) -> Vec<String> {
     }
 }
 
-pub(crate) fn plan_change_count(plan: &SyncPlan, enabled: &[String]) -> usize {
+pub fn plan_change_count(plan: &SyncPlan, enabled: &[String]) -> usize {
     plan.groups
         .iter()
         .filter(|group| enabled.contains(&group.kind))
@@ -409,7 +408,7 @@ pub(crate) fn plan_change_count(plan: &SyncPlan, enabled: &[String]) -> usize {
         .sum()
 }
 
-pub(crate) fn skills_tone(agent: &SyncAgentReport) -> SyncTone {
+pub fn skills_tone(agent: &SyncAgentReport) -> SyncTone {
     let Some(skills) = agent.skills.as_ref() else {
         return if agent.universal {
             SyncTone::Ok
@@ -435,7 +434,7 @@ pub(crate) fn skills_tone(agent: &SyncAgentReport) -> SyncTone {
     SyncTone::Ok
 }
 
-pub(crate) fn instructions_tone(agent: &SyncAgentReport) -> SyncTone {
+pub fn instructions_tone(agent: &SyncAgentReport) -> SyncTone {
     match agent
         .instructions
         .as_ref()
@@ -448,7 +447,7 @@ pub(crate) fn instructions_tone(agent: &SyncAgentReport) -> SyncTone {
     }
 }
 
-pub(crate) fn hooks_tone(agent: &SyncAgentReport) -> SyncTone {
+pub fn hooks_tone(agent: &SyncAgentReport) -> SyncTone {
     match agent.hooks.as_ref().map(|value| value.state.as_str()) {
         None | Some("nothingShared") => SyncTone::Off,
         Some("linked") => SyncTone::Ok,
@@ -458,7 +457,7 @@ pub(crate) fn hooks_tone(agent: &SyncAgentReport) -> SyncTone {
 }
 
 /// The plan groups that fix one part of one agent; empty when that part has nothing to fix.
-pub(crate) fn part_fix_groups(agent: &SyncAgentReport, part: SyncPart) -> Vec<&'static str> {
+pub fn part_fix_groups(agent: &SyncAgentReport, part: SyncPart) -> Vec<&'static str> {
     match part {
         SyncPart::Skills => {
             let Some(skills) = agent.skills.as_ref() else {
@@ -520,7 +519,7 @@ pub(crate) fn part_fix_groups(agent: &SyncAgentReport, part: SyncPart) -> Vec<&'
 }
 
 /// How many fixes an agent row advertises ("3 to fix"): the plan groups that have a change for it.
-pub(crate) fn issue_count(agent: &SyncAgentReport) -> usize {
+pub fn issue_count(agent: &SyncAgentReport) -> usize {
     SYNC_PARTS
         .iter()
         .map(|part| part_fix_groups(agent, *part).len())
@@ -528,7 +527,7 @@ pub(crate) fn issue_count(agent: &SyncAgentReport) -> usize {
 }
 
 /// Red when something is broken, amber when it works today but can go out of date.
-pub(crate) fn worst_tone(agent: &SyncAgentReport) -> SyncTone {
+pub fn worst_tone(agent: &SyncAgentReport) -> SyncTone {
     let tones = [
         skills_tone(agent),
         instructions_tone(agent),
@@ -544,7 +543,7 @@ pub(crate) fn worst_tone(agent: &SyncAgentReport) -> SyncTone {
 }
 
 /// Which of the three shared things a problem belongs to; the shared folder's own problems have none.
-pub(crate) fn problem_part(kind: &str) -> Option<SyncPart> {
+pub fn problem_part(kind: &str) -> Option<SyncPart> {
     match kind {
         "danglingLinks" | "copiedFolders" | "wholeFolderLinks" | "redundantLinks"
         | "backupFolders" => Some(SyncPart::Skills),
@@ -553,7 +552,7 @@ pub(crate) fn problem_part(kind: &str) -> Option<SyncPart> {
     }
 }
 
-pub(crate) fn skill_entry_label(state: &str) -> &'static str {
+pub fn skill_entry_label(state: &str) -> &'static str {
     match state {
         "copyDrifted" => "Copy, differs from the source",
         "copyIdentical" => "Copy, same content as the source",
@@ -567,7 +566,7 @@ pub(crate) fn skill_entry_label(state: &str) -> &'static str {
     }
 }
 
-pub(crate) fn skill_entry_tone(state: &str) -> SyncTone {
+pub fn skill_entry_tone(state: &str) -> SyncTone {
     match state {
         "linked" | "viaWholeFolder" => SyncTone::Ok,
         "dangling" => SyncTone::Err,
@@ -577,7 +576,7 @@ pub(crate) fn skill_entry_tone(state: &str) -> SyncTone {
 }
 
 /// The per-agent skill list's buckets, in display order.
-pub(crate) const SKILL_BUCKETS: [(&str, &[&str], Option<&str>); 5] = [
+pub const SKILL_BUCKETS: [(&str, &[&str], Option<&str>); 5] = [
     ("Broken", &["dangling"], None),
     (
         "Copies of a shared skill",
@@ -597,12 +596,12 @@ pub(crate) const SKILL_BUCKETS: [(&str, &[&str], Option<&str>); 5] = [
     ),
 ];
 
-pub(crate) fn plural(count: usize, one: &str, many: &str) -> String {
+pub fn plural(count: usize, one: &str, many: &str) -> String {
     format!("{count} {}", if count == 1 { one } else { many })
 }
 
 /// `toLocaleString()` for the counts the sheet prints: thousands separated by commas.
-pub(crate) fn grouped(count: usize) -> String {
+pub fn grouped(count: usize) -> String {
     let digits = count.to_string();
     let mut out = String::new();
     for (index, ch) in digits.chars().enumerate() {
@@ -618,14 +617,14 @@ pub(crate) fn grouped(count: usize) -> String {
 ///
 /// CDXC:AgentSync 2026-09-22 DECISION:
 /// The user asked for the Agent Sync page to be "less crowded" and "more organized and clear UX wise" because the first version was "very complicated". Problem rows therefore say what is wrong and why it matters in everyday words (no "drift", "dangling symlinks", "pointers", "prune"), and the paths and the exact fix only appear when a row is opened. The scanner's own titles stay as they are for `ghostex agent-sync status`.
-pub(crate) struct ProblemCopy {
-    pub(crate) steps: Vec<String>,
-    pub(crate) sub: String,
-    pub(crate) title: String,
-    pub(crate) tone: SyncTone,
+pub struct ProblemCopy {
+    pub steps: Vec<String>,
+    pub sub: String,
+    pub title: String,
+    pub tone: SyncTone,
 }
 
-pub(crate) fn problem_copy(problem: &SyncProblem, report: &SyncReport) -> ProblemCopy {
+pub fn problem_copy(problem: &SyncProblem, report: &SyncReport) -> ProblemCopy {
     let count = problem.count;
     let one = count == 1;
     match problem.kind.as_str() {
@@ -810,10 +809,10 @@ pub(crate) fn problem_copy(problem: &SyncProblem, report: &SyncReport) -> Proble
 }
 
 /// One agent a problem touches and how many of its things are affected.
-pub(crate) struct ProblemAgentCount<'a> {
-    pub(crate) agent: &'a SyncAgentReport,
-    pub(crate) count: usize,
-    pub(crate) unit: &'static str,
+pub struct ProblemAgentCount<'a> {
+    pub agent: &'a SyncAgentReport,
+    pub count: usize,
+    pub unit: &'static str,
 }
 
 fn agent_problem_count(agent: &SyncAgentReport, kind: &str) -> usize {
@@ -860,7 +859,7 @@ fn agent_problem_count(agent: &SyncAgentReport, kind: &str) -> usize {
 }
 
 /// The agents a problem touches, largest first. Problems of the shared folder itself return none.
-pub(crate) fn problem_agents<'a>(
+pub fn problem_agents<'a>(
     problem: &SyncProblem,
     report: &'a SyncReport,
 ) -> Vec<ProblemAgentCount<'a>> {
@@ -910,7 +909,7 @@ fn shell_quote(path: &str) -> String {
 /// CDXC:AgentSync 2026-09-16 WHY:
 /// The plan doubles as a shell script so the same operations can be read, kept, or run on
 /// another computer; it emits only ln, mv, rm, mkdir and heredocs, never rm -r.
-pub(crate) fn plan_to_shell_script(plan: &SyncPlan, enabled: &[String]) -> String {
+pub fn plan_to_shell_script(plan: &SyncPlan, enabled: &[String]) -> String {
     let mut lines = vec![
         "#!/usr/bin/env bash".to_string(),
         "# Ghostex Agent Sync plan".to_string(),
@@ -974,7 +973,7 @@ pub(crate) fn plan_to_shell_script(plan: &SyncPlan, enabled: &[String]) -> Strin
 }
 
 /// Expands the report's `~/` display paths for native commands that need an absolute path.
-pub(crate) fn expand_home_path(path: &str, home: &str) -> String {
+pub fn expand_home_path(path: &str, home: &str) -> String {
     if path == "~" {
         return home.to_string();
     }

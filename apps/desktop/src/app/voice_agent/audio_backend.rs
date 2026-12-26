@@ -4,7 +4,7 @@
 //! each backend's own constructor; dropping the backend stops it, and no callback runs after the
 //! drop returns.
 
-pub(crate) trait VoiceAudioBackend: Send + Sync {
+pub trait VoiceAudioBackend: Send + Sync {
     /// Queues agent audio (24 kHz mono samples) after what is playing.
     fn enqueue(&self, samples: &[i16]);
     /// Plays the agent's audio `rate` times as fast, pitch kept.

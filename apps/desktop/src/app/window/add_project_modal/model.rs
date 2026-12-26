@@ -5,7 +5,7 @@ use serde_json::Value;
 
 /// A clone source row: a plain Git URL or one of the four providers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum AddProjectSourceId {
+pub enum AddProjectSourceId {
     Url,
     Github,
     Gitlab,
@@ -14,14 +14,14 @@ pub(crate) enum AddProjectSourceId {
 }
 
 impl AddProjectSourceId {
-    pub(crate) const PROVIDERS: [Self; 4] = [
+    pub const PROVIDERS: [Self; 4] = [
         Self::Github,
         Self::Gitlab,
         Self::Bitbucket,
         Self::AzureDevops,
     ];
 
-    pub(crate) fn wire(self) -> &'static str {
+    pub fn wire(self) -> &'static str {
         match self {
             Self::Url => "url",
             Self::Github => "github",
@@ -31,7 +31,7 @@ impl AddProjectSourceId {
         }
     }
 
-    pub(crate) fn from_wire(value: &str) -> Option<Self> {
+    pub fn from_wire(value: &str) -> Option<Self> {
         match value {
             "url" => Some(Self::Url),
             "github" => Some(Self::Github),
@@ -42,7 +42,7 @@ impl AddProjectSourceId {
         }
     }
 
-    pub(crate) fn index(self) -> usize {
+    pub fn index(self) -> usize {
         match self {
             Self::Url => 0,
             Self::Github => 1,
@@ -55,13 +55,13 @@ impl AddProjectSourceId {
 
 /// A machine the dialog can add a project on (`AddProjectMachineOption`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct AddProjectMachineOption {
-    pub(crate) add_project_base_directory: Option<String>,
-    pub(crate) description: Option<String>,
-    pub(crate) label: String,
-    pub(crate) machine_id: String,
-    pub(crate) platform: Option<String>,
-    pub(crate) starts_at_drive_list: bool,
+pub struct AddProjectMachineOption {
+    pub add_project_base_directory: Option<String>,
+    pub description: Option<String>,
+    pub label: String,
+    pub machine_id: String,
+    pub platform: Option<String>,
+    pub starts_at_drive_list: bool,
 }
 
 fn text(value: &Value, key: &str) -> Option<String> {
@@ -78,7 +78,7 @@ fn required_text(value: &Value, key: &str) -> Option<String> {
 
 /// The machine list the app builds (`gpui_add_project_dialog_machine_options`): entries without
 /// a label or a machine id are dropped.
-pub(crate) fn parse_add_project_machine_options(value: &Value) -> Vec<AddProjectMachineOption> {
+pub fn parse_add_project_machine_options(value: &Value) -> Vec<AddProjectMachineOption> {
     value
         .as_array()
         .map(|machines| {
@@ -103,19 +103,19 @@ pub(crate) fn parse_add_project_machine_options(value: &Value) -> Vec<AddProject
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct AddProjectBrowseEntry {
-    pub(crate) full_path: String,
-    pub(crate) name: String,
+pub struct AddProjectBrowseEntry {
+    pub full_path: String,
+    pub name: String,
     /// What the folder is, when the machine was asked (`details`) and had time to look.
-    pub(crate) git: bool,
-    pub(crate) branch: Option<String>,
-    pub(crate) language: Option<String>,
+    pub git: bool,
+    pub branch: Option<String>,
+    pub language: Option<String>,
     /// Already a Ghostex project on that machine.
-    pub(crate) project_id: Option<String>,
+    pub project_id: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum AddProjectInspectionKind {
+pub enum AddProjectInspectionKind {
     Directory,
     File,
     Missing,
@@ -123,26 +123,26 @@ pub(crate) enum AddProjectInspectionKind {
 
 /// What gxserver found at the full typed path (`AddProjectPathInspection`).
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct AddProjectPathInspection {
-    pub(crate) kind: Option<AddProjectInspectionKind>,
-    pub(crate) project_path: Option<String>,
-    pub(crate) project_id: Option<String>,
-    pub(crate) git_root: Option<String>,
+pub struct AddProjectPathInspection {
+    pub kind: Option<AddProjectInspectionKind>,
+    pub project_path: Option<String>,
+    pub project_id: Option<String>,
+    pub git_root: Option<String>,
     /// The repository a folder sits inside (never the folder itself); older machines omit it.
-    pub(crate) repo_root: Option<String>,
-    pub(crate) branch: Option<String>,
-    pub(crate) language: Option<String>,
+    pub repo_root: Option<String>,
+    pub branch: Option<String>,
+    pub language: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct AddProjectBrowseResult {
-    pub(crate) entries: Vec<AddProjectBrowseEntry>,
-    pub(crate) is_drive_list: bool,
-    pub(crate) parent_path: String,
-    pub(crate) inspection: Option<AddProjectPathInspection>,
+pub struct AddProjectBrowseResult {
+    pub entries: Vec<AddProjectBrowseEntry>,
+    pub is_drive_list: bool,
+    pub parent_path: String,
+    pub inspection: Option<AddProjectPathInspection>,
 }
 
-pub(crate) const UNEXPECTED_ANSWER: &str = "The machine returned an unexpected answer.";
+pub const UNEXPECTED_ANSWER: &str = "The machine returned an unexpected answer.";
 
 fn result_object<'a>(value: &'a Value, key: &str) -> Result<&'a Value, String> {
     value
@@ -160,9 +160,7 @@ fn non_empty(value: Option<String>) -> Option<String> {
 }
 
 /// `readAddProjectBrowseResult`.
-pub(crate) fn read_add_project_browse_result(
-    value: &Value,
-) -> Result<AddProjectBrowseResult, String> {
+pub fn read_add_project_browse_result(value: &Value) -> Result<AddProjectBrowseResult, String> {
     let parent_path = value
         .get("parentPath")
         .and_then(Value::as_str)
@@ -211,37 +209,37 @@ pub(crate) fn read_add_project_browse_result(
 
 /// A place in the picker's sidebar: a disk, a folder, a recent or pinned folder.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct AddProjectPlace {
-    pub(crate) name: String,
-    pub(crate) path: String,
+pub struct AddProjectPlace {
+    pub name: String,
+    pub path: String,
     /// For a disk: `startup`, `external`, `network`, `drive` or `wsl`.
-    pub(crate) kind: Option<String>,
+    pub kind: Option<String>,
 }
 
 /// A Git repository the picker suggests adding.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct AddProjectSuggestion {
-    pub(crate) name: String,
-    pub(crate) path: String,
-    pub(crate) branch: Option<String>,
-    pub(crate) language: Option<String>,
+pub struct AddProjectSuggestion {
+    pub name: String,
+    pub path: String,
+    pub branch: Option<String>,
+    pub language: Option<String>,
     /// `otherApps` (another coding app opened it) or `projectFolder` (it sits in `from`).
-    pub(crate) source: String,
-    pub(crate) from: Option<String>,
+    pub source: String,
+    pub from: Option<String>,
 }
 
 /// What a machine answers for the picker's sidebar (`/api/projectPickerPlaces`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct AddProjectPlaces {
-    pub(crate) home: String,
-    pub(crate) platform: String,
-    pub(crate) volumes: Vec<AddProjectPlace>,
-    pub(crate) standard: Vec<AddProjectPlace>,
-    pub(crate) project_folders: Vec<AddProjectPlace>,
-    pub(crate) other_apps: Vec<AddProjectPlace>,
-    pub(crate) recent: Vec<AddProjectPlace>,
-    pub(crate) pinned: Vec<AddProjectPlace>,
-    pub(crate) suggested: Vec<AddProjectSuggestion>,
+pub struct AddProjectPlaces {
+    pub home: String,
+    pub platform: String,
+    pub volumes: Vec<AddProjectPlace>,
+    pub standard: Vec<AddProjectPlace>,
+    pub project_folders: Vec<AddProjectPlace>,
+    pub other_apps: Vec<AddProjectPlace>,
+    pub recent: Vec<AddProjectPlace>,
+    pub pinned: Vec<AddProjectPlace>,
+    pub suggested: Vec<AddProjectSuggestion>,
 }
 
 fn read_places_list(value: &Value, key: &str) -> Vec<AddProjectPlace> {
@@ -264,7 +262,7 @@ fn read_places_list(value: &Value, key: &str) -> Vec<AddProjectPlace> {
 }
 
 /// `/api/projectPickerPlaces`'s answer; every list is optional so an older shape still reads.
-pub(crate) fn read_add_project_places(value: &Value) -> Result<AddProjectPlaces, String> {
+pub fn read_add_project_places(value: &Value) -> Result<AddProjectPlaces, String> {
     let home = required(value, "home")?;
     let suggested = value
         .get("suggested")
@@ -299,42 +297,42 @@ pub(crate) fn read_add_project_places(value: &Value) -> Result<AddProjectPlaces,
 }
 
 /// `readAddProjectCreateDirectoryResult`: the server-normalized path of the new folder.
-pub(crate) fn read_add_project_created_directory(value: &Value) -> Result<String, String> {
+pub fn read_add_project_created_directory(value: &Value) -> Result<String, String> {
     required(value, "path")
 }
 
 /// `readAddProjectAddResult`: only the answer's shape is checked; the app activates the project.
-pub(crate) fn read_add_project_add_result(value: &Value) -> Result<(), String> {
+pub fn read_add_project_add_result(value: &Value) -> Result<(), String> {
     result_object(value, "project").map(|_| ())
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum AddProjectProviderAuthStatus {
+pub enum AddProjectProviderAuthStatus {
     Authenticated,
     Unauthenticated,
     Unknown,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct AddProjectProviderDiscovery {
-    pub(crate) auth: Option<(AddProjectProviderAuthStatus, Option<String>)>,
-    pub(crate) install_hint: Option<String>,
+pub struct AddProjectProviderDiscovery {
+    pub auth: Option<(AddProjectProviderAuthStatus, Option<String>)>,
+    pub install_hint: Option<String>,
     /// The `/api/managedTools` tool that installs this provider's missing CLI (`gh`, `glab`).
-    pub(crate) install_tool: Option<String>,
+    pub install_tool: Option<String>,
     /// `auth.runInTerminal`: the sign-in command's Run in terminal id while signed out; `None` from
     /// an older gxserver.
-    pub(crate) sign_in_run_in_terminal: Option<String>,
-    pub(crate) provider: Option<AddProjectSourceId>,
-    pub(crate) available: bool,
+    pub sign_in_run_in_terminal: Option<String>,
+    pub provider: Option<AddProjectSourceId>,
+    pub available: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct AddProjectSourceControlDiscovery {
-    pub(crate) providers: Vec<AddProjectProviderDiscovery>,
+pub struct AddProjectSourceControlDiscovery {
+    pub providers: Vec<AddProjectProviderDiscovery>,
 }
 
 /// `readAddProjectDiscovery`.
-pub(crate) fn read_add_project_discovery(
+pub fn read_add_project_discovery(
     value: &Value,
 ) -> Result<AddProjectSourceControlDiscovery, String> {
     let discovery = result_object(value, "discovery")?;
@@ -377,15 +375,13 @@ pub(crate) fn read_add_project_discovery(
 
 /// `AddProjectRepositoryInfo`, the provider lookup's answer.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct AddProjectRepositoryInfo {
-    pub(crate) name_with_owner: String,
-    pub(crate) url: String,
+pub struct AddProjectRepositoryInfo {
+    pub name_with_owner: String,
+    pub url: String,
 }
 
 /// `readAddProjectRepositoryInfo`.
-pub(crate) fn read_add_project_repository(
-    value: &Value,
-) -> Result<AddProjectRepositoryInfo, String> {
+pub fn read_add_project_repository(value: &Value) -> Result<AddProjectRepositoryInfo, String> {
     let repository = result_object(value, "repository")?;
     let name_with_owner = required(repository, "nameWithOwner")?;
     required(repository, "provider")?;
@@ -398,18 +394,16 @@ pub(crate) fn read_add_project_repository(
 
 /// `AddProjectClonePreview`: what the review step shows about the destination.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct AddProjectClonePreview {
-    pub(crate) destination_blocked: bool,
-    pub(crate) destination_exists: bool,
-    pub(crate) destination_is_empty: Option<bool>,
-    pub(crate) destination_path: String,
-    pub(crate) warning: Option<String>,
+pub struct AddProjectClonePreview {
+    pub destination_blocked: bool,
+    pub destination_exists: bool,
+    pub destination_is_empty: Option<bool>,
+    pub destination_path: String,
+    pub warning: Option<String>,
 }
 
 /// `readAddProjectClonePreview`.
-pub(crate) fn read_add_project_clone_preview(
-    value: &Value,
-) -> Result<AddProjectClonePreview, String> {
+pub fn read_add_project_clone_preview(value: &Value) -> Result<AddProjectClonePreview, String> {
     let preview = result_object(value, "preview")?;
     if let Some(kind) = preview.get("destinationExistsKind")
         && !matches!(kind.as_str(), Some("directory" | "file" | "other"))
@@ -432,12 +426,12 @@ pub(crate) fn read_add_project_clone_preview(
 }
 
 /// `readAddProjectCloneHandle`: the started job's id.
-pub(crate) fn read_add_project_clone_handle(value: &Value) -> Result<String, String> {
+pub fn read_add_project_clone_handle(value: &Value) -> Result<String, String> {
     required(result_object(value, "job")?, "jobId")
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum AddProjectCloneJobState {
+pub enum AddProjectCloneJobState {
     Canceled,
     Completed,
     Failed,
@@ -445,20 +439,20 @@ pub(crate) enum AddProjectCloneJobState {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct AddProjectCloneJob {
-    pub(crate) error: Option<String>,
-    pub(crate) message: Option<String>,
+pub struct AddProjectCloneJob {
+    pub error: Option<String>,
+    pub message: Option<String>,
     /// git's latest progress line while the job runs.
-    pub(crate) progress: Option<String>,
-    pub(crate) project_path: Option<String>,
-    pub(crate) state: AddProjectCloneJobState,
+    pub progress: Option<String>,
+    pub project_path: Option<String>,
+    pub state: AddProjectCloneJobState,
     /// Run in terminal's id beside a failed clone's sentence (`ghAuthLogin` when git needs a
     /// sign-in; server/src/shown_commands/); `None` from an older gxserver.
-    pub(crate) run_in_terminal: Option<String>,
+    pub run_in_terminal: Option<String>,
 }
 
 /// `readAddProjectCloneJob`.
-pub(crate) fn read_add_project_clone_job(value: &Value) -> Result<AddProjectCloneJob, String> {
+pub fn read_add_project_clone_job(value: &Value) -> Result<AddProjectCloneJob, String> {
     let job = result_object(value, "job")?;
     let state = match required(job, "state")?.as_str() {
         "canceled" => AddProjectCloneJobState::Canceled,
@@ -479,7 +473,7 @@ pub(crate) fn read_add_project_clone_job(value: &Value) -> Result<AddProjectClon
 }
 
 /// `describeError`: the host's own text, or the step's fallback when it is blank.
-pub(crate) fn describe_add_project_error(error: &str, fallback: &str) -> String {
+pub fn describe_add_project_error(error: &str, fallback: &str) -> String {
     let trimmed = error.trim();
     if trimmed.is_empty() {
         fallback.to_string()

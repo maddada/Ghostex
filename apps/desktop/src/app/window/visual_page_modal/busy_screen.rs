@@ -10,13 +10,13 @@ use gpui::{AnyElement, FontWeight, Hsla, IntoElement, ParentElement as _, Styled
 
 /// The card's colours, from the window's palette.
 #[derive(Clone, Copy)]
-pub(crate) struct BusyInk {
-    pub(crate) title: Hsla,
-    pub(crate) text: Hsla,
+pub struct BusyInk {
+    pub title: Hsla,
+    pub text: Hsla,
 }
 
 /// The card's title and line: who has not sent the page yet.
-pub(crate) fn busy_wording(remote: bool) -> (&'static str, &'static str) {
+pub fn busy_wording(remote: bool) -> (&'static str, &'static str) {
     if remote {
         (
             "Waiting for the other computer",
@@ -31,7 +31,7 @@ pub(crate) fn busy_wording(remote: bool) -> (&'static str, &'static str) {
 }
 
 /// The busy card under `spinner`.
-pub(crate) fn busy_card(ink: BusyInk, remote: bool, spinner: AnyElement) -> AnyElement {
+pub fn busy_card(ink: BusyInk, remote: bool, spinner: AnyElement) -> AnyElement {
     let (title, line) = busy_wording(remote);
     div()
         .flex()

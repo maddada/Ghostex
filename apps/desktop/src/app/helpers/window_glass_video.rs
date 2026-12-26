@@ -8,7 +8,7 @@ const VIDEO_EXTENSIONS: [&str; 3] = ["mov", "mp4", "m4v"];
 ///
 /// CDXC:Theming 2026-09-26 WHY:
 /// Only a picked file is a glass video now. macOS's aerial wallpapers were dropped ("they don't look good blurred"), and the Ghostex video library was removed, so a saved `aerial:<id>` or `library:<id>` names no file and plays nothing; normalize.ts clears them when settings are next saved.
-pub(crate) fn resolve_glass_video(saved: &str) -> Option<PathBuf> {
+pub fn resolve_glass_video(saved: &str) -> Option<PathBuf> {
     let saved = saved.trim();
     if saved.is_empty() {
         return None;
@@ -18,7 +18,7 @@ pub(crate) fn resolve_glass_video(saved: &str) -> Option<PathBuf> {
 }
 
 /// Whether `path` names a video the glass can play, by its extension.
-pub(crate) fn is_video_file(path: &Path) -> bool {
+pub fn is_video_file(path: &Path) -> bool {
     path.extension()
         .and_then(|extension| extension.to_str())
         .is_some_and(|extension| {

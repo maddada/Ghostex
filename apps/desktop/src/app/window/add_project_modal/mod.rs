@@ -10,13 +10,13 @@
 //! The view depends only on gpui, gpui-component, `native_modal_kit/` and the crate-root
 //! `ui_fonts` module, so the preview binary can include it with `#[path]`.
 mod ask_agent;
-mod copy;
+use ghostex_desktop_base::app::window::add_project_modal::copy;
 mod derive;
-mod input;
+use ghostex_desktop_base::app::window::add_project_modal::input;
 mod keyboard;
-mod model;
+use ghostex_desktop_base::app::window::add_project_modal::model;
 mod new_project;
-mod paths;
+use ghostex_desktop_base::app::window::add_project_modal::paths;
 mod render;
 mod repo_picker;
 mod sheets;

@@ -10,7 +10,7 @@ use super::model::BoardTicket;
 /// `beadsErrorMessage`: the prose a failing `bd` wrote, without its advisory `warning:` lines and
 /// without the JSON envelope printed after it. A remote-migration gate envelope is kept whole so
 /// the notice can render it.
-pub(crate) fn beads_error_message(message: &str) -> String {
+pub fn beads_error_message(message: &str) -> String {
     let trimmed = message.trim();
     if trimmed.is_empty() {
         return "The Beads command failed.".to_string();
@@ -86,7 +86,7 @@ fn beads_envelope_error(payload: &Value) -> String {
 
 /// `createProjectBoardDraftTitle`: a short deterministic title from the prompt's first line, shown
 /// until the prompt agent's generated title replaces it.
-pub(crate) fn draft_title(prompt: &str) -> String {
+pub fn draft_title(prompt: &str) -> String {
     const MAX: usize = 39;
     let mut without_fences = String::new();
     let mut in_fence = false;
@@ -182,7 +182,7 @@ pub(crate) fn draft_title(prompt: &str) -> String {
 
 /// What Start work sends to the agent: line for line the prompt `build_board_bead_work_prompt` in
 /// server/src/board_start_work.rs sends for `ghostex board start-work`.
-pub(crate) fn agent_work_prompt(ticket: &BoardTicket) -> String {
+pub fn agent_work_prompt(ticket: &BoardTicket) -> String {
     let bead_id = &ticket.issue.id;
     let description = ticket.issue.description.trim();
     [
@@ -219,7 +219,7 @@ pub(crate) fn agent_work_prompt(ticket: &BoardTicket) -> String {
 }
 
 /// `parseProjectBoardCommentText`: the body plus the optional `Agent:` footer name.
-pub(crate) fn parse_comment(text: &str) -> (String, Option<String>) {
+pub fn parse_comment(text: &str) -> (String, Option<String>) {
     let original = text.trim();
     let lines = original.lines().collect::<Vec<_>>();
     let mut cursor = lines.len() as isize - 1;
@@ -264,7 +264,7 @@ pub(crate) fn parse_comment(text: &str) -> (String, Option<String>) {
 }
 
 /// `formatShortDate`: "6 Aug".
-pub(crate) fn format_short_date(value: Option<&str>) -> String {
+pub fn format_short_date(value: Option<&str>) -> String {
     let Some(ms) = super::model::parse_time_ms(value) else {
         return String::new();
     };
@@ -277,20 +277,20 @@ pub(crate) fn format_short_date(value: Option<&str>) -> String {
         .unwrap_or_default()
 }
 
-pub(crate) const BEADS_INSTALL_GUIDE_URL: &str =
+pub const BEADS_INSTALL_GUIDE_URL: &str =
     "https://github.com/gastownhall/beads/blob/main/docs/INSTALLING.md";
 
 /// The board-wide notice for a failed load or mutation (`ProjectBoardNotice`).
-pub(crate) struct KanbanNotice {
-    pub(crate) title: String,
-    pub(crate) lines: Vec<String>,
-    pub(crate) fix_prompt: String,
-    pub(crate) link: Option<(String, String)>,
+pub struct KanbanNotice {
+    pub title: String,
+    pub lines: Vec<String>,
+    pub fix_prompt: String,
+    pub link: Option<(String, String)>,
     /// The Beads CLI is missing, so the notice offers Install Beads.
-    pub(crate) offers_install: bool,
+    pub offers_install: bool,
 }
 
-pub(crate) fn board_notice(message: &str, project_path: &str) -> KanbanNotice {
+pub fn board_notice(message: &str, project_path: &str) -> KanbanNotice {
     if let Some(notice) = remote_migrate_gate_notice(message, project_path) {
         return notice;
     }

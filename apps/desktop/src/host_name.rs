@@ -12,7 +12,7 @@
 //! and says nothing until then, so the chat names it from gxserver's own answer.
 
 /// The name of the computer the app runs on (or, in the web build, the one serving the page).
-pub(crate) fn local_computer_name() -> String {
+pub fn local_computer_name() -> String {
     #[cfg(ghostex_web)]
     {
         SERVED
@@ -32,7 +32,7 @@ static SERVED: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
 
 /// The web page's computer, from its handshake (`machineLabel`).
 #[cfg(ghostex_web)]
-pub(crate) fn set_served_computer_name(name: &str) {
+pub fn set_served_computer_name(name: &str) {
     *SERVED
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner()) = name.trim().to_string();

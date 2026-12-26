@@ -9,9 +9,9 @@ use std::time::Duration;
 use web_time::Instant;
 
 /// Idle time after the last scroll activity before the bar starts to fade.
-pub(crate) const AUTO_HIDE_DELAY: Duration = Duration::from_millis(1500);
+pub const AUTO_HIDE_DELAY: Duration = Duration::from_millis(1500);
 /// Fade-in and fade-out duration.
-pub(crate) const FADE_DURATION: Duration = Duration::from_millis(200);
+pub const FADE_DURATION: Duration = Duration::from_millis(200);
 /// Frame pacing while a fade is running.
 const FADE_TICK: Duration = Duration::from_millis(16);
 /// Re-check cadence while the pointer holds the bar open.
@@ -26,7 +26,7 @@ enum Visibility {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct ScrollbarReveal {
+pub struct ScrollbarReveal {
     visibility: Visibility,
     /// Last scroll, hover or drag activity.
     last_activity: Instant,
@@ -54,7 +54,7 @@ impl Default for ScrollbarReveal {
 impl ScrollbarReveal {
     /// The viewport moved under the user: restart the countdown, fade in from
     /// hidden, and resume a running fade-out from its current alpha.
-    pub(crate) fn note_scroll_activity(&mut self, now: Instant) {
+    pub fn note_scroll_activity(&mut self, now: Instant) {
         self.last_activity = now;
         match self.visibility {
             Visibility::Hidden => {
@@ -73,7 +73,7 @@ impl ScrollbarReveal {
         }
     }
 
-    pub(crate) fn set_hovered(&mut self, hovered: bool, now: Instant) {
+    pub fn set_hovered(&mut self, hovered: bool, now: Instant) {
         if self.hovered == hovered {
             return;
         }
@@ -82,11 +82,11 @@ impl ScrollbarReveal {
     }
 
     /// The pointer is on the track or drags the thumb: the bar is drawn at its widened size.
-    pub(crate) fn held(&self) -> bool {
+    pub fn held(&self) -> bool {
         self.hovered || self.dragging
     }
 
-    pub(crate) fn set_dragging(&mut self, dragging: bool, now: Instant) {
+    pub fn set_dragging(&mut self, dragging: bool, now: Instant) {
         if self.dragging == dragging {
             return;
         }
@@ -112,7 +112,7 @@ impl ScrollbarReveal {
     }
 
     /// Advance the state machine. Returns true when the caller should redraw.
-    pub(crate) fn tick(&mut self, now: Instant) -> bool {
+    pub fn tick(&mut self, now: Instant) -> bool {
         let previous = self.visibility;
         match self.visibility {
             Visibility::Hidden => {}
@@ -144,7 +144,7 @@ impl ScrollbarReveal {
 
     /// How long until this state needs attention again, or `None` once the bar
     /// is hidden and nothing is holding it open.
-    pub(crate) fn next_tick(&self, now: Instant) -> Option<Duration> {
+    pub fn next_tick(&self, now: Instant) -> Option<Duration> {
         match self.visibility {
             Visibility::Hidden => None,
             Visibility::FadingIn | Visibility::FadingOut => Some(FADE_TICK),
@@ -156,7 +156,7 @@ impl ScrollbarReveal {
         }
     }
 
-    pub(crate) fn alpha(&self, now: Instant) -> f32 {
+    pub fn alpha(&self, now: Instant) -> f32 {
         match self.visibility {
             Visibility::Hidden => 0.,
             Visibility::Visible => 1.,
@@ -169,7 +169,7 @@ impl ScrollbarReveal {
         }
     }
 
-    pub(crate) fn hidden(&self) -> bool {
+    pub fn hidden(&self) -> bool {
         self.visibility == Visibility::Hidden
     }
 
@@ -182,7 +182,7 @@ impl ScrollbarReveal {
 
     /// Hide immediately, without a fade: the terminal has nothing left to
     /// scroll, or the viewer is going away.
-    pub(crate) fn reset(&mut self) {
+    pub fn reset(&mut self) {
         *self = Self::default();
     }
 

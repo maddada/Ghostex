@@ -27,9 +27,9 @@
 //!   Ghostex use one; `hex_open.rs` Settings' Open Hex.
 
 #[cfg(any(target_os = "linux", target_os = "windows"))]
-mod aec;
+use ghostex_desktop_base::app::voice_agent::aec;
 pub(crate) mod audio;
-mod audio_backend;
+use ghostex_desktop_base::app::voice_agent::audio_backend;
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 mod audio_cpal;
 #[cfg(target_os = "macos")]
@@ -37,23 +37,23 @@ mod audio_mac;
 pub(crate) mod conversation;
 pub(crate) mod dictate_hotkey;
 pub(crate) mod dictation;
-pub(crate) mod endpoint;
+pub(crate) use ghostex_desktop_base::app::voice_agent::endpoint;
 pub(crate) mod focus;
 pub(crate) mod gbot_call;
 pub(crate) mod header_button;
 pub(crate) mod hex_open;
 pub(crate) mod hold_to_talk;
-mod level_meter;
+use ghostex_desktop_base::app::voice_agent::level_meter;
 pub(crate) mod memory;
 pub(crate) mod microphones;
 pub(crate) mod panel;
 pub(crate) mod recorder;
-pub(crate) mod rows;
+pub(crate) use ghostex_desktop_base::app::voice_agent::rows;
 pub(crate) mod sidebar_badge;
 #[cfg(any(target_os = "linux", target_os = "windows"))]
-mod stretch;
-mod test_mic;
-pub(crate) mod typing;
+use ghostex_desktop_base::app::voice_agent::stretch;
+use ghostex_desktop_base::app::voice_agent::test_mic;
+pub(crate) use ghostex_desktop_base::app::voice_agent::typing;
 
 pub(crate) use conversation::{VoiceAgent, voice_agent_on};
 pub(crate) use dictation::{

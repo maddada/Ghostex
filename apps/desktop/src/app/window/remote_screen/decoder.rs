@@ -30,17 +30,17 @@ unsafe extern "C" {
 
 /// A picture as its brightness, then blue and red side by side at half the size.
 #[derive(Default)]
-pub(super) struct Pixels {
-    pub(super) width: u32,
-    pub(super) height: u32,
+pub struct Pixels {
+    pub width: u32,
+    pub height: u32,
     /// `width` bytes a row.
-    pub(super) brightness: Vec<u8>,
+    pub brightness: Vec<u8>,
     /// `colour_width() * 2` bytes a row.
-    pub(super) colour: Vec<u8>,
+    pub colour: Vec<u8>,
 }
 
 impl Pixels {
-    pub(super) fn colour_width(&self) -> u32 {
+    pub fn colour_width(&self) -> u32 {
         self.width.div_ceil(2)
     }
 
@@ -52,7 +52,7 @@ impl Pixels {
     }
 }
 
-pub(super) enum Unpacked {
+pub enum Unpacked {
     Picture,
     Nothing,
     /// The card stopped: the processor goes on from the next whole picture, which has to be asked
@@ -60,7 +60,7 @@ pub(super) enum Unpacked {
     Restart,
 }
 
-pub(super) struct Decoder {
+pub struct Decoder {
     card: Option<Card>,
     processor: openh264::decoder::Decoder,
 }
@@ -68,7 +68,7 @@ pub(super) struct Decoder {
 impl Decoder {
     /// `alone`: this is the only decoder of its screen. A screen split into stripes would open the
     /// card once for each.
-    pub(super) fn new(alone: bool) -> Option<Self> {
+    pub fn new(alone: bool) -> Option<Self> {
         Some(Self {
             card: alone.then(Card::open).flatten(),
             processor: openh264::decoder::Decoder::new().ok()?,
@@ -76,7 +76,7 @@ impl Decoder {
     }
 
     /// Unpacks one frame into `to`.
-    pub(super) fn unpack(&mut self, frame: &[u8], to: &mut Pixels) -> Unpacked {
+    pub fn unpack(&mut self, frame: &[u8], to: &mut Pixels) -> Unpacked {
         if let Some(card) = &mut self.card {
             return match card.unpack(frame, to) {
                 Ok(true) => Unpacked::Picture,

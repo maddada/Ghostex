@@ -30,13 +30,13 @@ const TOO_BIG_HIDDEN: &str = "Hidden files over 12 MB can't be downloaded.";
 
 /// Bytes here so far, the file's size (0 until known), and whether the person cancelled.
 #[derive(Default)]
-pub(crate) struct DownloadProgress {
-    pub(crate) bytes: AtomicU64,
-    pub(crate) total: AtomicU64,
-    pub(crate) cancelled: AtomicBool,
+pub struct DownloadProgress {
+    pub bytes: AtomicU64,
+    pub total: AtomicU64,
+    pub cancelled: AtomicBool,
 }
 
-pub(crate) enum DownloadError {
+pub enum DownloadError {
     Cancelled,
     Failed(String),
 }
@@ -54,13 +54,13 @@ impl From<&str> for DownloadError {
 }
 
 /// The computer and file to download from.
-pub(crate) struct DownloadSource<'a> {
+pub struct DownloadSource<'a> {
     /// Runs one Files action there (`{action, …}`) and gives its answer.
-    pub(crate) ask: &'a dyn Fn(Value) -> Result<Value, String>,
+    pub ask: &'a dyn Fn(Value) -> Result<Value, String>,
     /// That computer's gxserver as this one reaches it, when it has a tunnel.
-    pub(crate) origin: Option<String>,
+    pub origin: Option<String>,
     /// The file as Files names it.
-    pub(crate) path: &'a str,
+    pub path: &'a str,
 }
 
 impl DownloadSource<'_> {
@@ -88,7 +88,7 @@ impl DownloadSource<'_> {
 
 /// Saves the file in `folder` under its own name, or `name (1).ext` when that is taken, and says
 /// where. A cancelled or failed download leaves nothing there.
-pub(crate) fn download(
+pub fn download(
     source: &DownloadSource<'_>,
     folder: &Path,
     progress: &DownloadProgress,

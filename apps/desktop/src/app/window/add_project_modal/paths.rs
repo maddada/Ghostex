@@ -27,7 +27,7 @@ fn is_windows_absolute_path(value: &str) -> bool {
     is_unc_path(value) || is_windows_drive_path(value)
 }
 
-pub(crate) fn is_explicit_relative_project_path(value: &str) -> bool {
+pub fn is_explicit_relative_project_path(value: &str) -> bool {
     value == "."
         || value == ".."
         || value.starts_with("./")
@@ -82,7 +82,7 @@ fn preferred_path_separator(value: &str) -> char {
     }
 }
 
-pub(crate) fn has_trailing_path_separator(value: &str) -> bool {
+pub fn has_trailing_path_separator(value: &str) -> bool {
     if absolute_path_kind(value) == Some(AbsolutePathKind::Unix) {
         value.ends_with('/')
     } else {
@@ -146,7 +146,7 @@ fn split_absolute_path(value: &str) -> Option<AbsolutePath<'_>> {
 }
 
 /// `isFilesystemBrowseQuery`: Windows drive and UNC paths count only on a `Win*` platform.
-pub(crate) fn is_filesystem_browse_query(value: &str, platform: &str) -> bool {
+pub fn is_filesystem_browse_query(value: &str, platform: &str) -> bool {
     let allow_windows_paths = platform.starts_with("Win");
     value.starts_with("./")
         || value.starts_with("../")
@@ -157,15 +157,15 @@ pub(crate) fn is_filesystem_browse_query(value: &str, platform: &str) -> bool {
         || (allow_windows_paths && is_windows_absolute_path(value))
 }
 
-pub(crate) fn is_unsupported_windows_project_path(value: &str, platform: &str) -> bool {
+pub fn is_unsupported_windows_project_path(value: &str, platform: &str) -> bool {
     is_windows_absolute_path(value) && !platform.starts_with("Win")
 }
 
-pub(crate) fn normalize_project_path_for_dispatch(value: &str) -> String {
+pub fn normalize_project_path_for_dispatch(value: &str) -> String {
     trim_trailing_path_separators(value.trim())
 }
 
-pub(crate) fn resolve_project_path_for_dispatch(value: &str, cwd: Option<&str>) -> String {
+pub fn resolve_project_path_for_dispatch(value: &str, cwd: Option<&str>) -> String {
     let trimmed = value.trim();
     let Some(cwd) = cwd.filter(|_| is_explicit_relative_project_path(trimmed)) else {
         return normalize_project_path_for_dispatch(trimmed);
@@ -192,14 +192,14 @@ pub(crate) fn resolve_project_path_for_dispatch(value: &str, cwd: Option<&str>) 
     normalize_project_path_for_dispatch(&format!("{}{joined}", base.root))
 }
 
-pub(crate) fn get_browse_leaf_path_segment(current: &str) -> String {
+pub fn get_browse_leaf_path_segment(current: &str) -> String {
     match last_path_separator_index(current) {
         Some(index) => current[index + 1..].to_string(),
         None => current.to_string(),
     }
 }
 
-pub(crate) fn get_browse_directory_path(current: &str) -> String {
+pub fn get_browse_directory_path(current: &str) -> String {
     if has_trailing_path_separator(current) {
         return current.to_string();
     }
@@ -209,7 +209,7 @@ pub(crate) fn get_browse_directory_path(current: &str) -> String {
     }
 }
 
-pub(crate) fn ensure_browse_directory_path(current: &str) -> String {
+pub fn ensure_browse_directory_path(current: &str) -> String {
     let trimmed = current.trim();
     if trimmed.is_empty() || has_trailing_path_separator(trimmed) {
         return trimmed.to_string();
@@ -217,7 +217,7 @@ pub(crate) fn ensure_browse_directory_path(current: &str) -> String {
     format!("{trimmed}{}", preferred_path_separator(trimmed))
 }
 
-pub(crate) fn get_browse_parent_path(current: &str) -> Option<String> {
+pub fn get_browse_parent_path(current: &str) -> Option<String> {
     let directory = get_browse_directory_path(current);
     let trimmed = trim_trailing_path_separators(&directory);
     if trimmed.is_empty() || is_root_path(&trimmed) {
@@ -228,7 +228,7 @@ pub(crate) fn get_browse_parent_path(current: &str) -> Option<String> {
 }
 
 /// `/^[a-z]:[/\\]$/iu`: the browse directory is a Windows drive root.
-pub(crate) fn is_windows_drive_root(value: &str) -> bool {
+pub fn is_windows_drive_root(value: &str) -> bool {
     let bytes = value.as_bytes();
     bytes.len() == 3
         && bytes[0].is_ascii_alphabetic()
@@ -236,15 +236,15 @@ pub(crate) fn is_windows_drive_root(value: &str) -> bool {
         && matches!(bytes[2], b'/' | b'\\')
 }
 
-pub(crate) struct FilteredBrowseEntries {
-    pub(crate) exact: Option<AddProjectBrowseEntry>,
-    pub(crate) filtered: Vec<AddProjectBrowseEntry>,
-    pub(crate) highlighted: Option<AddProjectBrowseEntry>,
+pub struct FilteredBrowseEntries {
+    pub exact: Option<AddProjectBrowseEntry>,
+    pub filtered: Vec<AddProjectBrowseEntry>,
+    pub highlighted: Option<AddProjectBrowseEntry>,
 }
 
 /// `filterBrowseEntries`: a case-insensitive prefix filter that hides dot-folders unless the
 /// filter itself starts with a dot.
-pub(crate) fn filter_browse_entries(
+pub fn filter_browse_entries(
     entries: &[AddProjectBrowseEntry],
     filter: &str,
     highlighted_value: Option<&str>,
@@ -276,7 +276,7 @@ pub(crate) fn filter_browse_entries(
 const MAX_REPOSITORY_BRANCH_NAME_LENGTH: usize = 255;
 
 /// `isRepositoryCloneBranchNameInputValid`: empty means "the default branch" and is valid.
-pub(crate) fn is_repository_clone_branch_name_input_valid(input: &str) -> bool {
+pub fn is_repository_clone_branch_name_input_valid(input: &str) -> bool {
     let branch = input.trim();
     if branch.is_empty() {
         return true;

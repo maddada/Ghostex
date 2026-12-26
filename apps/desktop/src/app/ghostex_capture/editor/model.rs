@@ -6,28 +6,28 @@ use std::sync::Arc;
 use image::RgbaImage;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct P {
-    pub(crate) x: f32,
-    pub(crate) y: f32,
+pub struct P {
+    pub x: f32,
+    pub y: f32,
 }
 
 impl P {
-    pub(crate) fn new(x: f32, y: f32) -> Self {
+    pub fn new(x: f32, y: f32) -> Self {
         Self { x, y }
     }
 }
 
 /// An axis-aligned box from two corners in any order.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct Area {
-    pub(crate) left: f32,
-    pub(crate) top: f32,
-    pub(crate) right: f32,
-    pub(crate) bottom: f32,
+pub struct Area {
+    pub left: f32,
+    pub top: f32,
+    pub right: f32,
+    pub bottom: f32,
 }
 
 impl Area {
-    pub(crate) fn from_points(a: P, b: P) -> Self {
+    pub fn from_points(a: P, b: P) -> Self {
         Self {
             left: a.x.min(b.x),
             top: a.y.min(b.y),
@@ -36,19 +36,19 @@ impl Area {
         }
     }
 
-    pub(crate) fn width(&self) -> f32 {
+    pub fn width(&self) -> f32 {
         self.right - self.left
     }
 
-    pub(crate) fn height(&self) -> f32 {
+    pub fn height(&self) -> f32 {
         self.bottom - self.top
     }
 
-    pub(crate) fn contains(&self, p: P) -> bool {
+    pub fn contains(&self, p: P) -> bool {
         p.x >= self.left && p.x <= self.right && p.y >= self.top && p.y <= self.bottom
     }
 
-    pub(crate) fn clamp_to(&self, width: f32, height: f32) -> Self {
+    pub fn clamp_to(&self, width: f32, height: f32) -> Self {
         Self {
             left: self.left.clamp(0.0, width),
             top: self.top.clamp(0.0, height),
@@ -57,7 +57,7 @@ impl Area {
         }
     }
 
-    pub(crate) fn translated(&self, dx: f32, dy: f32) -> Self {
+    pub fn translated(&self, dx: f32, dy: f32) -> Self {
         Self {
             left: self.left + dx,
             top: self.top + dy,
@@ -70,12 +70,12 @@ impl Area {
 /// Which corner or edge of a box a handle drags; `(x, y)` in -1..=1 steps (0 means that axis is
 /// left alone).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Handle {
-    pub(crate) x: i8,
-    pub(crate) y: i8,
+pub struct Handle {
+    pub x: i8,
+    pub y: i8,
 }
 
-pub(crate) const BOX_HANDLES: [Handle; 8] = [
+pub const BOX_HANDLES: [Handle; 8] = [
     Handle { x: -1, y: -1 },
     Handle { x: 0, y: -1 },
     Handle { x: 1, y: -1 },
@@ -94,14 +94,14 @@ pub(crate) const BOX_HANDLES: [Handle; 8] = [
 /// can drag from any side to crop that way", and "i dont need crop to allow cropping outside": a
 /// crop never reaches past the picture. This replaces the earlier decision that let the crop box
 /// grow past the picture's edges to add #161616 space around it.
-pub(crate) const EDGE_HANDLES: [Handle; 4] = [
+pub const EDGE_HANDLES: [Handle; 4] = [
     Handle { x: 0, y: -1 },
     Handle { x: 1, y: 0 },
     Handle { x: 0, y: 1 },
     Handle { x: -1, y: 0 },
 ];
 
-pub(crate) fn handle_point(area: &Area, handle: Handle) -> P {
+pub fn handle_point(area: &Area, handle: Handle) -> P {
     let x = match handle.x {
         -1 => area.left,
         1 => area.right,
@@ -115,7 +115,7 @@ pub(crate) fn handle_point(area: &Area, handle: Handle) -> P {
     P::new(x, y)
 }
 
-pub(crate) fn drag_handle(area: &Area, handle: Handle, to: P) -> Area {
+pub fn drag_handle(area: &Area, handle: Handle, to: P) -> Area {
     let mut next = *area;
     match handle.x {
         -1 => next.left = to.x,
@@ -131,7 +131,7 @@ pub(crate) fn drag_handle(area: &Area, handle: Handle, to: P) -> Area {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Tool {
+pub enum Tool {
     Pointer,
     Crop,
     Arrow,
@@ -139,10 +139,10 @@ pub(crate) enum Tool {
     Rect,
 }
 
-pub(crate) const COLORS: [u32; 4] = [0xef4444, 0xfacc15, 0x3b82f6, 0xffffff];
+pub const COLORS: [u32; 4] = [0xef4444, 0xfacc15, 0x3b82f6, 0xffffff];
 
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) enum Mark {
+pub enum Mark {
     Arrow {
         from: P,
         to: P,
@@ -162,7 +162,7 @@ pub(crate) enum Mark {
 }
 
 impl Mark {
-    pub(crate) fn translate(&mut self, dx: f32, dy: f32) {
+    pub fn translate(&mut self, dx: f32, dy: f32) {
         match self {
             Mark::Arrow { from, to, .. } => {
                 *from = P::new(from.x + dx, from.y + dy);
@@ -176,26 +176,26 @@ impl Mark {
 
 /// Sizes of marks in picture pixels, from their size in points on screen.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Metrics {
+pub struct Metrics {
     /// Picture pixels per point of the screen it came from.
-    pub(crate) px_per_pt: f32,
+    pub px_per_pt: f32,
 }
 
 impl Metrics {
-    pub(crate) fn stroke(&self) -> f32 {
+    pub fn stroke(&self) -> f32 {
         3.0 * self.px_per_pt
     }
 
-    pub(crate) fn text_size(&self) -> f32 {
+    pub fn text_size(&self) -> f32 {
         20.0 * self.px_per_pt
     }
 
-    pub(crate) fn arrow_head(&self) -> f32 {
+    pub fn arrow_head(&self) -> f32 {
         16.0 * self.px_per_pt
     }
 
     /// The box a text mark occupies (an estimate: the export draws the real glyphs).
-    pub(crate) fn text_area(&self, at: P, text: &str) -> Area {
+    pub fn text_area(&self, at: P, text: &str) -> Area {
         let size = self.text_size();
         let widest = text
             .lines()
@@ -226,7 +226,7 @@ fn distance_to_segment(p: P, a: P, b: P) -> f32 {
 }
 
 /// The topmost mark under `p`, within `slop` picture pixels.
-pub(crate) fn hit_mark(marks: &[Mark], metrics: Metrics, p: P, slop: f32) -> Option<usize> {
+pub fn hit_mark(marks: &[Mark], metrics: Metrics, p: P, slop: f32) -> Option<usize> {
     marks.iter().enumerate().rev().find_map(|(index, mark)| {
         let hit = match mark {
             Mark::Arrow { from, to, .. } => distance_to_segment(p, *from, *to) <= slop,
@@ -254,7 +254,7 @@ pub(crate) fn hit_mark(marks: &[Mark], metrics: Metrics, p: P, slop: f32) -> Opt
 
 /// What a press inside the picture grabbed.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) enum Drag {
+pub enum Drag {
     /// Drawing a new crop box from its first corner.
     CropNew {
         from: P,
@@ -295,32 +295,32 @@ pub(crate) enum Drag {
 /// A picture as the editor left it: cropped, with its marks still separate, so it can be edited
 /// again from the prompt box.
 #[derive(Clone)]
-pub(crate) struct EditSource {
-    pub(crate) image: Arc<RgbaImage>,
-    pub(crate) marks: Vec<Mark>,
-    pub(crate) px_per_pt: f32,
+pub struct EditSource {
+    pub image: Arc<RgbaImage>,
+    pub marks: Vec<Mark>,
+    pub px_per_pt: f32,
 }
 
 /// The document one editor window works on.
-pub(crate) struct EditorDoc {
-    pub(crate) image: Arc<RgbaImage>,
-    pub(crate) metrics: Metrics,
-    pub(crate) tool: Tool,
-    pub(crate) color: u32,
+pub struct EditorDoc {
+    pub image: Arc<RgbaImage>,
+    pub metrics: Metrics,
+    pub tool: Tool,
+    pub color: u32,
     /// Whether new text gets a background box.
-    pub(crate) text_background: bool,
-    pub(crate) marks: Vec<Mark>,
+    pub text_background: bool,
+    pub marks: Vec<Mark>,
     /// The marks the picture had when the editor opened; changing them counts as an edit.
-    pub(crate) opened_marks: Vec<Mark>,
-    pub(crate) selected: Option<usize>,
-    pub(crate) crop: Option<Area>,
-    pub(crate) drag: Option<Drag>,
-    pub(crate) editing_text: Option<usize>,
-    pub(crate) undo: Vec<(Arc<RgbaImage>, Vec<Mark>)>,
+    pub opened_marks: Vec<Mark>,
+    pub selected: Option<usize>,
+    pub crop: Option<Area>,
+    pub drag: Option<Drag>,
+    pub editing_text: Option<usize>,
+    pub undo: Vec<(Arc<RgbaImage>, Vec<Mark>)>,
 }
 
 impl EditorDoc {
-    pub(crate) fn new(image: Arc<RgbaImage>, px_per_pt: f32) -> Self {
+    pub fn new(image: Arc<RgbaImage>, px_per_pt: f32) -> Self {
         Self {
             image,
             metrics: Metrics {
@@ -343,12 +343,12 @@ impl EditorDoc {
         }
     }
 
-    pub(crate) fn size(&self) -> (f32, f32) {
+    pub fn size(&self) -> (f32, f32) {
         (self.image.width() as f32, self.image.height() as f32)
     }
 
     /// The whole picture as a box.
-    pub(crate) fn full(&self) -> Area {
+    pub fn full(&self) -> Area {
         let (width, height) = self.size();
         Area {
             left: 0.0,
@@ -358,14 +358,14 @@ impl EditorDoc {
         }
     }
 
-    pub(crate) fn checkpoint(&mut self) {
+    pub fn checkpoint(&mut self) {
         self.undo.push((self.image.clone(), self.marks.clone()));
         if self.undo.len() > 50 {
             self.undo.remove(0);
         }
     }
 
-    pub(crate) fn undo(&mut self) {
+    pub fn undo(&mut self) {
         if let Some((image, marks)) = self.undo.pop() {
             self.image = image;
             self.marks = marks;
@@ -377,7 +377,7 @@ impl EditorDoc {
     }
 
     /// Crops the picture to the pending box and moves the marks with it.
-    pub(crate) fn apply_crop(&mut self) -> bool {
+    pub fn apply_crop(&mut self) -> bool {
         let Some(crop) = self.crop.take() else {
             return false;
         };
@@ -408,7 +408,7 @@ impl EditorDoc {
     }
 
     /// Ends text editing, dropping a label that stayed empty.
-    pub(crate) fn finish_text(&mut self) {
+    pub fn finish_text(&mut self) {
         let Some(index) = self.editing_text.take() else {
             return;
         };

@@ -2,7 +2,7 @@
 
 mod export;
 mod frame;
-pub(crate) mod model;
+pub(crate) use ghostex_desktop_base::app::ghostex_capture::editor::model;
 mod view;
 
 use std::path::PathBuf;

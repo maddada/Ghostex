@@ -21,36 +21,36 @@ use super::model::{
 };
 
 /// Project-relative sidecar path; readable and writable even though `.ghostex` is otherwise hidden.
-pub(crate) const DOCS_ANNOTATIONS_SIDECAR_PATH: &str = ".ghostex/manage-annotations.json";
-pub(crate) const DOCS_ANNOTATION_SCHEMA_VERSION: u32 = 1;
+pub const DOCS_ANNOTATIONS_SIDECAR_PATH: &str = ".ghostex/manage-annotations.json";
+pub const DOCS_ANNOTATION_SCHEMA_VERSION: u32 = 1;
 /// A change is written this long after the last edit, and only when the stable key changed.
-pub(crate) const DOCS_ANNOTATIONS_SAVE_DELAY_MS: u64 = 550;
+pub const DOCS_ANNOTATIONS_SAVE_DELAY_MS: u64 = 550;
 
 /// Notes by docs-relative path, in the order a JavaScript object enumerates its keys (array-index
 /// keys such as `"12"` first in numeric order, then the rest in insertion order), so every
 /// iteration, the stable key and the saved file match the React page.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub(crate) struct DocsAnnotationsByPath {
+pub struct DocsAnnotationsByPath {
     entries: Vec<(String, Vec<DocsAnnotation>)>,
 }
 
 impl DocsAnnotationsByPath {
-    pub(crate) fn new() -> Self {
+    pub fn new() -> Self {
         Self::default()
     }
 
-    pub(crate) fn paths(&self) -> impl Iterator<Item = &str> {
+    pub fn paths(&self) -> impl Iterator<Item = &str> {
         self.entries.iter().map(|(path, _)| path.as_str())
     }
 
-    pub(crate) fn get(&self, path: &str) -> Option<&[DocsAnnotation]> {
+    pub fn get(&self, path: &str) -> Option<&[DocsAnnotation]> {
         self.entries
             .iter()
             .find(|(candidate, _)| candidate == path)
             .map(|(_, annotations)| annotations.as_slice())
     }
 
-    pub(crate) fn get_mut(&mut self, path: &str) -> Option<&mut Vec<DocsAnnotation>> {
+    pub fn get_mut(&mut self, path: &str) -> Option<&mut Vec<DocsAnnotation>> {
         self.entries
             .iter_mut()
             .find(|(candidate, _)| candidate == path)
@@ -58,13 +58,13 @@ impl DocsAnnotationsByPath {
     }
 
     /// Number of notes on one path (the files-tree badge).
-    pub(crate) fn count(&self, path: &str) -> usize {
+    pub fn count(&self, path: &str) -> usize {
         self.get(path).map_or(0, <[DocsAnnotation]>::len)
     }
 
     /// Stores a file's notes; an empty list removes the path, as `updateAnnotationsForSelectedFile`
     /// does. An existing path keeps its position.
-    pub(crate) fn set(&mut self, path: &str, annotations: Vec<DocsAnnotation>) {
+    pub fn set(&mut self, path: &str, annotations: Vec<DocsAnnotation>) {
         if annotations.is_empty() {
             self.remove(path);
         } else {
@@ -72,7 +72,7 @@ impl DocsAnnotationsByPath {
         }
     }
 
-    pub(crate) fn remove(&mut self, path: &str) -> Option<Vec<DocsAnnotation>> {
+    pub fn remove(&mut self, path: &str) -> Option<Vec<DocsAnnotation>> {
         let index = self
             .entries
             .iter()
@@ -83,7 +83,7 @@ impl DocsAnnotationsByPath {
     /// A rename or move of `source_path` (a file or a folder) to `destination_path`: every key at
     /// or under the source moves, and a key that lands on an existing one appends to its list.
     /// Returns whether anything moved.
-    pub(crate) fn remap_for_move(&mut self, source_path: &str, destination_path: &str) -> bool {
+    pub fn remap_for_move(&mut self, source_path: &str, destination_path: &str) -> bool {
         let mut changed = false;
         let mut next: Vec<(String, Vec<DocsAnnotation>)> = Vec::with_capacity(self.entries.len());
         for (path, annotations) in std::mem::take(&mut self.entries) {
@@ -104,7 +104,7 @@ impl DocsAnnotationsByPath {
     }
 
     /// Drops the notes of a deleted file or folder, subtree included. Returns whether any went.
-    pub(crate) fn remove_for_deleted_entry(&mut self, deleted_path: &str) -> bool {
+    pub fn remove_for_deleted_entry(&mut self, deleted_path: &str) -> bool {
         let before = self.entries.len();
         self.entries.retain(|(path, _)| {
             path != deleted_path && !is_docs_descendant_path(path, deleted_path)
@@ -113,11 +113,7 @@ impl DocsAnnotationsByPath {
     }
 
     /// Stamps `sentAt` on the ids a send covered, per path. Returns whether any note changed.
-    pub(crate) fn mark_sent(
-        &mut self,
-        ids_by_path: &[(String, Vec<String>)],
-        sent_at: &str,
-    ) -> bool {
+    pub fn mark_sent(&mut self, ids_by_path: &[(String, Vec<String>)], sent_at: &str) -> bool {
         let mut changed = false;
         for (path, ids) in ids_by_path {
             if let Some(annotations) = self.get_mut(path) {
@@ -129,7 +125,7 @@ impl DocsAnnotationsByPath {
 
     /// `JSON.stringify(annotationsByPath)`: compare against the last saved key to decide whether
     /// a save is needed.
-    pub(crate) fn stable_key(&self) -> String {
+    pub fn stable_key(&self) -> String {
         serde_json::to_string(self).expect("annotations serialize to JSON")
     }
 }
@@ -147,7 +143,7 @@ impl Serialize for DocsAnnotationsByPath {
 /// Reads the sidecar. An empty, missing-shape or unparsable file counts as empty; bad paths and
 /// invalid notes are dropped; a path left with no notes is left out. `now_ms` stands in for
 /// `Date.now()` where a stored note lacks `createdAt` or an id.
-pub(crate) fn parse_docs_annotations_sidecar(content: &str, now_ms: i64) -> DocsAnnotationsByPath {
+pub fn parse_docs_annotations_sidecar(content: &str, now_ms: i64) -> DocsAnnotationsByPath {
     let mut store = DocsAnnotationsByPath::new();
     if js_trim(content).is_empty() {
         return store;
@@ -179,7 +175,7 @@ pub(crate) fn parse_docs_annotations_sidecar(content: &str, now_ms: i64) -> Docs
 
 /// The sidecar file content: `{annotationsByPath, updatedAt, version: 1}` with 2-space
 /// indentation and a trailing newline. `updated_at` is the save time as an ISO string.
-pub(crate) fn serialize_docs_annotations_sidecar(
+pub fn serialize_docs_annotations_sidecar(
     annotations_by_path: &DocsAnnotationsByPath,
     updated_at: &str,
 ) -> String {
@@ -201,7 +197,7 @@ pub(crate) fn serialize_docs_annotations_sidecar(
 }
 
 /// Same as `serialize_docs_annotations_sidecar`, stamped with `now_ms`.
-pub(crate) fn serialize_docs_annotations_sidecar_at(
+pub fn serialize_docs_annotations_sidecar_at(
     annotations_by_path: &DocsAnnotationsByPath,
     now_ms: i64,
 ) -> String {
@@ -210,7 +206,7 @@ pub(crate) fn serialize_docs_annotations_sidecar_at(
 
 /// A stored key as a clean relative path, or the absolute path of a file outside the project: no
 /// NUL, no `.` or `..` segment, empty segments dropped. `None` rejects the key.
-pub(crate) fn normalize_stored_annotation_path(path: &str) -> Option<String> {
+pub fn normalize_stored_annotation_path(path: &str) -> Option<String> {
     let trimmed = js_trim(path);
     if trimmed.is_empty() || trimmed.contains('\0') {
         return None;
@@ -225,7 +221,7 @@ pub(crate) fn normalize_stored_annotation_path(path: &str) -> Option<String> {
 
 /// One stored note, cleaned the way `normalizeStoredAnnotation` cleans it, or `None` when it is
 /// not a valid note.
-pub(crate) fn normalize_stored_annotation(value: &Value, now_ms: i64) -> Option<DocsAnnotation> {
+pub fn normalize_stored_annotation(value: &Value, now_ms: i64) -> Option<DocsAnnotation> {
     let object = value.as_object()?;
     let kind = DocsAnnotationType::parse(object.get("type")?.as_str()?)?;
     let quote = object
@@ -276,10 +272,7 @@ pub(crate) fn normalize_stored_annotation(value: &Value, now_ms: i64) -> Option<
 
 /// One stored image attachment (`normalizeStoredAttachment`): a `data:image/` URL, an `image/`
 /// type, at most 512 KiB.
-pub(crate) fn normalize_stored_attachment(
-    value: &Value,
-    now_ms: i64,
-) -> Option<DocsAnnotationImage> {
+pub fn normalize_stored_attachment(value: &Value, now_ms: i64) -> Option<DocsAnnotationImage> {
     let object = value.as_object()?;
     let data_url = object.get("dataUrl").and_then(Value::as_str).unwrap_or("");
     let mime_type = object.get("mimeType").and_then(Value::as_str).unwrap_or("");
@@ -313,7 +306,7 @@ pub(crate) fn normalize_stored_attachment(
 }
 
 /// Where `path` lands when `source_path` moves to `destination_path`; `None` when unaffected.
-pub(crate) fn remap_docs_path_by_move(
+pub fn remap_docs_path_by_move(
     path: &str,
     source_path: &str,
     destination_path: &str,
@@ -328,7 +321,7 @@ pub(crate) fn remap_docs_path_by_move(
 }
 
 /// `path` sits inside the folder `ancestor_path`.
-pub(crate) fn is_docs_descendant_path(path: &str, ancestor_path: &str) -> bool {
+pub fn is_docs_descendant_path(path: &str, ancestor_path: &str) -> bool {
     path.len() > ancestor_path.len()
         && path.starts_with(ancestor_path)
         && path.as_bytes()[ancestor_path.len()] == b'/'

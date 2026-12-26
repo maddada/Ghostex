@@ -14,7 +14,7 @@ const PROJECT_FOLDER_KEYS: [&str; 2] = ["projectPath", "path"];
 /// `payload` with a project folder that names a registered project's folder in other letters
 /// replaced by that project's registered path; unchanged otherwise (no such key, an exact match,
 /// or no project there).
-pub(super) fn with_registered_project_folder(core: &Core, payload: &Value) -> Value {
+pub fn with_registered_project_folder(core: &Core, payload: &Value) -> Value {
     let Some(machine) = core.presentation().machine(&MachineId::Local) else {
         return payload.clone();
     };

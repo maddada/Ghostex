@@ -12,7 +12,7 @@ use super::*;
 #[cfg(target_os = "macos")]
 use std::process::Command;
 
-pub(crate) fn unpack_tar_gz(archive_path: &Path, destination: &Path) -> Result<(), String> {
+pub fn unpack_tar_gz(archive_path: &Path, destination: &Path) -> Result<(), String> {
     let file = File::open(archive_path).map_err(|error| {
         format!(
             "Could not open verified component archive {}: {error}",
@@ -30,7 +30,7 @@ pub(crate) fn unpack_tar_gz(archive_path: &Path, destination: &Path) -> Result<(
 }
 
 #[cfg(target_os = "macos")]
-pub(crate) fn remove_macos_quarantine(path: &Path) -> Result<(), String> {
+pub fn remove_macos_quarantine(path: &Path) -> Result<(), String> {
     let status = Command::new("/usr/bin/xattr")
         .args(["-dr", "com.apple.quarantine"])
         .arg(path)
@@ -51,11 +51,11 @@ pub(crate) fn remove_macos_quarantine(path: &Path) -> Result<(), String> {
 }
 
 #[cfg(not(target_os = "macos"))]
-pub(crate) fn remove_macos_quarantine(_path: &Path) -> Result<(), String> {
+pub fn remove_macos_quarantine(_path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-pub(crate) fn write_install_marker(
+pub fn write_install_marker(
     path: &Path,
     name: &str,
     version: &str,
@@ -79,15 +79,15 @@ pub(crate) fn write_install_marker(
 }
 
 /// What an install's `.ghostex-component.json` says it holds.
-pub(crate) struct InstallMarker {
-    pub(crate) name: String,
-    pub(crate) version: String,
-    pub(crate) platform: String,
-    pub(crate) sha256: String,
+pub struct InstallMarker {
+    pub name: String,
+    pub version: String,
+    pub platform: String,
+    pub sha256: String,
 }
 
 /// The install marker in `path`, when it is there and well formed.
-pub(crate) fn read_install_marker(path: &Path) -> Option<InstallMarker> {
+pub fn read_install_marker(path: &Path) -> Option<InstallMarker> {
     let data = fs::read_to_string(path.join(".ghostex-component.json")).ok()?;
     let marker = serde_json::from_str::<serde_json::Value>(&data).ok()?;
     let field = |key: &str| {
@@ -105,7 +105,7 @@ pub(crate) fn read_install_marker(path: &Path) -> Option<InstallMarker> {
     })
 }
 
-pub(crate) fn installed_marker_matches(
+pub fn installed_marker_matches(
     path: &Path,
     name: &str,
     version: &str,
@@ -147,7 +147,7 @@ pub(crate) fn installed_marker_matches(
 }
 
 #[allow(dead_code)]
-pub(crate) fn directory_size(path: &Path) -> Result<u64, String> {
+pub fn directory_size(path: &Path) -> Result<u64, String> {
     let mut total = 0_u64;
     for entry in fs::read_dir(path)
         .map_err(|error| format!("Could not measure {}: {error}", path.display()))?
@@ -167,7 +167,7 @@ pub(crate) fn directory_size(path: &Path) -> Result<u64, String> {
     Ok(total)
 }
 
-pub(crate) fn prune_temporary_install_artifacts(version_root: &Path) {
+pub fn prune_temporary_install_artifacts(version_root: &Path) {
     let Ok(entries) = fs::read_dir(version_root) else {
         return;
     };
@@ -197,7 +197,7 @@ pub(crate) fn prune_temporary_install_artifacts(version_root: &Path) {
 ///
 /// CDXC:Components 2026-11-13 WHY:
 /// GitHub #581 (Q2787): on Windows an old web runtime's files can still be open (a CEF helper still running, an antivirus scan, the search indexer), so removing its folder failed with "Access is denied" and that failure stopped the whole ensure: web pages and the in-app feedback form said "The web runtime needs another try" although the current version was installed and fine. Pruning is housekeeping, so a folder it can't remove is logged and left for the next ensure, which runs at every launch and tries again; the other old folders are still removed.
-pub(crate) fn prune_other_versions(component_root: &Path, retained_version: &str) {
+pub fn prune_other_versions(component_root: &Path, retained_version: &str) {
     let entries = match fs::read_dir(component_root) {
         Ok(entries) => entries,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return,
@@ -227,7 +227,7 @@ pub(crate) fn prune_other_versions(component_root: &Path, retained_version: &str
 
 /// CDXC:CodeEditor 2026-10-20 WHY: code-server component versions are 84 characters, and under `%LOCALAPPDATA%\GhostexData\components\code-server\<version>\windows-native-x64\` the native editor's deepest files reached about 295 characters, past the 260 Windows still enforces on PowerShell and DLL loads. On Windows its version folder is a 16-character digest of the version instead (about 225 then); other components and platforms keep the plain version.
 /// SEE-ALSO: the installed-editor scans in server/src/ghostex_cli/editors/prompt.rs and apps/desktop/src/app/helpers/remote/windows_code.rs, which match any folder name.
-pub(crate) fn component_version_dir_name(name: &str, version: &str) -> String {
+pub fn component_version_dir_name(name: &str, version: &str) -> String {
     if cfg!(windows) && name == CODE_SERVER_COMPONENT_NAME {
         use sha2::{Digest as _, Sha256};
         let digest = Sha256::digest(version.as_bytes());
@@ -239,7 +239,7 @@ pub(crate) fn component_version_dir_name(name: &str, version: &str) -> String {
     version.to_string()
 }
 
-pub(crate) fn unique_suffix() -> u128 {
+pub fn unique_suffix() -> u128 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()

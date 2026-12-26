@@ -23,7 +23,7 @@ pub(crate) mod session_chat_and_drop_feedback;
 pub(crate) mod sleeping_card;
 pub(crate) mod terminal_agent_action_bar;
 pub(crate) mod terminal_body_slot;
-pub(crate) mod terminal_content_layout;
+pub(crate) use ghostex_desktop_base::app::render::terminal_content_layout;
 pub(crate) mod terminal_placeholders_and_editor_shell;
 pub(crate) mod terminal_view_surface;
 pub(crate) mod view_instance_tabs;

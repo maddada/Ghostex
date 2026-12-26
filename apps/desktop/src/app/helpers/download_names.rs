@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 /// The other computer names the file, so nothing in the name may lead out of the folder.
-pub(crate) fn safe_file_name(name: &str) -> String {
+pub fn safe_file_name(name: &str) -> String {
     let name: String = name
         .chars()
         .map(|c| {
@@ -23,7 +23,7 @@ pub(crate) fn safe_file_name(name: &str) -> String {
 }
 
 /// Makes an empty file called `name` in `folder`, or `name (1).ext` and on when that is taken.
-pub(crate) fn take_free_name(folder: &Path, name: String) -> std::io::Result<PathBuf> {
+pub fn take_free_name(folder: &Path, name: String) -> std::io::Result<PathBuf> {
     let (stem, extension) = match name.rfind('.') {
         Some(at) if at > 0 => (&name[..at], &name[at..]),
         _ => (name.as_str(), ""),

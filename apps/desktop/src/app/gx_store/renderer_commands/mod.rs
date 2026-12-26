@@ -6,4 +6,4 @@ mod answer;
 mod connected_computer_focus;
 mod open_paths;
 mod perform;
-mod project_path;
+use ghostex_desktop_base::app::gx_store::renderer_commands::project_path;

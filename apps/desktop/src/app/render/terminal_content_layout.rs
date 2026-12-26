@@ -16,7 +16,7 @@ const CUSTOM_CONTENT_MINIMUM_HORIZONTAL_GUTTER: f32 = 30.0;
 ///
 /// CDXC:Terminal 2026-11-09 DECISION:
 /// Match chat width with a custom Transcript width uses the chat's own cap, at most that percentage of the window, so switching between Chat and Terminal keeps the same width while side panels are open. The user agreed to change it together with the transcript width fix (Q8).
-pub(crate) fn terminal_content_frame(
+pub fn terminal_content_frame(
     content: impl IntoElement + 'static,
     horizontal_padding: f32,
     vertical_padding: f32,

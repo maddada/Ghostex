@@ -9,7 +9,7 @@ use portable_pty::{Child, CommandBuilder, MasterPty, SlavePty};
 
 /// Spawns `command` on the pty `master`/`slave` pair. On macOS this never forks the app; elsewhere,
 /// and when the pty has no device path, it uses portable-pty's own spawn.
-pub(crate) fn spawn_pty_command(
+pub fn spawn_pty_command(
     master: &dyn MasterPty,
     slave: &dyn SlavePty,
     command: CommandBuilder,
@@ -27,7 +27,7 @@ pub(crate) fn spawn_pty_command(
 /// Starts `program args…` detached in its own session, with stdio on /dev/null and this process's
 /// environment, without forking the app. The child is not waited for.
 #[cfg(target_os = "macos")]
-pub(crate) fn spawn_detached_session(
+pub fn spawn_detached_session(
     program: &std::path::Path,
     args: &[std::ffi::OsString],
 ) -> std::io::Result<u32> {
@@ -250,7 +250,7 @@ mod macos {
             .collect()
     }
 
-    pub(super) fn spawn_detached_session(program: &Path, args: &[OsString]) -> io::Result<u32> {
+    pub fn spawn_detached_session(program: &Path, args: &[OsString]) -> io::Result<u32> {
         let program = c_string(program.as_os_str())?;
         let mut argv = vec![program.clone()];
         for arg in args {
@@ -329,7 +329,7 @@ mod macos {
     /// login-shell argv0 for the default program, working directory, environment with `SHELL`,
     /// new session with the pty as controlling terminal, default signal dispositions, no other
     /// descriptors), without forking.
-    pub(super) fn spawn_on_terminal(
+    pub fn spawn_on_terminal(
         tty_path: &Path,
         command: &CommandBuilder,
     ) -> anyhow::Result<SpawnedChild> {
@@ -415,7 +415,7 @@ mod macos {
     /// `std::process::Child`: the exit status is kept once reaped, and `kill` sends SIGHUP and then
     /// SIGKILL after a short grace period.
     #[derive(Debug)]
-    pub(super) struct SpawnedChild {
+    pub struct SpawnedChild {
         pid: u32,
         status: Option<ExitStatus>,
     }

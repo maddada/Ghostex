@@ -7,7 +7,7 @@
 use gpui::App;
 
 #[cfg(target_os = "macos")]
-pub(crate) fn refresh_text_replacements(cx: &mut App) {
+pub fn refresh_text_replacements(cx: &mut App) {
     use gpui_component::input::TextReplacements;
     unsafe extern "C" {
         fn GhostexTextReplacementsJson() -> *mut std::ffi::c_char;
@@ -27,4 +27,4 @@ pub(crate) fn refresh_text_replacements(cx: &mut App) {
 }
 
 #[cfg(not(target_os = "macos"))]
-pub(crate) fn refresh_text_replacements(_cx: &mut App) {}
+pub fn refresh_text_replacements(_cx: &mut App) {}

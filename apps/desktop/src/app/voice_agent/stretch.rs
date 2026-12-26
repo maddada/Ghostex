@@ -24,7 +24,7 @@ const MAX_RATE: f32 = 2.5;
 /// every frame.
 const FORGET: usize = 24_000;
 
-pub(crate) struct Stretcher {
+pub struct Stretcher {
     rate: f32,
     window: Vec<f32>,
     /// Input not yet behind the read position; index 0 is the oldest sample still needed.
@@ -41,7 +41,7 @@ pub(crate) struct Stretcher {
 }
 
 impl Stretcher {
-    pub(crate) fn new() -> Self {
+    pub fn new() -> Self {
         let window = (0..FRAME)
             .map(|i| 0.5 - 0.5 * (std::f32::consts::TAU * i as f32 / FRAME as f32).cos())
             .collect();
@@ -58,7 +58,7 @@ impl Stretcher {
     }
 
     /// Plays `rate` times as fast from the next frame on.
-    pub(crate) fn set_rate(&mut self, rate: f32) {
+    pub fn set_rate(&mut self, rate: f32) {
         if rate.is_finite() {
             self.rate = rate.clamp(MIN_RATE, MAX_RATE);
         }
@@ -66,14 +66,14 @@ impl Stretcher {
 
     /// Appends input (24 kHz mono, -1..1). It is stretched only as it is pulled, so a new rate
     /// applies to what is already queued.
-    pub(crate) fn push(&mut self, samples: &[f32]) {
+    pub fn push(&mut self, samples: &[f32]) {
         self.input.extend_from_slice(samples);
     }
 
     /// Fills `out` with as much stretched audio as is ready and answers how many samples it wrote.
     /// When the input runs out, what is left of it is played out unstretched (at most one frame),
     /// so the end of a reply is never held back.
-    pub(crate) fn pull(&mut self, out: &mut [f32]) -> usize {
+    pub fn pull(&mut self, out: &mut [f32]) -> usize {
         while self.output.len() < out.len() && self.step() {}
         if self.output.len() < out.len() {
             self.drain();
@@ -90,13 +90,13 @@ impl Stretcher {
     }
 
     /// How many input samples have not been heard yet (the speed does not change the count).
-    pub(crate) fn pending_input_samples(&self) -> u64 {
+    pub fn pending_input_samples(&self) -> u64 {
         let unread = (self.input.len() as f64 - self.nominal).max(0.0);
         (unread + self.output_input_samples).round() as u64
     }
 
     /// Drops everything queued.
-    pub(crate) fn clear(&mut self) {
+    pub fn clear(&mut self) {
         self.input.clear();
         self.nominal = 0.0;
         self.previous = None;

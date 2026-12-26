@@ -9,7 +9,7 @@ use serde_json::Value;
 
 /// gxserver's `paragraphs` of an agent caption; empty when the caption is one paragraph (a short
 /// reply, a user caption, or a gxserver from before paragraphs).
-pub(crate) fn caption_paragraphs(event: &Value) -> Vec<String> {
+pub fn caption_paragraphs(event: &Value) -> Vec<String> {
     event["paragraphs"]
         .as_array()
         .map(|parts| {
@@ -24,16 +24,16 @@ pub(crate) fn caption_paragraphs(event: &Value) -> Vec<String> {
 
 /// The row a `tool` frame updates, and what it shows.
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) struct ToolRowFrame {
+pub struct ToolRowFrame {
     /// The run's id when the call is part of a run (the run's first call), else the call's id.
-    pub(crate) key: String,
-    pub(crate) label: String,
+    pub key: String,
+    pub label: String,
     /// `None` while it (or any call of its run) runs.
-    pub(crate) ok: Option<bool>,
-    pub(crate) started: bool,
+    pub ok: Option<bool>,
+    pub started: bool,
 }
 
-pub(crate) fn tool_row_frame(event: &Value) -> ToolRowFrame {
+pub fn tool_row_frame(event: &Value) -> ToolRowFrame {
     let started = event["phase"].as_str() == Some("started");
     let run = &event["run"];
     if let Some(id) = run["id"].as_str() {
@@ -57,24 +57,24 @@ pub(crate) fn tool_row_frame(event: &Value) -> ToolRowFrame {
 /// user wants stopped (`server/src/voice_agent/control.rs`). The panel draws it as a row with one
 /// Stop button per session and a Cancel button, until a `confirmDone` frame with its id.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct ConfirmCard {
-    pub(crate) id: String,
-    pub(crate) title: String,
-    pub(crate) choices: Vec<ConfirmChoice>,
-    pub(crate) confirm_label: String,
-    pub(crate) cancel_label: String,
+pub struct ConfirmCard {
+    pub id: String,
+    pub title: String,
+    pub choices: Vec<ConfirmChoice>,
+    pub confirm_label: String,
+    pub cancel_label: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct ConfirmChoice {
+pub struct ConfirmChoice {
     /// The session's ref, sent back when its button is pressed.
-    pub(crate) session: String,
-    pub(crate) title: String,
+    pub session: String,
+    pub title: String,
     /// Its project and state ("Ghostex · working").
-    pub(crate) detail: String,
+    pub detail: String,
 }
 
-pub(crate) fn confirm_card(event: &Value) -> Option<ConfirmCard> {
+pub fn confirm_card(event: &Value) -> Option<ConfirmCard> {
     let text = |value: &Value, key: &str| value[key].as_str().unwrap_or_default().to_string();
     let choices: Vec<ConfirmChoice> = event["choices"]
         .as_array()?
@@ -107,7 +107,7 @@ pub(crate) fn confirm_card(event: &Value) -> Option<ConfirmCard> {
 }
 
 /// What pressing a card's button sends gxserver: the session for Stop, `null` for Cancel.
-pub(crate) fn confirm_answer(id: &str, session: Option<&str>) -> Value {
+pub fn confirm_answer(id: &str, session: Option<&str>) -> Value {
     serde_json::json!({"type": "confirm", "id": id, "session": session})
 }
 

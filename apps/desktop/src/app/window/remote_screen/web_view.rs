@@ -13,21 +13,17 @@
 use gpui::{Bounds, Pixels, Window};
 use std::cell::Cell;
 
-pub(crate) struct RemoteScreenWebView {
+pub struct RemoteScreenWebView {
     backend: backend::Backend,
     frame: Cell<Option<Bounds<Pixels>>>,
 }
 
 impl RemoteScreenWebView {
-    pub(crate) const SUPPORTED: bool = backend::SUPPORTED;
+    pub const SUPPORTED: bool = backend::SUPPORTED;
 
     /// Starts loading `url` (gxserver's viewer address), hidden until the first `place`. `heard`
     /// gets each message the page posts, on the main thread.
-    pub(crate) fn new(
-        window: &Window,
-        url: &str,
-        heard: Box<dyn Fn(String)>,
-    ) -> Result<Self, String> {
+    pub fn new(window: &Window, url: &str, heard: Box<dyn Fn(String)>) -> Result<Self, String> {
         Ok(Self {
             backend: backend::Backend::new(window, url, heard)?,
             frame: Cell::new(None),
@@ -35,20 +31,20 @@ impl RemoteScreenWebView {
     }
 
     /// Gives the page a command. One whose computer has an older page ignores it.
-    pub(crate) fn tell(&self, command: &serde_json::Value) {
+    pub fn tell(&self, command: &serde_json::Value) {
         self.backend
             .evaluate(&format!("window.voxlHost&&window.voxlHost({command})"));
     }
 
     /// The keyboard goes to the page.
-    pub(crate) fn focus(&self) {
+    pub fn focus(&self) {
         self.backend.focus();
     }
 
     /// A picture of what the page shows now, for the window to draw while the page steps aside for
     /// a menu (none when WebKit could not take one). `done` runs once, on the main thread.
     #[cfg(target_os = "macos")]
-    pub(crate) fn take_picture(
+    pub fn take_picture(
         &self,
         done: impl FnOnce(Option<std::sync::Arc<gpui::RenderImage>>) + 'static,
     ) {
@@ -57,12 +53,12 @@ impl RemoteScreenWebView {
 
     /// Hides the page while the window draws over it (a menu, over its picture), or shows it again.
     #[cfg(target_os = "macos")]
-    pub(crate) fn set_covered(&self, covered: bool) {
+    pub fn set_covered(&self, covered: bool) {
         self.backend.set_covered(covered);
     }
 
     /// Moves the view onto `bounds` (window coordinates, logical pixels); unchanged bounds cost nothing.
-    pub(crate) fn place(&self, bounds: Bounds<Pixels>) {
+    pub fn place(&self, bounds: Bounds<Pixels>) {
         if self.frame.get() == Some(bounds) {
             return;
         }
@@ -81,7 +77,7 @@ mod backend {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use std::ffi::{CString, c_char, c_void};
 
-    pub(super) const SUPPORTED: bool = true;
+    pub const SUPPORTED: bool = true;
 
     unsafe extern "C" {
         fn GhostexGpuiRemoteScreenWebViewCreate(
@@ -159,13 +155,13 @@ mod backend {
         heard(message.to_string_lossy().into_owned());
     }
 
-    pub(super) struct Backend {
+    pub struct Backend {
         handle: *mut c_void,
         heard: *mut Heard,
     }
 
     impl Backend {
-        pub(super) fn new(window: &gpui::Window, url: &str, heard: Heard) -> Result<Self, String> {
+        pub fn new(window: &gpui::Window, url: &str, heard: Heard) -> Result<Self, String> {
             // gpui's own `Window::window_handle` is its app-level handle, so the trait is named.
             let parent = match HasWindowHandle::window_handle(window)
                 .map_err(|error| error.to_string())?
@@ -186,21 +182,21 @@ mod backend {
             Ok(Self { handle, heard })
         }
 
-        pub(super) fn evaluate(&self, script: &str) {
+        pub fn evaluate(&self, script: &str) {
             if let Ok(script) = CString::new(script) {
                 unsafe { GhostexGpuiRemoteScreenWebViewEvaluate(self.handle, script.as_ptr()) };
             }
         }
 
-        pub(super) fn focus(&self) {
+        pub fn focus(&self) {
             unsafe { GhostexGpuiRemoteScreenWebViewFocus(self.handle) };
         }
 
-        pub(super) fn set_frame(&self, x: f64, y: f64, width: f64, height: f64) {
+        pub fn set_frame(&self, x: f64, y: f64, width: f64, height: f64) {
             unsafe { GhostexGpuiRemoteScreenWebViewSetFrame(self.handle, x, y, width, height) };
         }
 
-        pub(super) fn take_picture(&self, done: PictureDone) {
+        pub fn take_picture(&self, done: PictureDone) {
             let context = Box::into_raw(Box::new(done));
             unsafe {
                 GhostexGpuiRemoteScreenWebViewTakePicture(
@@ -211,7 +207,7 @@ mod backend {
             };
         }
 
-        pub(super) fn set_covered(&self, covered: bool) {
+        pub fn set_covered(&self, covered: bool) {
             unsafe { GhostexGpuiRemoteScreenWebViewSetCovered(self.handle, covered) };
         }
     }
@@ -230,7 +226,7 @@ mod backend {
 mod backend {
     use wry::dpi::{LogicalPosition, LogicalSize};
 
-    pub(super) const SUPPORTED: bool = true;
+    pub const SUPPORTED: bool = true;
 
     /// WebView2's profile, in Ghostex's cache folder: WebView2's default, next to the executable,
     /// is not writable.
@@ -240,14 +236,14 @@ mod backend {
             .join("remote-screen-webview2")
     }
 
-    pub(super) struct Backend {
+    pub struct Backend {
         web_view: wry::WebView,
         /// Kept for the web view's lifetime; WebView2 reads it while it creates its environment.
         _web_context: wry::WebContext,
     }
 
     impl Backend {
-        pub(super) fn new(
+        pub fn new(
             window: &gpui::Window,
             url: &str,
             heard: Box<dyn Fn(String)>,
@@ -272,15 +268,15 @@ mod backend {
             })
         }
 
-        pub(super) fn evaluate(&self, script: &str) {
+        pub fn evaluate(&self, script: &str) {
             let _ = self.web_view.evaluate_script(script);
         }
 
-        pub(super) fn focus(&self) {
+        pub fn focus(&self) {
             let _ = self.web_view.focus();
         }
 
-        pub(super) fn set_frame(&self, x: f64, y: f64, width: f64, height: f64) {
+        pub fn set_frame(&self, x: f64, y: f64, width: f64, height: f64) {
             let _ = self.web_view.set_bounds(wry::Rect {
                 position: LogicalPosition::new(x, y).into(),
                 size: LogicalSize::new(width.max(0.0), height.max(0.0)).into(),
@@ -293,12 +289,12 @@ mod backend {
 
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
 mod backend {
-    pub(super) const SUPPORTED: bool = false;
+    pub const SUPPORTED: bool = false;
 
-    pub(super) struct Backend;
+    pub struct Backend;
 
     impl Backend {
-        pub(super) fn new(
+        pub fn new(
             _window: &gpui::Window,
             _url: &str,
             _heard: Box<dyn Fn(String)>,
@@ -306,10 +302,10 @@ mod backend {
             Err("this platform has no system web view for the remote screen yet".to_string())
         }
 
-        pub(super) fn evaluate(&self, _script: &str) {}
+        pub fn evaluate(&self, _script: &str) {}
 
-        pub(super) fn focus(&self) {}
+        pub fn focus(&self) {}
 
-        pub(super) fn set_frame(&self, _x: f64, _y: f64, _width: f64, _height: f64) {}
+        pub fn set_frame(&self, _x: f64, _y: f64, _width: f64, _height: f64) {}
     }
 }

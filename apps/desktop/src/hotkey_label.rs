@@ -10,7 +10,7 @@ use ghostex_settings_catalog::key_icons::{
     hotkey_icons, icons_in_text, is_key_icon, keys_are_spaced,
 };
 
-pub(crate) fn terminal_overlay_hotkey_chord_label(chord: &str) -> String {
+pub fn terminal_overlay_hotkey_chord_label(chord: &str) -> String {
     hotkey_chord_label(chord, cfg!(target_os = "macos"))
 }
 
@@ -18,12 +18,12 @@ pub(crate) fn terminal_overlay_hotkey_chord_label(chord: &str) -> String {
 /// The browser build's chat passes whether the browser is on a Mac; everything else uses
 /// [`terminal_overlay_hotkey_chord_label`], which follows the compiled platform like the app
 /// hotkey bindings it labels.
-pub(crate) fn hotkey_chord_label(chord: &str, mac: bool) -> String {
+pub fn hotkey_chord_label(chord: &str, mac: bool) -> String {
     hotkey_icons(chord, mac)
 }
 
 /// One key as a cap draws it: a named key's icon or word, or a letter, digit or word as it is.
-pub(crate) fn key_cap_label(key: &str) -> String {
+pub fn key_cap_label(key: &str) -> String {
     let mac = cfg!(target_os = "macos");
     match key {
         "↵" | "↩" | "Enter" | "Return" => hotkey_icons("enter", mac),
@@ -62,11 +62,11 @@ fn spaced_keys(keys: &str) -> String {
 
 /// Whether `label` is keys drawn as bare letters and signs with their own room between them, which
 /// take no cap around them.
-pub(crate) fn is_spaced_label(label: &str) -> bool {
+pub fn is_spaced_label(label: &str) -> bool {
     keys_are_spaced(cfg!(target_os = "macos")) && label.contains(is_key_icon)
 }
 
 /// A sentence with the hotkeys written in it (`Shift+Enter`) drawn as icons.
-pub(crate) fn text_with_key_icons(text: &str) -> String {
+pub fn text_with_key_icons(text: &str) -> String {
     icons_in_text(text, cfg!(target_os = "macos"))
 }

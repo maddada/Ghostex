@@ -19,7 +19,7 @@ use windows::Win32::UI::Shell::{
 use windows::core::{HSTRING, PCWSTR, PWSTR};
 
 /// The `app` path that stands for "Choose another app…" rather than an app.
-pub(crate) const GPUI_OPEN_WITH_CHOOSER: &str = "::choose-another-app";
+pub const GPUI_OPEN_WITH_CHOOSER: &str = "::choose-another-app";
 
 /// COM for the calling thread, released when it drops (only when this call initialized it).
 struct ComScope(bool);
@@ -88,7 +88,7 @@ fn handler_path(handler: &IAssocHandler) -> Option<PathBuf> {
 }
 
 /// `(name, program)` for each app the shell offers, in its order, without repeats.
-pub(crate) fn windows_open_with_applications(target: &str, is_url: bool) -> Vec<(String, PathBuf)> {
+pub fn windows_open_with_applications(target: &str, is_url: bool) -> Vec<(String, PathBuf)> {
     let _com = ComScope::enter();
     let mut apps: Vec<(String, PathBuf)> = Vec::new();
     for handler in handlers(target, is_url) {
@@ -107,10 +107,7 @@ pub(crate) fn windows_open_with_applications(target: &str, is_url: bool) -> Vec<
 
 /// Opens `target` (a file or a link) with `app`, an app `windows_open_with_applications` listed,
 /// or shows the Open With dialog for a file when `app` is `GPUI_OPEN_WITH_CHOOSER`.
-pub(crate) fn windows_open_with_application(
-    app: &Path,
-    target: &std::ffi::OsStr,
-) -> Result<(), String> {
+pub fn windows_open_with_application(app: &Path, target: &std::ffi::OsStr) -> Result<(), String> {
     let target_path = Path::new(target);
     let is_file = target_path.is_absolute() && target_path.exists();
     if app.as_os_str() == GPUI_OPEN_WITH_CHOOSER {

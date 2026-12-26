@@ -15,7 +15,7 @@ use std::time::Duration;
 use web_time::Instant;
 
 /// One fold's motion: where it is heading, the content height last measured, and its clock.
-pub(crate) struct FoldMotion {
+pub struct FoldMotion {
     collapsed: bool,
     height: f32,
     started: Instant,
@@ -25,7 +25,7 @@ pub(crate) struct FoldMotion {
 
 impl FoldMotion {
     /// A fold resting `collapsed` or open, with nothing to animate.
-    pub(crate) fn settled(collapsed: bool) -> Self {
+    pub fn settled(collapsed: bool) -> Self {
         Self {
             collapsed,
             height: 0.0,
@@ -36,12 +36,12 @@ impl FoldMotion {
     }
 
     /// Where the fold is heading (or resting).
-    pub(crate) fn collapsed(&self) -> bool {
+    pub fn collapsed(&self) -> bool {
         self.collapsed
     }
 
     /// Starts folding toward `collapsed` from the fraction on screen; nothing when already heading there.
-    pub(crate) fn fold_to(&mut self, collapsed: bool, duration: Duration) {
+    pub fn fold_to(&mut self, collapsed: bool, duration: Duration) {
         if self.collapsed == collapsed {
             return;
         }
@@ -52,14 +52,14 @@ impl FoldMotion {
     }
 
     /// Jumps to `collapsed` without animating, keeping the measured height.
-    pub(crate) fn settle(&mut self, collapsed: bool) {
+    pub fn settle(&mut self, collapsed: bool) {
         let height = self.height;
         *self = Self::settled(collapsed);
         self.height = height;
     }
 
     /// How open the fold is drawn, 0 (closed) to 1 (open), eased.
-    pub(crate) fn fraction(&self) -> f32 {
+    pub fn fraction(&self) -> f32 {
         if self.duration.is_zero() {
             return if self.collapsed { 0.0 } else { 1.0 };
         }
@@ -68,18 +68,18 @@ impl FoldMotion {
         self.from + ((if self.collapsed { 0.0 } else { 1.0 }) - self.from) * eased
     }
 
-    pub(crate) fn animating(&self) -> bool {
+    pub fn animating(&self) -> bool {
         self.started.elapsed() < self.duration
     }
 
     /// Whether the fold's content is drawn: open, or still closing.
-    pub(crate) fn present(&self) -> bool {
+    pub fn present(&self) -> bool {
         !self.collapsed || self.animating()
     }
 }
 
 /// The fold's duration: Collapse animation speed in milliseconds, or none under Reduce Motion.
-pub(crate) fn fold_duration(duration_ms: u64, reduce_motion: bool) -> Duration {
+pub fn fold_duration(duration_ms: u64, reduce_motion: bool) -> Duration {
     if reduce_motion {
         Duration::ZERO
     } else {
@@ -90,7 +90,7 @@ pub(crate) fn fold_duration(duration_ms: u64, reduce_motion: bool) -> Duration {
 /// Draws `content` inside the fold `motion` moves (none: drawn as is). After each prepaint the
 /// content's height is handed to the fold `locate` finds in `view`, and the next frame is asked
 /// for while it moves.
-pub(crate) fn render_fold<V: 'static>(
+pub fn render_fold<V: 'static>(
     view: Entity<V>,
     motion: Option<&FoldMotion>,
     locate: impl Fn(&mut V) -> Option<&mut FoldMotion> + 'static,
@@ -128,7 +128,7 @@ pub(crate) fn render_fold<V: 'static>(
 }
 
 /// CSS `cubic-bezier(x1, y1, x2, y2)` at `progress`: solve x(u) = progress, then read y(u).
-pub(crate) fn bezier(progress: f32, x1: f32, y1: f32, x2: f32, y2: f32) -> f32 {
+pub fn bezier(progress: f32, x1: f32, y1: f32, x2: f32, y2: f32) -> f32 {
     let sample = |t: f32, a: f32, b: f32| {
         3.0 * (1.0 - t).powi(2) * t * a + 3.0 * (1.0 - t) * t * t * b + t.powi(3)
     };

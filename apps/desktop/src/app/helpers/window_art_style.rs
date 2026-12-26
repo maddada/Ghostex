@@ -18,19 +18,19 @@ use gpui::{App, RenderImage};
 /// is painted under light mode, and the colours its dots take (`tone`). `picture` tells Your
 /// image's pictures apart (a hash of the kept file's path; 0 for the artworks).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) struct ArtChoice {
-    pub(crate) id: &'static str,
-    pub(crate) picture: u64,
-    pub(crate) dim: u8,
-    pub(crate) blur: u8,
-    pub(crate) light: bool,
-    pub(crate) tone: ArtTone,
+pub struct ArtChoice {
+    pub id: &'static str,
+    pub picture: u64,
+    pub dim: u8,
+    pub blur: u8,
+    pub light: bool,
+    pub tone: ArtTone,
 }
 
 /// How the artwork is drawn (`windowArtStyle`): as the picture itself (the default), as ASCII
 /// characters over a soft blur of it, or as halftone dots.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub(crate) enum ArtStyle {
+pub enum ArtStyle {
     Picture,
     Ascii,
     Dither,
@@ -40,19 +40,19 @@ pub(crate) enum ArtStyle {
 /// while `monochrome` (`windowArtMonochrome`, Black and white) is on, else in the artwork's own
 /// colours; on `base` (the work area colour).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub(crate) struct ArtTone {
-    pub(crate) ink: u32,
-    pub(crate) base: u32,
-    pub(crate) monochrome: bool,
-    pub(crate) style: ArtStyle,
+pub struct ArtTone {
+    pub ink: u32,
+    pub base: u32,
+    pub monochrome: bool,
+    pub style: ArtStyle,
 }
 
 /// A decoded artwork's identity: the artwork (or Your image's picture), its blur, its tone and the
 /// appearance (light mode dithers the dark parts of the picture).
-pub(crate) type ArtKey = (&'static str, u64, u8, ArtTone, bool);
+pub type ArtKey = (&'static str, u64, u8, ArtTone, bool);
 
 impl ArtChoice {
-    pub(crate) fn key(&self) -> ArtKey {
+    pub fn key(&self) -> ArtKey {
         (self.id, self.picture, self.blur, self.tone, self.light)
     }
 }
@@ -76,7 +76,7 @@ fn catalog_number(key: &str) -> f64 {
 
 /// The artwork the settings ask for in the `light` or dark appearance, or `None` when it paints
 /// nothing (no artwork, or Your image with no picture kept).
-pub(crate) fn art_choice(
+pub fn art_choice(
     object: &serde_json::Map<String, serde_json::Value>,
     light: bool,
 ) -> Option<ArtChoice> {
@@ -141,7 +141,7 @@ fn art_percent(object: &serde_json::Map<String, serde_json::Value>, key: &str, m
 
 /// How much of the artwork the sidebar's and the work area's tints cover, percent, in the `light`
 /// or dark appearance (the glass tints).
-pub(crate) fn art_surface_percents(
+pub fn art_surface_percents(
     object: &serde_json::Map<String, serde_json::Value>,
     light: bool,
 ) -> (u8, u8) {
@@ -353,7 +353,7 @@ fn luma_range(rgba: &image::RgbaImage) -> (f32, f32) {
 /// User: "change the artwork into black and white detail reading from bottom to top ... clean and minimal", "the bg should be changed to the b/w of that perticular theme and also ditering + fade and also add a option to remvoe that b/w", "the black and whte there is dither but colorfull threr is no dither why?", then, of the first dithers (an ordered Bayer pattern that read as a mesh, then error-diffused dots that read as random): "it's just some random drop. What we can do instead is have some ASCII effect and a little blur effect" (pointing at ascii-magic.com) "add a variant in the settings ... toggle between ASCII and Dither and the fixed dither as well". Every artwork, and Your image, can be drawn in ASCII (ascii-magic's Standard ramp, a soft blurred copy behind, a faint glow) or Dither (an even halftone grid of round dots) (`windowArtStyle`). Black and white (`windowArtMonochrome`) draws them in the theme's text colour; off in the artwork's own colours. Dimming washes them toward the work area colour, so the window around them stays exactly the theme's colour.
 /// CDXC:Theming 2026-11-25 DECISION:
 /// User, when PR 757 was merged: "please let's not change the default for people who install the app newly, i like my current default theme. i'll tell u if i wanna add one of those asciis as default for new users", and existing users keep their artwork as pictures. Picture (`ART_COLOUR_SATURATION`, the 2026-11-21 rule, under a black or white dimming wash) is the default style and Black and white is off by default; ASCII and Dither are choices in Settings > Themes. Black and white on a Picture draws it in greys.
-pub(crate) fn stylise_artwork(rgba: &mut image::RgbaImage, tone: ArtTone, light: bool) {
+pub fn stylise_artwork(rgba: &mut image::RgbaImage, tone: ArtTone, light: bool) {
     let (width, height) = rgba.dimensions();
     if width == 0 || height == 0 {
         return;
@@ -521,11 +521,11 @@ pub(crate) fn stylise_artwork(rgba: &mut image::RgbaImage, tone: ArtTone, light:
 
 /// The longest side Your image is decoded to: a picture larger than any window is scaled down
 /// first, so a huge photo costs no more memory than an artwork.
-pub(crate) const YOUR_IMAGE_MAX_SIDE: u32 = 3840;
+pub const YOUR_IMAGE_MAX_SIDE: u32 = 3840;
 
 /// The artwork's pixels from its file's `bytes` (a WebP artwork, or Your image in any format
 /// gxserver accepted, scaled to [`YOUR_IMAGE_MAX_SIDE`]), blurred by `blur` points.
-pub(crate) fn load_artwork_rgba(bytes: &[u8], blur: u8, yours: bool) -> Option<image::RgbaImage> {
+pub fn load_artwork_rgba(bytes: &[u8], blur: u8, yours: bool) -> Option<image::RgbaImage> {
     let rgba = decode_artwork_rgba(bytes, yours)?;
     Some(if blur == 0 {
         rgba
@@ -535,7 +535,7 @@ pub(crate) fn load_artwork_rgba(bytes: &[u8], blur: u8, yours: bool) -> Option<i
 }
 
 /// `rgba` blurred by `blur` points (a copy as it is when `blur` is 0).
-pub(crate) fn blur_artwork(rgba: &image::RgbaImage, blur: u8) -> image::RgbaImage {
+pub fn blur_artwork(rgba: &image::RgbaImage, blur: u8) -> image::RgbaImage {
     if blur == 0 {
         return rgba.clone();
     }
@@ -545,7 +545,7 @@ pub(crate) fn blur_artwork(rgba: &image::RgbaImage, blur: u8) -> image::RgbaImag
 }
 
 /// The artwork's pixels from its file's `bytes`, unblurred (`load_artwork_rgba`).
-pub(crate) fn decode_artwork_rgba(bytes: &[u8], yours: bool) -> Option<image::RgbaImage> {
+pub fn decode_artwork_rgba(bytes: &[u8], yours: bool) -> Option<image::RgbaImage> {
     let decoded = if yours {
         let picture = image::load_from_memory(bytes).ok()?;
         if picture.width().max(picture.height()) > YOUR_IMAGE_MAX_SIDE {
@@ -569,11 +569,11 @@ pub(crate) fn decode_artwork_rgba(bytes: &[u8], yours: bool) -> Option<image::Rg
 /// the work area colour (0xRRGGBB); `sidebar` and `work_area` are how much of it the sidebar and
 /// the work area lay over the artwork, so a preview drawn with them shows what the window shows.
 #[derive(Clone)]
-pub(crate) struct ArtStylePreview {
-    pub(crate) image: Arc<RenderImage>,
-    pub(crate) base: u32,
-    pub(crate) sidebar: f32,
-    pub(crate) work_area: f32,
+pub struct ArtStylePreview {
+    pub image: Arc<RenderImage>,
+    pub base: u32,
+    pub sidebar: f32,
+    pub work_area: f32,
 }
 
 /// How wide a style preview is kept, in pixels: enough for a close-up of its corner to still show
@@ -641,7 +641,7 @@ fn style_preview_image(bytes: &[u8], choice: ArtChoice) -> Option<Arc<RenderImag
 /// ready) or when the artwork could not be had. `fetch` gives the artwork's bytes (gxserver's file
 /// in the app). The setup window's Appearance card asks for each style this way, so its pictures
 /// show exactly what the window will draw, including how faint ASCII and Dither are in light mode.
-pub(crate) fn art_style_preview<F>(
+pub fn art_style_preview<F>(
     object: &serde_json::Map<String, serde_json::Value>,
     light: bool,
     fetch: impl FnOnce(&'static str, bool) -> F,
@@ -711,10 +711,10 @@ mod ascii_glyphs {
     // CDXC:Theming 2026-11-25 DECISION: User, when PR 757 was merged: regenerate the glyphs (first rendered from Consolas, which Ghostex may not ship) from the OFL JetBrains Mono the repo already bundles, at the same size and with the same characters.
     /// The characters, lightest first (ascii-magic's Standard ramp reversed), for reference.
     #[allow(dead_code)]
-    pub(super) const ASCII_RAMP: &str = ".:;-=+xX80S#@";
-    pub(super) const ASCII_GLYPH_WIDTH: u32 = 9;
-    pub(super) const ASCII_GLYPH_HEIGHT: u32 = 16;
-    pub(super) const ASCII_GLYPHS: [[u8; 144]; 13] = [
+    pub const ASCII_RAMP: &str = ".:;-=+xX80S#@";
+    pub const ASCII_GLYPH_WIDTH: u32 = 9;
+    pub const ASCII_GLYPH_HEIGHT: u32 = 16;
+    pub const ASCII_GLYPHS: [[u8; 144]; 13] = [
         // '.'
         [
             0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,

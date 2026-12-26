@@ -165,7 +165,7 @@ fn read_raw_code_server_tar_payload(
     Ok(Vec::new())
 }
 
-pub(crate) fn preflight_code_server_tar_metadata(archive_path: &Path) -> Result<(), String> {
+pub fn preflight_code_server_tar_metadata(archive_path: &Path) -> Result<(), String> {
     let file = File::open(archive_path).map_err(|error| {
         format!(
             "Could not open verified code-server archive {}: {error}",
@@ -348,7 +348,7 @@ fn normalized_code_server_tar_path_text(
     Ok(Some(normalized.to_string()))
 }
 
-pub(crate) fn normalized_code_server_tar_path(
+pub fn normalized_code_server_tar_path(
     path: &Path,
     allow_root: bool,
 ) -> Result<Option<String>, String> {
@@ -359,7 +359,7 @@ pub(crate) fn normalized_code_server_tar_path(
     )
 }
 
-pub(crate) fn register_code_server_archive_entry(
+pub fn register_code_server_archive_entry(
     seen: &mut HashMap<String, &'static str>,
     path: &str,
     kind: &'static str,
@@ -392,7 +392,7 @@ pub(crate) fn register_code_server_archive_entry(
     Ok(())
 }
 
-pub(crate) fn normalized_code_server_link_target(
+pub fn normalized_code_server_link_target(
     entry_path: &str,
     link_path: &Path,
     hardlink: bool,

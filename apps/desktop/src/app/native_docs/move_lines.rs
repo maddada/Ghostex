@@ -19,7 +19,7 @@ use gpui_component::input::EditorState;
 
 /// Whether `event` is Option+Up (`Some(false)`) or Option+Down (`Some(true)`), Alt on Windows and
 /// Linux, with no other modifier.
-pub(crate) fn move_lines_key(event: &KeyDownEvent) -> Option<bool> {
+pub fn move_lines_key(event: &KeyDownEvent) -> Option<bool> {
     let modifiers = event.keystroke.modifiers;
     if !modifiers.alt || modifiers.control || modifiers.platform || modifiers.shift {
         return None;
@@ -33,10 +33,10 @@ pub(crate) fn move_lines_key(event: &KeyDownEvent) -> Option<bool> {
 
 /// One move of whole lines: replace `range` of the text with `text`, then select `selection`.
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) struct LineMove {
-    pub(crate) range: Range<usize>,
-    pub(crate) text: String,
-    pub(crate) selection: Range<usize>,
+pub struct LineMove {
+    pub range: Range<usize>,
+    pub text: String,
+    pub selection: Range<usize>,
 }
 
 /// Where the line holding `offset` starts.
@@ -66,7 +66,7 @@ fn line_end(text: &str, start: usize) -> (usize, usize) {
 
 /// The edit that moves the lines `selection` touches one line up (`down` false) or down. `None`
 /// at the first line (up) or the last line (down). Offsets are byte offsets on char boundaries.
-pub(crate) fn plan_move(text: &str, selection: Range<usize>, down: bool) -> Option<LineMove> {
+pub fn plan_move(text: &str, selection: Range<usize>, down: bool) -> Option<LineMove> {
     let start = selection.start.min(text.len());
     let end = selection.end.clamp(start, text.len());
     let first = line_start(text, start);
@@ -115,7 +115,7 @@ pub(crate) fn plan_move(text: &str, selection: Range<usize>, down: bool) -> Opti
 }
 
 /// Moves the lines at a Markdown file's selection. One undo step.
-pub(crate) fn move_lines_in_live(
+pub fn move_lines_in_live(
     editor: &mut zorite_editor::EditorState,
     down: bool,
     cx: &mut Context<zorite_editor::EditorState>,
@@ -133,7 +133,7 @@ pub(crate) fn move_lines_in_live(
 
 /// Moves the lines at a code or text file's selection. One undo step. False when the editor is
 /// read-only.
-pub(crate) fn move_lines_in_code(
+pub fn move_lines_in_code(
     state: &mut EditorState,
     down: bool,
     window: &mut Window,

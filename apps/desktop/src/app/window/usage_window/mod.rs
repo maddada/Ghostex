@@ -33,7 +33,7 @@
 //! server/src/accounts/usage_prices.rs (API prices and the user's own), sidebar_rail (the button),
 //! claude_web/takeover.rs (the takeover it shares with the Agents Hub).
 
-mod data;
+use ghostex_desktop_base::app::window::usage_window::data;
 mod limits;
 mod limits_accounts;
 mod limits_drag;

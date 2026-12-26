@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 /// Runs the bundled CLI in place of this process when the arguments are a CLI command; returns
 /// only when they are not.
-pub(crate) fn run_cli_instead_of_app() {
+pub fn run_cli_instead_of_app() {
     let arguments: Vec<OsString> = std::env::args_os().skip(1).collect();
     if !reads_like_cli_command(&arguments) {
         return;

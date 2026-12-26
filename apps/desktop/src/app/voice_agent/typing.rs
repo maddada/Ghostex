@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use gpui::Keystroke;
 
 /// How long after a keystroke the user still counts as typing.
-pub(crate) const USER_TYPING_WINDOW: Duration = Duration::from_secs(4);
+pub const USER_TYPING_WINDOW: Duration = Duration::from_secs(4);
 
 static CLOCK: OnceLock<Instant> = OnceLock::new();
 /// Milliseconds after `CLOCK` of the last typing keystroke plus one, 0 before the first.
@@ -25,7 +25,7 @@ fn millis_since_start(now: Instant) -> u64 {
 
 /// Watches every keystroke of every window, before any field or binding handles it. Once per
 /// process; later calls do nothing.
-pub(crate) fn watch_typing(cx: &mut gpui::App) {
+pub fn watch_typing(cx: &mut gpui::App) {
     static WATCHING: Once = Once::new();
     WATCHING.call_once(|| {
         cx.intercept_keystrokes(|event, _window, _cx| {
@@ -54,7 +54,7 @@ fn typed_recently(last_typed: u64, now: u64) -> bool {
 }
 
 #[cfg(target_os = "macos")]
-pub(crate) fn composing_text() -> bool {
+pub fn composing_text() -> bool {
     unsafe extern "C" {
         fn GhostexVoiceKeyWindowIsComposingText() -> i32;
     }
@@ -62,12 +62,12 @@ pub(crate) fn composing_text() -> bool {
 }
 
 #[cfg(not(target_os = "macos"))]
-pub(crate) fn composing_text() -> bool {
+pub fn composing_text() -> bool {
     false
 }
 
 /// Whether the user typed within `USER_TYPING_WINDOW` or is composing IME text. Main thread only.
-pub(crate) fn user_is_typing() -> bool {
+pub fn user_is_typing() -> bool {
     let now = millis_since_start(Instant::now());
     typed_recently(LAST_TYPED.load(Ordering::Relaxed), now) || composing_text()
 }

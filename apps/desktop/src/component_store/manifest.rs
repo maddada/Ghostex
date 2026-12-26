@@ -5,7 +5,7 @@ use std::{
 };
 
 const MANIFEST_SCHEMA_VERSION: u64 = 2;
-pub(crate) const CODE_SERVER_COMPONENT_NAME: &str = "code-server";
+pub const CODE_SERVER_COMPONENT_NAME: &str = "code-server";
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ReleaseAsset {
@@ -346,7 +346,7 @@ fn unsigned(value: Option<&serde_json::Value>, label: &str) -> Result<u64, Strin
     })
 }
 
-pub(crate) fn require_identifier(value: &str, label: &str) -> Result<(), String> {
+pub fn require_identifier(value: &str, label: &str) -> Result<(), String> {
     if valid_identifier(value) {
         Ok(())
     } else {
@@ -363,7 +363,7 @@ fn valid_identifier(value: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
 }
 
-pub(crate) fn valid_sha256(value: &str) -> bool {
+pub fn valid_sha256(value: &str) -> bool {
     value.len() == 64
         && value
             .bytes()

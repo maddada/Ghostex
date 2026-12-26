@@ -8,17 +8,15 @@ use anyhow::Result;
 
 /// The child gets a console of its own that is never shown.
 #[cfg(windows)]
-pub(crate) const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 /// The child leads its own Ctrl+C group.
 #[cfg(windows)]
-pub(crate) const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+pub const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
 
 /// CDXC:PlatformSupport 2026-10-09 WHY:
 /// The desktop app is a GUI program with no console, so every console program it starts (wsl, PowerShell, git, node, the `ghostex` CLI, gxserver) gets a fresh console, which Windows Terminal (the default terminal on Windows 11) shows as a window that flashes on the user's screen. Piped output does not stop it and `-WindowStyle Hidden` hides it only after it has appeared, so every background start opts out with CREATE_NO_WINDOW when the process is created, through this one helper (or its constants when a start needs more flags). Starts the user asked to see (installers, an editor or app they chose, Explorer) do not use it.
 /// SEE-ALSO: `NoConsoleWindow` in server/src/platform/process.rs, the same rule for gxserver and the `ghostex` CLI.
-pub(crate) fn gpui_background_command(
-    program: impl AsRef<std::ffi::OsStr>,
-) -> std::process::Command {
+pub fn gpui_background_command(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
     let mut process = std::process::Command::new(program);
     #[cfg(windows)]
     {
@@ -31,14 +29,14 @@ pub(crate) fn gpui_background_command(
 }
 
 #[derive(Clone, Debug)]
-pub(crate) struct GpuiCapturedCommandOutput {
-    pub(crate) stderr: String,
-    pub(crate) stdout: String,
-    pub(crate) success: bool,
+pub struct GpuiCapturedCommandOutput {
+    pub stderr: String,
+    pub stdout: String,
+    pub success: bool,
 }
 
 impl GpuiCapturedCommandOutput {
-    pub(crate) fn combined_text(&self) -> String {
+    pub fn combined_text(&self) -> String {
         if self.stderr.trim().is_empty() {
             return self.stdout.clone();
         }
@@ -49,7 +47,7 @@ impl GpuiCapturedCommandOutput {
     }
 }
 
-pub(crate) fn gpui_run_command_with_captured_output_timeout(
+pub fn gpui_run_command_with_captured_output_timeout(
     command: &Path,
     args: &[&str],
     timeout: Duration,
@@ -103,7 +101,7 @@ pub(crate) fn gpui_run_command_with_captured_output_timeout(
     })
 }
 
-pub(crate) fn gpui_capture_child_output_stream<R>(
+pub fn gpui_capture_child_output_stream<R>(
     mut stream: R,
     max_capture_bytes: usize,
 ) -> std::thread::JoinHandle<Vec<u8>>
@@ -129,9 +127,7 @@ where
     })
 }
 
-pub(crate) fn gpui_join_captured_output(
-    reader: Option<std::thread::JoinHandle<Vec<u8>>>,
-) -> String {
+pub fn gpui_join_captured_output(reader: Option<std::thread::JoinHandle<Vec<u8>>>) -> String {
     reader
         .and_then(|reader| reader.join().ok())
         .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())

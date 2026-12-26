@@ -1,7 +1,7 @@
 use serde_json::Value;
 
 /// Copies arrive in display order, so a tie keeps the preferred computer.
-pub(crate) fn newest_reading<'a>(copies: &[&'a Value]) -> Option<&'a Value> {
+pub fn newest_reading<'a>(copies: &[&'a Value]) -> Option<&'a Value> {
     copies
         .iter()
         .enumerate()
@@ -11,7 +11,7 @@ pub(crate) fn newest_reading<'a>(copies: &[&'a Value]) -> Option<&'a Value> {
 
 // Same rule as gx-chat-core menus/limits_cards.rs limit_bar. The sidebar
 // checks on every draw, so avoid formatting whole cards just to test it.
-pub(super) fn readable(copy: &Value) -> bool {
+pub fn readable(copy: &Value) -> bool {
     copy["usage"].as_array().is_some_and(|windows| {
         windows
             .iter()
@@ -35,7 +35,7 @@ fn read_at(copy: &Value) -> i64 {
 // an empty tile while another computer had its limits. A synced name without a local login
 // must not mask another computer's limits. Only the reading follows the source. Sign-in,
 // resets and history stay put. Supersedes the Claude-only rule of 2026-12-20.
-pub(super) fn meter_reading<'a>(shown: &'a Value, copies: &[&'a Value]) -> &'a Value {
+pub fn meter_reading<'a>(shown: &'a Value, copies: &[&'a Value]) -> &'a Value {
     if copies.len() < 2 || !borrows_readings(shown) {
         return shown;
     }
@@ -45,7 +45,7 @@ pub(super) fn meter_reading<'a>(shown: &'a Value, copies: &[&'a Value]) -> &'a V
 }
 
 /// Whether an account's limits may come from another computer's copy of it.
-pub(super) fn borrows_readings(account: &Value) -> bool {
+pub fn borrows_readings(account: &Value) -> bool {
     matches!(account["provider"].as_str(), Some("claude" | "codex")) && account["hub"] != true
 }
 
@@ -53,10 +53,7 @@ pub(super) fn borrows_readings(account: &Value) -> bool {
 /// User (issue #1523, supersedes the 2026-09-11 "two tightest of five-hour, weekly and Fable" rule, which silently swapped which limits a tile showed): a Claude account whose plan reports a five-hour limit ($20 and $100 plans) always shows its five-hour and weekly limits; one that reports none ($200 plan) shows its Fable weekly limit and its weekly limit. No setting. Same rule as `account_headline_windows` in packages/gx-chat-core/src/menus/accounts_data.rs and packages/gx-core/src/sidebar_accounts/usage.rs; the popup in apps/desktop/src/app/window/account_usage/limits.rs still lists every limit.
 /// The popup draws these rows in order. The Claude chip takes the first two.
 /// A missing label means the popup uses the window's own model and duration.
-pub(crate) fn limit_rows(
-    windows: &[Value],
-    codex: bool,
-) -> Vec<(Option<&Value>, Option<&'static str>)> {
+pub fn limit_rows(windows: &[Value], codex: bool) -> Vec<(Option<&Value>, Option<&'static str>)> {
     let main = || {
         windows
             .iter()
@@ -97,7 +94,7 @@ pub(crate) fn limit_rows(
 
 // Claude Swap can keep a successful reading through a missed poll. Allow three
 // normal five-minute polls before warning even when no error was reported.
-pub(crate) fn overdue(account: &Value, now: i64) -> bool {
+pub fn overdue(account: &Value, now: i64) -> bool {
     if account["provider"] != "claude" {
         return false;
     }

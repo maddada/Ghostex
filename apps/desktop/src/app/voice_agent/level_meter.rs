@@ -23,7 +23,7 @@ const FALL_SECONDS: f64 = 0.12;
 
 /// How full a bar is for a window whose RMS is `rms` (full scale 1): its dBFS between
 /// [`FLOOR_DBFS`] and [`CEILING_DBFS`].
-pub(crate) fn level_for_loudness(rms: f64) -> f64 {
+pub fn level_for_loudness(rms: f64) -> f64 {
     if !(rms > 0.0) {
         return 0.0;
     }
@@ -33,10 +33,10 @@ pub(crate) fn level_for_loudness(rms: f64) -> f64 {
 
 /// The level as the pill reads it, shared between the writer thread and the UI.
 #[derive(Clone, Default)]
-pub(crate) struct SharedLevel(Arc<AtomicU32>);
+pub struct SharedLevel(Arc<AtomicU32>);
 
 impl SharedLevel {
-    pub(crate) fn get(&self) -> f32 {
+    pub fn get(&self) -> f32 {
         f32::from_bits(self.0.load(Ordering::Relaxed))
     }
 
@@ -46,7 +46,7 @@ impl SharedLevel {
 }
 
 /// Turns captured samples into [`SharedLevel`] updates.
-pub(crate) struct LevelMeter {
+pub struct LevelMeter {
     shared: SharedLevel,
     energy: f64,
     count: u32,
@@ -54,7 +54,7 @@ pub(crate) struct LevelMeter {
 }
 
 impl LevelMeter {
-    pub(crate) fn new(shared: SharedLevel) -> Self {
+    pub fn new(shared: SharedLevel) -> Self {
         Self {
             shared,
             energy: 0.0,
@@ -63,7 +63,7 @@ impl LevelMeter {
         }
     }
 
-    pub(crate) fn push(&mut self, samples: &[i16]) {
+    pub fn push(&mut self, samples: &[i16]) {
         for &sample in samples {
             let value = f64::from(sample) / 32_768.0;
             self.energy += value * value;

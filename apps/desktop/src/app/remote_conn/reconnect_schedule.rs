@@ -35,7 +35,7 @@ const LOCAL_FAULT_WAITS: [Duration; 5] = [
 
 /// Why the last try failed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum RetryCause {
+pub enum RetryCause {
     /// The computer, or the way to it, did not answer.
     ComputerGone,
     /// Something this computer needs for the try was missing (the keychain, a token).
@@ -45,7 +45,7 @@ pub(crate) enum RetryCause {
 /// The wait before the next automatic try. `tries` counts the automatic tries since the computer
 /// was lost, `gone_for` is how long ago that was, and `last_try_took` is how long the try that
 /// just failed ran (zero when the link dropped without a try).
-pub(crate) fn wait_before_next_try(
+pub fn wait_before_next_try(
     cause: RetryCause,
     tries: usize,
     gone_for: Duration,

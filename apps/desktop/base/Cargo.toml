@@ -1,0 +1,136 @@
+# The part of the desktop app that needs nothing from the rest of it: see src/base.rs, its crate root. Its files stay in ../src.
+# Dependencies are the app's own, with the app's versions and features (../Cargo.toml): change both.
+[package]
+name = "ghostex-desktop-base"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+path = "../src/base.rs"
+doctest = false
+
+[lints.rust]
+# `ghostex_web` is set only by the GPUI web build, which compiles many of these files (apps/gpui-web/build.rs).
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(ghostex_web)"] }
+
+[dependencies]
+anyhow = "1"
+base64 = "0.23"
+chrono = "0.4.45"
+flate2 = "1"
+futures = "0.3"
+ghostex-paths = { path = "../../../packages/paths" }
+ghostex-gx-protocol = { path = "../../../packages/gx-protocol" }
+ghostex-gx-chat-client = { path = "../../../packages/gx-chat-client" }
+ghostex-gx-core = { path = "../../../packages/gx-core" }
+ghostex-islands-core = { path = "../../../packages/islands-core" }
+ghostex-settings-catalog = { path = "../../../packages/settings-catalog" }
+ghostex-i18n = { path = "../../../packages/i18n" }
+ghostex-agent-sync = { path = "../../../packages/agent-sync" }
+zorite-editor = { path = "../../../.dependencies/zorite/zorite-editor" }
+gpui = { git = "https://github.com/zed-industries/zed" }
+gpui-component = { path = "../../../.dependencies/gpui-component/crates/component", features = [
+    "tree-sitter-astro",
+    "tree-sitter-bash",
+    "tree-sitter-c",
+    "tree-sitter-cmake",
+    "tree-sitter-css",
+    "tree-sitter-diff",
+    "tree-sitter-ejs",
+    "tree-sitter-erb",
+    "tree-sitter-go",
+    "tree-sitter-graphql",
+    "tree-sitter-html",
+    "tree-sitter-java",
+    "tree-sitter-javascript",
+    "tree-sitter-jsdoc",
+    "tree-sitter-lua",
+    "tree-sitter-make",
+    "tree-sitter-markdown",
+    "tree-sitter-proto",
+    "tree-sitter-python",
+    "tree-sitter-rust",
+    "tree-sitter-svelte",
+    "tree-sitter-toml",
+    "tree-sitter-tsx",
+    "tree-sitter-typescript",
+    "tree-sitter-yaml",
+    "tree-sitter-zig",
+] }
+tree-sitter = "0.26"
+tree-sitter-containerfile = "0.9"
+tree-sitter-hcl = "1.1"
+image = { version = "0.25", default-features = false, features = ["png", "webp", "jpeg", "gif", "bmp", "tiff"] }
+libc = "0.2"
+log = "0.4"
+portable-pty = "0.9"
+percent-encoding = "2"
+raw-window-handle = "0.6"
+serde_json = "1"
+serde = { version = "1", features = ["derive", "rc"] }
+sha2 = "0.11"
+hex = "0.4"
+ring = "0.17"
+tar = "0.4"
+ureq = { version = "3.3.0", default-features = false, features = ["platform-verifier", "rustls"] }
+url = "2"
+uuid = { version = "1", features = ["v4"] }
+web-time = "1"
+
+[target.'cfg(any(target_os = "linux", target_os = "windows"))'.dependencies]
+sonora = "=0.3.0"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+mimalloc = { version = "0.1", default-features = false }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gpui_wgpu = { path = "../../../.dependencies/zed/crates/gpui_wgpu" }
+x11rb = { version = "0.14", features = ["xinput", "shape", "randr", "screensaver"] }
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }
+zbus = { version = "5", default-features = false, features = ["blocking-api"] }
+openh264 = { version = "0.9", default-features = false, features = ["source"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+velopack = { version = "1.2.0", features = ["public-utils"] }
+wry = { version = "0.58", default-features = false }
+windows = { version = "0.62", features = [
+    "Data_Xml_Dom",
+    "Foundation",
+    "UI_Notifications",
+    "Win32_Foundation",
+    "Win32_System_Com",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+windows-sys = { version = "0.61", features = [
+    # Which programs hold the install folder (windows_installer_processes.rs).
+    "Wdk_Storage_FileSystem",
+    "Win32_Foundation",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Gdi",
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_Security_Cryptography",
+    "Win32_Security_Credentials",
+    "Win32_Storage_FileSystem",
+    # PrintWindow: the app behind a dialog, for its background (app/ghostex_capture/own_window.rs).
+    "Win32_Storage_Xps",
+    # ConnectNamedPipe takes an OVERLAPPED: a running Ghostex's session link pipe (windows_single_instance.rs).
+    "Win32_System_IO",
+    "Win32_System_LibraryLoader",
+    # The attach control pipe of a Windows terminal viewer (terminal_model/zmx_control.rs).
+    "Win32_System_Pipes",
+    "Win32_System_Registry",
+    # Whether the screen is locked (app/gx_store/computer_presence.rs).
+    "Win32_System_StationsAndDesktops",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+    # The native Settings colour swatch opens the system colour dialog (ChooseColorW), as the React `<input type="color">` did through CEF.
+    "Win32_UI_Controls_Dialogs",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
+    # A web page's app link (Okta Verify, Zoom) names the app that opens it (AssocQueryStringW, app/browser_site_requests.rs).
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }

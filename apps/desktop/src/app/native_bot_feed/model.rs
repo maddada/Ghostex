@@ -11,17 +11,17 @@ use serde_json::Value;
 /// One cron job and its delivered runs.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct BotFeedJob {
-    pub(crate) job_id: String,
-    pub(crate) name: String,
-    pub(crate) profile: String,
-    pub(crate) bot_name: SharedString,
-    pub(crate) schedule: Option<String>,
+pub struct BotFeedJob {
+    pub job_id: String,
+    pub name: String,
+    pub profile: String,
+    pub bot_name: SharedString,
+    pub schedule: Option<String>,
     /// Oldest first.
-    pub(crate) runs: Vec<BotFeedRun>,
+    pub runs: Vec<BotFeedRun>,
     /// [`job_key`]. Set by [`parse_feed`].
     #[serde(skip)]
-    pub(crate) key: String,
+    pub key: String,
 }
 
 impl FeedJob for BotFeedJob {
@@ -44,14 +44,14 @@ impl FeedJob for BotFeedJob {
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct BotFeedRun {
+pub struct BotFeedRun {
     /// `YYYY-MM-DD HH:MM:SS`, Hermes' own clock.
-    pub(crate) run_at: String,
-    pub(crate) body: SharedString,
-    pub(crate) failed: bool,
+    pub run_at: String,
+    pub body: SharedString,
+    pub failed: bool,
     /// The run's Markdown view id. Set by [`parse_feed`].
     #[serde(skip)]
-    pub(crate) id: SharedString,
+    pub id: SharedString,
 }
 
 #[derive(Deserialize)]
@@ -60,7 +60,7 @@ struct BotFeed {
 }
 
 /// The jobs in gxserver's order, newest activity first.
-pub(crate) fn parse_feed(result: Value) -> Result<Vec<BotFeedJob>, String> {
+pub fn parse_feed(result: Value) -> Result<Vec<BotFeedJob>, String> {
     let mut jobs = serde_json::from_value::<BotFeed>(result)
         .map_err(|error| format!("The feed could not be read: {error}"))?
         .channels;
@@ -75,7 +75,7 @@ pub(crate) fn parse_feed(result: Value) -> Result<Vec<BotFeedJob>, String> {
 
 /// A channel's name the way Discord writes it: lowercase words joined by hyphens, or its key for
 /// a name with no words.
-pub(crate) fn channel_slug(channel: &FeedChannel) -> SharedString {
+pub fn channel_slug(channel: &FeedChannel) -> SharedString {
     let slug = channel
         .name
         .split(|character: char| !character.is_alphanumeric())
@@ -91,7 +91,7 @@ pub(crate) fn channel_slug(channel: &FeedChannel) -> SharedString {
 }
 
 /// Every bot with a job, as `(profile, bot name)` in first-seen order, for the bot filter.
-pub(crate) fn feed_bots(jobs: &[BotFeedJob]) -> Vec<(String, SharedString)> {
+pub fn feed_bots(jobs: &[BotFeedJob]) -> Vec<(String, SharedString)> {
     let mut bots: Vec<(String, SharedString)> = Vec::new();
     for job in jobs {
         if !bots.iter().any(|(profile, _)| profile == &job.profile) {
@@ -103,14 +103,14 @@ pub(crate) fn feed_bots(jobs: &[BotFeedJob]) -> Vec<(String, SharedString)> {
 
 /// One row of the message list. A day separator carries its `YYYY-MM-DD` as well as its label,
 /// since a label repeats (the same weekday and date in another year) and "Today" moves at midnight.
-pub(crate) enum FeedRow {
+pub enum FeedRow {
     Day { date: String, label: String },
     Run(FeedRun),
 }
 
 impl FeedRow {
     /// What stays the same for this row across a reload, so the list can keep its place.
-    pub(crate) fn key(&self, jobs: &[BotFeedJob]) -> SharedString {
+    pub fn key(&self, jobs: &[BotFeedJob]) -> SharedString {
         match self {
             FeedRow::Day { date, .. } => date.clone().into(),
             FeedRow::Run(run) => jobs[run.job].runs[run.run].id.clone(),
@@ -119,7 +119,7 @@ impl FeedRow {
 }
 
 /// The runs a view shows, oldest first, with a day separator wherever the date changes.
-pub(crate) fn feed_rows(jobs: &[BotFeedJob], runs: Vec<FeedRun>, today: NaiveDate) -> Vec<FeedRow> {
+pub fn feed_rows(jobs: &[BotFeedJob], runs: Vec<FeedRun>, today: NaiveDate) -> Vec<FeedRow> {
     let mut rows = Vec::with_capacity(runs.len());
     let mut day = None;
     for run in runs {
@@ -154,6 +154,6 @@ fn day_label(date: &str, today: NaiveDate) -> String {
 }
 
 /// `HH:MM` of a run time.
-pub(crate) fn run_clock(run_at: &str) -> &str {
+pub fn run_clock(run_at: &str) -> &str {
     run_at.get(11..16).unwrap_or(run_at)
 }

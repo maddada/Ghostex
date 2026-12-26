@@ -4,7 +4,7 @@ use super::model::{
     AddProjectSourceId,
 };
 
-pub(crate) const ADD_PROJECT_DEFAULT_BROWSE_PATH: &str = "~/";
+pub const ADD_PROJECT_DEFAULT_BROWSE_PATH: &str = "~/";
 
 /*
 CDXC:AddProject 2026-08-19:
@@ -14,12 +14,12 @@ wherever it starts. The root entry gives that whole half of the filesystem a sta
 instead of making the user type the path. On Windows machines the daemon answers `/` with its
 drive list; entries carry the host's full drive paths so the client never invents them.
 */
-pub(crate) const ADD_PROJECT_ROOT_BROWSE_PATH: &str = "/";
+pub const ADD_PROJECT_ROOT_BROWSE_PATH: &str = "/";
 
 const PROVIDER_UNAVAILABLE_HINT: &str =
     "Provider status unavailable. Open Settings > Integrations > Tools and check again.";
 
-pub(crate) fn source_label(source: AddProjectSourceId) -> &'static str {
+pub fn source_label(source: AddProjectSourceId) -> &'static str {
     match source {
         AddProjectSourceId::AzureDevops => "Azure DevOps",
         AddProjectSourceId::Bitbucket => "Bitbucket",
@@ -41,18 +41,18 @@ fn source_path_hint(source: AddProjectSourceId) -> &'static str {
 
 /// `AddProjectSourceReadiness`.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct AddProjectSourceReadiness {
-    pub(crate) hint: Option<String>,
-    pub(crate) ready: bool,
+pub struct AddProjectSourceReadiness {
+    pub hint: Option<String>,
+    pub ready: bool,
     /// The managed tool that installs this provider's missing CLI with one click.
-    pub(crate) install_tool: Option<String>,
+    pub install_tool: Option<String>,
     /// Run in terminal's id for a signed-out provider's sign-in (`glabAuthLogin`; GitHub signs in
     /// from the repository list instead), from `auth.runInTerminal`.
-    pub(crate) run_in_terminal: Option<String>,
+    pub run_in_terminal: Option<String>,
 }
 
 /// Readiness per source, indexed by [`AddProjectSourceId::index`].
-pub(crate) type AddProjectReadiness = [AddProjectSourceReadiness; 5];
+pub type AddProjectReadiness = [AddProjectSourceReadiness; 5];
 
 fn trimmed_non_empty(value: Option<&String>) -> Option<String> {
     value
@@ -63,7 +63,7 @@ fn trimmed_non_empty(value: Option<&String>) -> Option<String> {
 
 /// `buildAddProjectSourceReadiness`: `url` is always ready, every provider defaults to
 /// unavailable, and an `unknown` auth status still counts as ready.
-pub(crate) fn build_source_readiness(
+pub fn build_source_readiness(
     discovery: Option<&AddProjectSourceControlDiscovery>,
 ) -> AddProjectReadiness {
     let unavailable = AddProjectSourceReadiness {
@@ -138,7 +138,7 @@ pub(crate) fn build_source_readiness(
 /// whatever its readiness (an unready GitHub still shows its setup hint), Git URL follows,
 /// and the remaining providers keep their ready-first, by-label order.
 /// SEE-ALSO: window.rs (GitHub is the default source), apps/mobile/app src/addProject/sources.ts.
-pub(crate) fn ordered_sources(readiness: &AddProjectReadiness) -> Vec<AddProjectSourceId> {
+pub fn ordered_sources(readiness: &AddProjectReadiness) -> Vec<AddProjectSourceId> {
     let mut providers: Vec<AddProjectSourceId> = AddProjectSourceId::PROVIDERS
         .into_iter()
         .filter(|source| *source != AddProjectSourceId::Github)
@@ -157,7 +157,7 @@ pub(crate) fn ordered_sources(readiness: &AddProjectReadiness) -> Vec<AddProject
     sources
 }
 
-pub(crate) fn repository_placeholder(source: AddProjectSourceId) -> String {
+pub fn repository_placeholder(source: AddProjectSourceId) -> String {
     match source {
         AddProjectSourceId::Url => "Enter repository, URL, or clone command".to_string(),
         AddProjectSourceId::Github => "Enter GitHub repository, URL, or clone command".to_string(),
@@ -169,7 +169,7 @@ pub(crate) fn repository_placeholder(source: AddProjectSourceId) -> String {
     }
 }
 
-pub(crate) fn initial_browse_query(machine: Option<&AddProjectMachineOption>) -> String {
+pub fn initial_browse_query(machine: Option<&AddProjectMachineOption>) -> String {
     machine
         .and_then(|machine| machine.add_project_base_directory.as_deref())
         .map(str::trim)
@@ -181,7 +181,7 @@ pub(crate) fn initial_browse_query(machine: Option<&AddProjectMachineOption>) ->
 /// CDXC:AddProject 2026-10-09 DECISION:
 /// User: "when i have powershell selected don't default to ~/ you should default to showing all the drives instead please!" The clone destination step on a native Windows (PowerShell) machine opens at gxserver's drive list, like Local folder does; WSL and other hosts keep their home folder, and a configured base directory still wins.
 /// SEE-ALSO: derive.rs (the Local folder drive-list decision), server/src/server/project_paths.rs (the drive list).
-pub(crate) fn initial_clone_destination_query(machine: Option<&AddProjectMachineOption>) -> String {
+pub fn initial_clone_destination_query(machine: Option<&AddProjectMachineOption>) -> String {
     let has_base_directory = machine
         .and_then(|machine| machine.add_project_base_directory.as_deref())
         .is_some_and(|directory| !directory.trim().is_empty());

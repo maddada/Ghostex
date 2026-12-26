@@ -12,7 +12,7 @@ use serde_json::Value;
 
 /// The window's periods, down its left side.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Period {
+pub enum Period {
     Today,
     Week,
     Month,
@@ -42,14 +42,14 @@ impl Period {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Metric {
+pub enum Metric {
     Cost,
     Tokens,
     Limits,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Breakdown {
+pub enum Breakdown {
     Model,
     Day,
     Computer,
@@ -57,7 +57,7 @@ pub(crate) enum Breakdown {
 
 /// An agent Cost and Tokens show: its provider id and what the computer says to draw it with.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Agent {
+pub struct Agent {
     pub id: String,
     pub name: String,
     /// Its line, dot and bar colour: (dark theme, light theme); None draws it in the muted ink.
@@ -131,7 +131,7 @@ fn agent_from(entry: &Value) -> Option<Agent> {
 /// CDXC:AgentProviders 2026-12-05 WHY:
 /// The agents are not a list in this app any more: the computers send theirs, with names and
 /// colours, so a new agent gxserver counts shows here without an app change.
-pub(crate) fn agents(computers: &[Computer]) -> Vec<Agent> {
+pub fn agents(computers: &[Computer]) -> Vec<Agent> {
     let mut list: Vec<Agent> = Vec::new();
     for computer in computers {
         let Some((answer, _)) = computer.figures() else {
@@ -159,7 +159,7 @@ pub(crate) fn agents(computers: &[Computer]) -> Vec<Agent> {
 
 /// One computer's answer, as the window keeps it.
 #[derive(Clone, Debug)]
-pub(crate) enum ComputerState {
+pub enum ComputerState {
     Loading,
     Ready(Value),
     /// Its Ghostex has no Usage yet, or one that does not add up its own usage (12.9.x).
@@ -168,7 +168,7 @@ pub(crate) enum ComputerState {
 }
 
 #[derive(Clone, Debug)]
-pub(crate) struct Computer {
+pub struct Computer {
     pub id: String,
     pub name: String,
     pub this_computer: bool,
@@ -179,14 +179,14 @@ pub(crate) struct Computer {
 
 /// A computer's last counted answer and when it came (epoch ms).
 #[derive(Clone, Debug)]
-pub(crate) struct Saved {
+pub struct Saved {
     pub answer: Value,
     pub at_ms: i64,
 }
 
 /// Where a computer is, as the Computers card shows it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Phase {
+pub enum Phase {
     /// Not answered yet, or still reading its records for the first time.
     Reading,
     Counted,
@@ -224,7 +224,7 @@ impl Computer {
 
 /// A sum of tokens by type and their cost.
 #[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct Sum {
+pub struct Sum {
     pub input: f64,
     pub cache_read: f64,
     pub cache_write: f64,
@@ -312,7 +312,7 @@ impl Sum {
 
 /// Everything the window draws for the chosen period, computers and agents.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct View {
+pub struct View {
     pub total: Sum,
     pub sessions: u64,
     pub buckets: Vec<String>,
@@ -335,7 +335,7 @@ pub(crate) struct View {
 }
 
 #[derive(Clone, Debug, Default)]
-pub(crate) struct ModelRow {
+pub struct ModelRow {
     pub agent: Agent,
     pub model: String,
     pub sum: Sum,
@@ -346,7 +346,7 @@ pub(crate) struct ModelRow {
 
 /// Adds up the chosen computers' answers for every agent but the hidden ones. `buckets` come from
 /// the first answer (every computer is asked with the same days and time zone, so they agree).
-pub(crate) fn build(
+pub fn build(
     computers: &[Computer],
     chosen_computers: &BTreeSet<String>,
     hidden_agents: &BTreeSet<String>,
@@ -507,7 +507,7 @@ pub(crate) fn build(
 }
 
 /// "$1,284", "$41.20", "$0.54" or "$0".
-pub(crate) fn money(value: f64) -> String {
+pub fn money(value: f64) -> String {
     if value >= 1000.0 {
         let whole = value.round() as u64;
         let text = whole.to_string();
@@ -529,7 +529,7 @@ pub(crate) fn money(value: f64) -> String {
 }
 
 /// "2.6B", "96M", "14K", "512".
-pub(crate) fn tokens(value: f64) -> String {
+pub fn tokens(value: f64) -> String {
     let (div, unit) = if value >= 1e9 {
         (1e9, "B")
     } else if value >= 1e6 {
@@ -548,7 +548,7 @@ pub(crate) fn tokens(value: f64) -> String {
 }
 
 /// The figure in `metric`.
-pub(crate) fn figure(value: f64, metric: Metric) -> String {
+pub fn figure(value: f64, metric: Metric) -> String {
     if metric == Metric::Tokens {
         tokens(value)
     } else {
@@ -557,7 +557,7 @@ pub(crate) fn figure(value: f64, metric: Metric) -> String {
 }
 
 /// "Nov 4" for a day bucket, "14:00" for an hour bucket.
-pub(crate) fn bucket_label(bucket: &str) -> String {
+pub fn bucket_label(bucket: &str) -> String {
     if let Some((_, hour)) = bucket.split_once('T') {
         return format!("{hour}:00");
     }
@@ -567,7 +567,7 @@ pub(crate) fn bucket_label(bucket: &str) -> String {
 }
 
 /// "Nov 4 to Dec 3", or the day for Today.
-pub(crate) fn range_label(buckets: &[String]) -> String {
+pub fn range_label(buckets: &[String]) -> String {
     let first = buckets.first().map(String::as_str).unwrap_or("");
     let last = buckets.last().map(String::as_str).unwrap_or("");
     let day = |b: &str| bucket_label(b.split('T').next().unwrap_or(b));
@@ -581,7 +581,7 @@ pub(crate) fn range_label(buckets: &[String]) -> String {
 /// The dates `period` covers ending today, as `range_label` writes them, for before any computer
 /// has answered with its buckets: the top bar then shows its dates at once, so the reading status
 /// after them is already where it stays.
-pub(crate) fn period_range_label(period: Period) -> String {
+pub fn period_range_label(period: Period) -> String {
     let today = chrono::Local::now().date_naive();
     let first = today - chrono::Duration::days(period.days() - 1);
     range_label(&[first.to_string(), today.to_string()])
@@ -589,7 +589,7 @@ pub(crate) fn period_range_label(period: Period) -> String {
 
 /// "Saved just now", "Saved 5 min ago", "Saved 3 hours ago", "Saved 2 days ago": how old a
 /// computer's saved figures are (the phone's `savedAgo` in src/copy.ts says the same).
-pub(crate) fn saved_ago(at_ms: i64, now_ms: i64) -> String {
+pub fn saved_ago(at_ms: i64, now_ms: i64) -> String {
     let minutes = (now_ms - at_ms).max(0) / 60_000;
     let plural = |n: i64, one: &str| format!("{n} {one}{}", if n == 1 { "" } else { "s" });
     match minutes {
@@ -601,7 +601,7 @@ pub(crate) fn saved_ago(at_ms: i64, now_ms: i64) -> String {
 }
 
 /// The share of `part` in `whole` as "63%".
-pub(crate) fn share(part: f64, whole: f64) -> String {
+pub fn share(part: f64, whole: f64) -> String {
     if whole <= 0.0 {
         return "0%".into();
     }

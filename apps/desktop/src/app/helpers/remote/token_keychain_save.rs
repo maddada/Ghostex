@@ -23,14 +23,14 @@ const RETRY_AFTER: [Duration; 3] = [
 
 /// What secure storage said to one save.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum TokenSaveOutcome {
+pub enum TokenSaveOutcome {
     Saved,
     Failed,
 }
 
 /// What the saver reports, for the log.
 #[derive(Clone, Copy, Debug)]
-pub(crate) enum TokenSaveNote<'a> {
+pub enum TokenSaveNote<'a> {
     /// Secure storage has not answered yet.
     Waiting {
         machine_id: &'a str,
@@ -72,7 +72,7 @@ struct State {
 }
 
 /// Saves tokens one at a time on a thread of its own.
-pub(crate) struct TokenSaver {
+pub struct TokenSaver {
     state: Mutex<State>,
     wake: Condvar,
     save: SaveFn,
@@ -80,7 +80,7 @@ pub(crate) struct TokenSaver {
 }
 
 impl TokenSaver {
-    pub(crate) fn new(save: SaveFn, note: NoteFn) -> Arc<Self> {
+    pub fn new(save: SaveFn, note: NoteFn) -> Arc<Self> {
         Arc::new(Self {
             state: Mutex::new(State::default()),
             wake: Condvar::new(),
@@ -98,7 +98,7 @@ impl TokenSaver {
     /// Queues `token` as `machine_id`'s token to save and returns at once.
     /// Skips redundant secure-storage writes when the exact same token for `machine_id` was
     /// already persisted (or is already being persisted) this session.
-    pub(crate) fn save_soon(self: &Arc<Self>, machine_id: &str, token: &str) {
+    pub fn save_soon(self: &Arc<Self>, machine_id: &str, token: &str) {
         let start_worker = {
             let mut state = self.state();
             if !state.pending.contains_key(machine_id)

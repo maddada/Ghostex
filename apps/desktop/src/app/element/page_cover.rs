@@ -16,7 +16,7 @@ use gpui::{Bounds, IntoElement, Pixels, Styled, Window};
 
 /// An invisible child that marks its parent's frame as covering any page under it. Put it in the
 /// root of a piece drawn over the window's content (a menu panel, a dialog's backdrop).
-pub(crate) fn page_cover() -> impl IntoElement {
+pub fn page_cover() -> impl IntoElement {
     gpui::canvas(
         |bounds, window, _| {
             // Only the part a clip lets show covers anything (a menu clipped to its pane).
@@ -35,12 +35,12 @@ pub(crate) fn page_cover() -> impl IntoElement {
 /// Lets an in-window tooltip that has no room beside a page cover it (the rail's tooltips with
 /// the sidebar collapsed beside a page; CDXC:Tooltips 2026-12-05 on gpui's `NativeViewCover`):
 /// the page shows its picture under the tooltip while it is up.
-pub(crate) fn install_tooltip_cover(cx: &mut gpui::App) {
+pub fn install_tooltip_cover(cx: &mut gpui::App) {
     gpui::NativeViewCover::new(|bounds, window| window.cover_native_views(bounds)).install(cx);
 }
 
 /// A page's paint: whether a piece laid out this frame overlaps `page`.
-pub(super) fn covered(page: Bounds<Pixels>, window: &Window) -> bool {
+pub fn covered(page: Bounds<Pixels>, window: &Window) -> bool {
     window.native_view_covers().iter().any(|cover| {
         let overlap = cover.intersect(&page);
         overlap.size.width > Pixels::ZERO && overlap.size.height > Pixels::ZERO

@@ -4,37 +4,37 @@
 use serde_json::Value;
 
 /// The docs site the window shows.
-pub(crate) const DOCS_SITE: &str = "https://ghostex.dev/docs";
+pub const DOCS_SITE: &str = "https://ghostex.dev/docs";
 
-pub(crate) struct DocsGroup {
-    pub(crate) id: String,
-    pub(crate) title: String,
-    pub(crate) pages: Vec<DocsPage>,
+pub struct DocsGroup {
+    pub id: String,
+    pub title: String,
+    pub pages: Vec<DocsPage>,
 }
 
-pub(crate) struct DocsPage {
+pub struct DocsPage {
     /// The page's path under the site, `""` for the start page.
-    pub(crate) route: String,
-    pub(crate) title: String,
+    pub route: String,
+    pub title: String,
     /// The one-line summary under the title.
-    pub(crate) description: String,
+    pub description: String,
     /// Everything under the title, in page order: the opening text, then each heading's part.
-    pub(crate) parts: Vec<DocsPart>,
+    pub parts: Vec<DocsPart>,
     /// Its `##` headings: anchor and title.
-    pub(crate) sections: Vec<(String, String)>,
+    pub sections: Vec<(String, String)>,
 }
 
 /// The text above the first heading, or one heading and the text under it.
-pub(crate) struct DocsPart {
+pub struct DocsPart {
     /// The heading's anchor, `""` for the opening text.
-    pub(crate) id: String,
-    pub(crate) heading: String,
+    pub id: String,
+    pub heading: String,
     /// 2 for `##`, 3 for `###`.
-    pub(crate) level: u8,
-    pub(crate) blocks: Vec<DocsBlock>,
+    pub level: u8,
+    pub blocks: Vec<DocsBlock>,
 }
 
-pub(crate) enum DocsBlock {
+pub enum DocsBlock {
     Markdown(gpui::SharedString),
     /// Numbered steps: each step's number, title and Markdown.
     Steps(Vec<(u64, String, gpui::SharedString)>),
@@ -46,13 +46,13 @@ pub(crate) enum DocsBlock {
     },
 }
 
-pub(crate) struct DocsHit {
-    pub(crate) route: String,
-    pub(crate) section: String,
-    pub(crate) page_title: String,
-    pub(crate) heading: String,
-    pub(crate) group: String,
-    pub(crate) snippet: String,
+pub struct DocsHit {
+    pub route: String,
+    pub section: String,
+    pub page_title: String,
+    pub heading: String,
+    pub group: String,
+    pub snippet: String,
 }
 
 fn text(value: &Value, key: &str) -> String {
@@ -71,7 +71,7 @@ fn list<'a>(value: &'a Value, key: &str) -> &'a [Value] {
         .unwrap_or(&[])
 }
 
-pub(crate) fn groups_from(index: &Value) -> Vec<DocsGroup> {
+pub fn groups_from(index: &Value) -> Vec<DocsGroup> {
     list(index, "groups")
         .iter()
         .map(|group| DocsGroup {
@@ -143,7 +143,7 @@ fn block_from(block: &Value) -> Option<DocsBlock> {
     }
 }
 
-pub(crate) fn hits_from(found: &Value) -> Vec<DocsHit> {
+pub fn hits_from(found: &Value) -> Vec<DocsHit> {
     list(found, "results")
         .iter()
         .map(|hit| DocsHit {
@@ -158,7 +158,7 @@ pub(crate) fn hits_from(found: &Value) -> Vec<DocsHit> {
 }
 
 /// The page's address, at `section` when there is one.
-pub(crate) fn page_url(route: &str, section: Option<&str>) -> String {
+pub fn page_url(route: &str, section: Option<&str>) -> String {
     let mut url = if route.is_empty() {
         DOCS_SITE.to_string()
     } else {
@@ -172,7 +172,7 @@ pub(crate) fn page_url(route: &str, section: Option<&str>) -> String {
 }
 
 /// The route of a docs path the page reported (`/docs/basics/sessions`).
-pub(crate) fn route_of_path(path: &str) -> Option<String> {
+pub fn route_of_path(path: &str) -> Option<String> {
     let path = path.trim_end_matches('/');
     if path == "/docs" {
         return Some(String::new());
@@ -182,7 +182,7 @@ pub(crate) fn route_of_path(path: &str) -> Option<String> {
 
 /// A section's icon-rail look: its button label and icon. The rail's labels are fixed words, so a
 /// section the site adds later shows under its own name, held for the app's run.
-pub(crate) fn group_look(id: &str, title: &str) -> (&'static str, &'static str) {
+pub fn group_look(id: &str, title: &str) -> (&'static str, &'static str) {
     match id {
         "start" => ("Start", "titlebar/home.svg"),
         "basics" => ("Basics", "titlebar/layout-sidebar.svg"),

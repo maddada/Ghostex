@@ -14,13 +14,13 @@ use super::model::{
 /// for every byte of that text, the source byte range of the character it came from. A collapsed
 /// space maps to the first whitespace character of its run.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct DocsNormalizedText {
-    pub(crate) text: String,
+pub struct DocsNormalizedText {
+    pub text: String,
     source_ranges: Vec<Range<usize>>,
 }
 
 impl DocsNormalizedText {
-    pub(crate) fn new(source: &str) -> Self {
+    pub fn new(source: &str) -> Self {
         let mut text = String::with_capacity(source.len());
         let mut source_ranges = Vec::with_capacity(source.len());
         let mut previous_was_whitespace = true;
@@ -50,7 +50,7 @@ impl DocsNormalizedText {
 
     /// Source byte ranges of every non-overlapping occurrence of `quote`, which is normalized
     /// first. An empty quote matches nothing.
-    pub(crate) fn find_all(&self, quote: &str) -> Vec<Range<usize>> {
+    pub fn find_all(&self, quote: &str) -> Vec<Range<usize>> {
         let quote = normalize_annotation_quote(quote);
         if quote.is_empty() {
             return Vec::new();
@@ -71,27 +71,27 @@ impl DocsNormalizedText {
 }
 
 /// Every place `quote` occurs in `text`, as source byte ranges (`findManageAnnotationTextMatches`).
-pub(crate) fn find_annotation_text_matches(text: &str, quote: &str) -> Vec<Range<usize>> {
+pub fn find_annotation_text_matches(text: &str, quote: &str) -> Vec<Range<usize>> {
     DocsNormalizedText::new(text).find_all(quote)
 }
 
 /// Source byte offset of the first occurrence, the feedback's document-order key.
-pub(crate) fn first_annotation_match(text: &str, quote: &str) -> Option<Range<usize>> {
+pub fn first_annotation_match(text: &str, quote: &str) -> Option<Range<usize>> {
     find_annotation_text_matches(text, quote).into_iter().next()
 }
 
 /// One highlighted occurrence of a note's quote.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct DocsAnnotationRange {
+pub struct DocsAnnotationRange {
     /// Index into the annotations slice the range was resolved from.
-    pub(crate) annotation_index: usize,
+    pub annotation_index: usize,
     /// Source byte range.
-    pub(crate) range: Range<usize>,
+    pub range: Range<usize>,
 }
 
 /// Every occurrence of every selection note, in note order then document order
 /// (`collectManageAnnotationRanges`). Global notes have no range.
-pub(crate) fn collect_annotation_ranges(
+pub fn collect_annotation_ranges(
     text: &str,
     annotations: &[DocsAnnotation],
 ) -> Vec<DocsAnnotationRange> {
@@ -121,7 +121,7 @@ pub(crate) fn collect_annotation_ranges(
 /// [`collect_annotation_ranges`] found in `text`: the shortest range containing it, the earlier
 /// one on a tie (`findManageAnnotationRangeAtPosition`). Length is compared in UTF-16 units so the
 /// same note wins as on the page.
-pub(crate) fn annotation_range_at<'a>(
+pub fn annotation_range_at<'a>(
     text: &str,
     ranges: &'a [DocsAnnotationRange],
     position: usize,
@@ -140,7 +140,7 @@ pub(crate) fn annotation_range_at<'a>(
 
 /// The quote a selection of source bytes `from..to` would store, or `None` when it is only
 /// whitespace. Out-of-range or reversed bounds are clamped like the editor clamps them.
-pub(crate) fn capture_selection_quote(text: &str, from: usize, to: usize) -> Option<String> {
+pub fn capture_selection_quote(text: &str, from: usize, to: usize) -> Option<String> {
     let start = floor_char_boundary(text, from.min(to).min(text.len()));
     let end = floor_char_boundary(text, from.max(to).min(text.len())).max(start);
     let quote = normalize_annotation_quote(&text[start..end]);

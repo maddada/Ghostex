@@ -11,11 +11,11 @@ use sonora::config::{EchoCanceller as EchoCancellerConfig, HighPassFilter, Noise
 use sonora::{AudioProcessing, Config, StreamConfig};
 
 /// The provider's sample rate, which both sides of the canceller run at.
-pub(crate) const RATE: u32 = 24_000;
+pub const RATE: u32 = 24_000;
 /// One 10 ms frame at `RATE`.
-pub(crate) const FRAME: usize = (RATE / 100) as usize;
+pub const FRAME: usize = (RATE / 100) as usize;
 
-pub(crate) struct EchoCanceller {
+pub struct EchoCanceller {
     processing: AudioProcessing,
     render_pending: Vec<f32>,
     render_scratch: Vec<f32>,
@@ -24,7 +24,7 @@ pub(crate) struct EchoCanceller {
 }
 
 impl EchoCanceller {
-    pub(crate) fn new() -> Self {
+    pub fn new() -> Self {
         let stream = StreamConfig::new(RATE, 1);
         let processing = AudioProcessing::builder()
             .config(Config {
@@ -46,7 +46,7 @@ impl EchoCanceller {
     }
 
     /// Hands over what is about to be played (24 kHz mono), silence included, in playing order.
-    pub(crate) fn render(&mut self, samples: &[f32]) {
+    pub fn render(&mut self, samples: &[f32]) {
         self.render_pending.extend_from_slice(samples);
         let mut offset = 0;
         while self.render_pending.len() - offset >= FRAME {
@@ -61,7 +61,7 @@ impl EchoCanceller {
 
     /// Cleans microphone audio (24 kHz mono) and appends the result to `out`, a frame at a time,
     /// so up to 10 ms stays inside until the next call.
-    pub(crate) fn capture(&mut self, samples: &[f32], out: &mut Vec<f32>) {
+    pub fn capture(&mut self, samples: &[f32], out: &mut Vec<f32>) {
         self.capture_pending.extend_from_slice(samples);
         let mut offset = 0;
         while self.capture_pending.len() - offset >= FRAME {

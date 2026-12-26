@@ -18,19 +18,19 @@ mod cef_component_window;
 #[cfg(any(target_os = "linux", test))]
 mod cef_library_version;
 #[cfg(target_os = "macos")]
-mod cli_argument_forward;
+use ghostex_desktop_base::cli_argument_forward;
 mod component_store;
 mod crash_report;
-mod data_url_image;
-mod fold_motion;
+use ghostex_desktop_base::data_url_image;
+use ghostex_desktop_base::fold_motion;
 #[cfg(all(feature = "freeze-detector", unix))]
 mod freeze_detector;
 mod ghostty_kit;
 mod ghostty_vt;
 mod go_back;
-mod heap_counter;
-mod host_name;
-mod hotkey_label;
+use ghostex_desktop_base::heap_counter;
+use ghostex_desktop_base::host_name;
+use ghostex_desktop_base::hotkey_label;
 #[cfg(target_os = "linux")]
 mod linux_display_scale_watch;
 #[cfg(target_os = "linux")]
@@ -38,7 +38,7 @@ mod linux_hyprland;
 #[cfg(any(target_os = "linux", test))]
 mod linux_updater;
 #[cfg(target_os = "linux")]
-mod linux_x11_round_window;
+use ghostex_desktop_base::linux_x11_round_window;
 #[cfg(target_os = "linux")]
 mod linux_x11_scale;
 mod navigation_history;
@@ -48,22 +48,22 @@ mod profiling;
 #[cfg(any(not(target_os = "macos"), test))]
 mod session_link_handoff;
 mod shared_settings;
-mod spawn_without_fork;
+use ghostex_desktop_base::spawn_without_fork;
 mod support_logs;
 mod terminal_chat_claim;
 mod terminal_element;
-mod terminal_environment;
+use ghostex_desktop_base::terminal_environment;
 mod terminal_ghostty_surface;
 mod terminal_gpui_engine;
 mod terminal_model;
 mod terminal_osc_title;
-mod terminal_scrollbar_reveal;
+use ghostex_desktop_base::terminal_scrollbar_reveal;
 #[cfg(target_os = "macos")]
 mod terminal_shaders;
-mod terminal_wheel;
+use ghostex_desktop_base::terminal_wheel;
 mod ui_fonts;
 #[cfg(target_os = "windows")]
-mod windows_cli_link;
+use ghostex_desktop_base::windows_cli_link;
 #[cfg(target_os = "windows")]
 mod windows_single_instance;
 mod windows_terminal_backend;

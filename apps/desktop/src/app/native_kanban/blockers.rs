@@ -8,7 +8,7 @@ use super::model::{BLOCKS_DEPENDENCY, BeadsDependency, BeadsIssue, BoardTicket};
 
 /// Which list a card picked in the ticket panel's blocker search joins.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) enum BlockerDirection {
+pub enum BlockerDirection {
     /// The picked card blocks this one.
     #[default]
     BlockedBy,
@@ -18,21 +18,21 @@ pub(crate) enum BlockerDirection {
 
 /// One link in a ticket's blocker lists: the other card's id and bd's dependency type.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct BlockerLink {
-    pub(crate) other_id: String,
-    pub(crate) kind: String,
+pub struct BlockerLink {
+    pub other_id: String,
+    pub kind: String,
 }
 
 /// One waits-on edge: `waiter` cannot start until `blocker` is done. The ticket panel's New ticket
 /// uses an empty id for the card it has not created yet.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct BlockerEdge {
-    pub(crate) waiter: String,
-    pub(crate) blocker: String,
+pub struct BlockerEdge {
+    pub waiter: String,
+    pub blocker: String,
 }
 
 /// The cards `card_id` waits on, every kind bd records, in bd's order.
-pub(crate) fn blocked_by_links(issues: &[BeadsIssue], card_id: &str) -> Vec<BlockerLink> {
+pub fn blocked_by_links(issues: &[BeadsIssue], card_id: &str) -> Vec<BlockerLink> {
     issues
         .iter()
         .find(|issue| issue.id == card_id)
@@ -50,7 +50,7 @@ pub(crate) fn blocked_by_links(issues: &[BeadsIssue], card_id: &str) -> Vec<Bloc
 }
 
 /// The cards that wait on `card_id`, in board order.
-pub(crate) fn blocks_links(issues: &[BeadsIssue], card_id: &str) -> Vec<BlockerLink> {
+pub fn blocks_links(issues: &[BeadsIssue], card_id: &str) -> Vec<BlockerLink> {
     issues
         .iter()
         .flat_map(|issue| {
@@ -96,7 +96,7 @@ fn waits_on(issues: &[BeadsIssue], extra: &[BlockerEdge], from: &str, to: &str) 
 }
 
 /// CDXC:ProjectBoard 2026-10-31 WHY: bd refuses a self-dependency and a `blocks` link that closes a loop (`bd dep add` exits 1 with "cannot add self-dependency" or "adding dependency would create a cycle"); the panel refuses the same two before calling bd, so a New ticket's links (which bd only sees after the create) are held to the same rule, and says it in plain words. `name` turns an id into what the panel shows for it.
-pub(crate) fn blocker_refusal(
+pub fn blocker_refusal(
     issues: &[BeadsIssue],
     extra: &[BlockerEdge],
     edge: &BlockerEdge,
@@ -116,7 +116,7 @@ pub(crate) fn blocker_refusal(
 
 /// bd's own refusal (the board was stale, or another client added a link meanwhile), in the
 /// panel's words.
-pub(crate) fn plain_blocker_error(error: &str) -> String {
+pub fn plain_blocker_error(error: &str) -> String {
     let lower = error.to_lowercase();
     if lower.contains("self-dependency") || lower.contains("depend on itself") {
         "A card can't block itself.".to_string()
@@ -128,7 +128,7 @@ pub(crate) fn plain_blocker_error(error: &str) -> String {
 }
 
 /// The board's copy of a `dep add` before bd answers: the link, and the counts the lane cards draw.
-pub(crate) fn add_local_blocker(issues: &mut [BeadsIssue], edge: &BlockerEdge) -> bool {
+pub fn add_local_blocker(issues: &mut [BeadsIssue], edge: &BlockerEdge) -> bool {
     let Some(waiter) = issues.iter_mut().find(|issue| issue.id == edge.waiter) else {
         return false;
     };
@@ -151,7 +151,7 @@ pub(crate) fn add_local_blocker(issues: &mut [BeadsIssue], edge: &BlockerEdge) -
 }
 
 /// The board's copy of a `dep remove`; returns the link removed so a refusal can put it back.
-pub(crate) fn remove_local_blocker(
+pub fn remove_local_blocker(
     issues: &mut [BeadsIssue],
     edge: &BlockerEdge,
 ) -> Option<BeadsDependency> {
@@ -169,7 +169,7 @@ pub(crate) fn remove_local_blocker(
 }
 
 /// Puts back a link `remove_local_blocker` took out, in its old kind.
-pub(crate) fn restore_local_blocker(
+pub fn restore_local_blocker(
     issues: &mut [BeadsIssue],
     edge: &BlockerEdge,
     dependency: BeadsDependency,
@@ -193,7 +193,7 @@ pub(crate) fn restore_local_blocker(
 
 /// The blocker search's results: cards whose id, board id or title holds `query`, leaving out
 /// this card and the ones already in the list being added to.
-pub(crate) fn blocker_candidates<'a>(
+pub fn blocker_candidates<'a>(
     tickets: &'a [BoardTicket],
     query: &str,
     card_id: Option<&str>,

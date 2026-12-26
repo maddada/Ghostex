@@ -56,7 +56,7 @@ const UNDERLYING: Underlying = std::alloc::System;
 static GLOBAL: CountingAllocator<Underlying> = CountingAllocator::new(UNDERLYING);
 
 /// Counts what passes through to `inner`.
-pub(crate) struct CountingAllocator<A> {
+pub struct CountingAllocator<A> {
     inner: A,
     in_use_bytes: AtomicUsize,
     peak_bytes: AtomicUsize,
@@ -66,19 +66,19 @@ pub(crate) struct CountingAllocator<A> {
 
 /// The counters at one moment.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct HeapCounts {
+pub struct HeapCounts {
     /// Bytes requested by live allocations (the layouts' sizes, not the allocator's rounding).
-    pub(crate) in_use_bytes: usize,
+    pub in_use_bytes: usize,
     /// The highest `in_use_bytes` has been since the app started.
-    pub(crate) peak_bytes: usize,
+    pub peak_bytes: usize,
     /// Allocations not yet freed.
-    pub(crate) live_allocations: usize,
+    pub live_allocations: usize,
     /// Allocations made since the app started. A `realloc` resizes one rather than adding one.
-    pub(crate) total_allocations: u64,
+    pub total_allocations: u64,
 }
 
 impl<A> CountingAllocator<A> {
-    pub(crate) const fn new(inner: A) -> Self {
+    pub const fn new(inner: A) -> Self {
         Self {
             inner,
             in_use_bytes: AtomicUsize::new(0),
@@ -158,6 +158,6 @@ unsafe impl<A: GlobalAlloc> GlobalAlloc for CountingAllocator<A> {
 }
 
 /// The app's heap counters now.
-pub(crate) fn counts() -> HeapCounts {
+pub fn counts() -> HeapCounts {
     GLOBAL.counts()
 }

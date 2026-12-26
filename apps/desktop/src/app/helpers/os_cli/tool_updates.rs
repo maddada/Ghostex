@@ -3,7 +3,7 @@
 
 /// CDXC:ManagedTools 2026-10-14 DECISION:
 /// User: "we need an updating system for SpaceO like we have for cua-driver." Both tools report `{prefix}Version`, `{prefix}LatestVersion` and `{prefix}UpdateAvailable` in the status, share one Update / Up to date / Check button (integrations/updates.rs) and this toast, and update through the same background install job; SpaceO's update restarts its daemon with the operator restart that waits for agents.
-pub(crate) fn gpui_tool_update_check_toast(
+pub fn gpui_tool_update_check_toast(
     status: &serde_json::Value,
     name: &str,
     prefix: &str,

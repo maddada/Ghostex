@@ -72,7 +72,7 @@ fn environment_pair_disables_color(key: &str, value: &str) -> bool {
             && environment_value_disables_color(value))
 }
 
-pub(crate) unsafe fn remove_color_disabling_from_current_process() {
+pub unsafe fn remove_color_disabling_from_current_process() {
     /*
     CDXC:Terminal 2026-07-04:
     GPUI can be launched from agent terminals that export NO_COLOR, but the app
@@ -94,7 +94,7 @@ pub(crate) unsafe fn remove_color_disabling_from_current_process() {
     }
 }
 
-pub(crate) unsafe fn remove_session_identity_from_current_process() {
+pub unsafe fn remove_session_identity_from_current_process() {
     /*
     CDXC:SessionIdentity 2026-07-04:
     GPUI can itself be launched from a Ghostex pane. Terminals the app spawns
@@ -107,9 +107,7 @@ pub(crate) unsafe fn remove_session_identity_from_current_process() {
     }
 }
 
-pub(crate) fn color_capable_terminal_env_vars(
-    env_vars: Vec<(String, String)>,
-) -> Vec<(String, String)> {
+pub fn color_capable_terminal_env_vars(env_vars: Vec<(String, String)>) -> Vec<(String, String)> {
     /*
     CDXC:Terminal 2026-07-04:
     GPUI terminal launch payloads remove NO_COLOR-style blockers, remove only disabling
@@ -129,7 +127,7 @@ pub(crate) fn color_capable_terminal_env_vars(
     sanitized
 }
 
-pub(crate) fn apply_color_capable_terminal_command_builder(command: &mut CommandBuilder) {
+pub fn apply_color_capable_terminal_command_builder(command: &mut CommandBuilder) {
     for key in COLOR_DISABLING_ENVIRONMENT_KEYS {
         command.env_remove(key);
     }
@@ -144,7 +142,7 @@ pub(crate) fn apply_color_capable_terminal_command_builder(command: &mut Command
     command.env(CLICOLOR_KEY, "1");
 }
 
-pub(crate) fn remove_session_identity_from_terminal_command_builder(command: &mut CommandBuilder) {
+pub fn remove_session_identity_from_terminal_command_builder(command: &mut CommandBuilder) {
     /*
     CDXC:SessionIdentity 2026-07-04:
     portable_pty::CommandBuilder starts with a copy of the process base
@@ -157,7 +155,7 @@ pub(crate) fn remove_session_identity_from_terminal_command_builder(command: &mu
 }
 
 #[allow(dead_code)] // no live caller: only the superseded native terminal-environment path used it
-pub(crate) fn remove_session_identity_from_process_command(command: &mut Command) {
+pub fn remove_session_identity_from_process_command(command: &mut Command) {
     /*
     CDXC:SessionIdentity 2026-07-04:
     GPUI-spawned daemon/helper processes must not inherit the pane identity of
@@ -170,7 +168,7 @@ pub(crate) fn remove_session_identity_from_process_command(command: &mut Command
 }
 
 #[allow(dead_code)] // no live caller: only the superseded native terminal-environment path used it
-pub(crate) fn apply_color_capable_process_command(command: &mut Command) {
+pub fn apply_color_capable_process_command(command: &mut Command) {
     /*
     CDXC:ServerDaemon 2026-07-04:
     GPUI-spawned helper processes that can own future terminal/provider

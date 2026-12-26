@@ -15,7 +15,7 @@ use std::io::Write as _;
 #[cfg(target_os = "macos")]
 use std::process::{Command, Stdio};
 
-pub(crate) fn emit(
+pub fn emit(
     progress: &mut dyn FnMut(ComponentStoreProgress),
     component: &ComponentDefinition,
     platform: &str,
@@ -32,7 +32,7 @@ pub(crate) fn emit(
     });
 }
 
-pub(crate) fn emit_download_progress(
+pub fn emit_download_progress(
     progress: &mut dyn FnMut(ComponentStoreProgress),
     component: &ComponentDefinition,
     platform: &str,
@@ -49,7 +49,7 @@ pub(crate) fn emit_download_progress(
     });
 }
 
-pub(crate) fn component_store_root() -> Result<PathBuf, String> {
+pub fn component_store_root() -> Result<PathBuf, String> {
     if let Some(override_root) = env::var_os("GHOSTEX_COMPONENT_STORE_DIR") {
         return Ok(PathBuf::from(override_root));
     }
@@ -75,7 +75,7 @@ pub(crate) fn component_store_root() -> Result<PathBuf, String> {
         .join("components"));
 }
 
-pub(crate) fn legacy_asset_cache_root() -> Result<PathBuf, String> {
+pub fn legacy_asset_cache_root() -> Result<PathBuf, String> {
     if let Some(override_root) = env::var_os("GHOSTEX_ON_DEMAND_CACHE_DIR") {
         return Ok(PathBuf::from(override_root));
     }
@@ -95,7 +95,7 @@ pub(crate) fn legacy_asset_cache_root() -> Result<PathBuf, String> {
         .join("on-demand"));
 }
 
-pub(crate) fn current_platform() -> Result<String, String> {
+pub fn current_platform() -> Result<String, String> {
     let os = if cfg!(target_os = "macos") {
         "darwin"
     } else if cfg!(target_os = "windows") {
@@ -123,7 +123,7 @@ pub(crate) fn current_platform() -> Result<String, String> {
 /// `GHOSTEX_ON_DEMAND_BASE_URL` (any address in debug builds; an https one in release builds,
 /// where a tester serves a build-only run's archives, tooling/release-gpui/linux-publish-components.sh).
 /// Every archive is still checked against the sealed size, digest and signature.
-pub(crate) fn download_url(repo: &str, tag: &str, asset_name: &str) -> String {
+pub fn download_url(repo: &str, tag: &str, asset_name: &str) -> String {
     let base = env::var("GHOSTEX_ON_DEMAND_BASE_URL")
         .ok()
         .filter(|base| cfg!(debug_assertions) || base.starts_with("https://"))
@@ -133,10 +133,10 @@ pub(crate) fn download_url(repo: &str, tag: &str, asset_name: &str) -> String {
 
 /// CDXC:CefRuntime 2026-10-31 WHY:
 /// The Linux setup window says "You're offline" and retries on its own only for a download that never reached the server, and keeps the raw error for everything else (an HTTP error, a bad download, a full disk), which must not read as a connection problem. The download decides it from the typed error, where it is known, and marks its message with this text, which survives the plain-string errors up to the window.
-pub(crate) const NO_CONNECTION_MARK: &str = "(no connection)";
+pub const NO_CONNECTION_MARK: &str = "(no connection)";
 
 /// Whether a component store error is a download that could not reach the server.
-pub(crate) fn is_no_connection_failure(message: &str) -> bool {
+pub fn is_no_connection_failure(message: &str) -> bool {
     message.contains(NO_CONNECTION_MARK)
 }
 
@@ -212,7 +212,7 @@ fn no_connection_mark(is_no_connection: bool) -> String {
     }
 }
 
-pub(crate) fn download(
+pub fn download(
     url: &str,
     destination: &Path,
     expected_size: u64,
@@ -407,11 +407,7 @@ pub(crate) fn download(
     }
 }
 
-pub(crate) fn verify_file(
-    path: &Path,
-    expected_sha256: &str,
-    expected_size: u64,
-) -> Result<(), String> {
+pub fn verify_file(path: &Path, expected_sha256: &str, expected_size: u64) -> Result<(), String> {
     let metadata = fs::metadata(path).map_err(|error| {
         format!(
             "Could not inspect downloaded component asset {}: {error}",

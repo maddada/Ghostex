@@ -5,10 +5,10 @@
 use serde_json::Value;
 
 /// Lanes draw at most this many cards; the rest are summarised under the last card.
-pub(crate) const MAX_VISIBLE_TICKETS_PER_LANE: usize = 120;
+pub const MAX_VISIBLE_TICKETS_PER_LANE: usize = 120;
 
 /// `PRIORITY_OPTIONS`: user-facing urgency labels over bd's numeric priorities.
-pub(crate) const PRIORITY_OPTIONS: [(&str, &str); 4] = [
+pub const PRIORITY_OPTIONS: [(&str, &str); 4] = [
     ("Urgent", "0"),
     ("High", "1"),
     ("Medium", "2"),
@@ -16,19 +16,19 @@ pub(crate) const PRIORITY_OPTIONS: [(&str, &str); 4] = [
 ];
 
 /// `TSHIRT_OPTIONS`: t-shirt estimates stored as minutes.
-pub(crate) const TSHIRT_OPTIONS: [(&str, i64); 5] =
+pub const TSHIRT_OPTIONS: [(&str, i64); 5] =
     [("XS", 15), ("S", 30), ("M", 60), ("L", 120), ("XL", 240)];
 
 /// The statuses Ghostex keeps in every board's `status.custom` config.
 const REQUIRED_CUSTOM_STATUS_CONFIG: [&str; 3] = ["backlog", "test", "review"];
 
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct BoardColumn {
-    pub(crate) key: String,
-    pub(crate) label: String,
-    pub(crate) beads_status: String,
+pub struct BoardColumn {
+    pub key: String,
+    pub label: String,
+    pub beads_status: String,
     /// The lane header's grey status glyph (an icon path).
-    pub(crate) glyph: &'static str,
+    pub glyph: &'static str,
 }
 
 /// An extra configured status's lane glyph.
@@ -60,7 +60,7 @@ fn is_builtin_status_name(name: &str) -> bool {
 }
 
 /// `buildBoardColumns`: the six built-in lanes, then one muted lane per extra configured status.
-pub(crate) fn build_board_columns(custom_status_config: &str) -> Vec<BoardColumn> {
+pub fn build_board_columns(custom_status_config: &str) -> Vec<BoardColumn> {
     let mut columns = BUILTIN_COLUMNS
         .iter()
         .map(|(key, label, status, glyph)| BoardColumn {
@@ -88,12 +88,12 @@ pub(crate) fn build_board_columns(custom_status_config: &str) -> Vec<BoardColumn
 ///
 /// CDXC:ProjectBoard 2026-11-11 DECISION:
 /// User (issue #577, folded into the Beads view): Backlog, Test and Review each get a Show switch in the Board's Columns dialog; Todo, In Progress and Done always show. The choice is saved in the project's Beads workspace (bd config `custom.ghostex.board_hidden_columns`, next to `status.custom`), so every computer, clone and agent sees the same Board. A hidden lane that still holds beads keeps showing, so no bead vanishes, and hiding never takes the status out of `status.custom` (agents may still set it).
-pub(crate) fn board_lane_shown(key: &str, hidden: &[String], tickets: &[BoardTicket]) -> bool {
+pub fn board_lane_shown(key: &str, hidden: &[String], tickets: &[BoardTicket]) -> bool {
     !hidden.iter().any(|name| name == key)
         || tickets.iter().any(|ticket| ticket.board_status == key)
 }
 
-pub(crate) fn status_name_to_label(name: &str) -> String {
+pub fn status_name_to_label(name: &str) -> String {
     name.split(|ch: char| ch.is_whitespace() || ch == '_' || ch == '-')
         .filter(|word| !word.is_empty())
         .map(|word| {
@@ -108,13 +108,13 @@ pub(crate) fn status_name_to_label(name: &str) -> String {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct BoardColumnConfigEntry {
-    pub(crate) name: String,
+pub struct BoardColumnConfigEntry {
+    pub name: String,
     /// The entry's optional `:<bd category>` suffix, preserved on every write.
-    pub(crate) suffix: String,
+    pub suffix: String,
 }
 
-pub(crate) fn parse_board_column_config(config: &str) -> Vec<BoardColumnConfigEntry> {
+pub fn parse_board_column_config(config: &str) -> Vec<BoardColumnConfigEntry> {
     let mut entries = Vec::<BoardColumnConfigEntry>::new();
     for raw in config.split(',') {
         let entry = raw.trim();
@@ -144,7 +144,7 @@ fn serialize_board_column_config(entries: &[BoardColumnConfigEntry]) -> String {
         .join(",")
 }
 
-pub(crate) fn managed_board_column_names(config: &str) -> Vec<String> {
+pub fn managed_board_column_names(config: &str) -> Vec<String> {
     parse_board_column_config(config)
         .into_iter()
         .map(|entry| entry.name)
@@ -153,7 +153,7 @@ pub(crate) fn managed_board_column_names(config: &str) -> Vec<String> {
 }
 
 /// `boardColumnNameError`: the same rule gxserver applies to a status value.
-pub(crate) fn board_column_name_error(name: &str, config: &str) -> Option<String> {
+pub fn board_column_name_error(name: &str, config: &str) -> Option<String> {
     let trimmed = name.trim();
     if trimmed.is_empty() {
         return Some("Enter a column name.".to_string());
@@ -188,7 +188,7 @@ pub(crate) fn board_column_name_error(name: &str, config: &str) -> Option<String
     None
 }
 
-pub(crate) fn add_board_column(config: &str, name: &str) -> String {
+pub fn add_board_column(config: &str, name: &str) -> String {
     let mut entries = parse_board_column_config(config);
     entries.push(BoardColumnConfigEntry {
         name: name.trim().to_string(),
@@ -197,7 +197,7 @@ pub(crate) fn add_board_column(config: &str, name: &str) -> String {
     serialize_board_column_config(&entries)
 }
 
-pub(crate) fn remove_board_column(config: &str, name: &str) -> String {
+pub fn remove_board_column(config: &str, name: &str) -> String {
     let entries = parse_board_column_config(config)
         .into_iter()
         .filter(|entry| !(entry.name == name && !is_builtin_status_name(&entry.name)))
@@ -206,7 +206,7 @@ pub(crate) fn remove_board_column(config: &str, name: &str) -> String {
 }
 
 /// `moveBoardColumn`: swaps a managed column with its managed neighbour, leaving built-ins in place.
-pub(crate) fn move_board_column(config: &str, name: &str, delta: isize) -> String {
+pub fn move_board_column(config: &str, name: &str, delta: isize) -> String {
     let mut entries = parse_board_column_config(config);
     let managed = entries
         .iter()
@@ -230,7 +230,7 @@ pub(crate) fn move_board_column(config: &str, name: &str, delta: isize) -> Strin
 
 /// `ensureWorkflowStatuses`' reconciliation: the required entries lose any suffix and are added
 /// when missing. Returns the config to write, or `None` when it is already reconciled.
-pub(crate) fn reconciled_workflow_statuses(current: &str) -> Option<String> {
+pub fn reconciled_workflow_statuses(current: &str) -> Option<String> {
     let current_entries = current
         .split(',')
         .map(str::trim)
@@ -261,7 +261,7 @@ pub(crate) fn reconciled_workflow_statuses(current: &str) -> Option<String> {
 }
 
 /// `beadsStatusToBoardStatus`: a status with no lane is drawn in Todo.
-pub(crate) fn board_status_for(status: &str, columns: &[BoardColumn]) -> String {
+pub fn board_status_for(status: &str, columns: &[BoardColumn]) -> String {
     columns
         .iter()
         .find(|column| column.beads_status == status)
@@ -269,7 +269,7 @@ pub(crate) fn board_status_for(status: &str, columns: &[BoardColumn]) -> String 
         .unwrap_or_else(|| "todo".to_string())
 }
 
-pub(crate) fn board_status_label(key: &str, columns: &[BoardColumn]) -> String {
+pub fn board_status_label(key: &str, columns: &[BoardColumn]) -> String {
     columns
         .iter()
         .find(|column| column.key == key)
@@ -277,7 +277,7 @@ pub(crate) fn board_status_label(key: &str, columns: &[BoardColumn]) -> String {
         .unwrap_or_else(|| "Todo".to_string())
 }
 
-pub(crate) fn board_status_beads_value(key: &str, columns: &[BoardColumn]) -> String {
+pub fn board_status_beads_value(key: &str, columns: &[BoardColumn]) -> String {
     columns
         .iter()
         .find(|column| column.key == key)
@@ -285,7 +285,7 @@ pub(crate) fn board_status_beads_value(key: &str, columns: &[BoardColumn]) -> St
         .unwrap_or_else(|| "open".to_string())
 }
 
-pub(crate) fn columns_signature(columns: &[BoardColumn]) -> String {
+pub fn columns_signature(columns: &[BoardColumn]) -> String {
     columns
         .iter()
         .map(|column| column.key.as_str())
@@ -294,48 +294,48 @@ pub(crate) fn columns_signature(columns: &[BoardColumn]) -> String {
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
-pub(crate) struct BeadsComment {
-    pub(crate) author: String,
-    pub(crate) created_at: Option<String>,
-    pub(crate) text: String,
+pub struct BeadsComment {
+    pub author: String,
+    pub created_at: Option<String>,
+    pub text: String,
 }
 
 /// One of bd's `dependencies[]`: the issue waits on `depends_on_id`. `kind` is bd's dependency
 /// type; only `blocks` takes part in bd's cycle check (`blockers.rs`).
 #[derive(Clone, Debug, Default, PartialEq)]
-pub(crate) struct BeadsDependency {
-    pub(crate) depends_on_id: String,
-    pub(crate) kind: String,
+pub struct BeadsDependency {
+    pub depends_on_id: String,
+    pub kind: String,
 }
 
-pub(crate) const BLOCKS_DEPENDENCY: &str = "blocks";
+pub const BLOCKS_DEPENDENCY: &str = "blocks";
 
 #[derive(Clone, Debug, Default, PartialEq)]
-pub(crate) struct BeadsIssue {
-    pub(crate) id: String,
-    pub(crate) title: String,
-    pub(crate) status: String,
+pub struct BeadsIssue {
+    pub id: String,
+    pub title: String,
+    pub status: String,
     /// bd's `issue_type` (bug, feature, task, chore, epic…), shown first on the card's meta line.
-    pub(crate) issue_type: Option<String>,
-    pub(crate) description: String,
-    pub(crate) priority: Option<i64>,
-    pub(crate) estimate: Option<i64>,
-    pub(crate) labels: Vec<String>,
-    pub(crate) assignee: Option<String>,
-    pub(crate) created_by: Option<String>,
-    pub(crate) created_at: Option<String>,
-    pub(crate) updated_at: Option<String>,
-    pub(crate) closed_at: Option<String>,
-    pub(crate) comment_count: Option<u64>,
-    pub(crate) comments: Vec<BeadsComment>,
-    pub(crate) dependency_count: Option<u64>,
-    pub(crate) dependent_count: Option<u64>,
+    pub issue_type: Option<String>,
+    pub description: String,
+    pub priority: Option<i64>,
+    pub estimate: Option<i64>,
+    pub labels: Vec<String>,
+    pub assignee: Option<String>,
+    pub created_by: Option<String>,
+    pub created_at: Option<String>,
+    pub updated_at: Option<String>,
+    pub closed_at: Option<String>,
+    pub comment_count: Option<u64>,
+    pub comments: Vec<BeadsComment>,
+    pub dependency_count: Option<u64>,
+    pub dependent_count: Option<u64>,
     /// `dependencies[]`: what this issue waits on, of every kind bd records.
-    pub(crate) dependencies: Vec<BeadsDependency>,
+    pub dependencies: Vec<BeadsDependency>,
 }
 
 impl BeadsIssue {
-    pub(crate) fn from_value(value: &Value) -> Option<Self> {
+    pub fn from_value(value: &Value) -> Option<Self> {
         let object = value.as_object()?;
         let id = object.get("id")?.as_str()?.to_string();
         let text = |key: &str| {
@@ -424,20 +424,20 @@ impl BeadsIssue {
         })
     }
 
-    pub(crate) fn comment_total(&self) -> u64 {
+    pub fn comment_total(&self) -> u64 {
         self.comment_count.unwrap_or(self.comments.len() as u64)
     }
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct BoardTicket {
-    pub(crate) issue: BeadsIssue,
-    pub(crate) board_status: String,
-    pub(crate) display_id: String,
+pub struct BoardTicket {
+    pub issue: BeadsIssue,
+    pub board_status: String,
+    pub display_id: String,
 }
 
 /// `normalizeIssuePrefix`.
-pub(crate) fn normalize_issue_prefix(value: &str) -> String {
+pub fn normalize_issue_prefix(value: &str) -> String {
     let normalized = value
         .trim()
         .to_lowercase()
@@ -457,12 +457,12 @@ pub(crate) fn normalize_issue_prefix(value: &str) -> String {
 
 /// Stale bootstrap prefixes the board replaces with the project's own; any other established
 /// prefix is kept (see `ensureIssuePrefix`).
-pub(crate) fn is_bootstrap_issue_prefix(prefix: &str) -> bool {
+pub fn is_bootstrap_issue_prefix(prefix: &str) -> bool {
     prefix == "gxserver" || prefix == "zmux"
 }
 
 /// `normalizeDisplayIssueKey`.
-pub(crate) fn normalize_display_issue_key(value: &str) -> String {
+pub fn normalize_display_issue_key(value: &str) -> String {
     let normalized = value
         .trim()
         .to_uppercase()
@@ -477,7 +477,7 @@ pub(crate) fn normalize_display_issue_key(value: &str) -> String {
     }
 }
 
-pub(crate) fn parse_time_ms(value: Option<&str>) -> Option<i64> {
+pub fn parse_time_ms(value: Option<&str>) -> Option<i64> {
     let value = value?.trim();
     if value.is_empty() {
         return None;
@@ -494,7 +494,7 @@ pub(crate) fn parse_time_ms(value: Option<&str>) -> Option<i64> {
 
 /// `toBoardTickets`: lane keys against the board's columns, and `KEY-<serial>` ids numbered by
 /// creation order.
-pub(crate) fn to_board_tickets(
+pub fn to_board_tickets(
     issues: &[BeadsIssue],
     display_key: &str,
     columns: &[BoardColumn],
@@ -529,7 +529,7 @@ pub(crate) fn to_board_tickets(
 }
 
 /// `createIssuesSignature`: what a refresh compares before replacing the board.
-pub(crate) fn issues_signature(issues: &[BeadsIssue]) -> String {
+pub fn issues_signature(issues: &[BeadsIssue]) -> String {
     issues
         .iter()
         .map(|issue| {
@@ -566,7 +566,7 @@ pub(crate) fn issues_signature(issues: &[BeadsIssue]) -> String {
 }
 
 /// Labels the loaded tickets carry, for the label suggestions in the ticket panel.
-pub(crate) fn known_labels(issues: &[BeadsIssue]) -> Vec<String> {
+pub fn known_labels(issues: &[BeadsIssue]) -> Vec<String> {
     let mut labels = issues
         .iter()
         .flat_map(|issue| issue.labels.iter())
@@ -579,12 +579,12 @@ pub(crate) fn known_labels(issues: &[BeadsIssue]) -> Vec<String> {
 }
 
 /// `ticketCreatorName`: the creator is hidden when it is also the assignee.
-pub(crate) fn ticket_creator_name(issue: &BeadsIssue) -> Option<&str> {
+pub fn ticket_creator_name(issue: &BeadsIssue) -> Option<&str> {
     let creator = issue.created_by.as_deref()?;
     (Some(creator) != issue.assignee.as_deref()).then_some(creator)
 }
 
-pub(crate) fn estimate_to_tshirt(estimate: Option<i64>) -> Option<&'static str> {
+pub fn estimate_to_tshirt(estimate: Option<i64>) -> Option<&'static str> {
     let estimate = estimate?;
     TSHIRT_OPTIONS
         .iter()
@@ -592,7 +592,7 @@ pub(crate) fn estimate_to_tshirt(estimate: Option<i64>) -> Option<&'static str> 
         .map(|(label, _)| *label)
 }
 
-pub(crate) fn tshirt_to_estimate(label: Option<&str>) -> Option<i64> {
+pub fn tshirt_to_estimate(label: Option<&str>) -> Option<i64> {
     let label = label?;
     TSHIRT_OPTIONS
         .iter()
@@ -601,7 +601,7 @@ pub(crate) fn tshirt_to_estimate(label: Option<&str>) -> Option<i64> {
 }
 
 /// `prioritySelectValue`: the visible tier, with the legacy lowest value folded into Low.
-pub(crate) fn priority_select_value(priority: Option<i64>) -> &'static str {
+pub fn priority_select_value(priority: Option<i64>) -> &'static str {
     match priority.unwrap_or(2) {
         0 => "0",
         1 => "1",
@@ -610,7 +610,7 @@ pub(crate) fn priority_select_value(priority: Option<i64>) -> &'static str {
     }
 }
 
-pub(crate) fn priority_label(priority: Option<i64>) -> &'static str {
+pub fn priority_label(priority: Option<i64>) -> &'static str {
     let value = priority_select_value(priority);
     PRIORITY_OPTIONS
         .iter()
@@ -620,49 +620,49 @@ pub(crate) fn priority_label(priority: Option<i64>) -> &'static str {
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
-pub(crate) struct KanbanAgent {
-    pub(crate) agent_id: String,
-    pub(crate) label: String,
+pub struct KanbanAgent {
+    pub agent_id: String,
+    pub label: String,
 }
 
 /// A bead's linked agent conversation, as the board conversation state reports it.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub(crate) struct KanbanConversationLink {
-    pub(crate) id: String,
-    pub(crate) bead_id: String,
-    pub(crate) ghostex_session_id: String,
-    pub(crate) label: String,
-    pub(crate) openable: bool,
-    pub(crate) resumable: bool,
+pub struct KanbanConversationLink {
+    pub id: String,
+    pub bead_id: String,
+    pub ghostex_session_id: String,
+    pub label: String,
+    pub openable: bool,
+    pub resumable: bool,
     /// The linked session is running now (`isLive`).
-    pub(crate) live: bool,
+    pub live: bool,
 }
 
 /// Where Start work sends a bead in this project: gxserver keeps the project's last pick
 /// (CDXC:ProjectBoard 2026-12-05 in server/src/board_start_work_target.rs).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) enum KanbanStartTarget {
+pub enum KanbanStartTarget {
     #[default]
     NewSession,
     Coordinator,
 }
 
 impl KanbanStartTarget {
-    pub(crate) fn wire(self) -> &'static str {
+    pub fn wire(self) -> &'static str {
         match self {
             Self::NewSession => "newSession",
             Self::Coordinator => "coordinator",
         }
     }
 
-    pub(crate) fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
             Self::NewSession => "Start new session",
             Self::Coordinator => "Send to coordinator",
         }
     }
 
-    pub(crate) fn icon(self) -> &'static str {
+    pub fn icon(self) -> &'static str {
         match self {
             Self::NewSession => "titlebar/player-play.svg",
             Self::Coordinator => ghostex_gx_core::protocol::coordinator_icon::COORDINATOR_ICON_PATH,
@@ -671,19 +671,19 @@ impl KanbanStartTarget {
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
-pub(crate) struct KanbanConversationState {
-    pub(crate) agents: Vec<KanbanAgent>,
-    pub(crate) default_agent_id: Option<String>,
-    pub(crate) links: Vec<KanbanConversationLink>,
+pub struct KanbanConversationState {
+    pub agents: Vec<KanbanAgent>,
+    pub default_agent_id: Option<String>,
+    pub links: Vec<KanbanConversationLink>,
     /// The project's Start work default; always `NewSession` without a coordinator, or when the
     /// computer's Ghostex is older and does not say.
-    pub(crate) start_target: KanbanStartTarget,
+    pub start_target: KanbanStartTarget,
     /// The project's main coordinator's title, when it has one (empty when it has no title yet).
-    pub(crate) coordinator: Option<String>,
+    pub coordinator: Option<String>,
 }
 
 impl KanbanConversationState {
-    pub(crate) fn from_value(value: &Value) -> Self {
+    pub fn from_value(value: &Value) -> Self {
         let string = |value: &Value, key: &str| {
             value
                 .get(key)
@@ -760,7 +760,7 @@ impl KanbanConversationState {
     }
 
     /// `selectBeadConversationLinks` + `getPrimaryUsableConversationLink`.
-    pub(crate) fn primary_link_for(&self, bead_id: &str) -> Option<&KanbanConversationLink> {
+    pub fn primary_link_for(&self, bead_id: &str) -> Option<&KanbanConversationLink> {
         let key = bead_link_match_key(bead_id);
         self.links
             .iter()
@@ -770,7 +770,7 @@ impl KanbanConversationState {
 
     /// The agent a ticket starts with: its assignee when that names a configured agent, else the
     /// board's default (`resolveAssignedAgentId`).
-    pub(crate) fn start_agent_for(&self, assignee: Option<&str>) -> Option<&KanbanAgent> {
+    pub fn start_agent_for(&self, assignee: Option<&str>) -> Option<&KanbanAgent> {
         let assigned = assignee
             .map(|assignee| assignee.trim().to_lowercase())
             .filter(|assignee| !assignee.is_empty())

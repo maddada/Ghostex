@@ -19,7 +19,7 @@ use super::decoder::Pixels;
 
 /// Decoded stripes on their way from the viewer's thread to the window's.
 #[derive(Default)]
-pub(super) struct Decoded(Mutex<Stripes>);
+pub struct Decoded(Mutex<Stripes>);
 
 #[derive(Default)]
 struct Stripes {
@@ -43,12 +43,12 @@ impl Decoded {
     }
 
     /// Memory for the next stripe.
-    pub(super) fn spare(&self) -> Pixels {
+    pub fn spare(&self) -> Pixels {
         self.stripes().used.pop().unwrap_or_default()
     }
 
     /// Leaves a stripe for row `top` of a screen of this size, `rows` of it.
-    pub(super) fn leave(&self, pixels: Pixels, screen: (u32, u32), top: u32, rows: u32) {
+    pub fn leave(&self, pixels: Pixels, screen: (u32, u32), top: u32, rows: u32) {
         let rows = rows.min(pixels.height).min(screen.1.saturating_sub(top));
         let mut stripes = self.stripes();
         let stripes = &mut *stripes;
@@ -72,7 +72,7 @@ impl Decoded {
 
 /// The window's side: what it draws.
 #[derive(Default)]
-pub(super) struct Picture {
+pub struct Picture {
     context: Option<WgpuContext>,
     planes: Option<Planes>,
     /// The planes in colour.
@@ -89,7 +89,7 @@ struct Planes {
 
 impl Picture {
     /// Draws the latest of `decoded` over `bounds`, while the window paints.
-    pub(super) fn paint(
+    pub fn paint(
         &mut self,
         decoded: &Decoded,
         window: &mut Window,

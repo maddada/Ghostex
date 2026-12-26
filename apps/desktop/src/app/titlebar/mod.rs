@@ -7,9 +7,9 @@
 // its own `impl GhostexGpuiApp` block, so no glob re-export is needed here
 // (inherent methods resolve on the type regardless of which module defines
 // them). See docs/2026-08-22/repo-restructure/SPLITS.md C1.
-pub(crate) mod account_readings;
+pub(crate) use ghostex_desktop_base::app::titlebar::account_readings;
 pub(crate) mod account_reset;
-pub(crate) mod account_tile;
+pub(crate) use ghostex_desktop_base::app::titlebar::account_tile;
 pub(crate) mod account_usage;
 pub(crate) mod action_execution;
 pub(crate) mod actions_menu_rows;

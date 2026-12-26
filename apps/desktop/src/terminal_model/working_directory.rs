@@ -1,13 +1,13 @@
 //! The working directory a shell reports over OSC 7, turned into the plain path that clicked links are joined onto. The web build lifts these functions into its own `terminal_model` (`apps/gpui-web/extracted-items.txt`), so they use only `std` and this file's own helpers.
 
 /// CDXC:Terminal 2026-10-26 WHY: libghostty-vt stores the OSC 7 payload unparsed (`file://<host>/<percent-encoded path>` or `kitty-shell-cwd://<host>/<raw path>`) and leaves decoding to the embedder, so a Cmd+clicked relative path was joined onto `file://<host>/…` and the file was reported missing. A local host (empty, `localhost` or this computer's name, the check Ghostty's own app makes) becomes the plain path; a report from another computer, or a value that is not such a URL, is returned unchanged so nothing reads it as a path on this one.
-pub(crate) fn terminal_working_directory_from_osc7(raw: &str) -> String {
+pub fn terminal_working_directory_from_osc7(raw: &str) -> String {
     file_url_local_path(raw, terminal_local_hostname().as_deref())
         .unwrap_or_else(|| raw.to_string())
 }
 
 /// The path of a `file://` or `kitty-shell-cwd://` URL whose host is this computer (`local_hostname`), percent-decoded for `file://`. `None` for another computer's URL or a value that is not one of these URLs.
-pub(crate) fn file_url_local_path(url: &str, local_hostname: Option<&str>) -> Option<String> {
+pub fn file_url_local_path(url: &str, local_hostname: Option<&str>) -> Option<String> {
     let strip_scheme = |scheme: &str| {
         url.get(..scheme.len())
             .filter(|prefix| prefix.eq_ignore_ascii_case(scheme))
@@ -43,7 +43,7 @@ pub(crate) fn file_url_local_path(url: &str, local_hostname: Option<&str>) -> Op
 }
 
 /// `%XX` escapes decoded to bytes; `None` when the result is not UTF-8. A `%` without two hex digits stays as it is.
-pub(crate) fn file_url_percent_decode(path: &str) -> Option<String> {
+pub fn file_url_percent_decode(path: &str) -> Option<String> {
     let bytes = path.as_bytes();
     let hex = |index: usize| {
         bytes
@@ -67,7 +67,7 @@ pub(crate) fn file_url_percent_decode(path: &str) -> Option<String> {
 }
 
 /// This computer's host name as a shell reports it in OSC 7 (`$HOST`), read once.
-pub(crate) fn terminal_local_hostname() -> Option<String> {
+pub fn terminal_local_hostname() -> Option<String> {
     static HOSTNAME: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
     HOSTNAME
         .get_or_init(|| {

@@ -14,7 +14,7 @@ pub(crate) mod editor_launch;
 pub(crate) mod menu_bar_status;
 #[cfg(any(target_os = "linux", target_os = "windows", test))]
 pub(crate) mod open_target_scan;
-pub(crate) mod project_beads;
+pub(crate) use ghostex_desktop_base::app::helpers::project::project_beads;
 pub(crate) mod project_settings;
 pub(crate) mod status_indicator;
 pub(crate) mod terminal_state_types;

@@ -18,7 +18,7 @@ fn gpui_agent_sync_error(kind: &str, message: &str) -> serde_json::Value {
     })
 }
 
-pub(crate) fn gpui_agent_sync_report_message() -> serde_json::Value {
+pub fn gpui_agent_sync_report_message() -> serde_json::Value {
     let Some(home) = gpui_agent_sync_home() else {
         return gpui_agent_sync_error("agentSyncReport", "HOME is not set.");
     };
@@ -32,7 +32,7 @@ pub(crate) fn gpui_agent_sync_report_message() -> serde_json::Value {
     }
 }
 
-pub(crate) fn gpui_agent_sync_plan_message(
+pub fn gpui_agent_sync_plan_message(
     scope: String,
     seed_main_from: Option<String>,
     pointer_policy: Option<String>,
@@ -69,7 +69,7 @@ pub(crate) fn gpui_agent_sync_plan_message(
     }
 }
 
-pub(crate) fn gpui_agent_sync_apply_message(
+pub fn gpui_agent_sync_apply_message(
     scope: String,
     groups: Vec<String>,
     seed_main_from: Option<String>,

@@ -1,5 +1,5 @@
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ViewerDetachPreparation {
+pub enum ViewerDetachPreparation {
     /// This attached client cannot confirm receipt of previously accepted input.
     Unsupported,
     /// The retiring owner must stay alive until its ordered detach completes.
@@ -12,16 +12,16 @@ pub(crate) enum ViewerDetachPreparation {
 /// Capability belongs to one attach generation, and retirement freezes subsequent input and VT replies so no bytes reach a reconnect wrapper after Detach.
 /// SEE-ALSO: .dependencies/zmx/src/client_detach.zig and apps/desktop/src/app/helpers/remote/ssh_process.rs TEMP_REMOTE_SSH_READY_TITLE.
 #[derive(Default)]
-pub(super) struct ViewerDetachState {
-    pub(super) capable: bool,
-    pub(super) accepted_input: bool,
-    pub(super) retiring: bool,
-    pub(super) nonce: Option<String>,
-    pub(super) acknowledged: bool,
+pub struct ViewerDetachState {
+    pub capable: bool,
+    pub accepted_input: bool,
+    pub retiring: bool,
+    pub nonce: Option<String>,
+    pub acknowledged: bool,
 }
 
 impl ViewerDetachState {
-    pub(super) fn request(&mut self) -> std::io::Result<Vec<u8>> {
+    pub fn request(&mut self) -> std::io::Result<Vec<u8>> {
         let mut random = [0u8; 16];
         #[cfg(unix)]
         if unsafe { libc::getentropy(random.as_mut_ptr().cast(), random.len()) } != 0 {
@@ -46,7 +46,7 @@ impl ViewerDetachState {
         Ok(request)
     }
 
-    pub(super) fn observe(&mut self, osc: &[u8]) -> bool {
+    pub fn observe(&mut self, osc: &[u8]) -> bool {
         if osc == b"1337;ZMX_DETACH_CAP=1" {
             self.capable = true;
             self.nonce = None;
@@ -79,14 +79,14 @@ impl ViewerDetachState {
 /// Observes bounded OSC controls across arbitrary PTY read boundaries without
 /// changing the byte stream consumed by libghostty-vt.
 #[derive(Default)]
-pub(super) struct ViewerDetachParser {
+pub struct ViewerDetachParser {
     osc: Vec<u8>,
     escaped: bool,
     in_osc: bool,
 }
 
 impl ViewerDetachParser {
-    pub(super) fn feed(&mut self, bytes: &[u8], state: &mut ViewerDetachState) -> bool {
+    pub fn feed(&mut self, bytes: &[u8], state: &mut ViewerDetachState) -> bool {
         let mut changed = false;
         for &byte in bytes {
             if self.in_osc {

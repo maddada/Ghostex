@@ -17,7 +17,7 @@ use super::model::{
 const FEEDBACK_QUOTE_MAX_LEN: usize = 160;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum DocsFeedbackScope {
+pub enum DocsFeedbackScope {
     /// Every note (Resend all, Copy feedback).
     All,
     /// Only notes never sent or edited since their last send.
@@ -26,30 +26,30 @@ pub(crate) enum DocsFeedbackScope {
 
 /// One document's notes going into the feedback.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct DocsFeedbackDocument<'a> {
+pub struct DocsFeedbackDocument<'a> {
     /// The file as the Docs tree names it (already made unique), or a review document's title.
-    pub(crate) name: &'a str,
+    pub name: &'a str,
     /// Source used to order the notes and number their lines: the draft for the open file, a
     /// fresh read for others. `None` or empty puts every note in insertion order without lines.
-    pub(crate) content: Option<&'a str>,
-    pub(crate) annotations: &'a [DocsAnnotation],
+    pub content: Option<&'a str>,
+    pub annotations: &'a [DocsAnnotation],
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct DocsAnnotationFeedback {
-    pub(crate) text: String,
+pub struct DocsAnnotationFeedback {
+    pub text: String,
     /// Notes the text covers.
-    pub(crate) count: usize,
+    pub count: usize,
     /// Documents that contributed at least one note.
-    pub(crate) document_count: usize,
+    pub document_count: usize,
     /// Ids of every note the text covers, by document name, in output order. Used to mark
     /// exactly those notes sent.
-    pub(crate) annotation_ids_by_document: Vec<(String, Vec<String>)>,
+    pub annotation_ids_by_document: Vec<(String, Vec<String>)>,
 }
 
 /// Builds the feedback text (`formatManageAnnotationFeedback`). With nothing included the text
 /// is `No annotations.\n`.
-pub(crate) fn format_annotation_feedback(
+pub fn format_annotation_feedback(
     documents: &[DocsFeedbackDocument<'_>],
     scope: DocsFeedbackScope,
 ) -> DocsAnnotationFeedback {
@@ -103,17 +103,17 @@ pub(crate) fn format_annotation_feedback(
 /// called `name (path)`. Keeps the name-to-path map that turns the feedback's ids by document
 /// back into ids by path.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct DocsFeedbackDocumentNames {
+pub struct DocsFeedbackDocumentNames {
     path_by_name: Vec<(String, String)>,
 }
 
 impl DocsFeedbackDocumentNames {
-    pub(crate) fn new() -> Self {
+    pub fn new() -> Self {
         Self::default()
     }
 
     /// The name to put in the feedback for the document at `path` the tree calls `name`.
-    pub(crate) fn add(&mut self, path: &str, name: &str) -> String {
+    pub fn add(&mut self, path: &str, name: &str) -> String {
         let unique = if self.path_for(name).is_some() {
             format!("{name} ({path})")
         } else {
@@ -130,7 +130,7 @@ impl DocsFeedbackDocumentNames {
         unique
     }
 
-    pub(crate) fn path_for(&self, name: &str) -> Option<&str> {
+    pub fn path_for(&self, name: &str) -> Option<&str> {
         self.path_by_name
             .iter()
             .find(|(candidate, _)| candidate == name)
@@ -138,10 +138,7 @@ impl DocsFeedbackDocumentNames {
     }
 
     /// The feedback's ids by document name as ids by path, for marking notes sent.
-    pub(crate) fn ids_by_path(
-        &self,
-        feedback: &DocsAnnotationFeedback,
-    ) -> Vec<(String, Vec<String>)> {
+    pub fn ids_by_path(&self, feedback: &DocsAnnotationFeedback) -> Vec<(String, Vec<String>)> {
         let mut ids_by_path: Vec<(String, Vec<String>)> = Vec::new();
         for (name, ids) in &feedback.annotation_ids_by_document {
             let Some(path) = self.path_for(name) else {

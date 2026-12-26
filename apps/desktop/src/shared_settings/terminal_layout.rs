@@ -4,15 +4,15 @@
 
 use serde_json::{Map, Value};
 
-pub(crate) const DEFAULT_TERMINAL_PANE_HORIZONTAL_PADDING_PX: f64 = 0.0;
-pub(crate) const DEFAULT_TERMINAL_PANE_VERTICAL_PADDING_PX: f64 = 0.0;
-pub(crate) const MIN_TERMINAL_PANE_PADDING_PX: f64 = 0.0;
-pub(crate) const MAX_TERMINAL_PANE_PADDING_PX: f64 = 64.0;
-pub(crate) const DEFAULT_TERMINAL_VIEW_WIDTH_MODE: &str = "full";
-pub(crate) const DEFAULT_TERMINAL_VIEW_WIDTH_PERCENT: f64 = 75.0;
-pub(crate) const MIN_TERMINAL_VIEW_WIDTH_PERCENT: f64 = 50.0;
-pub(crate) const MAX_TERMINAL_VIEW_WIDTH_PERCENT: f64 = 100.0;
-pub(crate) const DEFAULT_CHAT_CONTENT_MAX_WIDTH_PX: f32 = 768.0;
+pub const DEFAULT_TERMINAL_PANE_HORIZONTAL_PADDING_PX: f64 = 0.0;
+pub const DEFAULT_TERMINAL_PANE_VERTICAL_PADDING_PX: f64 = 0.0;
+pub const MIN_TERMINAL_PANE_PADDING_PX: f64 = 0.0;
+pub const MAX_TERMINAL_PANE_PADDING_PX: f64 = 64.0;
+pub const DEFAULT_TERMINAL_VIEW_WIDTH_MODE: &str = "full";
+pub const DEFAULT_TERMINAL_VIEW_WIDTH_PERCENT: f64 = 75.0;
+pub const MIN_TERMINAL_VIEW_WIDTH_PERCENT: f64 = 50.0;
+pub const MAX_TERMINAL_VIEW_WIDTH_PERCENT: f64 = 100.0;
+pub const DEFAULT_CHAT_CONTENT_MAX_WIDTH_PX: f32 = 768.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum TerminalContentWidth {

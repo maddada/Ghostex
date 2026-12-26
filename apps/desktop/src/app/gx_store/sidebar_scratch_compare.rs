@@ -18,19 +18,19 @@ const MAX_IDS_PER_RECORD: usize = 24;
 
 /// Where the kept list and the fresh one disagree.
 #[derive(Clone, Debug, Default)]
-pub(super) struct ScratchDifference {
-    pub(super) only_incremental_groups: Vec<String>,
-    pub(super) only_scratch_groups: Vec<String>,
-    pub(super) group_order_differs: bool,
+pub struct ScratchDifference {
+    pub only_incremental_groups: Vec<String>,
+    pub only_scratch_groups: Vec<String>,
+    pub group_order_differs: bool,
     /// Per group and per row: the id, and the names of the fields that differ. Kept apart rather
     /// than joined into a sentence, because the log redacts a string over 120 characters and a
     /// joined field list reaches that easily.
-    pub(super) groups: Vec<(String, Vec<String>)>,
-    pub(super) rows: Vec<(String, Vec<String>)>,
-    pub(super) only_incremental_rows: Vec<String>,
-    pub(super) only_scratch_rows: Vec<String>,
+    pub groups: Vec<(String, Vec<String>)>,
+    pub rows: Vec<(String, Vec<String>)>,
+    pub only_incremental_rows: Vec<String>,
+    pub only_scratch_rows: Vec<String>,
     /// The list itself, when the difference is above the groups.
-    pub(super) top_level: Vec<String>,
+    pub top_level: Vec<String>,
 }
 
 impl ScratchDifference {
@@ -57,7 +57,7 @@ impl ScratchDifference {
 }
 
 /// Names where the two lists disagree. `None` when they are the same list.
-pub(super) fn compare_views(
+pub fn compare_views(
     incremental: &SidebarView,
     scratch: &SidebarView,
 ) -> Option<ScratchDifference> {

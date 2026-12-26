@@ -23,7 +23,7 @@ use gpui::{AnyElement, IntoElement, ParentElement as _, Styled as _, div, px};
 static PANEL_MOTION_DURATION_MS: AtomicU16 = AtomicU16::new(200);
 
 /// Reads `panelAnimationSpeed` ("off", "slow", "normal", "fast"); anything else is Normal.
-pub(crate) fn refresh_panel_motion_speed(object: &serde_json::Map<String, serde_json::Value>) {
+pub fn refresh_panel_motion_speed(object: &serde_json::Map<String, serde_json::Value>) {
     let millis = match object
         .get("panelAnimationSpeed")
         .and_then(serde_json::Value::as_str)
@@ -36,13 +36,13 @@ pub(crate) fn refresh_panel_motion_speed(object: &serde_json::Map<String, serde_
     PANEL_MOTION_DURATION_MS.store(millis, Ordering::Relaxed);
 }
 
-pub(crate) fn panel_motion_duration() -> Duration {
+pub fn panel_motion_duration() -> Duration {
     Duration::from_millis(u64::from(PANEL_MOTION_DURATION_MS.load(Ordering::Relaxed)))
 }
 
 /// How much faster than Normal everything that moves with the panels runs, by the Panel animations
 /// setting. Off has no motion to run.
-pub(crate) fn panel_motion_pace() -> f32 {
+pub fn panel_motion_pace() -> f32 {
     match PANEL_MOTION_DURATION_MS.load(Ordering::Relaxed) {
         0 => 1.0,
         millis => 200.0 / f32::from(millis),
@@ -50,7 +50,7 @@ pub(crate) fn panel_motion_pace() -> f32 {
 }
 
 /// The panels' spring: the islands', at the pace of the setting.
-pub(crate) fn panel_spring() -> Params {
+pub fn panel_spring() -> Params {
     Params {
         response: GEOM.response / panel_motion_pace(),
         ..GEOM
@@ -64,7 +64,7 @@ const PANEL_MOTION_EASING: [f32; 4] = [0.0, 0.0, 0.58, 1.0];
 /// `progress` (0 to 1) of a drawer that slides by the clock (the Docs drawer off macOS and the web
 /// page's floating sidebar, whose animations GPUI runs).
 #[cfg(any(ghostex_web, not(target_os = "macos")))]
-pub(crate) fn panel_motion_eased(progress: f32) -> f32 {
+pub fn panel_motion_eased(progress: f32) -> f32 {
     bezier(progress.clamp(0.0, 1.0), PANEL_MOTION_EASING)
 }
 
@@ -75,7 +75,7 @@ const PANEL_CONTENT_FADE_SHARE: f32 = 0.5;
 /// How long a web page takes to fade back in once a slide has settled: the same span the panel's
 /// GPUI content fades over at the end of an opening, run after it because the page cannot show
 /// until it no longer pokes outside the sliding frame.
-pub(crate) fn panel_content_fade_duration() -> Duration {
+pub fn panel_content_fade_duration() -> Duration {
     panel_motion_duration().mul_f32(PANEL_CONTENT_FADE_SHARE)
 }
 
@@ -99,19 +99,19 @@ fn bezier(progress: f32, [x1, y1, x2, y2]: [f32; 4]) -> f32 {
 
 /// One frame of a panel: how much of it is on screen, and how big its content is laid out.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub(crate) struct PanelFrame {
+pub struct PanelFrame {
     /// The panel's width or height on screen this frame.
-    pub(crate) extent: f32,
+    pub extent: f32,
     /// The size the content is laid out at: the panel's size open, so it never reflows.
-    pub(crate) content_extent: f32,
-    pub(crate) animating: bool,
+    pub content_extent: f32,
+    pub animating: bool,
     /// Whether it is on its way open.
-    pub(crate) opening: bool,
+    pub opening: bool,
     /// How far open it is, 0 to 1.
-    pub(crate) opened: f32,
+    pub opened: f32,
     /// How far the panel still has to go: what everything beside it is yet to give (above 0) or to
     /// get (below 0).
-    pub(crate) remaining: f32,
+    pub remaining: f32,
 }
 
 impl PanelFrame {
@@ -128,7 +128,7 @@ impl PanelFrame {
 
     /// The opacity of an opening panel's content: hidden for the first half of the slide and faded
     /// in over the rest, so it is never seen being revealed at a size it is about to leave.
-    pub(crate) fn opening_content_opacity(self) -> f32 {
+    pub fn opening_content_opacity(self) -> f32 {
         if !self.animating || !self.opening {
             return 1.0;
         }
@@ -143,7 +143,7 @@ impl PanelFrame {
 
     /// The opacity of a closing panel's content that is still drawn (the view picker): faded out
     /// over the first half of the slide, so the frame finishes shutting empty.
-    pub(crate) fn closing_content_opacity(self) -> f32 {
+    pub fn closing_content_opacity(self) -> f32 {
         if !self.animating || self.opening {
             return 1.0;
         }
@@ -154,7 +154,7 @@ impl PanelFrame {
 /// The motion of one panel. `sample` is called once per frame with the panel's state; a change of
 /// open state sends the spring on its way from whatever is on screen.
 #[derive(Debug, Default)]
-pub(crate) struct PanelMotion {
+pub struct PanelMotion {
     open: Option<bool>,
     /// The panel's size when it was last open, so a close starts from it.
     open_extent: f32,
@@ -172,20 +172,20 @@ pub(crate) struct PanelMotion {
 const FIRST_STEP: f32 = 1.0 / 60.0;
 
 impl PanelMotion {
-    pub(crate) fn frame(&self) -> PanelFrame {
+    pub fn frame(&self) -> PanelFrame {
         self.frame
     }
 
     /// Stops where it goes, for a layout change the panel should not animate (a dock moving to
     /// the other side, a maximised view).
-    pub(crate) fn reset(&mut self) {
+    pub fn reset(&mut self) {
         self.spring = None;
         self.open = None;
         self.sampled = None;
         self.frame = PanelFrame::default();
     }
 
-    pub(crate) fn sample(
+    pub fn sample(
         &mut self,
         open: bool,
         open_extent: f32,
@@ -223,7 +223,7 @@ impl PanelMotion {
     /// The same for a panel whose spring somebody else runs, together with what moves beside it
     /// (Ghostex Flow's strip, `Scene::side`).
     #[cfg(not(ghostex_web))]
-    pub(crate) fn follow(
+    pub fn follow(
         &mut self,
         open: bool,
         open_extent: f32,
@@ -236,7 +236,7 @@ impl PanelMotion {
 
     /// Whether `open` is news to it: it opens or closes with this frame.
     #[cfg(not(ghostex_web))]
-    pub(crate) fn turns(&self, open: bool) -> bool {
+    pub fn turns(&self, open: bool) -> bool {
         self.open.is_some_and(|before| before != open)
     }
 
@@ -279,7 +279,7 @@ impl PanelMotion {
 
 /// Clips `content`, laid out at the frame's content size, to the frame's size along the x axis.
 /// `anchor_trailing` keeps the content's right edge in place (a panel on the right).
-pub(crate) fn clip_panel_horizontally(
+pub fn clip_panel_horizontally(
     frame: PanelFrame,
     anchor_trailing: bool,
     content: AnyElement,
@@ -306,7 +306,7 @@ pub(crate) fn clip_panel_horizontally(
 
 /// Clips `content`, laid out at the frame's content size, to the frame's size along the y axis,
 /// its top edge in place.
-pub(crate) fn clip_panel_vertically(frame: PanelFrame, content: AnyElement) -> gpui::Div {
+pub fn clip_panel_vertically(frame: PanelFrame, content: AnyElement) -> gpui::Div {
     div()
         .relative()
         .flex_none()
@@ -328,7 +328,7 @@ pub(crate) fn clip_panel_vertically(frame: PanelFrame, content: AnyElement) -> g
 
 /// A closing panel whose content is already gone: its frame, in the colour it was, sliding shut.
 /// `rail_last` puts its rail on the far side (a panel on the left, whose rail faces right).
-pub(crate) fn closing_panel_ghost(
+pub fn closing_panel_ghost(
     frame: PanelFrame,
     vertical: bool,
     rail_last: bool,

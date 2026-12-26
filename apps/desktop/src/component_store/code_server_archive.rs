@@ -25,7 +25,7 @@ struct CodeServerArchiveContract {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct VerifiedCodeServerArchive {
+pub struct VerifiedCodeServerArchive {
     pub component_version: String,
     pub platform: String,
     pub sha256: String,
@@ -257,7 +257,7 @@ fn code_server_archive_sha256(path: &Path) -> Result<String, String> {
     Ok(hex::encode(digest.finalize()))
 }
 
-pub(crate) fn parse_code_server_checksum_sidecar(
+pub fn parse_code_server_checksum_sidecar(
     contents: &str,
     expected_archive_name: &str,
 ) -> Result<String, String> {
@@ -288,7 +288,7 @@ pub(crate) fn parse_code_server_checksum_sidecar(
     Ok(sha256.to_string())
 }
 
-pub(crate) fn verify_code_server_archive(
+pub fn verify_code_server_archive(
     archive_path: &Path,
     component_version: &str,
     platform: &str,
@@ -469,7 +469,7 @@ pub(crate) fn verify_code_server_archive(
 
 /// Checks an installed Windows code-server component: `windows-native-<arch>` is the unpacked
 /// native editor, `windows-<arch>` holds the WSL editor's verified Linux archive.
-pub(crate) fn verify_installed_windows_code_server(
+pub fn verify_installed_windows_code_server(
     component_path: &Path,
     component_version: &str,
     windows_platform: &str,
@@ -502,7 +502,7 @@ pub(crate) fn verify_installed_windows_code_server(
 
 /// `verify_installed_windows_code_server` without reading the WSL editor's archive: it and its
 /// checksum sidecar only have to exist. For status reads, which can run on the UI thread.
-pub(crate) fn check_installed_windows_code_server_files(
+pub fn check_installed_windows_code_server_files(
     component_path: &Path,
     component_version: &str,
     windows_platform: &str,
@@ -536,7 +536,7 @@ fn installed_windows_code_server_linux_platform(
     }
 }
 
-pub(crate) fn verify_installed_windows_code_server_component(
+pub fn verify_installed_windows_code_server_component(
     component_path: &Path,
     component_version: &str,
     windows_platform: &str,
@@ -552,9 +552,7 @@ pub(crate) fn verify_installed_windows_code_server_component(
 
 /// `linux_platform` is the archive's own: a payload carries ripgrep for that CPU only.
 #[allow(dead_code)] // called only by the Windows app (WSL)
-pub(crate) fn code_server_payload_shell_validation_script(
-    linux_platform: &str,
-) -> Result<String, String> {
+pub fn code_server_payload_shell_validation_script(linux_platform: &str) -> Result<String, String> {
     let contract = code_server_archive_contract()?;
     let (required_entries, executable_entries) =
         code_server_archive_contract_entries(&contract, linux_platform)?;

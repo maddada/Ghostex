@@ -22,26 +22,26 @@ const WHEEL_PAGESCROLL: u32 = u32::MAX;
 
 /// A wheel event in ghostty's terms.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct WheelScroll {
+pub struct WheelScroll {
     /// Positive scrolls up. Pixels when `pixel_delta`, wheel ticks otherwise.
-    pub(crate) offset: f32,
+    pub offset: f32,
     /// High-precision device (trackpad, or a sub-notch high-resolution wheel).
-    pub(crate) precision: bool,
+    pub precision: bool,
     /// `offset` is already normalized to pixels.
-    pub(crate) pixel_delta: bool,
+    pub pixel_delta: bool,
 }
 
 /// Ghostty's `Surface.mouse.pending_scroll_y`: sub-cell remainders are held
 /// back so a slow high-resolution device still scrolls smoothly instead of
 /// dropping everything below one row.
 #[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct WheelAccumulator {
+pub struct WheelAccumulator {
     pending: f32,
 }
 
 impl WheelAccumulator {
     /// Ghostty's `accumulateScroll`: whole rows out, remainder kept.
-    pub(crate) fn take_rows(&mut self, offset_pixels: f32, cell_size: f32) -> i32 {
+    pub fn take_rows(&mut self, offset_pixels: f32, cell_size: f32) -> i32 {
         if cell_size <= 0. {
             return 0;
         }
@@ -58,7 +58,7 @@ impl WheelAccumulator {
 
 /// Distance in rows for one wheel event, applying the configured
 /// `mouse-scroll-multiplier` exactly where ghostty applies it.
-pub(crate) fn wheel_rows(
+pub fn wheel_rows(
     accumulator: &mut WheelAccumulator,
     scroll: WheelScroll,
     cell_height: f32,
@@ -94,7 +94,7 @@ pub(crate) fn wheel_rows(
 
 /// Normalize one gpui wheel event the way the matching ghostty apprt does.
 /// `viewport_height` carries the "one screen at a time" Windows setting.
-pub(crate) fn normalize(
+pub fn normalize(
     delta: ScrollDelta,
     shift: bool,
     cell_height: f32,
@@ -188,7 +188,7 @@ mod windows {
     }
 
     /// `(lines per notch, characters per notch)`.
-    pub(super) fn system_wheel_settings() -> (u32, u32) {
+    pub fn system_wheel_settings() -> (u32, u32) {
         let now = Instant::now();
         if let Some((lines, chars, read_at)) = CACHE.get()
             && now.saturating_duration_since(read_at) < REFRESH_INTERVAL

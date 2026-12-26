@@ -7,7 +7,7 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 
 /// The most bytes one decoded image may hold.
-pub(crate) const BROWSER_FAVICON_IMAGE_MAX_BYTES: usize = 64 * 1024;
+pub const BROWSER_FAVICON_IMAGE_MAX_BYTES: usize = 64 * 1024;
 
 #[derive(Default)]
 struct ImageCache {
@@ -20,7 +20,7 @@ thread_local! {
     static IMAGES: RefCell<[ImageCache; 2]> = RefCell::default();
 }
 
-pub(crate) fn image(value: &str, monochrome: bool) -> Option<Arc<Image>> {
+pub fn image(value: &str, monochrome: bool) -> Option<Arc<Image>> {
     let value = value.trim();
     if value.len() > 4 * 1024 * 1024 {
         return None;
@@ -81,7 +81,7 @@ fn decode_image(value: &str, monochrome: bool) -> Option<Arc<Image>> {
     Some(Arc::new(Image::from_bytes(format, bytes)))
 }
 
-pub(crate) fn browser_favicon_data_url_metadata(metadata: &str) -> Option<(ImageFormat, bool)> {
+pub fn browser_favicon_data_url_metadata(metadata: &str) -> Option<(ImageFormat, bool)> {
     let mut parts = metadata.split(';');
     let mime_type = parts.next()?.trim();
     let format = browser_favicon_image_format_for_mime(mime_type)?;
@@ -89,7 +89,7 @@ pub(crate) fn browser_favicon_data_url_metadata(metadata: &str) -> Option<(Image
     Some((format, is_base64))
 }
 
-pub(crate) fn browser_favicon_image_format_for_mime(mime_type: &str) -> Option<ImageFormat> {
+pub fn browser_favicon_image_format_for_mime(mime_type: &str) -> Option<ImageFormat> {
     match mime_type.trim().to_ascii_lowercase().as_str() {
         "image/png" => Some(ImageFormat::Png),
         "image/jpeg" | "image/jpg" => Some(ImageFormat::Jpeg),
@@ -101,7 +101,7 @@ pub(crate) fn browser_favicon_image_format_for_mime(mime_type: &str) -> Option<I
     }
 }
 
-pub(crate) fn browser_favicon_percent_decode(value: &str, max_bytes: usize) -> Option<Vec<u8>> {
+pub fn browser_favicon_percent_decode(value: &str, max_bytes: usize) -> Option<Vec<u8>> {
     let bytes = value.as_bytes();
     let mut decoded = Vec::with_capacity(bytes.len().min(max_bytes));
     let mut index = 0;
@@ -125,7 +125,7 @@ pub(crate) fn browser_favicon_percent_decode(value: &str, max_bytes: usize) -> O
     Some(decoded)
 }
 
-pub(crate) fn browser_favicon_decode_base64(encoded: &[u8]) -> Option<Vec<u8>> {
+pub fn browser_favicon_decode_base64(encoded: &[u8]) -> Option<Vec<u8>> {
     let mut decoded = Vec::with_capacity((encoded.len() / 4).saturating_mul(3));
     let mut quartet = [0_u8; 4];
     let mut quartet_len = 0_usize;
@@ -174,7 +174,7 @@ pub(crate) fn browser_favicon_decode_base64(encoded: &[u8]) -> Option<Vec<u8>> {
     }
 }
 
-pub(crate) fn browser_favicon_decode_base64_quartet(
+pub fn browser_favicon_decode_base64_quartet(
     quartet: &[u8; 4],
     decoded: &mut Vec<u8>,
 ) -> Option<bool> {
@@ -193,7 +193,7 @@ pub(crate) fn browser_favicon_decode_base64_quartet(
     Some(quartet[2] == 64 || quartet[3] == 64)
 }
 
-pub(crate) fn browser_favicon_push_decoded_byte(decoded: &mut Vec<u8>, byte: u8) -> Option<()> {
+pub fn browser_favicon_push_decoded_byte(decoded: &mut Vec<u8>, byte: u8) -> Option<()> {
     if decoded.len() >= BROWSER_FAVICON_IMAGE_MAX_BYTES {
         return None;
     }
@@ -201,7 +201,7 @@ pub(crate) fn browser_favicon_push_decoded_byte(decoded: &mut Vec<u8>, byte: u8)
     Some(())
 }
 
-pub(crate) fn browser_base64_value(byte: u8) -> Option<u8> {
+pub fn browser_base64_value(byte: u8) -> Option<u8> {
     match byte {
         b'A'..=b'Z' => Some(byte - b'A'),
         b'a'..=b'z' => Some(byte - b'a' + 26),
@@ -212,7 +212,7 @@ pub(crate) fn browser_base64_value(byte: u8) -> Option<u8> {
     }
 }
 
-pub(crate) fn browser_hex_value(byte: u8) -> Option<u8> {
+pub fn browser_hex_value(byte: u8) -> Option<u8> {
     match byte {
         b'0'..=b'9' => Some(byte - b'0'),
         b'a'..=b'f' => Some(byte - b'a' + 10),

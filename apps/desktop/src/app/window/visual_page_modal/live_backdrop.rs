@@ -28,7 +28,7 @@ const LIVE_GAIN_MESH: f32 = 1.017;
 
 /// Renders (or returns the cached) JPEG snapshot of `live` in its current theme colours and
 /// brightness, plus its aspect size. Returns `None` for an unknown style.
-pub(super) fn render_snapshot(live: &gpui::LiveBackground) -> Option<(Arc<Vec<u8>>, Size<Pixels>)> {
+pub fn render_snapshot(live: &gpui::LiveBackground) -> Option<(Arc<Vec<u8>>, Size<Pixels>)> {
     type CacheKey = (String, [[u32; 3]; 3], u32);
     static LAST: std::sync::Mutex<Option<(CacheKey, Arc<Vec<u8>>)>> = std::sync::Mutex::new(None);
 

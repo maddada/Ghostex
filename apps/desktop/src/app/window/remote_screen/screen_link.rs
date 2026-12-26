@@ -19,7 +19,7 @@ const SCREENSHOT: Duration = Duration::from_secs(30);
 const SCREENSHOT_LIMIT: u64 = 128 * 1024 * 1024;
 
 #[derive(Clone)]
-pub(super) struct ScreenLink {
+pub struct ScreenLink {
     agent: ureq::Agent,
     /// The viewer address, ending in a slash.
     base: String,
@@ -29,23 +29,23 @@ pub(super) struct ScreenLink {
 
 /// One entry of a shared folder.
 #[derive(Clone, Debug)]
-pub(super) struct SharedFile {
-    pub(super) name: String,
-    pub(super) folder: bool,
-    pub(super) size: u64,
-    pub(super) modified_ms: u64,
+pub struct SharedFile {
+    pub name: String,
+    pub folder: bool,
+    pub size: u64,
+    pub modified_ms: u64,
 }
 
 /// Bytes moved so far, and whether the person stopped it.
 #[derive(Default)]
-pub(super) struct Progress {
-    pub(super) bytes: AtomicU64,
-    pub(super) stopped: AtomicBool,
+pub struct Progress {
+    pub bytes: AtomicU64,
+    pub stopped: AtomicBool,
 }
 
 impl ScreenLink {
     /// `viewer_url`: the address the stream's page is on, with or without a query.
-    pub(super) fn new(viewer_url: &str) -> Self {
+    pub fn new(viewer_url: &str) -> Self {
         let base = viewer_url.split(['?', '#']).next().unwrap_or_default();
         let config = ureq::Agent::config_builder()
             .http_status_as_error(false)
@@ -89,7 +89,7 @@ impl ScreenLink {
     }
 
     /// How long the computer takes to answer: one trip there and back.
-    pub(super) fn delay(&self) -> Result<Duration, String> {
+    pub fn delay(&self) -> Result<Duration, String> {
         if !self.warm.load(Ordering::Relaxed) {
             self.ask("healthz")?;
         }
@@ -100,7 +100,7 @@ impl ScreenLink {
     }
 
     /// The whole screen as a PNG, at the size it is streamed.
-    pub(super) fn screenshot(&self) -> Result<Vec<u8>, String> {
+    pub fn screenshot(&self) -> Result<Vec<u8>, String> {
         let mut answer = self
             .agent
             .get(self.url("screenshot", &[]))
@@ -122,7 +122,7 @@ impl ScreenLink {
 
     /// What is in a shared folder (`""` is the shared root): folders by name, then files, newest
     /// first.
-    pub(super) fn list(&self, path: &str) -> Result<Vec<SharedFile>, String> {
+    pub fn list(&self, path: &str) -> Result<Vec<SharedFile>, String> {
         let mut answer = self
             .agent
             .get(self.url("files/list", &[("path", path)]))
@@ -165,7 +165,7 @@ impl ScreenLink {
     }
 
     /// Saves a shared file (a folder arrives as a zip) into `folder` and answers where it is.
-    pub(super) fn download(
+    pub fn download(
         &self,
         path: &str,
         save_as: &str,
@@ -206,12 +206,7 @@ impl ScreenLink {
     }
 
     /// Sends a file of this computer into a shared folder.
-    pub(super) fn upload(
-        &self,
-        file: &Path,
-        folder: &str,
-        progress: Arc<Progress>,
-    ) -> Result<(), String> {
+    pub fn upload(&self, file: &Path, folder: &str, progress: Arc<Progress>) -> Result<(), String> {
         let name = file
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())

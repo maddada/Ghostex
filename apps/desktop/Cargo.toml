@@ -54,6 +54,8 @@ name = "native-docs-demo"
 path = "src/bin/native_docs_demo.rs"
 
 [dependencies]
+# The part of the app that needs nothing from the rest of it, as a crate of its own (src/base.rs).
+ghostex-desktop-base = { path = "base" }
 anyhow = "1"
 base64 = "0.23"
 chrono = "0.4.45"

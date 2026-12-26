@@ -19,11 +19,11 @@
 //! CDXC:SessionChat 2026-11-04 WHY:
 //! The controls can't float over the page itself: the page is a windowed CEF browser, a native view nothing drawn in the window can sit above, and a press the page passed back through the page bridge would arrive after its mouse-down, too late to start a window move (`start_window_move` drags with the event being handled). So the band is the window's own, and the page starts under it.
 //! SEE-ALSO: apps/desktop/src/app/visual_page_modal_lifecycle.rs (open and close), apps/desktop/src/app/native_chat/visual.rs (the card), packages/gx-visual (the `open` mark).
-mod busy_screen;
+use ghostex_desktop_base::app::window::visual_page_modal::busy_screen;
 pub(crate) mod frame;
 mod glass;
 pub(crate) mod kept_draft;
-mod live_backdrop;
+use ghostex_desktop_base::app::window::visual_page_modal::live_backdrop;
 mod more_menu;
 mod more_menu_panel;
 pub(crate) mod open_timing;

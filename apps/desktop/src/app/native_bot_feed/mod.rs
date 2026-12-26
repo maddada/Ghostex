@@ -5,7 +5,7 @@
 //! SEE-ALSO: server/src/bot_feed.rs (`/api/listBotFeed`, the runs it reads and the ones it hides),
 //! app/native_sidebar/automations_row.rs (the row that opens it).
 mod host;
-mod model;
+use ghostex_desktop_base::app::native_bot_feed::model;
 mod storage;
 mod view;
 

@@ -12,20 +12,20 @@ use serde_json::Value;
 /// not JSON, an HTTP error with no envelope). `message` is the daemon's own text, or a fixed
 /// sentence for a transport failure. `path` is the endpoint that was called.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct GxRpcError {
-    pub(crate) code: Option<String>,
-    pub(crate) message: String,
-    pub(crate) path: String,
+pub struct GxRpcError {
+    pub code: Option<String>,
+    pub message: String,
+    pub path: String,
     /// No answer came back at all (nothing listening, no reply, no auth token yet), as opposed to
     /// an answer that refused or failed the request.
-    pub(crate) unanswered: bool,
+    pub unanswered: bool,
     /// The approval request of an `approvalRequired` (or `approvalDenied`) refusal: the call
     /// needs the owner's signed approval (GitHub #495, `ai/security-tokens-and-approvals.md`).
-    pub(crate) approval: Option<Value>,
+    pub approval: Option<Value>,
 }
 
 impl GxRpcError {
-    pub(crate) fn transport(path: &str, message: impl Into<String>) -> Self {
+    pub fn transport(path: &str, message: impl Into<String>) -> Self {
         Self {
             code: None,
             message: message.into(),
@@ -36,7 +36,7 @@ impl GxRpcError {
     }
 
     /// A call that got no answer from gxserver at all.
-    pub(crate) fn unanswered(path: &str, message: impl Into<String>) -> Self {
+    pub fn unanswered(path: &str, message: impl Into<String>) -> Self {
         Self {
             unanswered: true,
             ..Self::transport(path, message)
@@ -46,7 +46,7 @@ impl GxRpcError {
     /// Reads a `{ok, result, error, message}` envelope: the result when `ok` is true and the HTTP
     /// status (when there is one) is a success, the daemon's error otherwise.
     #[cfg_attr(ghostex_web, allow(dead_code))] // the web transport reads its own envelope
-    pub(crate) fn from_envelope(
+    pub fn from_envelope(
         path: &str,
         status: Option<u16>,
         mut envelope: Value,
@@ -80,7 +80,7 @@ impl GxRpcError {
 
 impl GxRpcError {
     /// The pending approval request when gxserver answered `approvalRequired`.
-    pub(crate) fn approval_required(&self) -> Option<&Value> {
+    pub fn approval_required(&self) -> Option<&Value> {
         (self.code.as_deref() == Some("approvalRequired"))
             .then_some(self.approval.as_ref())
             .flatten()

@@ -7,14 +7,14 @@ use std::sync::Arc;
 /// CDXC:AgentProviders 2026-09-12 WHY:
 /// The usage design uses CSS letter spacing on headings and totals; ordinary GPUI text has no tracking control.
 /// Adjust the shaped glyph advances so kerning and native text rendering are preserved.
-pub(super) fn tracked(text: impl Into<SharedString>, spacing: f32) -> TrackedText {
+pub fn tracked(text: impl Into<SharedString>, spacing: f32) -> TrackedText {
     TrackedText {
         text: text.into(),
         spacing,
     }
 }
 
-pub(super) struct TrackedText {
+pub struct TrackedText {
     text: SharedString,
     spacing: f32,
 }

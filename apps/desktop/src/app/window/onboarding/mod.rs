@@ -15,7 +15,7 @@
 mod agent_cli;
 mod finish_step;
 mod integrations;
-mod intro_web_view;
+use ghostex_desktop_base::app::window::onboarding::intro_web_view;
 mod look_step;
 mod migrate;
 pub(crate) mod model;

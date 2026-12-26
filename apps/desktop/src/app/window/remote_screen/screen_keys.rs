@@ -19,9 +19,9 @@ const PRINT: u32 = 0xff61;
 const SPACE: u32 = 0x20;
 
 /// The keys (a hotkey, or the words for a key of its own), what they do there, and the keysyms to hold down in order.
-pub(super) type KeyRow = (&'static str, &'static str, &'static [u32]);
+pub type KeyRow = (&'static str, &'static str, &'static [u32]);
 
-pub(super) fn key_rows(os: &str) -> &'static [KeyRow] {
+pub fn key_rows(os: &str) -> &'static [KeyRow] {
     match os {
         "macos" => &[
             ("cmd+tab", "Switch app", &[SUPER, TAB]),

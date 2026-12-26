@@ -30,8 +30,8 @@ GPUI Settings matches macOS for gxserver-owned agent launch policy: `agentAccept
 
 */
 
-mod appearance;
 pub use appearance::effective_content_color_scheme;
+use ghostex_desktop_base::shared_settings::appearance;
 mod ghostty_themes;
 
 pub(crate) mod cloud_boxes_default;
@@ -54,7 +54,7 @@ pub(crate) mod setups_split;
 pub(crate) mod sidebar_rail_bell;
 pub(crate) mod snapshot;
 pub(crate) mod startup_migrations;
-pub(crate) mod terminal_layout;
+pub(crate) use ghostex_desktop_base::shared_settings::terminal_layout;
 pub(crate) mod types;
 
 pub use defaults::*;

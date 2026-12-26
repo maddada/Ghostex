@@ -7,18 +7,18 @@ use super::paths::is_filesystem_browse_query;
 
 /// `DetectedCloneInput`: a clone the form can express, with the options it carried.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct DetectedCloneInput {
-    pub(crate) query: String,
-    pub(crate) source: AddProjectSourceId,
-    pub(crate) remote_url: String,
-    pub(crate) branch_name: String,
-    pub(crate) destination: String,
-    pub(crate) clone_main_only: bool,
-    pub(crate) shallow_clone: bool,
+pub struct DetectedCloneInput {
+    pub query: String,
+    pub source: AddProjectSourceId,
+    pub remote_url: String,
+    pub branch_name: String,
+    pub destination: String,
+    pub clone_main_only: bool,
+    pub shallow_clone: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum DetectedProjectInput {
+pub enum DetectedProjectInput {
     Browse {
         query: String,
         machine_id: Option<String>,
@@ -35,7 +35,7 @@ pub(crate) enum DetectedProjectInput {
 
 /// A `parseAddProjectCloneInput` answer: a clone, or a message about the command.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum ParsedCloneInput {
+pub enum ParsedCloneInput {
     Clone(DetectedCloneInput),
     Error(String),
 }
@@ -63,7 +63,7 @@ fn is_repository_shorthand(value: &str, allow_subgroups: bool) -> bool {
 /// CDXC:AddProject 2026-09-11 DECISION:
 /// User: use the local machine for pasted paths unless a machine was selected; detect cd commands, escaped spaces, provider URLs, clone options, and saved-machine paths; offer a choice when a folder and repository shorthand both make sense.
 /// SEE-ALSO: packages/core-ui/add-project-modal/add-project-input.ts (deleted 2026-10-01) (the React twin).
-pub(crate) fn classify_add_project_input(
+pub fn classify_add_project_input(
     input: &str,
     machines: &[AddProjectMachineOption],
 ) -> Option<DetectedProjectInput> {
@@ -208,7 +208,7 @@ fn decode_uri_component(value: &str) -> Option<String> {
 
 /// `normalizePastedProjectPath`: a pasted path, `cd` command, quoted or shell-escaped path, or
 /// `file://` URL as a browse query, or `None` when it is not a path.
-pub(crate) fn normalize_pasted_project_path(input: &str) -> Option<String> {
+pub fn normalize_pasted_project_path(input: &str) -> Option<String> {
     let mut value = input.trim().to_string();
     let cd = cd_argument(&value).map(str::to_string);
     if let Some(argument) = &cd {
@@ -328,7 +328,7 @@ fn decode_part(value: &str) -> String {
 
 /// `parseAddProjectCloneInput`: a repository, URL, or `git clone` / `gh repo clone` /
 /// `glab repo clone` command, with the options the review form can express.
-pub(crate) fn parse_add_project_clone_input(
+pub fn parse_add_project_clone_input(
     input: &str,
     default_source: AddProjectSourceId,
 ) -> Option<ParsedCloneInput> {

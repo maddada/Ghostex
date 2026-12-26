@@ -28,7 +28,7 @@ use crate::*;
 use futures::channel::mpsc;
 
 #[cfg(target_os = "windows")]
-mod message;
+use ghostex_desktop_base::app::os_integration::gxserver_bootstrap::message;
 
 impl GhostexGpuiApp {
     /// Startup daemon bootstrap, mirroring the macOS GxserverClient contract:

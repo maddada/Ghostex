@@ -29,7 +29,7 @@ fn folder() -> Option<&'static Path> {
         .as_deref()
 }
 
-pub(super) struct TestMic {
+pub struct TestMic {
     folder: &'static Path,
     samples: Vec<i16>,
     position: usize,
@@ -38,7 +38,7 @@ pub(super) struct TestMic {
 
 impl TestMic {
     /// The stand-in, when the developer switch is on.
-    pub(super) fn from_env() -> Option<Self> {
+    pub fn from_env() -> Option<Self> {
         folder().map(|folder| Self {
             folder,
             samples: Vec::new(),
@@ -48,7 +48,7 @@ impl TestMic {
     }
 
     /// Overwrites `out` with the next stretch of the queued recordings, or silence.
-    pub(super) fn fill(&mut self, out: &mut [i16]) {
+    pub fn fill(&mut self, out: &mut [i16]) {
         let mut written = 0;
         while written < out.len() {
             if self.position >= self.samples.len() && !self.load_next() {

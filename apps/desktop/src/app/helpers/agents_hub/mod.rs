@@ -15,7 +15,7 @@ pub(crate) mod library_paths;
 pub(crate) mod open_targets;
 pub(crate) mod resource_urls_and_drop_actions;
 pub(crate) mod status_indicator_fields;
-pub(crate) mod sync;
+pub(crate) use ghostex_desktop_base::app::helpers::agents_hub::sync;
 pub(crate) mod workspace_agent_actions;
 pub(crate) mod workspace_tab_visuals;
 

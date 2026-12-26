@@ -12,10 +12,7 @@ use gpui::{
 };
 
 /// What a menu row shows in its key column: its own hotkey, else its letter as a capital.
-pub(crate) fn menu_row_key(
-    letter: Option<MenuLetter>,
-    hotkey: Option<&str>,
-) -> Option<SharedString> {
+pub fn menu_row_key(letter: Option<MenuLetter>, hotkey: Option<&str>) -> Option<SharedString> {
     hotkey
         .filter(|hotkey| !hotkey.is_empty())
         .map(|hotkey| hotkey.to_owned().into())
@@ -28,11 +25,11 @@ fn menu_letter_label(letter: MenuLetter) -> String {
 }
 
 /// The size of the text in the key column, before the menu's scale.
-pub(crate) const MENU_KEY_TEXT: f32 = 12.0;
+pub const MENU_KEY_TEXT: f32 = 12.0;
 
 /// The key column's cell, which goes right after the row's label (a `flex_1`) and before the
 /// column of its arrow or tick, so every key of a menu ends at the same place.
-pub(crate) fn menu_key_cell(key: SharedString, foreground: Hsla, scale: f32) -> Div {
+pub fn menu_key_cell(key: SharedString, foreground: Hsla, scale: f32) -> Div {
     div()
         .flex_none()
         .pl(px(8.0 * scale))
@@ -44,7 +41,7 @@ pub(crate) fn menu_key_cell(key: SharedString, foreground: Hsla, scale: f32) -> 
 }
 
 /// A tile's letter, in the corner over its icon and label (the tile is `relative`).
-pub(crate) fn menu_tile_letter(letter: MenuLetter, foreground: Hsla, scale: f32) -> Div {
+pub fn menu_tile_letter(letter: MenuLetter, foreground: Hsla, scale: f32) -> Div {
     div()
         .absolute()
         .top(px(3.0 * scale))
@@ -57,7 +54,7 @@ pub(crate) fn menu_tile_letter(letter: MenuLetter, foreground: Hsla, scale: f32)
 
 /// Whether `keystroke` types something and nothing more: a letter, digit, sign or space without
 /// Cmd, Ctrl or Alt. An open menu keeps such a key from the chat box or terminal behind it.
-pub(crate) fn types_a_character(keystroke: &Keystroke) -> bool {
+pub fn types_a_character(keystroke: &Keystroke) -> bool {
     let modifiers = keystroke.modifiers;
     !modifiers.control
         && !modifiers.platform
@@ -67,7 +64,7 @@ pub(crate) fn types_a_character(keystroke: &Keystroke) -> bool {
 }
 
 /// The letter a key press picks a menu row with. A key still held down picks nothing more.
-pub(crate) fn picked_menu_letter(event: &KeyDownEvent) -> Option<char> {
+pub fn picked_menu_letter(event: &KeyDownEvent) -> Option<char> {
     (!event.is_held && types_a_character(&event.keystroke))
         .then(|| pressed_letter(&event.keystroke.key))
         .flatten()
@@ -78,7 +75,7 @@ pub(crate) fn picked_menu_letter(event: &KeyDownEvent) -> Option<char> {
 /// the chat box's or the terminal's behind it, and a letter goes to `pick`. It reads for as long as
 /// it is drawn, so a menu that goes away with its view (another session opened with a hotkey) never
 /// keeps the keys.
-pub(crate) fn menu_letter_reader(
+pub fn menu_letter_reader(
     id: &'static str,
     pick: impl Fn(char, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {

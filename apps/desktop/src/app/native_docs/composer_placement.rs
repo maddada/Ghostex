@@ -7,13 +7,13 @@
 use gpui::{Bounds, Pixels, Size, point, px};
 
 /// The space between the commented text and the composer.
-pub(crate) const COMPOSER_GAP: f32 = 8.0;
+pub const COMPOSER_GAP: f32 = 8.0;
 /// The space kept between the composer and the edges of the document's visible area.
-pub(crate) const COMPOSER_MARGIN: f32 = 12.0;
+pub const COMPOSER_MARGIN: f32 = 12.0;
 
 /// Which side of the commented text the composer went to.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum ComposerSide {
+pub enum ComposerSide {
     Below,
     Above,
     /// Left or right of the text, which is too tall to show with the composer above or below it.
@@ -24,18 +24,18 @@ pub(crate) enum ComposerSide {
 
 /// Where the composer goes, and how far the document scrolls first.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct ComposerPlacement {
+pub struct ComposerPlacement {
     /// The composer's frame, in window coordinates, after the scroll.
-    pub(crate) frame: Bounds<Pixels>,
-    pub(crate) side: ComposerSide,
+    pub frame: Bounds<Pixels>,
+    pub side: ComposerSide,
     /// How far the document scrolls (positive moves its content up); 0 when it stays.
-    pub(crate) scroll_by: f32,
+    pub scroll_by: f32,
 }
 
 /// The composer's place for `text` (the commented text's bounds, in window coordinates) inside
 /// `visible` (the document's visible area). `may_scroll` allows the one scroll that brings the
 /// text and the composer into view together; it is asked once, when the composer opens.
-pub(crate) fn place_composer(
+pub fn place_composer(
     text: Bounds<Pixels>,
     visible: Bounds<Pixels>,
     size: Size<Pixels>,

@@ -21,7 +21,7 @@ use std::collections::HashMap;
 
 /// Which projects are open and what the filter says, for one open list.
 #[derive(Default)]
-pub(crate) struct ListState {
+pub struct ListState {
     /// How many projects, counted from the top of the list, are open until clicked.
     default_open: usize,
     /// Several projects may be open at once; otherwise opening one closes the others.
@@ -30,12 +30,12 @@ pub(crate) struct ListState {
     toggled: HashMap<String, bool>,
     /// Remote machine sections the user opened or closed by hand (true = open).
     machines_toggled: HashMap<String, bool>,
-    pub(crate) filter: String,
+    pub filter: String,
 }
 
 /// What one remote machine's section draws.
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) enum MachineShown {
+pub enum MachineShown {
     /// Filtered out.
     Hidden,
     /// Its header only.
@@ -46,7 +46,7 @@ pub(crate) enum MachineShown {
 }
 
 /// What one project draws.
-pub(crate) enum Shown {
+pub enum Shown {
     /// Filtered out.
     Hidden,
     /// Its header only.
@@ -57,7 +57,7 @@ pub(crate) enum Shown {
 
 impl ListState {
     /// The Running Agents panel: the first `default_open` projects open, any number open at once.
-    pub(crate) fn panel(default_open: usize) -> Self {
+    pub fn panel(default_open: usize) -> Self {
         Self {
             default_open,
             many: true,
@@ -65,7 +65,7 @@ impl ListState {
         }
     }
 
-    pub(crate) fn filtering(&self) -> bool {
+    pub fn filtering(&self) -> bool {
         !self.filter.trim().is_empty()
     }
 
@@ -80,13 +80,7 @@ impl ListState {
     /// With no filter, the open projects show their sessions. With one, a project whose name
     /// matches shows all of them, another shows the sessions whose names match, and the rest are
     /// hidden.
-    pub(crate) fn shown(
-        &self,
-        rank: usize,
-        project_id: &str,
-        title: &str,
-        sessions: &[&str],
-    ) -> Shown {
+    pub fn shown(&self, rank: usize, project_id: &str, title: &str, sessions: &[&str]) -> Shown {
         let filter = self.filter.trim().to_lowercase();
         if filter.is_empty() {
             return if self.is_open(rank, project_id) {
@@ -121,7 +115,7 @@ impl ListState {
     /// With no filter, a machine is open or closed (connected ones start open). With one, a
     /// machine whose name matches shows everything, another shows only when one of its projects
     /// matches (`any_project_shown`).
-    pub(crate) fn machine_shown(
+    pub fn machine_shown(
         &self,
         machine_id: &str,
         name: &str,
@@ -151,7 +145,7 @@ impl ListState {
 
     /// A click on a machine's header: opens or closes it. While filtering, it clears the filter
     /// and opens that machine, like a project header.
-    pub(crate) fn toggle_machine(&mut self, machine_id: &str, connected: bool) -> bool {
+    pub fn toggle_machine(&mut self, machine_id: &str, connected: bool) -> bool {
         let cleared = self.filtering();
         let open = cleared || !self.machine_is_open(machine_id, connected);
         if cleared {
@@ -164,7 +158,7 @@ impl ListState {
     /// A click on a project's header: opens or closes that project (and, when the list is not
     /// `many`, closes the others). While filtering, it clears the filter and opens that project;
     /// what was open before the filter is still open.
-    pub(crate) fn toggle(&mut self, rank: usize, project_id: &str) -> bool {
+    pub fn toggle(&mut self, rank: usize, project_id: &str) -> bool {
         let cleared = self.filtering();
         let open = cleared || !self.is_open(rank, project_id);
         if cleared {

@@ -34,23 +34,23 @@ const REPORTED_LOG_LINES: usize = 8;
 const LOG_TAIL_BYTES: u64 = 256 * 1024;
 
 #[derive(Clone)]
-pub(crate) struct GpuiGxserverExit {
-    pub(crate) pid: u32,
-    pub(crate) ran_for: Duration,
-    pub(crate) started_at: Instant,
-    pub(crate) ended_at: Instant,
-    pub(crate) code: Option<u32>,
+pub struct GpuiGxserverExit {
+    pub pid: u32,
+    pub ran_for: Duration,
+    pub started_at: Instant,
+    pub ended_at: Instant,
+    pub code: Option<u32>,
     /// The signal that ended it (Unix), when it did not exit on its own.
-    pub(crate) signal: Option<i32>,
+    pub signal: Option<i32>,
     /// The launch log's length when it was started: what it printed starts here.
-    pub(crate) log_offset: u64,
+    pub log_offset: u64,
     /// Already copied into a startup report's timeline.
     reported: bool,
 }
 
 impl GpuiGxserverExit {
     /// It stopped on its own with status 0 (a handoff to a newer gxserver, a requested stop).
-    pub(crate) fn succeeded(&self) -> bool {
+    pub fn succeeded(&self) -> bool {
         self.code == Some(0) && self.signal.is_none()
     }
 }
@@ -59,7 +59,7 @@ static EXITS: Mutex<VecDeque<GpuiGxserverExit>> = Mutex::new(VecDeque::new());
 
 /// Waits on the gxserver the app just started, on its own thread, and records how it ended.
 /// `log_offset` is the launch log's length when it was started.
-pub(crate) fn gpui_watch_gxserver_exit(
+pub fn gpui_watch_gxserver_exit(
     mut child: std::process::Child,
     launch_log: PathBuf,
     log_offset: u64,
@@ -105,7 +105,7 @@ pub(crate) fn gpui_watch_gxserver_exit(
 }
 
 /// The newest exit of a gxserver started at or after `launched_since`, unless it stopped normally.
-pub(crate) fn gpui_failed_gxserver_exit_since(launched_since: Instant) -> Option<GpuiGxserverExit> {
+pub fn gpui_failed_gxserver_exit_since(launched_since: Instant) -> Option<GpuiGxserverExit> {
     let exits = EXITS.lock().ok()?;
     exits
         .iter()
@@ -116,7 +116,7 @@ pub(crate) fn gpui_failed_gxserver_exit_since(launched_since: Instant) -> Option
 }
 
 /// The startup report's timeline lines for exits it has not shown yet, timed from `startup_started`.
-pub(crate) fn gpui_take_gxserver_exit_notes(startup_started: Instant) -> Vec<String> {
+pub fn gpui_take_gxserver_exit_notes(startup_started: Instant) -> Vec<String> {
     let Ok(mut exits) = EXITS.lock() else {
         return Vec::new();
     };
@@ -138,7 +138,7 @@ pub(crate) fn gpui_take_gxserver_exit_notes(startup_started: Instant) -> Vec<Str
 
 /// The toast sentence for a gxserver that ended with an error in the last two minutes.
 #[cfg(windows)]
-pub(crate) fn gpui_windows_gxserver_failure_toast_detail() -> Option<String> {
+pub fn gpui_windows_gxserver_failure_toast_detail() -> Option<String> {
     let exits = EXITS.lock().ok()?;
     let exit = exits.back()?;
     if exit.ended_at.elapsed() > TOAST_EXIT_MAX_AGE || exit.code == Some(0) {
@@ -161,7 +161,7 @@ pub(crate) fn gpui_windows_gxserver_failure_toast_detail() -> Option<String> {
 
 /// The crash gxserver recorded and its latest warnings and errors, for the startup report.
 #[cfg(windows)]
-pub(crate) fn gpui_windows_gxserver_crash_evidence_report() -> String {
+pub fn gpui_windows_gxserver_crash_evidence_report() -> String {
     let logs_dir = &shared_settings::ghostex_storage_paths().logs_dir;
     let crash_path = logs_dir.join("gxserver-crash.json");
     let crash = match fs::read_to_string(&crash_path) {
@@ -236,7 +236,7 @@ fn append_launch_log_line(launch_log: &Path, exit: &GpuiGxserverExit) {
     let _ = writeln!(file, "[unix {unix_seconds}] {}", describe_exit(exit));
 }
 
-pub(crate) fn describe_exit(exit: &GpuiGxserverExit) -> String {
+pub fn describe_exit(exit: &GpuiGxserverExit) -> String {
     let ran_for = format_seconds(exit.ran_for);
     match (exit.code, exit.signal) {
         (Some(code), _) => format!(
@@ -273,7 +273,7 @@ fn signal_meaning(signal: i32) -> Option<&'static str> {
     })
 }
 
-pub(crate) fn format_seconds(duration: Duration) -> String {
+pub fn format_seconds(duration: Duration) -> String {
     format!("{:.1} s", duration.as_secs_f64())
 }
 

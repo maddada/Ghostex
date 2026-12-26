@@ -56,12 +56,10 @@ use portable_pty::{CommandBuilder, MasterPty, PtySize, native_pty_system};
 #[path = "terminal_model/child_lifecycle.rs"]
 pub(crate) mod child_lifecycle;
 use child_lifecycle::TerminalChild;
-#[path = "terminal_model/viewer_detach.rs"]
-mod viewer_detach;
+use ghostex_desktop_base::terminal_model::viewer_detach;
+use ghostex_desktop_base::terminal_model::working_directory;
 pub(crate) use viewer_detach::ViewerDetachPreparation;
 use viewer_detach::{ViewerDetachParser, ViewerDetachState};
-#[path = "terminal_model/working_directory.rs"]
-mod working_directory;
 pub(crate) use working_directory::{
     file_url_local_path, file_url_percent_decode, terminal_local_hostname,
     terminal_working_directory_from_osc7,

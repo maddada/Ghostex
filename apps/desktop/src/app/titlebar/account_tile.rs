@@ -7,14 +7,14 @@ use serde_json::Value;
 
 /// One percentage on a tile.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct TileNumber {
-    pub(crate) text: String,
+pub struct TileNumber {
+    pub text: String,
     /// The limit is reached.
-    pub(crate) full: bool,
+    pub full: bool,
 }
 
 impl TileNumber {
-    pub(super) fn new(used_percent: f64) -> Self {
+    pub fn new(used_percent: f64) -> Self {
         let shown = used_percent.round();
         Self {
             text: format!("{shown:.0}%"),
@@ -24,14 +24,14 @@ impl TileNumber {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum TileWord {
+pub enum TileWord {
     SignIn,
     Offline,
     NoUsage,
 }
 
 impl TileWord {
-    pub(crate) fn label(self) -> gpui::SharedString {
+    pub fn label(self) -> gpui::SharedString {
         match self {
             Self::SignIn => ghostex_i18n::tr("Sign in").into(),
             Self::Offline => ghostex_i18n::tr("Offline").into(),
@@ -40,7 +40,7 @@ impl TileWord {
     }
 
     /// Drawn instead of the word on a tile too narrow for it.
-    pub(crate) fn icon(self) -> &'static str {
+    pub fn icon(self) -> &'static str {
         match self {
             Self::SignIn => "titlebar/login-2.svg",
             Self::Offline => "titlebar/wifi-off.svg",
@@ -51,7 +51,7 @@ impl TileWord {
 
 /// The right side of a tile.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum TileFill {
+pub enum TileFill {
     /// One or two limits, faded when they are an old reading.
     Numbers {
         lines: Vec<TileNumber>,
@@ -61,7 +61,7 @@ pub(crate) enum TileFill {
     Word(TileWord),
 }
 
-pub(super) fn tile_fill(
+pub fn tile_fill(
     signed_out_everywhere: bool,
     lines: Vec<TileNumber>,
     unreachable: bool,
@@ -88,7 +88,7 @@ pub(super) fn tile_fill(
 const RESET_EXPIRES_SOON_MS: i64 = 2 * 24 * 60 * 60 * 1000;
 
 /// Whether `account`'s saved resets are worth a mark on its tile now.
-pub(super) fn reset_worth_showing(account: &Value, fill: &TileFill, now: i64) -> bool {
+pub fn reset_worth_showing(account: &Value, fill: &TileFill, now: i64) -> bool {
     let TileFill::Numbers { lines, .. } = fill else {
         return false;
     };

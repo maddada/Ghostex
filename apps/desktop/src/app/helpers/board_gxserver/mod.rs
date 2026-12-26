@@ -12,7 +12,7 @@ pub(crate) mod daemon_status_and_install;
 pub(crate) mod focus_state;
 pub(crate) mod git_actions_and_project_paths;
 #[cfg(any(target_os = "windows", target_os = "linux"))]
-pub(crate) mod gxserver_exit;
+pub(crate) use ghostex_desktop_base::app::helpers::board_gxserver::gxserver_exit;
 pub(crate) mod gxserver_health_and_daemon;
 #[cfg(not(target_os = "windows"))]
 pub(crate) mod gxserver_start_failure;

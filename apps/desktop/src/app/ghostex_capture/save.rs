@@ -40,7 +40,7 @@ fn pictures_dir(home: &Path) -> PathBuf {
         .unwrap_or_else(|| home.join("Pictures"))
 }
 
-pub(crate) fn screenshots_dir() -> Option<PathBuf> {
+pub fn screenshots_dir() -> Option<PathBuf> {
     let home = home()?;
     #[cfg(target_os = "macos")]
     let directory = home.join("Documents").join("Screenshots");
@@ -68,7 +68,7 @@ fn next_path(directory: &Path, edited: bool) -> PathBuf {
 }
 
 /// Writes `image` as a new PNG in the screenshots folder and returns its path.
-pub(crate) fn save_png(image: &RgbaImage, edited: bool) -> Result<PathBuf, String> {
+pub fn save_png(image: &RgbaImage, edited: bool) -> Result<PathBuf, String> {
     let directory =
         screenshots_dir().ok_or_else(|| "Could not find your screenshots folder.".to_string())?;
     std::fs::create_dir_all(&directory)

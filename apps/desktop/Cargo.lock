@@ -2617,6 +2617,59 @@ dependencies = [
 ]
 
 [[package]]
+name = "ghostex-desktop-base"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64 0.23.1",
+ "chrono",
+ "flate2",
+ "futures",
+ "ghostex-agent-sync",
+ "ghostex-gx-chat-client",
+ "ghostex-gx-core",
+ "ghostex-gx-protocol",
+ "ghostex-i18n",
+ "ghostex-islands-core",
+ "ghostex-paths",
+ "ghostex-settings-catalog",
+ "gpui",
+ "gpui-component",
+ "gpui_wgpu",
+ "hex",
+ "image",
+ "libc",
+ "log",
+ "mimalloc",
+ "openh264",
+ "percent-encoding",
+ "portable-pty",
+ "raw-window-handle",
+ "ring",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "sonora",
+ "tar",
+ "tree-sitter",
+ "tree-sitter-containerfile",
+ "tree-sitter-hcl",
+ "ureq",
+ "url",
+ "uuid",
+ "velopack",
+ "wayland-client",
+ "wayland-protocols",
+ "web-time",
+ "windows 0.62.2",
+ "windows-sys 0.61.2",
+ "wry",
+ "x11rb 0.14.0",
+ "zbus 5.19.0",
+ "zorite-editor",
+]
+
+[[package]]
 name = "ghostex-docs"
 version = "0.1.0"
 dependencies = [
@@ -2653,6 +2706,7 @@ dependencies = [
  "futures",
  "ghostex-agent-sync",
  "ghostex-client-storage",
+ "ghostex-desktop-base",
  "ghostex-docs",
  "ghostex-editor-client",
  "ghostex-gx-chat-client",
