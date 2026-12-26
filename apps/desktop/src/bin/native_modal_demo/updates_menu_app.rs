@@ -1006,7 +1006,7 @@ pub(crate) mod gx_store {
 /// The ⋯ menu's Commit numbers, as the app draws them.
 #[allow(dead_code)]
 #[path = "../../app/native_sidebar/commit_lines.rs"]
-mod commit_lines;
+pub(crate) mod commit_lines;
 
 pub(crate) mod native_sidebar {
     pub(crate) use super::commit_lines;

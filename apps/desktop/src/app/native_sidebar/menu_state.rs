@@ -741,13 +741,13 @@ impl SidebarMenuPanel {
                 } else if pins {
                     extra += 26.0;
                 }
-                // "+1.3k −184", as `commit_lines` writes them.
+                // "+1.3k −184" in 12px text, 8px after the label and 6px apart (`commit_lines`).
                 if let Some(lines) = item["lines"].as_array() {
                     use super::project_status::compact_count;
                     let counts = lines.iter().filter_map(Value::as_u64);
                     let chars = |lines| compact_count(lines).chars().count() + 1;
                     let chars: usize = counts.filter(|lines| *lines > 0).map(chars).sum();
-                    extra += chars as f32 * PX_PER_CHAR;
+                    extra += 14.0 + chars as f32 * 7.5;
                 }
                 if item["supportsChat"] == true {
                     extra += 18.0;
