@@ -65,9 +65,10 @@ const INSTALLS_AGAIN: Duration = Duration::from_secs(60 * 60);
 const PAUSES: [u64; 7] = [10, 30, 60, 2 * 60, 5 * 60, 10 * 60, 15 * 60];
 /// A relay that doesn't answer is asked again this soon before the backup opens.
 const ASKED_AGAIN: Duration = Duration::from_secs(15);
-/// How old a relay's last answer may be for the door here, and for a call that got none.
+/// How old a relay's last answer may be for the door here, and for a call that got none: that one
+/// waited longer than this, so what the relay said before it doesn't count.
 const RELAY_ANSWER: Duration = Duration::from_secs(50);
-const RELAY_ANSWER_NOW: Duration = Duration::from_secs(20);
+const RELAY_ANSWER_NOW: Duration = Duration::from_secs(5);
 /// How long the backup stays open after it was needed last.
 const BACKUP_STAYS: Duration = Duration::from_secs(5 * 60);
 
