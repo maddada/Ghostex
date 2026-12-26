@@ -21,8 +21,10 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use crate::GhostexGpuiApp;
-use crate::app::helpers::*;
+use crate::app::helpers::remote::config::*;
+use crate::app::helpers::remote::ide_open::*;
 use crate::app::model::GpuiRemoteGxserverRequestTarget;
+use crate::prelude::*;
 
 /// The computer id of this computer's own items.
 pub(crate) const THIS_COMPUTER: &str = "local";

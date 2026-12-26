@@ -12,9 +12,31 @@ use std::rc::Rc;
 
 use gpui::Window;
 
-use crate::app::helpers::*;
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::agents_hub::workspace_agent_actions::*;
+use crate::app::helpers::board_gxserver::gxserver_health_and_daemon::*;
+use crate::app::helpers::manage_docs::docs_paths::*;
+use crate::app::helpers::manage_docs_chat_files::*;
+use crate::app::helpers::os_cli::notifications::*;
+use crate::app::helpers::project::attach_terminal::*;
+use crate::app::helpers::project::terminal_state_types::*;
+use crate::app::helpers::remote::attach::*;
+use crate::app::helpers::sidebar::workspace_terminal_actions::*;
+use crate::app::helpers::titlebar::mode_switcher::*;
+use crate::app::helpers::titlebar::urls_and_sessions::*;
+use crate::app::helpers::web_runtime_removed::*;
+use crate::app::model::browser_tabs::types::*;
+use crate::app::model::focus_and_keyboard::*;
+use crate::app::model::local_workspace_attach::*;
+use crate::app::model::runtime_state::*;
+use crate::app::model::sidebar_bridge_messages::*;
+use crate::app::model::titlebar_mode::*;
+use crate::app::model::workspace_tree::*;
+use crate::app::window::toast::*;
+use crate::cef;
+use crate::prelude::*;
+use crate::support_logs;
+use crate::support_logs::*;
 /// Whether a link has no Ghostex Browser to open in (CDXC:CefRuntime 2026-09-28 in
 /// `open_browser_url_door`).
 pub(crate) fn link_needs_system_browser(

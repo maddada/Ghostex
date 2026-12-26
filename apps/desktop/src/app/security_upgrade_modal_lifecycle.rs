@@ -9,10 +9,12 @@
 //! Settings > Devices. A phone that scanned it and waits on the owner's approval is a `pending` row
 //! with its three words (server/src/security_upgrade.rs, `phone_statuses_with_pending`); Approve
 //! there runs the system prompt and signs (`owner_security::approve_local_request_id`).
+use crate::app::core::*;
 use crate::app::gx_store::security_notice::{SECURITY_NOTICE_ENDPOINT, notice_rows, ssh_rows};
 use crate::app::gx_store::{gx_rpc, remote_last_connected_ms, remote_last_contact_ms};
-use crate::app::window::*;
-use crate::*;
+use crate::app::model::app_modal_kind::*;
+use crate::app::window::security_upgrade_modal::*;
+use crate::prelude::*;
 use serde_json::{Value, json};
 use std::time::Duration;
 

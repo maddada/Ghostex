@@ -18,10 +18,16 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use super::header_pins::{HeaderSlot, header_icon, header_icon_button, header_slot_right_click};
 use crate::app::consts::*;
-use crate::app::helpers::*;
-use crate::app::model::*;
+use crate::app::core::*;
+use crate::app::helpers::titlebar::chrome_colors::*;
+use crate::app::helpers::titlebar::header_pins_look::*;
+use crate::app::helpers::titlebar::tooltips_and_popup_geometry::*;
+use crate::app::helpers::titlebar_split_button::*;
+use crate::app::model::command_pane_action_run::*;
 use crate::app::native_sidebar::appearance::SidebarAppearance;
-use crate::*;
+use crate::app::window::hey_ghostex_setup_modal::*;
+use crate::app::window::space_editor_modal::*;
+use crate::prelude::*;
 
 /// The panel toggles' width as last laid out, which is how much of the band's trailing edge they
 /// claim (`workarea_header_toggles_footprint`).

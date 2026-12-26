@@ -13,9 +13,13 @@
 //! SEE-ALSO: cef/shell/claude_cloud_page.rs (the page reader and the notice script),
 //! server/src/claude_cloud/page_status.rs (what a reading changes), packages/gx-core/src/claude_cloud.rs.
 
+use crate::app::core::*;
+use crate::app::element::cef_surface::*;
 use crate::app::gx_store::gx_rpc_with_timeout;
-use crate::app::model::*;
-use crate::*;
+use crate::app::model::browser_tabs::runtime_policy::*;
+use crate::app::model::browser_tabs::types::*;
+use crate::app::model::sidebar_bridge_messages::*;
+use crate::prelude::*;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::time::Duration;

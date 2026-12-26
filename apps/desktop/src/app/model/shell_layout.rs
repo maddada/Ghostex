@@ -2,7 +2,32 @@
 // move, no logic changes; items made pub(crate) so main.rs and sibling
 // modules can still reach them). See docs/2026-08-22/repo-restructure/SPLITS.md C1.
 
-use crate::*;
+use crate::app::helpers::browser::*;
+use crate::app::helpers::project::add_project_dialog::*;
+use crate::app::helpers::remote::types::*;
+use crate::app::helpers::sidebar::settings_messages_and_width::*;
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
+use crate::app::model::browser_profiles::*;
+use crate::app::model::browser_shell_state::*;
+use crate::app::model::browser_tabs::types::*;
+use crate::app::model::command_pane::state::*;
+use crate::app::model::command_pane_delayed_send::*;
+use crate::app::model::command_pane_geometry::*;
+use crate::app::model::command_pane_shell_state::*;
+use crate::app::model::focus_and_keyboard::*;
+use crate::app::model::json_helpers::*;
+use crate::app::model::local_workspace_attach::*;
+use crate::app::model::project_editor_shell::*;
+use crate::app::model::runtime_state::*;
+use crate::app::model::shell_focus_state::*;
+use crate::app::model::sidebar_bridge_messages::*;
+use crate::app::model::titlebar_mode::*;
+use crate::app::model::view_pane_layouts::*;
+use crate::app::model::view_tabs::*;
+use crate::app::model::workspace::defaults::*;
+use crate::app::model::workspace_shell_state::*;
+use crate::prelude::*;
+use crate::shared_settings;
 
 pub(crate) struct GpuiShellLayoutState {
     pub(crate) active_mode: TitlebarMode,

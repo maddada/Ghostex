@@ -3,7 +3,11 @@
 use std::time::Instant;
 
 use crate::app::consts::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::element::work_area_frame::*;
+use crate::app::helpers::work_area_frame::*;
+use crate::app::render::workarea_header::anchor::*;
+use crate::prelude::*;
 
 /// The width of the left-edge strip that arms the reveal, and the only width the workarea gives up
 /// for it: the strip is a real sibling frame in the body row, not a layer over the view.

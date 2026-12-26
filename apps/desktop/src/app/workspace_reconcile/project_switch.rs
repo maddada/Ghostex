@@ -9,10 +9,26 @@ use std::time::SystemTime;
 use gpui::Window;
 
 use crate::app::consts::*;
-use crate::app::helpers::*;
-use crate::app::model::*;
+use crate::app::core::*;
+use crate::app::helpers::project::project_settings::*;
+use crate::app::helpers::sidebar::workspace_terminal_actions::*;
+use crate::app::helpers::titlebar::project_and_tips::*;
+use crate::app::model::agents_terminal_startup::coordinator::*;
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
+use crate::app::model::command_pane::state::*;
+use crate::app::model::command_pane_geometry::*;
+use crate::app::model::command_pane_shell_state::*;
+use crate::app::model::focus_and_keyboard::*;
+use crate::app::model::launch_payload::*;
+use crate::app::model::runtime_state::*;
+use crate::app::model::titlebar_mode::*;
+use crate::app::model::workspace::defaults::*;
+use crate::app::model::workspace_shell_state::*;
 use crate::app::view_strip_order::ViewStripEntry;
-use crate::*;
+use crate::prelude::*;
+use crate::shared_settings;
+use crate::support_logs;
+use crate::support_logs::*;
 
 impl GhostexGpuiApp {
     pub(crate) fn receive_sidebar_project_context_payload(

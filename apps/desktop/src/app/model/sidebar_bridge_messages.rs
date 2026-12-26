@@ -3,7 +3,14 @@
 // C1) into this descriptively named module per its FOLLOW-UPS.md note (pure
 // move, no logic changes).
 
-use crate::*;
+use crate::app::helpers::project::terminal_state_types::*;
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
+use crate::app::model::local_workspace_attach::*;
+use crate::app::model::terminal_mount_slots::*;
+use crate::app::model::terminal_session_state::*;
+use crate::app::model::workspace::defaults::*;
+use crate::app::model::workspace_tree::*;
+use crate::prelude::*;
 
 /// One account a session can be resumed under, as published by the owning
 /// gxserver on the presentation session and forwarded verbatim by the sidebar

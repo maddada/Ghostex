@@ -7,9 +7,17 @@ use std::{
 
 use anyhow::Result;
 
-use super::*;
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::helpers::agents_hub::resource_urls_and_drop_actions::*;
+use crate::app::helpers::board_gxserver::project_board_images::*;
+use crate::app::helpers::board_gxserver::projects_and_previous_sessions::*;
+use crate::app::helpers::manage_docs::tree_entries::*;
+use crate::app::helpers::manage_docs_chat_files::*;
+use crate::app::helpers::os_cli::process_and_constants::*;
+use crate::app::model::runtime_state::*;
+use crate::app::window::agent_update_password_modal::*;
+use crate::prelude::*;
+use crate::shared_settings;
+use crate::windows_terminal_backend;
 
 /// The persistent project/configured roots plus the current chat-authorized
 /// document folder, carried together so resolution and validation agree.

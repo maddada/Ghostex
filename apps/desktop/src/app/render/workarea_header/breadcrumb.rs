@@ -14,9 +14,14 @@ use gpui::px;
 use gpui_component::h_flex;
 
 use crate::app::consts::*;
-use crate::app::helpers::*;
+use crate::app::core::*;
+use crate::app::helpers::chrome_palette::*;
+use crate::app::helpers::project::colors::*;
+use crate::app::helpers::titlebar::chrome_colors::*;
+use crate::app::helpers::work_area_frame::*;
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
+use crate::app::model::runtime_state::*;
 use crate::app::native_sidebar::project_tile::{glass_tile, project_picture};
-use crate::*;
 
 impl GhostexGpuiApp {
     /// CDXC:Titlebar 2026-09-20 DECISION:

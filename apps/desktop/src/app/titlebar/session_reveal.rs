@@ -4,7 +4,13 @@ use gpui::{
 };
 use gpui_component::tooltip::{ManagedTooltipExt as _, ManagedTooltipPlacement};
 
-use crate::*;
+use crate::app::consts::*;
+use crate::app::core::*;
+use crate::app::helpers::project::colors::*;
+use crate::app::helpers::remote::command_action::*;
+use crate::app::helpers::titlebar::chrome_colors::*;
+use crate::app::helpers::titlebar::tooltips_and_popup_geometry::*;
+use crate::prelude::*;
 
 impl GhostexGpuiApp {
     pub(crate) fn reveal_sidebar_session(

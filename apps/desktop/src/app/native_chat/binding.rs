@@ -1,5 +1,18 @@
 use super::state::{NativeChatConfig, NativeChatEvent, NativeChatView};
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::project::colors::*;
+use crate::app::helpers::project::terminal_state_types::*;
+use crate::app::helpers::remote::attach::*;
+use crate::app::helpers::remote::types::*;
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
+use crate::app::model::focus_and_keyboard::*;
+use crate::app::model::local_workspace_attach::*;
+use crate::app::model::session_chat_parking::*;
+use crate::app::model::sidebar_bridge_messages::*;
+use crate::app::model::terminal_session_state::*;
+use crate::app::os_integration::app_update_remote_control::*;
+use crate::app::window::space_editor_modal::*;
+use crate::prelude::*;
 
 impl GhostexGpuiApp {
     /// Runs a chat's host action on the app in `chat_window`, the window that chat is drawn in,

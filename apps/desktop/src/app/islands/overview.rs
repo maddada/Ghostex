@@ -11,7 +11,9 @@ use gpui::{
 use super::element::at;
 use super::lanes::lane_name;
 use super::stage::IslandsStage;
-use crate::app::helpers::*;
+use crate::app::helpers::chrome_palette::*;
+use crate::app::helpers::floating_glass::*;
+use crate::app::helpers::titlebar::chrome_colors::*;
 
 const TEXT: f32 = 13.0;
 /// The room a strip's name gets, however narrow the islands under it are.

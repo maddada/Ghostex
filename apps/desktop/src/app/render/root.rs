@@ -20,16 +20,27 @@ use gpui::{CursorStyle, Decorations, ResizeEdge};
 use gpui_component::h_flex;
 use gpui_component::v_flex;
 
-#[allow(unused_imports)]
-use crate::app::actions::*;
 use crate::app::consts::*;
-use crate::app::helpers::*;
+use crate::app::core::*;
+use crate::app::element::work_area_frame::*;
+use crate::app::helpers::chrome_palette::*;
+use crate::app::helpers::sidebar::settings_messages_and_width::*;
+use crate::app::helpers::terminal_glass::*;
+use crate::app::helpers::window_art::*;
+use crate::app::helpers::window_glass::*;
+use crate::app::helpers::work_area_frame::*;
+use crate::app::model::focus_and_keyboard::*;
+use crate::app::model::sidebar_chrome::*;
+use crate::app::model::terminal_input_handling::*;
+use crate::app::model::titlebar_mode::*;
+use crate::app::model::windows_first_run_setup::*;
+use crate::app::model::workspace_tree::*;
+use crate::app::window::agent_update_password_modal::*;
+use crate::app::window::titlebar_panels::*;
+use crate::app::window::toast::*;
 #[allow(unused_imports)]
-use crate::app::hotkeys::*;
-use crate::app::model::*;
-use crate::app::window::*;
-use crate::*;
-
+use crate::prelude::*;
+#[allow(unused_imports)]
 #[cfg(target_os = "linux")]
 const GPUI_LINUX_CLIENT_FRAME_WIDTH: Pixels = px(4.0);
 

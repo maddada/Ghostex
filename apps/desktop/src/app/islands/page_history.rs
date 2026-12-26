@@ -9,8 +9,9 @@ use super::page_links::Near;
 use super::pages::PageKey;
 use crate::GhostexGpuiApp;
 use crate::app::browser_history::history_page;
-use crate::app::helpers::*;
-use crate::app::model::*;
+use crate::app::helpers::remote::attach::*;
+use crate::app::model::browser_tabs::types::*;
+use crate::app::model::sidebar_bridge_messages::*;
 use crate::browser_history::{self, HistoryPage};
 use crate::cef::BrowserPageMetadataEvent as PageEvent;
 

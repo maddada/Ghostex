@@ -1,5 +1,9 @@
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::remote::attach::*;
+use crate::app::helpers::titlebar::mode_switcher::*;
+use crate::app::model::titlebar_mode::*;
+use crate::prelude::*;
+use crate::shared_settings;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::sync::OnceLock;

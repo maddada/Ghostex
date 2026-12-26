@@ -13,8 +13,20 @@ use std::{fs, path::Path, time::Duration};
 
 use gpui::Window;
 
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::consts::*;
+use crate::app::helpers::board_gxserver::projects_and_previous_sessions::*;
+use crate::app::helpers::board_gxserver::sidebar_state::*;
+use crate::app::helpers::project::contract_and_paths::*;
+use crate::app::helpers::project::project_settings::*;
+use crate::app::helpers::sidebar::runtime_settings::*;
+use crate::app::helpers::titlebar::chrome_colors::*;
+use crate::app::helpers::titlebar::chrome_tints::*;
+use crate::app::helpers::titlebar::titlebar_actions::*;
+use crate::app::helpers::window_glass::*;
+use crate::app::helpers::work_area_frame::*;
+use crate::app::model::runtime_state::*;
+use crate::app::model::titlebar_mode::*;
+use crate::shared_settings;
 
 pub(crate) fn gpui_app_modal_sidebar_state_message(
     latest_snapshot: Option<&GpuiProjectSnapshot>,

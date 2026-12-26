@@ -28,10 +28,15 @@ use gpui::px;
 const FLOW_DOCKED_SIDEBAR_MIN_WINDOW: f32 = 960.0;
 
 use crate::app::consts::*;
-use crate::app::helpers::*;
-use crate::app::model::*;
+use crate::app::core::*;
+use crate::app::helpers::project::status_indicator::*;
+use crate::app::helpers::sidebar::settings_messages_and_width::*;
+use crate::app::helpers::work_area_frame::*;
+use crate::app::model::sidebar_chrome::*;
+use crate::app::model::titlebar_mode::*;
+use crate::app::model::workspace_tree::*;
 use crate::app::render::resize_rail::*;
-use crate::*;
+use crate::shared_settings;
 
 impl GhostexGpuiApp {
     pub(crate) fn render_sidebar_resize_divider(

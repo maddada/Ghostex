@@ -9,9 +9,12 @@ use std::collections::HashSet;
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::app::helpers::*;
+use crate::app::core::*;
+use crate::app::helpers::os_cli::attention_and_menu_bar::*;
+use crate::app::helpers::os_cli::notifications::*;
 use crate::app::titlebar::account_reset::{BOX_TOKEN_ENDS_PREFIX, SIGN_IN_ENDS_PREFIX};
-use crate::*;
+use crate::app::window::toast::*;
+use crate::shared_settings;
 
 use super::GpuiNotificationFeedState;
 

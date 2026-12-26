@@ -12,8 +12,8 @@ use super::{
     TERMINAL_AGENT_BAR_MENU_MIN_WIDTH, TERMINAL_AGENT_BAR_MENU_ROWS,
     TERMINAL_AGENT_BAR_MENU_SHORTCUT_SIZE, TerminalAgentBarAction, TerminalAgentBarSurface,
 };
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
 
 /// Row geometry that `render_terminal_agent_bar_menu_item` lays out with:
 /// 9px side padding, a 9px gap between icon, label, spacer, shortcut and chevron.

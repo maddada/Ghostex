@@ -4,8 +4,8 @@ use serde_json::{Value, json};
 
 use crate::GhostexGpuiApp;
 use crate::app::consts::*;
+use crate::app::window::toast::*;
 use crate::go_back::{GoBackHow, offer, swap};
-use crate::*;
 
 /// `updatesState.goBack`: null when this computer can't go back.
 pub(super) fn offer_payload() -> Value {

@@ -13,9 +13,16 @@ use gpui::Window;
 use gpui_component::input::InputEvent;
 use gpui_component::input::InputState;
 
-use crate::app::helpers::*;
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::project::terminal_state_types::*;
+use crate::app::model::browser_tabs::types::*;
+use crate::app::model::runtime_state::*;
+use crate::app::model::terminal_input_handling::*;
+use crate::app::model::terminal_mount_slots::*;
+use crate::app::model::terminal_surface_lifecycle::*;
+use crate::app::model::workspace_tree::*;
+use crate::cef;
+use crate::prelude::*;
 
 impl GhostexGpuiApp {
     pub(crate) fn command_terminal_slot_hovers_link(

@@ -20,9 +20,22 @@ use std::fs;
 use anyhow::Result;
 use gpui::Window;
 
-use crate::app::helpers::*;
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::agents_hub::catalog_fs_scan::*;
+use crate::app::helpers::agents_hub::library_paths::*;
+use crate::app::helpers::agents_hub::open_targets::*;
+use crate::app::helpers::os_cli::cli_settings_actions::*;
+use crate::app::helpers::os_cli::cli_status::*;
+use crate::app::helpers::os_cli::cua_driver_job::*;
+use crate::app::helpers::os_cli::install_job::*;
+use crate::app::helpers::os_cli::notifications::*;
+use crate::app::helpers::os_cli::tool_updates::*;
+use crate::app::helpers::remote::previous_sessions::*;
+use crate::app::helpers::titlebar::mode_switcher::*;
+use crate::app::helpers::titlebar::urls_and_sessions::*;
+use crate::app::model::project_editor_placeholders::*;
+use crate::app::model::titlebar_mode::*;
+use crate::shared_settings;
 
 impl GhostexGpuiApp {
     pub(crate) fn handle_gpui_cua_driver_install_or_update(

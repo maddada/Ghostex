@@ -3,8 +3,14 @@
 // C1) into this descriptively named module per its FOLLOW-UPS.md note (pure
 // move, no logic changes).
 
+use crate::app::consts::*;
+use crate::app::helpers::project::colors::*;
+use crate::app::model::command_pane::state::*;
+use crate::app::model::command_pane_ids::*;
+use crate::app::model::resize_drag_state::*;
 use crate::app::render::workarea_header::workarea_header_bottom_y;
-use crate::*;
+use crate::prelude::*;
+use crate::shared_settings;
 
 pub(crate) fn command_pane_height_ratio(ratio: f32) -> f32 {
     ratio.clamp(COMMAND_PANE_MIN_HEIGHT_RATIO, COMMAND_PANE_MAX_HEIGHT_RATIO)
