@@ -246,6 +246,15 @@ pub const GHOSTEX_OFFICIAL_EXTENSIONS: J = J::Arr(&[
         ("settingsKey", J::Str("gitActionsTitlebarButtonHidden")),
         ("title", J::Str("Git actions")),
     ]),
+    // CDXC:Titlebar 2026-12-26 DECISION: User, on Work moving under the three dots: "i should be able to just disable it from customize basically" (render/workarea_header/header_pins.rs in the desktop app).
+    J::Obj(&[
+        ("description", J::Str("Work in the ⋯ menu at the top of a chat, which opens the chat's work items beside it.")),
+        ("category", J::Str("header-buttons")),
+        ("id", J::Str("work")),
+        ("placement", J::Str("titlebar-button")),
+        ("settingsKey", J::Str("workTitlebarButtonHidden")),
+        ("title", J::Str("Work")),
+    ]),
     // CDXC:Extensions 2026-10-01 DECISION:
     // User: "I want Actions to be an extension, and if I disable it then it should hide it from the settings and hide the button at the top of the screen (disables this whole feature), default to off." The switch is a new key (`actionsHidden`, default on = hidden) rather than the old `quickActionsTitlebarButtonHidden`, because the settings file stores every default, so the old key's saved `false` cannot tell a user who turned Actions on from one who never touched it; everyone starts with Actions off and their saved actions are kept.
     J::Obj(&[

@@ -40,26 +40,52 @@ pub(crate) fn share_target() -> Option<SessionKey> {
     TARGET.with(|target| target.borrow().clone())
 }
 
+/// What the button says of a chat's Collab part.
+pub(crate) fn share_label(collab: &serde_json::Value) -> String {
+    match (
+        collab["shared"] == true,
+        collab["viewerCount"].as_u64().unwrap_or(0),
+    ) {
+        (false, _) => "Share".to_string(),
+        (true, 0) => "Shared".to_string(),
+        (true, count) => format!("Shared \u{b7} {count}"),
+    }
+}
+
 impl GhostexGpuiApp {
-    /// The focused chat, when it can be shared from here (it runs on this computer).
+    /// The focused chat, when it can be shared from here.
     fn share_button_chat(
         &self,
     ) -> Option<(
         SessionKey,
         gpui::Entity<crate::app::native_chat::state::NativeChatView>,
     )> {
-        let session = self.session_details_target_session()?;
+        self.share_chat_of(self.session_details_target_session()?)
+    }
+
+    /// The chat of `session`, when it can be shared from here (it runs on this computer).
+    fn share_chat_of(
+        &self,
+        session: TerminalSessionId,
+    ) -> Option<(
+        SessionKey,
+        gpui::Entity<crate::app::native_chat::state::NativeChatView>,
+    )> {
         let key = self.workspace_terminal_session_key(session)?;
         if key.machine != ghostex_gx_core::MachineId::Local {
             return None;
         }
-        Some((key, self.native_chat_views.get(&session)?.clone()))
+        Some((key, self.native_chat_view_for_shell_session(session)?))
     }
 
-    /// The focused chat's Collab part, when it can be shared from here. None while Collab isn't
+    /// The Collab part of `session`'s chat, when it can be shared from here. None while Collab isn't
     /// installed (or is stopped) on this computer, so there is no Share.
-    pub(crate) fn share_button_collab(&self, cx: &gpui::App) -> Option<serde_json::Value> {
-        let (_, chat) = self.share_button_chat()?;
+    pub(crate) fn share_button_collab(
+        &self,
+        session: TerminalSessionId,
+        cx: &gpui::App,
+    ) -> Option<serde_json::Value> {
+        let (_, chat) = self.share_chat_of(session)?;
         let collab = chat.read(cx).snapshot["collab"].clone();
         (!collab.is_null()).then_some(collab)
     }
@@ -68,14 +94,18 @@ impl GhostexGpuiApp {
         &self,
         cx: &mut gpui::Context<Self>,
     ) -> Option<AnyElement> {
-        let collab = self.share_button_collab(cx)?;
+        self.render_share_button(self.session_details_target_session()?, cx)
+    }
+
+    /// The button for the chat of `session`, which is the one in front.
+    pub(crate) fn render_share_button(
+        &self,
+        session: TerminalSessionId,
+        cx: &mut gpui::Context<Self>,
+    ) -> Option<AnyElement> {
+        let collab = self.share_button_collab(session, cx)?;
         let shared = collab["shared"] == true;
-        let watching = collab["viewerCount"].as_u64().unwrap_or(0);
-        let label = match (shared, watching) {
-            (false, _) => "Share".to_string(),
-            (true, 0) => "Shared".to_string(),
-            (true, count) => format!("Shared \u{b7} {count}"),
-        };
+        let label = share_label(&collab);
         let open = self.titlebar_popup_menu_open(GpuiTitlebarPopupKind::CollabShare);
         let text = titlebar_active_text_color();
         let tooltip = if shared {

@@ -1,0 +1,4 @@
+# Read with `cargo build --config` by every local start's desktop build (macOS, Linux and Windows), never by a release.
+# A crate split out of ghostex-gpui is added here and in opt0.toml, and nowhere else (CDXC:Build 2026-12-26 in server/local-start/incremental.toml).
+[profile.release.package.ghostex-gpui]
+incremental = true

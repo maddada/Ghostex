@@ -34,7 +34,7 @@ cargo_args=(build --release --bin ghostex-gpui --bin ghostex-gpui-cef-helper)
 # release packaging (no GHOSTEX_LOCAL_START) keeps the plain release profile.
 # Do not move this into Cargo.toml or the release build inherits it.
 if [[ "${GHOSTEX_LOCAL_START:-0}" == "1" ]]; then
-	cargo_args+=(--config 'profile.release.package.ghostex-gpui.incremental=true')
+	cargo_args+=(--config "$GPUI_DIR/local-start/incremental.toml")
 	# CDXC:Diagnostics 2026-11-19 SEE-ALSO: the dev-build freeze detector (src/freeze_detector/heartbeat.rs); only local starts turn the feature on, never `cargo xtask build` or a release.
 	cargo_args+=(--features freeze-detector)
 	# CDXC:Build 2026-09-23 DECISION:
@@ -43,7 +43,7 @@ if [[ "${GHOSTEX_LOCAL_START:-0}" == "1" ]]; then
 	# Only this crate changes: GPUI, CEF, tree-sitter and every other dependency keep release optimization, and debug assertions and overflow checks stay off as in release.
 	# SEE-ALSO: prepare-macos-runtime.sh applies the same rule to gxserver.
 	if [[ "${GHOSTEX_START_OPTIMIZED:-0}" != "1" ]]; then
-		cargo_args+=(--config 'profile.release.package.ghostex-gpui.opt-level=0')
+		cargo_args+=(--config "$GPUI_DIR/local-start/opt0.toml")
 	fi
 fi
 

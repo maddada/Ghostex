@@ -50,7 +50,7 @@ pub(crate) struct GhostexGpuiApp {
     pub(crate) session_details_choices:
         crate::app::native_chat::session_details::SessionDetailsChoices,
     pub(crate) session_details_button_bounds: Rc<std::cell::Cell<Bounds<Pixels>>>,
-    /// Where the header's Work button was painted, which the Work panel's floating card opens under.
+    /// Where the header's ⋯, which has Work in it, was painted, which the Work panel's floating card opens under.
     pub(crate) work_button_bounds: Rc<std::cell::Cell<Bounds<Pixels>>>,
     /// Where the rail's buttons were painted (app/sidebar_rail/).
     pub(crate) sidebar_rail: crate::app::sidebar_rail::SidebarRailState,

@@ -11,6 +11,7 @@ use gpui::{
 };
 use serde_json::Value;
 
+use super::bar_buttons::AskedSlot;
 use super::chats::{IslandChat, shell_id};
 use super::comeback::Closed;
 use super::flow::LaneBook;
@@ -91,6 +92,7 @@ pub(crate) struct Islands {
     pub(super) chat_in_front: Option<ContentId>,
     /// What the views show (`view_project_snapshot`); `None` while Classic shows.
     pub(super) project: Option<GpuiProjectSnapshot>,
+    pub(super) asked_slot: Option<AskedSlot>,
     /// Classic came back and the keyboard is still with what the strip last drew.
     keyboard_left_behind: bool,
 }
@@ -136,6 +138,7 @@ impl Islands {
             last_agents: HashMap::new(),
             chat_in_front: None,
             project: None,
+            asked_slot: None,
             keyboard_left_behind: false,
         }
     }
@@ -326,6 +329,10 @@ impl GhostexGpuiApp {
         .detach();
         cx.subscribe(&stage, |this, _, _: &CameToRest, cx| {
             this.flush_asked_of_chats_on_screen(cx);
+            if this.islands.asked_slot.is_some() {
+                // Drawing the strip runs it.
+                cx.notify();
+            }
         })
         .detach();
         cx.subscribe(&stage, |this, _, close: &CloseAsked, cx| {
@@ -405,6 +412,12 @@ impl GhostexGpuiApp {
         }
         let first = self.islands.stage.is_none();
         let stage = self.islands_stage(cx);
+        self.sync_session_details_chats(cx);
+        if self.islands.asked_slot.is_some() && stage.read(cx).at_rest() {
+            cx.defer_in(window, |app, window, cx| {
+                app.run_asked_island_slot(window, cx)
+            });
+        }
         let place = Place {
             left,
             margin: crate::app::helpers::WORK_AREA_FRAME_MARGIN,
