@@ -398,7 +398,7 @@ pub(super) fn phone_check(security: &SecurityState, params: &Value) -> Result<Va
     };
     let check = asked.check.context(NOT_ASKED)?;
     if check.app_random.as_deref() != Some(random) {
-        return Ok(json!({"version":1,"state":"elsewhere"}));
+        return Ok(json!({"version":1,"state":"elsewhere","app":check.app}));
     }
     let card = asked
         .phone_key

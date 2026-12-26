@@ -124,6 +124,7 @@ impl GhostexGpuiApp {
         };
         let id = card_id(machine_id.as_deref(), &request.id);
         if change != "requested" {
+            phone_check::forget(machine_id.as_deref(), &request);
             held_for_phone().remove(&id);
         } else if let Some(wait) = phone_answers_for(&request, now_ms()) {
             self.owner_security_hold_for_phone(machine_id, request, wait, cx);
@@ -752,14 +753,52 @@ impl GhostexGpuiApp {
         let in_front = cx.active_window().is_some();
         cx.spawn(async move |this, cx| {
             let executor = cx.background_executor().clone();
-            if let Some(request) = phone_check::with_pin(&executor, target, in_front, request).await
-            {
-                let _ = this.update(cx, |this, cx| {
+            let machine = machine_id.as_deref();
+            let shows = phone_check::with_pin(&executor, target, machine, in_front, &request).await;
+            let _ = this.update(cx, |this, cx| match shows {
+                phone_check::Shows::Card(request) => {
                     this.owner_security_show_approvable_card(machine_id, request, cx);
-                });
-            }
+                }
+                phone_check::Shows::Notice(why) => {
+                    this.owner_security_say_about_phone(machine_id.as_deref(), &request, why, cx);
+                }
+                phone_check::Shows::Nothing => {}
+            });
         })
         .detach();
+    }
+
+    /// Why a phone's ask has no card in this app. It goes when the ask ends.
+    fn owner_security_say_about_phone(
+        &mut self,
+        machine_id: Option<&str>,
+        request: &ApprovalRequest,
+        why: String,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let phone = request
+            .mesh_change
+            .as_ref()
+            .map(|asked| ghostex_gx_protocol::plain_ask::one_line(&asked.phone))
+            .unwrap_or_default();
+        self.upsert_gpui_app_toast(
+            GpuiAppToast {
+                id: card_id(machine_id, &request.id),
+                level: GpuiAppToastLevel::Info,
+                title: ghostex_i18n::tr_args(
+                    "{phone} asks to use all your computers",
+                    &[("phone", &phone)],
+                ),
+                description: Some(why),
+                copy_text: None,
+                action: None,
+                loading: false,
+                persistent: true,
+                duration_ms: 0,
+                epoch: 0,
+            },
+            cx,
+        );
     }
 
     fn owner_security_show_approvable_card(
@@ -768,7 +807,7 @@ impl GhostexGpuiApp {
         request: ApprovalRequest,
         cx: &mut gpui::Context<Self>,
     ) {
-        if phone_check::needs_pin(&request) {
+        if phone_check::needs_pin(machine_id.as_deref(), &request) {
             self.owner_security_show_phone_ask(machine_id, request, cx);
             return;
         }
@@ -829,13 +868,29 @@ impl GhostexGpuiApp {
         machine_id: Option<&str>,
         cx: &mut gpui::Context<Self>,
     ) {
-        self.owner_security_decision(request, deny, machine_id, cx)
+        self.owner_security_decision_on_card(request, deny, machine_id, cx)
             .detach();
     }
 
     /// The same, done once that computer has answered: true when it took the answer, which else
     /// said why. The card's other way to say yes is picked in the request's `decided_choice`.
     pub(crate) fn owner_security_decision(
+        &mut self,
+        request: &ApprovalRequest,
+        deny: bool,
+        machine_id: Option<&str>,
+        cx: &mut gpui::Context<Self>,
+    ) -> gpui::Task<bool> {
+        // An Inbox row can't show the PIN of this app: the ask's own card comes up instead.
+        if !deny && phone_check::is_phone_ask(request) {
+            let machine_id = machine_id.map(str::to_owned);
+            self.owner_security_show_card(machine_id, request.clone(), cx);
+            return gpui::Task::ready(false);
+        }
+        self.owner_security_decision_on_card(request, deny, machine_id, cx)
+    }
+
+    fn owner_security_decision_on_card(
         &mut self,
         request: &ApprovalRequest,
         deny: bool,

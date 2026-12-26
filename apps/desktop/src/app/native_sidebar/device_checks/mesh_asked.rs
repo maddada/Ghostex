@@ -15,7 +15,10 @@ use crate::app::{
     helpers::gpui_remote_machine_name_from_settings, model::GpuiRemoteGxserverRequestTarget,
     remote_conn::connected_computers::gpui_remote_machine_server_id,
 };
-use ghostex_gx_protocol::approval::{ApprovalRequest, MeshChange, MeshChangeKind};
+use ghostex_gx_protocol::{
+    approval::{ApprovalRequest, MeshChange, MeshChangeKind},
+    plain_ask::plain_ask,
+};
 
 const NOT_HERE: &str = "This computer can’t change your computers. Check Settings › Devices.";
 const MOVED_ON: &str = "Your computers changed after the phone asked. Ask again from the phone.";
@@ -77,6 +80,10 @@ impl AskedMeshChange {
             return Err(SHARED.into());
         }
         let asked = self.asked.ok_or(NOT_HERE)?;
+        // Without words of its own the card showed whatever that gxserver wrote.
+        if asked.change != MeshChangeKind::Phone && plain_ask(&self.request, "").is_none() {
+            return Err(NOT_HERE.into());
+        }
         let shown = look(executor, false).await?;
         let mesh = shown.mesh.clone().ok_or(NOT_HERE)?;
         if mesh.id() != asked.mesh {
