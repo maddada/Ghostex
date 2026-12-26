@@ -16,20 +16,21 @@ use super::bar::run_item_answers;
 use super::deck::{GONE, deck_colors, gone_note};
 use super::kind_label;
 use super::parts::{Look, RunButton, key_cap, key_of, tick_box};
+use crate::app::native_chat::QUEUE_ICON;
 use crate::app::native_chat::card_deck::{CARD_WIDTH, CardDeck as _, PageCard};
 use crate::app::native_chat::fonts::label_width;
 use crate::app::native_chat::low_room::{
-    ANSWERS_SHARE, AnswerWords, answer_lines, answers_per_line, key_over,
+    ANSWERS_SHARE, AnswerWords, answer_lines, answers_per_line, key_over, short_answers_per_line,
 };
 use crate::app::native_chat::zoom::chat_scale;
 use crate::app::native_inbox::menus::item_menu;
 use crate::app::native_inbox::page::InboxPage;
 use crate::app::native_inbox::parts::{
-    COMMAND_TEXT, PILL_TEXT, ROW_TEXT, age, at, icon_button, icon_button_with_tip,
+    COMMAND_TEXT, PILL_TEXT, ROW_TEXT, age, at, icon_at, icon_button, icon_button_with_tip,
 };
 use crate::app::native_inbox::rows::text;
 use crate::app::native_sidebar::menus::{press_position, record_menu_owner};
-use crate::app::native_sidebar::status::QUESTION_COLOR;
+use crate::app::native_sidebar::status::{APPROVAL_COLOR, QUESTION_COLOR};
 use crate::app::screenshot_mode::{masked_command, masked_string};
 use crate::app::window::native_modal_kit::{
     MarkdownBox, ModalPalette, hsla, neutral_button_fills, ui_focus_ring_inset,
@@ -228,7 +229,11 @@ impl InboxPage {
                         div()
                             .min_w_0()
                             .truncate()
-                            .text_color(hsla(gpui::rgb(QUESTION_COLOR)))
+                            .text_color(hsla(gpui::rgb(if first.row["kind"] == "approval" {
+                                APPROVAL_COLOR
+                            } else {
+                                QUESTION_COLOR
+                            })))
                             .child(waits),
                     )
                 },
@@ -494,14 +499,14 @@ impl InboxPage {
             (label, more)
         };
         let per_line = match answers {
-            Some(answers) if self.look().low => {
+            Some(answers) => {
                 let words = answers.iter().map(|answer| {
                     let (label, more) = words(answer);
                     (label, more, answer["recommended"] == true)
                 });
                 self.answers_per_line(words, several.is_some(), cx)
             }
-            _ => 1,
+            None => 1,
         };
         let lines: Vec<AnyElement> = answers
             .into_iter()
@@ -512,17 +517,21 @@ impl InboxPage {
                 let key = answer_key(place);
                 let on = on.clone();
                 let row = row.clone();
-                self.run_answer_line(
-                    place,
-                    key,
-                    several.map(|_| self.run_view.ticks.contains(&place)),
-                    label,
-                    more,
-                    answer["recommended"] == true && several.is_none_or(|list| list.len() > 1),
-                    per_line > 1,
-                    p,
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
+                let line = if answer["queues"] == true {
+                    self.run_queue_line(place, key, label, p)
+                } else {
+                    self.run_answer_line(
+                        place,
+                        key,
+                        several.map(|_| self.run_view.ticks.contains(&place)),
+                        label,
+                        more,
+                        answer["recommended"] == true && several.is_none_or(|list| list.len() > 1),
+                        per_line > 1,
+                        p,
+                    )
+                };
+                line.on_click(cx.listener(move |this, _, _, cx| {
                     this.pick_run_answer(on.clone(), &row, place, cx);
                 }))
                 .into_any_element()
@@ -628,7 +637,11 @@ impl InboxPage {
         };
         let column = (self.page_width() - list - 48.0).min(CARD_WIDTH);
         let box_width = if ticks { 27.0 } else { 0.0 };
-        answers_per_line(&answers, column, ANSWERS_GAP, AROUND_WORDS + box_width)
+        let fit = match self.look().low {
+            true => answers_per_line,
+            false => short_answers_per_line,
+        };
+        fit(&answers, column, ANSWERS_GAP, AROUND_WORDS + box_width)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -651,34 +664,13 @@ impl InboxPage {
                 .text_color(hsla(p.muted))
                 .child("Recommended")
         };
-        let fills = neutral_button_fills(p.light);
-        let ring = p.focus_border;
-        h_flex()
-            .id(("inbox-run-answer", place))
-            .role(gpui::Role::Button)
-            .aria_label(if recommended {
-                format!("{label}, Recommended")
-            } else {
-                label.clone()
-            })
-            .tab_index(0)
-            .focus_visible(move |line| line.shadow(ui_focus_ring_inset(ring)))
-            .flex_shrink_0()
-            .w_full()
+        let says = if recommended {
+            format!("{label}, Recommended")
+        } else {
+            label.clone()
+        };
+        answer_frame(place, &key, says, p)
             .when(beside, |line| line.flex_1().min_w_0())
-            .min_h(at(44.0))
-            .px(at(12.0))
-            .py(at(7.0))
-            .gap(at(11.0))
-            .rounded(at(8.0))
-            .bg(hsla(fills.rest))
-            .hover(move |line| line.bg(hsla(fills.hover)))
-            .active(move |line| line.bg(hsla(fills.pressed)))
-            .cursor_pointer()
-            .text_size(at(ANSWER_TEXT))
-            .line_height(at(20.0))
-            .text_color(hsla(p.foreground))
-            .when(!key.is_empty(), |line| line.child(key_cap(&key, p)))
             .when_some(ticked, |line, ticked| line.child(tick_box(ticked, p)))
             .child(
                 v_flex()
@@ -698,6 +690,55 @@ impl InboxPage {
             )
             .when(recommended && !beside, |line| line.child(mark()))
     }
+
+    /// A suggestion's Queue it, where its answer stands: always an icon, its name in the tooltip
+    /// (CDXC:Coordinators 2026-12-26 DECISION, native_chat/suggestion_queue.rs).
+    fn run_queue_line(
+        &self,
+        place: usize,
+        key: String,
+        label: String,
+        p: &ModalPalette,
+    ) -> gpui::Stateful<gpui::Div> {
+        answer_frame(place, &key, label.clone(), p)
+            .justify_center()
+            .child(icon_at(QUEUE_ICON, 18.0, p.foreground))
+            .tooltip(move |window, cx| {
+                crate::app::screenshot_mode::tooltip(label.clone()).build(window, cx)
+            })
+    }
+}
+
+/// The button of an answer's line, with its key: `says` is its name for a screen reader.
+fn answer_frame(
+    place: usize,
+    key: &str,
+    says: String,
+    p: &ModalPalette,
+) -> gpui::Stateful<gpui::Div> {
+    let fills = neutral_button_fills(p.light);
+    let ring = p.focus_border;
+    h_flex()
+        .id(("inbox-run-answer", place))
+        .role(gpui::Role::Button)
+        .aria_label(says)
+        .tab_index(0)
+        .focus_visible(move |line| line.shadow(ui_focus_ring_inset(ring)))
+        .flex_shrink_0()
+        .w_full()
+        .min_h(at(44.0))
+        .px(at(12.0))
+        .py(at(7.0))
+        .gap(at(11.0))
+        .rounded(at(8.0))
+        .bg(hsla(fills.rest))
+        .hover(move |line| line.bg(hsla(fills.hover)))
+        .active(move |line| line.bg(hsla(fills.pressed)))
+        .cursor_pointer()
+        .text_size(at(ANSWER_TEXT))
+        .line_height(at(20.0))
+        .text_color(hsla(p.foreground))
+        .when(!key.is_empty(), |line| line.child(key_cap(key, p)))
 }
 
 /// The key an answer's place has: one of the four hotkeys, then its number.

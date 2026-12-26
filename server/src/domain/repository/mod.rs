@@ -1,4 +1,5 @@
 pub mod agent_usage;
+pub(crate) mod kept_session;
 pub mod project;
 mod project_cache;
 pub(crate) use project_cache::ListProjectsResult;
@@ -7,6 +8,7 @@ mod prompts_sessions;
 pub mod resource_sessions;
 pub mod session;
 pub mod session_find;
+pub(crate) mod session_identity;
 mod session_manual_order;
 pub(crate) use session_manual_order::SIDEBAR_ORDER_AT_KEY;
 pub mod session_notes;

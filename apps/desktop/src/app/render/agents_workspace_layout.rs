@@ -73,7 +73,8 @@ impl GhostexGpuiApp {
         bar. Whether the column also starts at the window's top edge stays the narrower answer.
         */
         let floating = layout == AgentsWorkspaceLayout::Floating;
-        let meets_header = !floating && self.agents_column_meets_gpui_chat();
+        // Gx Air draws no line under its header, over an empty area too.
+        let meets_header = !floating && (self.gx_air_on() || self.agents_column_meets_gpui_chat());
         let flows_under_header = !floating && self.agents_column_flows_under_workarea_header(cx);
         let solo_chat = self
             .agents_column_solo_gpui_chat()

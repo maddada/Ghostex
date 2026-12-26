@@ -198,7 +198,8 @@ pub(crate) struct StatusNote {
     /// Optional status category (`"done"`, `"suggestion"`, or empty). Additive for older clients.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub(crate) kind: String,
-    /// A suggestion's answer from its card ("Do it", or "Replied: <words>"), set with `seen_at`.
+    /// A suggestion's answer from its card ("Queued", then "Sent", or "Replied: <words>"), set with
+    /// `seen_at`.
     /// Additive: an older gxserver drops it.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub(crate) answer: String,
@@ -237,13 +238,31 @@ pub(crate) struct StatusNote {
     /// Additive: an older gxserver drops it, and the title keeps the word.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub(crate) suggestion_type: String,
-    /// The threads that sent this suggestion, first one first (suggestions.rs).
+    /// The agents that came across this suggestion and what belongs with it, first one first
+    /// (suggestion_cards.rs). Additive, as the three after it.
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub(crate) reported_by: Vec<super::suggestions::Report>,
+    pub(crate) reported_by: Vec<super::suggestion_cards::Report>,
+    /// When the user queued it for the agent; empty again once it was sent (suggestion_queue.rs).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub(crate) queued_at: String,
+    /// Its agent is still asked whether the project has it already (suggestions.rs).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) held: Option<super::suggestions::Held>,
+    /// When something joined it that moved it to the top again.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub(crate) raised_at: String,
+    /// The card the user took it out of.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) apart_from: Option<super::suggestion_cards::Apart>,
 }
 
 impl StatusNote {
-    /// Whether it is a coordinator's suggestion, which its card answers with Do it, Reply or Not now.
+    /// The user queued it and it has not gone to the agent yet (suggestion_queue.rs).
+    pub(crate) fn is_queued(&self) -> bool {
+        !self.queued_at.is_empty()
+    }
+
+    /// Whether it is an agent's suggestion, which its card answers with Queue it, Reply or Dismiss.
     pub(crate) fn is_suggestion(&self) -> bool {
         self.kind.eq_ignore_ascii_case("suggestion")
             || (self.kind.is_empty()
@@ -263,6 +282,9 @@ pub(crate) struct AnswerDelivery {
     pub(crate) message: String,
     /// The same id on every attempt, so a slow send that did land is never typed twice.
     pub(crate) request_id: String,
+    /// The other suggestions this one message is about (suggestion_queue.rs).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) others: Vec<String>,
     pub(crate) attempts: usize,
     /// Epoch ms of the next attempt.
     pub(crate) next_at: i64,
@@ -295,7 +317,7 @@ pub(crate) struct NeedsYouRecord {
     /// The suggestions the user dismissed or answered, newest last, so the same one is not sent
     /// again (suggestions.rs). Additive.
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub(crate) handled_suggestions: Vec<super::suggestions::Handled>,
+    pub(crate) handled_suggestions: Vec<super::suggestion_cards::Handled>,
 }
 
 fn is_zero(value: &u64) -> bool {
@@ -471,9 +493,12 @@ impl NeedsYouRecord {
 
     fn prune_seen_statuses(&mut self) {
         // The ones seen longest ago go, wherever they stand in the list: a card seen just now may
-        // well be the oldest one.
+        // well be the oldest one. Never one whose answer still has to reach the agent.
+        let over = |note: &StatusNote| {
+            !note.seen_at.is_empty() && !note.is_queued() && note.answer_delivery.is_none()
+        };
         let mut seen: Vec<(i64, String)> = (self.statuses.iter())
-            .filter(|note| !note.seen_at.is_empty())
+            .filter(|note| over(note))
             .map(|note| (at_ms(&note.seen_at), note.id.clone()))
             .collect();
         seen.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
@@ -481,9 +506,9 @@ impl NeedsYouRecord {
         (self.statuses).retain(|note| !gone.iter().any(|(_, id)| *id == note.id));
     }
 
-    /// Marks status `id` seen at `at` (`Some`) or unseen again (`None`, the Inbox's Undo). Returns
-    /// whether it changed.
-    pub(crate) fn set_status_seen(&mut self, id: &str, at: Option<&str>) -> bool {
+    /// Marks status `id` seen at `at` (`Some`) or unseen again (`None`, the Inbox's Undo). `why` is
+    /// what the user said when they dismissed a suggestion. Returns whether it changed.
+    pub(crate) fn set_status_seen(&mut self, id: &str, at: Option<&str>, why: &str) -> bool {
         let Some(note) = self
             .statuses
             .iter_mut()
@@ -496,10 +521,14 @@ impl NeedsYouRecord {
             return false;
         }
         note.seen_at = now;
+        if at.is_none() {
+            note.queued_at.clear();
+            note.answer.clear();
+        }
         if note.is_suggestion() {
             match at {
                 Some(at) => {
-                    let handled = super::suggestions::Handled::dismissed(note, at);
+                    let handled = super::suggestion_cards::Handled::dismissed(note, why, at);
                     self.keep_handled(handled);
                 }
                 None => self.forget_handled(id),
@@ -509,7 +538,7 @@ impl NeedsYouRecord {
         true
     }
 
-    /// Takes status `id` away (the agent's `needs-you drop S3`). Returns whether one was there.
+    /// Takes status `id` away. Returns whether one was there.
     pub(crate) fn drop_status(&mut self, id: &str) -> bool {
         let before = self.statuses.len();
         self.statuses
@@ -937,11 +966,17 @@ pub(crate) fn is_snooze_active(until: Option<&str>) -> bool {
 /// Whether the session has a to-do or a to-do style status the Inbox may list.
 pub(crate) fn has_any(session: &Value) -> bool {
     let record = NeedsYouRecord::of(session);
-    !record.open.is_empty() || record.statuses.iter().any(|note| note.seen_at.is_empty())
+    !record.open.is_empty()
+        || (record.statuses.iter()).any(|note| note.seen_at.is_empty() && !note.is_held())
 }
 
 /// How many to-dos wait on the user in this session (the pink dot counts them; snoozed ones stay out).
 pub(crate) fn open_count(session: &Value) -> usize {
+    waiting_items(session).len()
+}
+
+/// The to-dos [`open_count`] counts, in the order they were asked.
+pub(crate) fn waiting_items(session: &Value) -> Vec<&Value> {
     // A to-do whose Inbox ping was marked read (`needs-you:<tag>`) leaves the pink dot's count too
     // (gx-chat-core extras/inbox_pings.rs, where the decision lives).
     let read: Vec<String> = crate::session_chat_open_questions::read_ping_keys(session)
@@ -951,16 +986,14 @@ pub(crate) fn open_count(session: &Value) -> usize {
     session
         .pointer(&format!("/runtimeSettings/{RUNTIME_KEY}/open"))
         .and_then(Value::as_array)
-        .map_or(0, |items| {
-            items
-                .iter()
-                .filter(|item| !is_snooze_active(item.get("snoozedUntil").and_then(Value::as_str)))
-                .filter(|item| {
-                    let tag = item.get("tag").and_then(Value::as_str).unwrap_or_default();
-                    tag.is_empty() || !read.iter().any(|known| known.eq_ignore_ascii_case(tag))
-                })
-                .count()
+        .into_iter()
+        .flatten()
+        .filter(|item| !is_snooze_active(item.get("snoozedUntil").and_then(Value::as_str)))
+        .filter(|item| {
+            let tag = item.get("tag").and_then(Value::as_str).unwrap_or_default();
+            tag.is_empty() || !read.iter().any(|known| known.eq_ignore_ascii_case(tag))
         })
+        .collect()
 }
 
 /// Whether a to-do of this session was waiting on the user at `since_ms` (epoch ms): one still
@@ -1055,14 +1088,14 @@ pub(crate) fn frame_value(record: &NeedsYouRecord) -> Value {
         // To-do style statuses (`StatusNote`), unseen and recently seen: the Inbox's Statuses
         // section and Recent (gx-chat-core extras/inbox_statuses.rs). A key of its own, so an
         // older client, which reads `items` only, never shows one as an ask.
-        "statuses": record.statuses.iter().map(|note| {
+        "statuses": record.statuses.iter().filter(|note| !note.is_held()).map(|note| {
             let mut value = json!({
                 "id": note.id,
                 "title": note.title,
                 "sentAt": note.sent_at,
             });
             for (key, words) in [
-                ("detail", &note.detail),
+                ("detail", &note.whole_detail()),
                 ("thread", &note.thread),
                 ("seenAt", &note.seen_at),
                 ("kind", &note.kind),
@@ -1088,11 +1121,22 @@ pub(crate) fn frame_value(record: &NeedsYouRecord) -> Value {
                     "url": action.url,
                 });
             }
-            // How many threads sent the same suggestion, when more than one did.
-            if note.reported_by.len() > 1 {
-                value["times"] = json!(note.reported_by.len());
+            // How many agents came across the same thing, when more than one did, and what the
+            // card holds beside its own words (suggestion_cards.rs).
+            if note.times() > 1 {
+                value["times"] = json!(note.times());
             }
-            // This gxserver takes a suggestion's Do it and Reply (`op: "do" | "reply"`), so its
+            if let Some(reports) = note.reports_json(&record.statuses) {
+                value["reports"] = reports;
+                value["words"] = json!(note.detail);
+            }
+            if note.is_queued() {
+                value["queuedAt"] = json!(note.queued_at);
+            }
+            if !note.raised_at.is_empty() {
+                value["raisedAt"] = json!(note.raised_at);
+            }
+            // This gxserver takes a suggestion's Queue it and Reply (`op: "do" | "reply"`), so its
             // card offers them; an older one never says so and its card keeps Seen.
             if note.is_suggestion() && note.seen_at.is_empty() {
                 value["answerable"] = json!(true);
@@ -1104,6 +1148,11 @@ pub(crate) fn frame_value(record: &NeedsYouRecord) -> Value {
             }
             value
         }).collect::<Vec<_>>(),
+        // This gxserver queues suggestions and sends them together, and takes `op:
+        // "sendQueued"` (suggestion_queue.rs).
+        "queuesSuggestions": true,
+        // This gxserver keeps why the user dismissed a suggestion (`op: "seen"` with `text`).
+        "dismissReasons": true,
         // This gxserver keeps the Inbox's Review section (review.rs); an older one never says so
         // and its clients offer no Approve.
         "review": {

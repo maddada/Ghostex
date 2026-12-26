@@ -21,13 +21,13 @@ use crate::app::window::{ProjectEdit, new_project_folder, new_project_parent_bes
 /// The folder new projects go in, and whether the first one made there saves it as the Default
 /// projects folder, as in Add Project.
 #[derive(Clone)]
-struct Parent {
-    folder: String,
+pub(super) struct Parent {
+    pub(super) folder: String,
     save: bool,
 }
 
 /// The folder with `~` written out.
-fn in_home(path: &str) -> String {
+pub(super) fn in_home(path: &str) -> String {
     let home = gpui_home_dir();
     match path.strip_prefix("~/") {
         Some(rest) => home.join(rest).to_string_lossy().into_owned(),
@@ -36,7 +36,7 @@ fn in_home(path: &str) -> String {
 }
 
 impl GhostexGpuiApp {
-    pub(super) fn gx_air_new_project(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn gx_air_projects_parent(&mut self) -> Parent {
         let settings = crate::shared_settings::shared_sidebar_settings_snapshot();
         let default_folder = settings
             .object()
@@ -44,7 +44,7 @@ impl GhostexGpuiApp {
             .and_then(Value::as_str)
             .map(str::trim)
             .filter(|folder| !folder.is_empty());
-        let parent = match default_folder {
+        match default_folder {
             Some(folder) => Parent {
                 folder: folder.to_string(),
                 save: false,
@@ -53,7 +53,11 @@ impl GhostexGpuiApp {
                 folder: new_project_parent_beside(self.gx_store_new_project_placement(None).1),
                 save: true,
             },
-        };
+        }
+    }
+
+    pub(super) fn gx_air_new_project(&mut self, cx: &mut Context<Self>) {
+        let parent = self.gx_air_projects_parent();
         let subject = Subject::New {
             parent: parent.folder.clone(),
             projects: self.gx_air.sidebar.list.all().count(),
@@ -132,12 +136,38 @@ impl GhostexGpuiApp {
             })
     }
 
-    /// The project with its folder, its face and its first coordinator.
     fn gx_air_make_project(&mut self, parent: &Parent, made: NameAndFace, cx: &mut Context<Self>) {
+        self.gx_air_add_project(
+            parent,
+            made,
+            None,
+            |app, result, cx| match result {
+                Ok(()) => {
+                    let open = app.native_app_modal.as_ref();
+                    if open.is_some_and(|modal| modal.kind == GpuiAppModalKind::NameAndFace) {
+                        app.close_native_app_modal_from_bridge(cx);
+                    }
+                }
+                Err(error) => app.name_and_face_refused(error, cx),
+            },
+            cx,
+        );
+    }
+
+    /// The project with its folder, its face and its first coordinator, which starts on `request` when
+    /// there is one.
+    pub(super) fn gx_air_add_project(
+        &mut self,
+        parent: &Parent,
+        made: NameAndFace,
+        request: Option<String>,
+        done: impl FnOnce(&mut Self, Result<(), String>, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
         let folder = new_project_folder(&parent.folder, &made.name);
         if self.has_project_in(&folder) {
             let taken = tr("There is a project with this name already. Choose another name.");
-            return self.name_and_face_refused(taken.to_string(), cx);
+            return done(self, Err(taken.to_string()), cx);
         }
         let space_id = self.gx_store_new_project_placement(None).0.space_id;
         let params = json!({
@@ -147,6 +177,7 @@ impl GhostexGpuiApp {
                 "saveDefaultFolder": parent.save.then_some(&parent.folder),
                 "spaceId": space_id,
                 "start": "coordinator",
+                "request": request,
             },
         });
         let icon = made.icon;
@@ -156,10 +187,7 @@ impl GhostexGpuiApp {
             params.as_object().unwrap_or(&Default::default()),
             move |app, result, cx| match result {
                 Ok(added) => {
-                    let open = app.native_app_modal.as_ref();
-                    if open.is_some_and(|modal| modal.kind == GpuiAppModalKind::NameAndFace) {
-                        app.close_native_app_modal_from_bridge(cx);
-                    }
+                    done(app, Ok(()), cx);
                     let project_id = added["project"]["projectId"].as_str();
                     if let (Some(project_id), Some(icon)) = (project_id, icon) {
                         let params = json!({ "projectId": project_id, "icon": icon });
@@ -170,7 +198,7 @@ impl GhostexGpuiApp {
                         .detach();
                     }
                 }
-                Err(error) => app.name_and_face_refused(error, cx),
+                Err(error) => done(app, Err(error), cx),
             },
             cx,
         );

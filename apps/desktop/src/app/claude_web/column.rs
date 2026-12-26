@@ -214,7 +214,11 @@ impl GhostexGpuiApp {
         layout: AgentsWorkspaceLayout,
         window: &Window,
     ) -> AnyElement {
-        let outer_rail_edges = self.main_workspace_outer_rail_edges(window);
+        let outer_rail_edges = RailFacingEdges {
+            // Gx Air draws no line between its header and the page.
+            top: self.gx_air_on(),
+            ..self.main_workspace_outer_rail_edges(window)
+        };
         let rail_edges = match layout {
             AgentsWorkspaceLayout::Column { .. } => RailFacingEdges {
                 right: true,

@@ -94,6 +94,7 @@ pub fn before_compose(state: &mut ChatState, context: &ChatContext) {
                 .arm_once(TIMER_LEFT_QUEUE, context.now_ms, remaining.max(1) as f64);
         }
     }
+    crate::session::unrecorded::settle(state, context);
     if crate::session::answer_echoes::waiting(state) {
         let against = reconciled(state, &mut transcript);
         crate::session::answer_echoes::settle(state, context, against);

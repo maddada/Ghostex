@@ -638,7 +638,7 @@ impl SessionChatQueueRuntime {
                 .deliverable_head()
                 .map_or(Assessment::Skip, |head| hold(head, WaitReason::Starting));
         }
-        let Ok(Some(session)) = repository.get_session(project_id, session_id) else {
+        let Ok(Some(session)) = repository.get_shared_session(project_id, session_id) else {
             self.reset_gate(key);
             return Assessment::Skip;
         };

@@ -5,6 +5,7 @@
 use ghostex_gx_chat_core::extras::inbox_hints::PINGS_READ;
 use ghostex_gx_chat_core::extras::page_menu::{self, PageAction};
 use ghostex_gx_core::{InboxList, InboxMark, InboxProject, InboxStepId, MachineId, SessionKey};
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Bounds, Context, InteractiveElement as _, IntoElement as _,
     StatefulInteractiveElement as _, Styled as _, Window, point, px,
@@ -107,7 +108,7 @@ pub(super) fn item_menu(
     let done = |rows: Vec<Value>| {
         let rows = headed(rows);
         if page_on_screen && on_this_client(PageAction::Reload) {
-            add_reload(rows)
+            add_page_on_screen_rows(rows)
         } else {
             rows
         }
@@ -141,6 +142,21 @@ pub(super) fn item_menu(
             "command": write("forAgents"),
         })
     });
+    // What its row has no button for: Always allow.
+    let mut more_answers: Vec<Value> = (row["answers"].as_array().into_iter().flatten())
+        .filter(|answer| !on_screen && !answered && answer["role"] == "more")
+        .filter_map(|answer| {
+            let label = text(answer, "label");
+            let mut entry = item(label, "check", run("answered", label, &answer["command"]))?;
+            // A plain check would say that it is on.
+            entry["iconPath"] = json!("titlebar/shield-check.svg");
+            entry["tooltip"] = answer["description"].clone();
+            Some(entry)
+        })
+        .collect();
+    if !more_answers.is_empty() {
+        more_answers.push(json!({ "separator": true }));
+    }
     let menu = (row["pageRows"].as_array())
         .or_else(|| row["menu"].as_array())
         .filter(|_| !answered);
@@ -154,7 +170,8 @@ pub(super) fn item_menu(
         let (_, page) = page_menu::row_entries(row);
         let elsewhere = json!({ "label": page_menu::ELSEWHERE, "heading": true });
         return done(
-            (dismiss.into_iter())
+            (more_answers.into_iter())
+                .chain(dismiss)
                 .chain([elsewhere])
                 .chain(item("Show in chat", "message-share", chat))
                 .chain(page_rows(&page))
@@ -223,7 +240,9 @@ pub(super) fn item_menu(
         json!({ "label": "Remove", "icon": "trash", "command": remove })
     });
     done(
-        rows.chain(own_page)
+        (more_answers.into_iter())
+            .chain(rows)
+            .chain(own_page)
             .chain(for_agents)
             .chain(remove)
             .collect(),
@@ -288,27 +307,33 @@ fn page_rows(entries: &[Value], session: &SessionKey, row: &Value) -> Vec<Value>
         .collect()
 }
 
-/// Puts Reload last under More, as the open page's own menu has it (`page_menu::more`).
-fn add_reload(mut rows: Vec<Value>) -> Vec<Value> {
-    let action = PageAction::Reload;
-    let more = (rows.iter_mut()).find(|row| row["label"] == PageAction::More.label());
-    if let Some(more) = more.and_then(|more| more["children"].as_array_mut()) {
-        more.push(json!({
+/// Puts Export as PDF and Reload under More where the open page's own menu has them
+/// (`page_menu::more`).
+fn add_page_on_screen_rows(mut rows: Vec<Value>) -> Vec<Value> {
+    let entry = |action: PageAction, op: &str| {
+        json!({
             "label": action.label(),
             "iconPath": action.icon(),
             "tooltip": action.hint(),
-            "command": { "type": "inboxMenu", "op": "reloadPage" },
-        }));
+            "command": { "type": "inboxMenu", "op": op },
+        })
+    };
+    let more = (rows.iter_mut()).find(|row| row["label"] == PageAction::More.label());
+    if let Some(more) = more.and_then(|more| more["children"].as_array_mut()) {
+        let export = (more.iter()).position(|row| row["label"] == PageAction::Export.label());
+        let at = export.map_or(more.len(), |at| at + 1);
+        more.insert(at, entry(PageAction::ExportPdf, "exportPagePdf"));
+        more.push(entry(PageAction::Reload, "reloadPage"));
     }
     rows
 }
 
-/// Share link, Import answers and Reload need the app.
+/// Share link, Import answers, Export as PDF and Reload need the app.
 pub(crate) fn on_this_client(action: PageAction) -> bool {
     !cfg!(ghostex_web)
         || !matches!(
             action,
-            PageAction::ShareLink | PageAction::Import | PageAction::Reload
+            PageAction::ShareLink | PageAction::Import | PageAction::ExportPdf | PageAction::Reload
         )
 }
 
@@ -391,16 +416,17 @@ fn sweep_command(sweep: InboxSweep) -> Value {
 
 /// The ⋯ of Suggestions, which are every project's.
 pub(super) fn suggestions_menu<'a>(
-    mut projects: impl Iterator<Item = &'a InboxProject>,
+    projects: impl Iterator<Item = &'a InboxProject> + Clone,
 ) -> Vec<Value> {
-    let sweep = InboxSweep::DismissSuggestions;
-    if !projects.any(|project| can_sweep(project, sweep)) {
-        return Vec::new();
-    }
-    let (label, icon) = sweep.menu_row();
-    let mut command = sweep_command(sweep);
-    command["all"] = json!(true);
-    vec![json!({ "label": label, "icon": icon, "tooltip": sweep.hint(), "command": command })]
+    (InboxSweep::FOR_SUGGESTIONS.into_iter())
+        .filter(|sweep| projects.clone().any(|project| can_sweep(project, *sweep)))
+        .map(|sweep| {
+            let (label, icon) = sweep.menu_row();
+            let mut command = sweep_command(sweep);
+            command["all"] = json!(true);
+            json!({ "label": label, "icon": icon, "tooltip": sweep.hint(), "command": command })
+        })
+        .collect()
 }
 
 /// The top bar's ⋯: what goes for every project shown.
@@ -487,12 +513,12 @@ impl InboxPage {
         );
     }
 
-    /// The ⋯ at the end of a row, there while the pointer is on the row (`group`) or the keyboard
-    /// on the button. It opens `items` under it.
+    /// The ⋯ at the end of a row: always there without a `group`, else while the pointer is on the
+    /// row (`group`) or the keyboard on the button. It opens `items` under it.
     pub(super) fn more_button(
         &self,
         id: gpui::SharedString,
-        group: gpui::SharedString,
+        group: Option<gpui::SharedString>,
         items: Vec<Value>,
         p: &ModalPalette,
         cx: &mut Context<Self>,
@@ -502,8 +528,11 @@ impl InboxPage {
         let (raised, ring) = (p.raised, p.focus_border);
         gpui_component::ElementExt::on_prepaint(
             icon_button(id.clone(), "titlebar/dots.svg", "More", p)
-                .invisible()
-                .group_hover(group, |button| button.visible())
+                .when_some(group, |button, group| {
+                    button
+                        .invisible()
+                        .group_hover(group, |button| button.visible())
+                })
                 .focus_visible(move |button| {
                     button
                         .visible()
@@ -621,6 +650,12 @@ impl GhostexGpuiApp {
                 if let Some(inbox) = inbox.cloned() {
                     inbox.update(cx, |inbox, cx| inbox.reload_live_page(cx));
                 }
+            }
+            #[cfg(not(ghostex_web))]
+            "exportPagePdf" => {
+                let inbox = self.islands_inbox().or(self.inbox_takeover.as_ref());
+                let surface = inbox.and_then(|inbox| inbox.read(cx).live_page_on_screen());
+                self.export_page_as_pdf(surface, cx);
             }
             "restore" => self.inbox_run_restore(text(command, "key"), cx),
             "pageMenu" => self.run_inbox_page_action(machine, command, cx),

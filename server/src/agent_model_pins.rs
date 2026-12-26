@@ -2,6 +2,8 @@
 //!
 //! CDXC:AgentProviders 2026-10-07 DECISION:
 //! User: the chat's model pill must show the model at once, because "if we don't have the model name showing and show a skeleton, the user will be afraid to hit Enter". Ghostex pins `--model`/`--effort` at create, resume and wake: "we pin based on what the user last selected basically u know? (unless he picks a model just for a session then we don't save that one). Also for cursor u can do last used I think they dont have selecting model for 1 session only." When the agent's own settings file changes outside Ghostex, the next launch is not pinned and the agent's own report becomes the new default. The pin is launch evidence the agent obeys, so the pill names the model the agent runs; nothing is guessed from settings files (CDXC:AgentScreenDetection 2026-10-04), whose values are only compared to see that they changed.
+//! CDXC:AgentProviders 2026-12-26 DECISION:
+//! User (Q3058, GitHub #2640, "Should Hermes start on its own model?"): "Yes". Hermes starts on the model in its own settings (`model.default` in its config.yaml) unless the user chose one in Settings > Agents; Ghostex remembers no last-used model for it. This narrows the 2026-10-07 decision above for Hermes only ([`starts_on_own_default`]).
 //! SEE-ALSO: agents/launch_plan.rs (create), agents/resume_plan.rs (resume and wake), session_chat_codex_picker.rs (a chat pick records the default), session_chat_options/detector.rs (a live report teaches it), session_chat_options/launch_selection.rs (the pill's launch value and labels).
 
 use std::{
@@ -11,6 +13,10 @@ use std::{
     sync::{Mutex, OnceLock},
 };
 
+use ghostex_gx_protocol::agent_presets::{
+    is_neon_hub, preset_agent_family, NEON_HUB_AGENT_ID, NEON_HUB_DEFAULT_MODEL,
+    NEON_HUB_DEFAULT_MODEL_LABEL,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
@@ -133,7 +139,10 @@ pub(crate) fn launchable_model(family: &str, model: &str) -> bool {
         "cursor" => trimmed
             .chars()
             .all(|ch| ch.is_ascii_graphic() && !ch.is_ascii_uppercase()),
-        _ => !ghostex_gx_chat_core::menus::catalog::is_placeholder_model_value(trimmed),
+        _ => {
+            !ghostex_gx_chat_core::menus::catalog::is_placeholder_model_value(trimmed)
+                && ghostex_gx_protocol::agent_presets::agent_offers_model(family, trimmed)
+        }
     }
 }
 
@@ -153,14 +162,15 @@ fn sanitize_pin(pin: &mut ModelPin) -> bool {
 
 /// Drops remembered models the agent's CLI refuses, and strips poisoned placeholder labels
 /// (such as `"Default (recommended)"`), so a pin learned before [`launchable_model`] or from an
-/// unresolved ACP alias stops poisoning launches or labels. Answers whether anything changed.
+/// unresolved ACP alias stops poisoning launches or labels. Also drops the default remembered for
+/// Hermes before [`starts_on_own_default`]. Answers whether anything changed.
 fn drop_unlaunchable_pins(file: &mut PinFile) -> bool {
     let defaults = file.defaults.len();
     let sessions = file.sessions.len();
     let coordinators = file.coordinators.len();
     let mut sanitized = false;
     file.defaults.retain(|family, default| {
-        if !launchable_model(family, &default.pin.model) {
+        if starts_on_own_default(family) || !launchable_model(family, &default.pin.model) {
             return false;
         }
         sanitized |= sanitize_pin(&mut default.pin);
@@ -243,6 +253,12 @@ pub(crate) fn set_synced_default(family: &str, pin: Option<&Value>) {
     }
 }
 
+/// Hermes starts on its own configured model, so no default is remembered for it
+/// (CDXC:AgentProviders 2026-12-26 above).
+fn starts_on_own_default(family: &str) -> bool {
+    pin_family(family) == Some("hermes-agent")
+}
+
 /// The agent families whose launch Ghostex pins.
 pub(crate) fn pin_family(family: &str) -> Option<&'static str> {
     match family.trim().to_ascii_lowercase().as_str() {
@@ -256,8 +272,33 @@ pub(crate) fn pin_family(family: &str) -> Option<&'static str> {
         "omp" => Some("omp"),
         "hermes" | "hermes-agent" => Some("hermes-agent"),
         "opencode" => Some("opencode"),
+        NEON_HUB_AGENT_ID => Some(NEON_HUB_AGENT_ID),
         _ => None,
     }
+}
+
+/// The key the default model of agent `agent_id`, which runs `family`, is kept under: its family,
+/// except Neon Hub, whose default is its own.
+///
+/// CDXC:AgentProviders 2026-12-22 WHY:
+/// Every configuration of a family shares that family's default model. Neon Hub runs OpenCode on one provider, so a shared default would start Neon Hub on another provider's model and plain OpenCode on the gateway's. Only new-session defaults split: what a conversation last ran stays under its family (`session_choice`), as the CLI is the same.
+pub(crate) fn default_key<'a>(agent_id: &str, family: &'a str) -> &'a str {
+    if is_neon_hub(agent_id) {
+        NEON_HUB_AGENT_ID
+    } else {
+        family
+    }
+}
+
+/// [`default_key`] for a stored session.
+pub(crate) fn session_default_key<'a>(session: &Value, family: &'a str) -> &'a str {
+    default_key(
+        session
+            .get("agentId")
+            .and_then(Value::as_str)
+            .unwrap_or_default(),
+        family,
+    )
 }
 
 /// Settings key for per-agent explicit default model overrides (`{ "<family>": "<modelValue>" }`).
@@ -363,7 +404,9 @@ pub(crate) fn explicit_settings_default_model(
 ///   2. Remembered "last used" choice picked in a chat (`launch_default(family)`)
 ///   3. For Codex, the model its own `config.toml` names (`codex_config_default_model`)
 ///   4. Concrete default from the agent's live model list (`preferred_default_model`), except
-///      OpenCode, whose own default is that model already, so its launch is left alone.
+///      OpenCode, whose own default is that model already, so its launch is left alone, and
+///      Neon Hub, which starts on `NEON_HUB_DEFAULT_MODEL`.
+/// - Hermes takes only the first of these, else `None`: it starts on its own configured model.
 ///
 /// A saved pick (1 and 2) starts on the newest version of its family this computer lists
 /// (agent_model_follow.rs).
@@ -473,8 +516,16 @@ pub(crate) fn launch_default_and_saved_pick(
     }
     // Cursor's `--model` flag rewrites `~/.cursor/cli-config.json` and rejects non-CLI names
     // (CDXC:AgentProviders 2026-11-05), so never force a hard-coded fallback at launch.
-    if matches!(family, "cursor" | "opencode") {
+    if matches!(family, "cursor" | "opencode" | "hermes-agent") {
         return None;
+    }
+    if is_neon_hub(family) {
+        let pin = ModelPin {
+            model: NEON_HUB_DEFAULT_MODEL.to_string(),
+            model_label: Some(NEON_HUB_DEFAULT_MODEL_LABEL.to_string()),
+            ..ModelPin::default()
+        };
+        return Some((pin, None));
     }
     // Wait until pins are initialized in production so unit tests that don't seed pins keep their
     // minimal command assertions unless they test Claude/Codex/Antigravity explicit launches.
@@ -589,11 +640,20 @@ pub(crate) fn preview_launch_default(
             pin.effort_label,
         ));
     }
-    // 3. Families that don't force `--model` at launch (Cursor, OpenCode): surface their own
+    // 3. Families that don't force `--model` at launch (Cursor, OpenCode, Hermes): surface their own
     //    configured default for instant display without pinning the CLI command.
     if family == "cursor" {
         if let Some((model, effort)) = cursor_config_default_model() {
             return Some(enriched_preview_pin(family, model, effort, None, None));
+        }
+    }
+    if family == "hermes-agent" {
+        if let Some((model, effort)) =
+            crate::session_chat_hermes_status::hermes_config_default(command)
+        {
+            // Hermes' own name for it, as its model picker and status bar show.
+            let label = Some(model.clone());
+            return Some(enriched_preview_pin(family, model, effort, label, None));
         }
     }
     if family == "opencode" {
@@ -623,9 +683,9 @@ fn session_key(project_id: &str, session_id: &str) -> String {
 
 /// The default a new session of this family starts on, or `None` when none is known yet or the
 /// agent's settings file changed since it was learned (that launch runs the agent's own default
-/// and teaches the new one).
+/// and teaches the new one). Always `None` for Hermes, which starts on its own.
 pub(crate) fn launch_default(family: &str) -> Option<ModelPin> {
-    let family = pin_family(family)?;
+    let family = pin_family(family).filter(|family| !starts_on_own_default(family))?;
     let remembered = store().lock().ok()?.file.defaults.get(family).cloned()?;
     (remembered.settings == settings_snapshot(family)
         && launchable_model(family, &remembered.pin.model))
@@ -833,9 +893,10 @@ fn remembered_label(family: &str, pick: impl Fn(&ModelPin) -> Option<String>) ->
         })
 }
 
-/// A chat pick saved as the agent's default.
+/// A chat pick saved as the agent's default. Nothing is kept for Hermes, also not a default an
+/// older Ghostex on another computer syncs here.
 pub(crate) fn record_default(family: &str, pin: ModelPin) {
-    let Some(family) = pin_family(family) else {
+    let Some(family) = pin_family(family).filter(|family| !starts_on_own_default(family)) else {
         return;
     };
     let settings = settings_snapshot(family);
@@ -1012,7 +1073,15 @@ pub(crate) const COORDINATOR_LAST_MODEL_KEY: &str = "useLastModel";
 
 /// Whether a coordinator of `family` starts on a chosen model, so one is worth remembering.
 fn coordinator_family_takes_model(family: &str) -> bool {
-    ghostex_gx_chat_core::protocol::coordinator_launch_takes_model(family)
+    ghostex_gx_chat_core::protocol::coordinator_launch_takes_model(
+        preset_agent_family(family).unwrap_or(family),
+    )
+}
+
+fn coordinator_family_takes_effort(family: &str) -> bool {
+    ghostex_gx_chat_core::protocol::coordinator_launch_takes_effort(
+        preset_agent_family(family).unwrap_or(family),
+    )
 }
 
 /// The model and effort the user last switched a coordinator of `family` to, if any.
@@ -1036,7 +1105,7 @@ pub(crate) fn record_coordinator_choice(family: &str, mut pin: ModelPin) {
     if !coordinator_family_takes_model(family) || !launchable_model(family, &pin.model) {
         return;
     }
-    if !ghostex_gx_chat_core::protocol::coordinator_launch_takes_effort(family) {
+    if !coordinator_family_takes_effort(family) {
         pin.effort = None;
         pin.effort_label = None;
     }
@@ -1058,6 +1127,16 @@ pub(crate) fn record_coordinator_choice(family: &str, mut pin: ModelPin) {
     save(&store);
 }
 
+/// The model a coordinator, Ghostex AI or a GBot on agent `agent_id` starts on when none is named:
+/// its family's catalog default, and for Neon Hub the default its other new chats start on.
+pub(crate) fn coordinator_default_model(agent_id: &str, family: &str) -> Option<String> {
+    let key = default_key(agent_id, family);
+    if is_neon_hub(key) {
+        return resolve_launch_default(key, None).map(|pin| pin.model);
+    }
+    crate::agent_model_catalog::preferred_default_model(key).map(|(model, _, _)| model)
+}
+
 /// A create that asked for it ([`COORDINATOR_LAST_MODEL_KEY`]) starts its coordinator on the
 /// remembered model and effort of its agent instead of the defaults it sent; with nothing
 /// remembered the defaults stay.
@@ -1070,7 +1149,15 @@ pub(crate) fn apply_coordinator_choice(params: &mut Map<String, Value>, family: 
     let Some(family) = family.filter(|_| asked) else {
         return;
     };
-    let Some(pin) = coordinator_choice(family) else {
+    let agent_id = params.get("agentId").and_then(Value::as_str);
+    let family = default_key(agent_id.unwrap_or_default(), family);
+    // The defaults a client sends are its family's, which for Neon Hub is any OpenCode model.
+    let neon_hub_default = || {
+        is_neon_hub(family)
+            .then(|| resolve_launch_default(family, None))
+            .flatten()
+    };
+    let Some(pin) = coordinator_choice(family).or_else(neon_hub_default) else {
         return;
     };
     params.insert("agentModel".to_string(), json!(pin.model));
@@ -1083,7 +1170,7 @@ pub(crate) fn apply_coordinator_choice(params: &mut Map<String, Value>, family: 
         .filter(|effort| {
             ghostex_gx_chat_core::menus::orchestrator_effort::orchestrator_may_use(effort)
         })
-        .filter(|_| ghostex_gx_chat_core::protocol::coordinator_launch_takes_effort(family))
+        .filter(|_| coordinator_family_takes_effort(family))
     {
         params.insert("agentEffort".to_string(), json!(effort));
     }
@@ -1104,6 +1191,7 @@ pub(crate) fn record_coordinator_pick(session: &Value, family: &str, model: &str
     if !runtime_is_coordinator(session) {
         return;
     }
+    let family = session_default_key(session, family);
     let project_id = session.get("projectId").and_then(Value::as_str);
     let session_id = session.get("sessionId").and_then(Value::as_str);
     let model = Some(model.trim())
@@ -1183,7 +1271,7 @@ fn observe_coordinator_switch(
     if !switched {
         return;
     }
-    let users_switch = crate::storage::open_gxserver_database(paths)
+    let coordinator = crate::storage::open_gxserver_database(paths)
         .ok()
         .and_then(|db| {
             crate::domain::DomainRepository::new(&db, server_id)
@@ -1191,11 +1279,11 @@ fn observe_coordinator_switch(
                 .ok()
                 .flatten()
         })
-        .is_some_and(|session| {
-            runtime_is_coordinator(&session) && !moved_by_safety_check(family, &session)
+        .filter(|session| {
+            runtime_is_coordinator(session) && !moved_by_safety_check(family, session)
         });
-    if users_switch {
-        record_coordinator_choice(family, pin.clone());
+    if let Some(session) = coordinator {
+        record_coordinator_choice(session_default_key(&session, family), pin.clone());
     }
 }
 
@@ -1236,8 +1324,11 @@ fn session_pin_marker(
 
 /// Claude and Codex learn only from a session started without a pin; a pick in the chat records
 /// its own default. Cursor has no session-only pick, so its last used model is the default:
-/// any session whose report moved away from what it was started on teaches it.
+/// any session whose report moved away from what it was started on teaches it. Hermes never does.
 fn teaches_default(family: &str, marker: Option<&Value>, pin: &ModelPin) -> bool {
+    if starts_on_own_default(family) {
+        return false;
+    }
     let origin = marker
         .and_then(|marker| marker.get("origin"))
         .and_then(Value::as_str);

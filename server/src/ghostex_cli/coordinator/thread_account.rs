@@ -12,8 +12,7 @@
 //! account with the most room (the fuller of its 5h and weekly windows decides, then the weekly
 //! one, then the lower number), and names the pick and why in its receipt. It leaves the choice to
 //! Ghostex when the user pinned an account for new sessions in Settings, when the agent runs on
-//! its own login, and when no account has a reading. A workspace's own Claude accounts stay its
-//! pool.
+//! its own login, and when no account has a reading. A workspace's own accounts stay its pool.
 //!
 //! CDXC:Coordinators 2026-12-01 DECISION:
 //! Ghostex PM, reviewing PR #992: "start-thread should only pick by most room when the user's
@@ -223,9 +222,16 @@ pub(super) fn choose(provider: &str, label: &str, roster: &Value, now: DateTime<
         Some(space) => format!("; from the accounts {space} uses"),
         None => "; from this workspace's accounts".to_string(),
     };
-    // A pinned account for new sessions is the user's own pick.
+    // A workspace that picked its own accounts keeps the thread in that pool.
+    let pool: Vec<&str> = roster["workspaceAccounts"][provider]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    // A pinned account for new sessions is the user's own pick, which a workspace's own accounts go before.
     let rule = &roster["newSessionAccounts"][provider];
-    if rule["rule"] == "pinned" && space.is_none() {
+    if rule["rule"] == "pinned" && space.is_none() && pool.is_empty() {
         return Choice::Left {
             why: format!(
                 "the user pinned an account for new {label} sessions in Settings > Accounts, so it starts on that one"
@@ -233,13 +239,6 @@ pub(super) fn choose(provider: &str, label: &str, roster: &Value, now: DateTime<
             rule: Some("Pinned account"),
         };
     }
-    // A workspace that picked its own Claude accounts keeps the thread in that pool.
-    let pool: Vec<&str> = roster["workspaceAccounts"][provider]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .collect();
     // Usable: ready (signed in, not at a limit), not signed out by a session, and one Ghostex's
     // own switching may pick (never a manual-only account).
     let usable: Vec<Candidate> = rows

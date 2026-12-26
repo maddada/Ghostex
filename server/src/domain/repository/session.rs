@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
-use rusqlite::{params, OptionalExtension, Transaction, TransactionBehavior};
+use rusqlite::{params, Transaction, TransactionBehavior};
 use serde_json::{Map, Value};
 
 static SESSIONS_WRITE_GEN: AtomicU64 = AtomicU64::new(1);
@@ -68,6 +68,7 @@ pub(crate) fn running_sessions_index_stamp(db: &rusqlite::Connection) -> (i64, O
     .unwrap_or((0, None))
 }
 
+use crate::domain::repository::kept_session::{list_kept_sessions, Listed};
 use crate::domain::repository::project::MAX_ID_GENERATION_ATTEMPTS;
 use crate::domain::{
     insert_optional_string, merge_session_update, normalize_create_agent_session_params,
@@ -691,44 +692,12 @@ impl<'a> DomainRepository<'a> {
     ) -> DomainResult<Vec<T>> {
         let mut statement = self
             .db
-            .prepare_cached(
-                r#"
-                SELECT projectId, sessionId, lifecycleState,
-                       CASE WHEN json_type(providerStateJson, '$.lifecycleState') = 'text'
-                            THEN json_extract(providerStateJson, '$.lifecycleState') END,
-                       CASE WHEN json_type(launchSettingsJson, '$.forkedFromSessionId') = 'text'
-                            THEN json_extract(launchSettingsJson, '$.forkedFromSessionId') END,
-                       CASE WHEN json_type(runtimeSettingsJson, '$.forkedFromSessionId') = 'text'
-                            THEN json_extract(runtimeSettingsJson, '$.forkedFromSessionId') END,
-                       CASE WHEN json_type(runtimeSettingsJson, '$.agentSessionId') = 'text'
-                            THEN json_extract(runtimeSettingsJson, '$.agentSessionId') END,
-                       CASE WHEN json_type(runtimeSettingsJson, '$.sessionPersistenceProvider') = 'text'
-                            THEN json_extract(runtimeSettingsJson, '$.sessionPersistenceProvider') END,
-                       CASE WHEN json_type(runtimeSettingsJson, '$.previousAgentSessionIds') = 'array'
-                            THEN json_extract(runtimeSettingsJson, '$.previousAgentSessionIds') END,
-                       restoredFromSessionId, createdAt, lastActiveAt
-                FROM sessions
-                ORDER BY updatedAt DESC, projectId ASC, sessionId ASC
-                "#,
-            )
+            .prepare_cached(&format!(
+                "SELECT {SESSION_FORK_COLUMNS} FROM sessions ORDER BY updatedAt DESC, projectId ASC, sessionId ASC"
+            ))
             .map_err(sql_error)?;
         let rows = statement
-            .query_map([], |row| {
-                Ok(SessionForkRow {
-                    project_id: row.get(0)?,
-                    session_id: row.get(1)?,
-                    lifecycle_state: row.get(2)?,
-                    provider_lifecycle_state: row.get(3)?,
-                    launch_forked_from_session_id: row.get(4)?,
-                    runtime_forked_from_session_id: row.get(5)?,
-                    agent_session_id: row.get(6)?,
-                    session_persistence_provider: row.get(7)?,
-                    previous_agent_session_ids_json: row.get(8)?,
-                    restored_from_session_id: row.get(9)?,
-                    created_at: row.get(10)?,
-                    last_active_at: row.get(11)?,
-                })
-            })
+            .query_map([], SessionForkRow::from_sql)
             .map_err(sql_error)?;
         let mut mapped = Vec::new();
         for row in rows {
@@ -862,50 +831,6 @@ impl<'a> DomainRepository<'a> {
         Ok(ids)
     }
 
-    /// The project's rows that can satisfy `identities_match_strength` for an
-    /// agent identity: same agent session id or same agent session path. A
-    /// superset of the in-memory match (agent-family checks and the
-    /// shared-store carve-out stay with the caller), read without hydrating
-    /// the rest of the project.
-    ///
-    /// CDXC:SessionIdentity 2026-09-11 WHY:
-    /// The live-process identity pass runs on every presentation poll and, while a session's title is still a placeholder, re-hunts a trusted title among the project's other rows each time.
-    /// That hunt hydrated the whole project, 7,000 stopped rows included, for every such session on every poll; it was the largest CPU cost left in gxserver after the presentation reads were scoped.
-    /// SEE-ALSO: `select_trusted_title_for_identity` in agents/identity/trusted_titles.rs and `live_process_identity_update_is_noop` in agents/identity/state_update.rs.
-    pub fn list_sessions_matching_identity(
-        &self,
-        project_id: &str,
-        agent_session_id: Option<&str>,
-        agent_session_path: Option<&str>,
-    ) -> DomainResult<Vec<Value>> {
-        if agent_session_id.is_none() && agent_session_path.is_none() {
-            return Ok(Vec::new());
-        }
-        let mut statement = self
-            .db
-            .prepare(
-                r#"
-                SELECT * FROM sessions
-                WHERE projectId = ?1
-                  AND (trim(json_extract(runtimeSettingsJson, '$.agentSessionId')) = ?2
-                       OR trim(json_extract(runtimeSettingsJson, '$.agentSessionPath')) = ?3)
-                ORDER BY updatedAt DESC, sessionId ASC
-                "#,
-            )
-            .map_err(sql_error)?;
-        let rows = statement
-            .query_map(
-                params![project_id, agent_session_id, agent_session_path],
-                session_row_from_sql,
-            )
-            .map_err(sql_error)?
-            .collect::<std::result::Result<Vec<_>, _>>()
-            .map_err(sql_error)?;
-        rows.into_iter()
-            .map(|row| session_from_row(&self.server_id, row))
-            .collect()
-    }
-
     /// `list_sessions` narrowed to the rows a presentation snapshot can
     /// publish: every row that is not durably `stopped`, plus the stopped rows
     /// `should_include_presentation_session` keeps (pinned, parked, favorite,
@@ -926,6 +851,9 @@ impl<'a> DomainRepository<'a> {
     /// so SQLite can use it. The `+` keeps the planner off the lifecycle index for `stopped`, which
     /// would visit all 10,000+ stopped rows.
     pub fn list_presentation_sessions(&self) -> DomainResult<Vec<Value>> {
+        if let Some(sessions) = self.kept_sessions(Listed::Presented) {
+            return sessions;
+        }
         let mut statement = self
             .db
             .prepare_cached(
@@ -1018,6 +946,11 @@ impl<'a> DomainRepository<'a> {
         &self,
         project_id: Option<&str>,
     ) -> DomainResult<Vec<Value>> {
+        if project_id.is_none() {
+            if let Some(sessions) = self.kept_sessions(Listed::Live) {
+                return sessions;
+            }
+        }
         let rows = if let Some(project_id) = project_id {
             let mut statement = self
                 .db
@@ -1090,71 +1023,43 @@ impl<'a> DomainRepository<'a> {
     }
 
     /// The `running` sessions as `list_sessions_with_lifecycle_state("running")` lists them,
-    /// shared: parsed once and reused while their stored rows are unchanged.
+    /// shared: the same list as last time while none of their rows was written.
     ///
-    /// CDXC:SessionStatus 2026-11-12 WHY:
-    /// Seven background loops (title sync every 1 s, async questions 2 s, self-heal 3 s, fleet status 5 s, stall and open questions 10 s, hookless activity 2 s) each read every running row and parsed its six JSON columns, about 130 full rebuilds a minute on an idle Mac, and that JSON churn was much of gxserver's CPU and freed-page growth. Each call now hashes the stored rows (no JSON parsing) and returns the parsed list from the last call when the hash is unchanged, so a change to any column of any running row, or a row starting or stopping, is seen on the next call as before.
+    /// CDXC:SessionStatus 2026-12-27 WHY:
+    /// Seven background loops (title sync every 1 s, async questions 2 s, self-heal 3 s, fleet status 5 s, stall and open questions 10 s, hookless activity 2 s) ask for this list, and parsing every running row's JSON for each was much of gxserver's CPU. The parsed chats come from `kept_session`, so a change to any column of a running row, or a row starting or stopping, is seen on the next call.
     pub fn running_sessions(&self) -> DomainResult<std::sync::Arc<Vec<Value>>> {
-        use std::sync::{Arc, Mutex, OnceLock};
-        struct Snapshot {
-            database: String,
-            server_id: String,
-            fingerprint: u64,
-            sessions: Arc<Vec<Value>>,
-        }
-        static SNAPSHOT: OnceLock<Mutex<Option<Snapshot>>> = OnceLock::new();
-        let snapshot = SNAPSHOT.get_or_init(|| Mutex::new(None));
-        let database = self.db.path().unwrap_or_default().to_string();
-        let fingerprint = self.running_rows_fingerprint()?;
-        if let Ok(held) = snapshot.lock() {
-            if let Some(held) = held.as_ref().filter(|held| {
-                held.fingerprint == fingerprint
-                    && held.database == database
-                    && held.server_id == self.server_id
-            }) {
-                return Ok(Arc::clone(&held.sessions));
+        use std::sync::{Arc, Mutex};
+        /// The chats the list was made of, and the list.
+        type Made = (Vec<Arc<Value>>, Arc<Vec<Value>>);
+        static LAST: Mutex<Option<Made>> = Mutex::new(None);
+        let Some(chats) = list_kept_sessions(self.db, &self.server_id, Listed::Running) else {
+            return self
+                .read_sessions_with_lifecycle_state("running")
+                .map(Arc::new);
+        };
+        let chats = chats?;
+        let mut last = LAST.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some((made_of, list)) = last.as_ref() {
+            if made_of.len() == chats.len()
+                && made_of.iter().zip(&chats).all(|(a, b)| Arc::ptr_eq(a, b))
+            {
+                return Ok(Arc::clone(list));
             }
         }
-        // Read after the fingerprint: a write in between leaves rows newer than it, which only
-        // makes the next call read again.
-        let sessions = Arc::new(self.read_sessions_with_lifecycle_state("running")?);
-        if let Ok(mut held) = snapshot.lock() {
-            *held = Some(Snapshot {
-                database,
-                server_id: self.server_id.clone(),
-                fingerprint,
-                sessions: Arc::clone(&sessions),
-            });
-        }
-        Ok(sessions)
+        let list = Arc::new(chats.iter().map(|chat| chat.as_ref().clone()).collect());
+        *last = Some((chats, Arc::clone(&list)));
+        Ok(list)
     }
 
-    /// A hash of every stored column of every `running` row, in listing order.
-    fn running_rows_fingerprint(&self) -> DomainResult<u64> {
-        use rusqlite::types::ValueRef;
-        use std::hash::{Hash, Hasher};
-        let mut statement = self
-            .db
-            .prepare_cached(
-                "SELECT * FROM sessions WHERE lifecycleState = 'running' ORDER BY updatedAt DESC, projectId ASC, sessionId ASC",
-            )
-            .map_err(sql_error)?;
-        let columns = statement.column_count();
-        let mut rows = statement.query([]).map_err(sql_error)?;
-        let mut hasher = std::collections::hash_map::DefaultHasher::new();
-        while let Some(row) = rows.next().map_err(sql_error)? {
-            0xff_u8.hash(&mut hasher);
-            for index in 0..columns {
-                match row.get_ref(index).map_err(sql_error)? {
-                    ValueRef::Null => 0_u8.hash(&mut hasher),
-                    ValueRef::Integer(value) => (1_u8, value).hash(&mut hasher),
-                    ValueRef::Real(value) => (2_u8, value.to_bits()).hash(&mut hasher),
-                    ValueRef::Text(bytes) => (3_u8, bytes).hash(&mut hasher),
-                    ValueRef::Blob(bytes) => (4_u8, bytes).hash(&mut hasher),
-                }
-            }
-        }
-        Ok(hasher.finish())
+    /// A list from the chats kept in memory; `None` when it has to be read here.
+    fn kept_sessions(&self, listed: Listed) -> Option<DomainResult<Vec<Value>>> {
+        let sessions = list_kept_sessions(self.db, &self.server_id, listed)?;
+        Some(sessions.map(|sessions| {
+            sessions
+                .iter()
+                .map(|session| session.as_ref().clone())
+                .collect()
+        }))
     }
 
     fn read_sessions_with_lifecycle_state(
@@ -1243,14 +1148,19 @@ impl<'a> DomainRepository<'a> {
     }
 
     pub fn get_session(&self, project_id: &str, session_id: &str) -> DomainResult<Option<Value>> {
-        let row = self
-            .db
-            .prepare_cached("SELECT * FROM sessions WHERE projectId = ?1 AND sessionId = ?2")
-            .map_err(sql_error)?
-            .query_row(params![project_id, session_id], session_row_from_sql)
-            .optional()
-            .map_err(sql_error)?;
-        row.map(|row| session_from_row(&self.server_id, row))
+        let session = self.get_shared_session(project_id, session_id)?;
+        Ok(session.map(std::sync::Arc::unwrap_or_clone))
+    }
+
+    /// `get_session` for a caller that only reads it: a chat read lately comes from memory
+    /// (`kept_session`), and is not copied.
+    pub(crate) fn get_shared_session(
+        &self,
+        project_id: &str,
+        session_id: &str,
+    ) -> DomainResult<Option<std::sync::Arc<Value>>> {
+        super::kept_session::read_stored_session(self.db, &self.server_id, project_id, session_id)?
+            .map(|stored| stored.session)
             .transpose()
     }
 
@@ -1332,11 +1242,14 @@ impl<'a> DomainRepository<'a> {
         ))
     }
 
-    fn create_unique_session_id(&self, project_id: &str) -> DomainResult<String> {
-        let existing = self.existing_session_ids(project_id)?;
+    /// CDXC:SessionIdentity 2026-12-23 WHY:
+    /// The phone finds a session by its id alone, so a new id must be free in every project here.
+    /// Each candidate is looked up, since an import would otherwise load every id on the computer for each session.
+    pub(crate) fn create_unique_session_id(&self, project_id: &str) -> DomainResult<String> {
+        let given_out = self.given_out_session_ids(project_id)?;
         for _ in 0..MAX_ID_GENERATION_ATTEMPTS {
             let candidate = create_session_id();
-            if !existing.contains(&candidate) {
+            if !given_out.contains(&candidate) && !self.session_id_in_use(&candidate)? {
                 return Ok(candidate);
             }
         }
@@ -1345,21 +1258,44 @@ impl<'a> DomainRepository<'a> {
         ))
     }
 
-    fn existing_session_ids(&self, project_id: &str) -> DomainResult<HashSet<String>> {
+    /// Whether a session in any project has this id (`idx_sessions_session_id`).
+    fn session_id_in_use(&self, session_id: &str) -> DomainResult<bool> {
+        self.db
+            .prepare_cached("SELECT 1 FROM sessions WHERE sessionId = ?1")
+            .and_then(|mut statement| statement.exists([session_id]))
+            .map_err(sql_error)
+    }
+
+    /// Every id this project gave out, also for sessions that are gone.
+    fn given_out_session_ids(&self, project_id: &str) -> DomainResult<HashSet<String>> {
         let mut statement = self
             .db
-            .prepare("SELECT sessionId AS id FROM sessions WHERE projectId = ?1 UNION SELECT id FROM id_allocations WHERE kind = 'session' AND parentId = ?2")
+            .prepare("SELECT id FROM id_allocations WHERE kind = 'session' AND parentId = ?1")
             .map_err(sql_error)?;
         let ids = statement
-            .query_map(params![project_id, project_id], |row| {
-                row.get::<_, String>(0)
-            })
+            .query_map([project_id], |row| row.get::<_, String>(0))
             .map_err(sql_error)?
             .collect::<std::result::Result<HashSet<_>, _>>()
             .map_err(sql_error)?;
         Ok(ids)
     }
 }
+
+/// What a fork row (`list_session_fork_rows`) reads of a chat's row.
+pub(crate) const SESSION_FORK_COLUMNS: &str = "projectId, sessionId, lifecycleState,
+    CASE WHEN json_type(providerStateJson, '$.lifecycleState') = 'text'
+         THEN json_extract(providerStateJson, '$.lifecycleState') END AS providerLifecycle,
+    CASE WHEN json_type(launchSettingsJson, '$.forkedFromSessionId') = 'text'
+         THEN json_extract(launchSettingsJson, '$.forkedFromSessionId') END AS launchFork,
+    CASE WHEN json_type(runtimeSettingsJson, '$.forkedFromSessionId') = 'text'
+         THEN json_extract(runtimeSettingsJson, '$.forkedFromSessionId') END AS runtimeFork,
+    CASE WHEN json_type(runtimeSettingsJson, '$.agentSessionId') = 'text'
+         THEN json_extract(runtimeSettingsJson, '$.agentSessionId') END AS agentSession,
+    CASE WHEN json_type(runtimeSettingsJson, '$.sessionPersistenceProvider') = 'text'
+         THEN json_extract(runtimeSettingsJson, '$.sessionPersistenceProvider') END AS persistence,
+    CASE WHEN json_type(runtimeSettingsJson, '$.previousAgentSessionIds') = 'array'
+         THEN json_extract(runtimeSettingsJson, '$.previousAgentSessionIds') END AS previousAgentSessions,
+    restoredFromSessionId, createdAt, lastActiveAt, updatedAt";
 
 struct SessionForkRow {
     project_id: String,
@@ -1376,6 +1312,31 @@ struct SessionForkRow {
     restored_from_session_id: Option<String>,
     created_at: Option<String>,
     last_active_at: Option<String>,
+}
+
+impl SessionForkRow {
+    fn from_sql(row: &rusqlite::Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            project_id: row.get("projectId")?,
+            session_id: row.get("sessionId")?,
+            lifecycle_state: row.get("lifecycleState")?,
+            provider_lifecycle_state: row.get("providerLifecycle")?,
+            launch_forked_from_session_id: row.get("launchFork")?,
+            runtime_forked_from_session_id: row.get("runtimeFork")?,
+            agent_session_id: row.get("agentSession")?,
+            session_persistence_provider: row.get("persistence")?,
+            previous_agent_session_ids_json: row.get("previousAgentSessions")?,
+            restored_from_session_id: row.get("restoredFromSessionId")?,
+            created_at: row.get("createdAt")?,
+            last_active_at: row.get("lastActiveAt")?,
+        })
+    }
+}
+
+/// One fork row (`SESSION_FORK_COLUMNS`) as `list_session_fork_rows` gives it.
+pub(crate) fn read_session_fork_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
+    session_fork_row_value("", SessionForkRow::from_sql(row)?)
+        .map_err(|_| rusqlite::Error::InvalidQuery)
 }
 
 fn session_fork_row_value(server_id: &str, row: SessionForkRow) -> DomainResult<Value> {

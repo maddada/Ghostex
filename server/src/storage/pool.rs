@@ -12,7 +12,8 @@ use std::{
 use anyhow::{Context, Result};
 use rusqlite::Connection;
 
-use super::apply_wal_durability;
+use super::kept_rows::RowWrites;
+use super::{apply_wal_durability, sort_in_memory};
 
 /// The busy wait every borrow gets unless it asks for its own: spent in turn (`fair_busy`). A pooled connection is reset to it on each borrow, because a caller may have changed it for its own statements.
 pub(super) const DEFAULT_BUSY_TIMEOUT: Duration = Duration::from_millis(5_000);
@@ -29,9 +30,12 @@ const POOLED_CONNECTION_IDLE_TTL: Duration = Duration::from_secs(60);
 const POOLED_STATEMENT_CACHE_CAPACITY: usize = 64;
 
 struct PooledConnection {
+    /// Before `connection`, so a connection is unfollowed before its handle is free for another one.
+    row_writes: Arc<RowWrites>,
     connection: Connection,
     work_items_dirty: Arc<AtomicBool>,
     coordinator_threads_dirty: Arc<AtomicBool>,
+    remote_threads_dirty: Arc<AtomicBool>,
     sessions_dirty: Arc<AtomicBool>,
     notification_feed_dirty: Arc<AtomicBool>,
     last_used: Instant,
@@ -53,8 +57,10 @@ pub struct GxserverDatabase {
     connection: Option<Connection>,
     work_items_dirty: Arc<AtomicBool>,
     coordinator_threads_dirty: Arc<AtomicBool>,
+    remote_threads_dirty: Arc<AtomicBool>,
     sessions_dirty: Arc<AtomicBool>,
     notification_feed_dirty: Arc<AtomicBool>,
+    row_writes: Arc<RowWrites>,
     path: PathBuf,
 }
 
@@ -87,11 +93,15 @@ impl GxserverDatabase {
     }
 
     fn release_marks(&self) {
+        self.row_writes.finish();
         if self.work_items_dirty.swap(false, Ordering::AcqRel) {
             crate::coordinators::note_work_items_write_finished();
         }
         if self.coordinator_threads_dirty.swap(false, Ordering::AcqRel) {
             crate::coordinators::note_coordinator_threads_write_finished();
+        }
+        if self.remote_threads_dirty.swap(false, Ordering::AcqRel) {
+            crate::coordinators::note_remote_threads_write_finished();
         }
         if self.sessions_dirty.swap(false, Ordering::AcqRel) {
             crate::domain::note_sessions_write_finished();
@@ -125,8 +135,10 @@ impl Drop for GxserverDatabase {
             connection,
             work_items_dirty: Arc::clone(&self.work_items_dirty),
             coordinator_threads_dirty: Arc::clone(&self.coordinator_threads_dirty),
+            remote_threads_dirty: Arc::clone(&self.remote_threads_dirty),
             sessions_dirty: Arc::clone(&self.sessions_dirty),
             notification_feed_dirty: Arc::clone(&self.notification_feed_dirty),
+            row_writes: Arc::clone(&self.row_writes),
             last_used: now,
         };
         let path = std::mem::take(&mut self.path);
@@ -182,23 +194,29 @@ pub(super) fn borrow_gxserver_database(
         mut connection,
         work_items_dirty,
         coordinator_threads_dirty,
+        remote_threads_dirty,
         sessions_dirty,
         notification_feed_dirty,
+        row_writes,
     ) = match pooled {
         Some(pooled) => (
             pooled.connection,
             pooled.work_items_dirty,
             pooled.coordinator_threads_dirty,
+            pooled.remote_threads_dirty,
             pooled.sessions_dirty,
             pooled.notification_feed_dirty,
+            pooled.row_writes,
         ),
         None => {
             let mut connection = open_unpooled_gxserver_database(path, busy_timeout)?;
             connection.set_prepared_statement_cache_capacity(POOLED_STATEMENT_CACHE_CAPACITY);
             let work_items_dirty = Arc::new(AtomicBool::new(false));
             let coordinator_threads_dirty = Arc::new(AtomicBool::new(false));
+            let remote_threads_dirty = Arc::new(AtomicBool::new(false));
             let sessions_dirty = Arc::new(AtomicBool::new(false));
             let notification_feed_dirty = Arc::new(AtomicBool::new(false));
+            let row_writes = RowWrites::of(&connection);
             // A write that commits or rolls back ends its thread's turn in the busy queue.
             connection.commit_hook(Some(|| {
                 super::fair_busy::release_current_thread();
@@ -206,15 +224,21 @@ pub(super) fn borrow_gxserver_database(
             }))?;
             let dirty_for_rollback = Arc::clone(&work_items_dirty);
             let threads_dirty_for_rollback = Arc::clone(&coordinator_threads_dirty);
+            let remote_threads_dirty_for_rollback = Arc::clone(&remote_threads_dirty);
             let sessions_dirty_for_rollback = Arc::clone(&sessions_dirty);
             let notif_dirty_for_rollback = Arc::clone(&notification_feed_dirty);
+            let row_writes_for_rollback = Arc::clone(&row_writes);
             connection.rollback_hook(Some(move || {
                 super::fair_busy::release_current_thread();
+                row_writes_for_rollback.finish();
                 if dirty_for_rollback.swap(false, Ordering::AcqRel) {
                     crate::coordinators::note_work_items_write_finished();
                 }
                 if threads_dirty_for_rollback.swap(false, Ordering::AcqRel) {
                     crate::coordinators::note_coordinator_threads_write_finished();
+                }
+                if remote_threads_dirty_for_rollback.swap(false, Ordering::AcqRel) {
+                    crate::coordinators::note_remote_threads_write_finished();
                 }
                 if sessions_dirty_for_rollback.swap(false, Ordering::AcqRel) {
                     crate::domain::note_sessions_write_finished();
@@ -225,10 +249,13 @@ pub(super) fn borrow_gxserver_database(
             }))?;
             let dirty_for_update = Arc::clone(&work_items_dirty);
             let threads_dirty_for_update = Arc::clone(&coordinator_threads_dirty);
+            let remote_threads_dirty_for_update = Arc::clone(&remote_threads_dirty);
             let sessions_dirty_for_update = Arc::clone(&sessions_dirty);
             let notif_dirty_for_update = Arc::clone(&notification_feed_dirty);
+            let row_writes_for_update = Arc::clone(&row_writes);
             connection.update_hook(Some(
-                move |_action: rusqlite::hooks::Action, _db: &str, table: &str, _rowid: i64| {
+                move |_action: rusqlite::hooks::Action, _db: &str, table: &str, rowid: i64| {
+                    row_writes_for_update.note(table, rowid);
                     if table == "coordinator_work_items" {
                         if !dirty_for_update.swap(true, Ordering::AcqRel) {
                             crate::coordinators::note_work_items_write_started();
@@ -240,6 +267,12 @@ pub(super) fn borrow_gxserver_database(
                             crate::coordinators::note_coordinator_threads_write_started();
                         } else {
                             crate::coordinators::note_coordinator_threads_written();
+                        }
+                    } else if table == "coordinator_remote_threads" {
+                        if !remote_threads_dirty_for_update.swap(true, Ordering::AcqRel) {
+                            crate::coordinators::note_remote_threads_write_started();
+                        } else {
+                            crate::coordinators::note_remote_threads_written();
                         }
                     } else if table == "sessions" {
                         if !sessions_dirty_for_update.swap(true, Ordering::AcqRel) {
@@ -260,8 +293,10 @@ pub(super) fn borrow_gxserver_database(
                 connection,
                 work_items_dirty,
                 coordinator_threads_dirty,
+                remote_threads_dirty,
                 sessions_dirty,
                 notification_feed_dirty,
+                row_writes,
             )
         }
     };
@@ -274,8 +309,10 @@ pub(super) fn borrow_gxserver_database(
         connection: Some(connection),
         work_items_dirty,
         coordinator_threads_dirty,
+        remote_threads_dirty,
         sessions_dirty,
         notification_feed_dirty,
+        row_writes,
         path: path.to_path_buf(),
     })
 }
@@ -310,6 +347,7 @@ pub(super) fn open_unpooled_gxserver_database(
         }
     }
     apply_wal_durability(&db)?;
+    sort_in_memory(&db)?;
     // A turn the PRAGMAs took in the busy queue ends here, not when the connection is first used.
     super::fair_busy::release_current_thread();
     Ok(db)

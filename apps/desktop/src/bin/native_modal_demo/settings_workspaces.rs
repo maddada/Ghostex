@@ -54,7 +54,8 @@ fn workspaces() -> Value {
                     "color": "#3aa675",
                     "kind": "work",
                     "claudeAccountId": "claude-acct-work",
-                    "claudeAccountIds": ["claude-acct-work"]
+                    "claudeAccountIds": ["claude-acct-work"],
+                    "codexAccountIds": ["codex-acct-work"]
                 },
                 "personal": {
                     "workspaceId": "personal",
@@ -123,6 +124,28 @@ fn demo_claude_accounts() -> Value {
                     "slack": true,
                     "linear": false
                 }
+            },
+            {
+                "id": "codex-acct-work",
+                "provider": "codex",
+                "registered": true,
+                "eligible": true,
+                "status": "ready",
+                "selector": "1",
+                "name": "work@company.example",
+                "email": "work@company.example",
+                "userDisabled": false
+            },
+            {
+                "id": "codex-acct-personal",
+                "provider": "codex",
+                "registered": true,
+                "eligible": true,
+                "status": "ready",
+                "selector": "2",
+                "name": "personal-one@example.com",
+                "email": "personal-one@example.com",
+                "userDisabled": false
             }
         ]
     })

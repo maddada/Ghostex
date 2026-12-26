@@ -45,21 +45,33 @@ impl StoragePage {
             .items
             .iter()
             .any(|item| item.checked && item.mark.removable && !item.mark.space_item);
-        let space_ticked = ticked.iter().any(|item| item.mark.space_item);
+        let pages_ticked = ticked.iter().any(|item| item.mark.live_pages);
+        let folders_ticked = ticked
+            .iter()
+            .any(|item| item.mark.space_item && !item.mark.live_pages);
+        // Live pages are the one thing here that nothing makes again.
+        let pages_note = " Live pages and recordings are gone for good, and their cards in old chats no longer open. Pages that wait for you or are starred stay.";
         let body = if trash_allowed {
             format!(
-                "Delete permanently gives {} back on {name} at once. Move to Trash keeps them in its Trash, so the space comes back only once the Trash is emptied.{}",
+                "Delete permanently gives {} back on {name} at once. Move to Trash keeps them in its Trash, so the space comes back only once the Trash is emptied.{}{}",
                 format::bytes(bytes),
-                if space_ticked {
+                if folders_ticked {
                     " Ghostex space items delete either way: they come back from git or the next build."
                 } else {
                     ""
-                }
+                },
+                if pages_ticked { pages_note } else { "" }
             )
         } else {
             format!(
-                "Deleting gives {} back on {name} at once. These come back from git or the next build.",
-                format::bytes(bytes)
+                "Deleting gives {} back on {name} at once.{}{}",
+                format::bytes(bytes),
+                match (folders_ticked, pages_ticked) {
+                    (true, true) => " The folders come back from git or the next build.",
+                    (true, false) => " These come back from git or the next build.",
+                    _ => "",
+                },
+                if pages_ticked { pages_note } else { "" }
             )
         };
         let busy = review.busy.clone();
@@ -101,18 +113,20 @@ impl StoragePage {
                                 .text_color(hsla(p.muted))
                                 .child(item.mark.detail.clone()),
                         )
-                        .child(
-                            div()
-                                .text_size(px(11.0))
-                                .line_height(px(15.0))
-                                .text_color(hsla(p.muted).opacity(0.8))
-                                .overflow_hidden()
-                                .whitespace_nowrap()
-                                .text_ellipsis()
-                                .child(crate::app::screenshot_mode::masked_string(
-                                    item.path.clone(),
-                                )),
-                        ),
+                        .when(!item.mark.live_pages, |this| {
+                            this.child(
+                                div()
+                                    .text_size(px(11.0))
+                                    .line_height(px(15.0))
+                                    .text_color(hsla(p.muted).opacity(0.8))
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .text_ellipsis()
+                                    .child(crate::app::screenshot_mode::masked_string(
+                                        item.path.clone(),
+                                    )),
+                            )
+                        }),
                 );
             if removable && busy.is_none() {
                 row.cursor_pointer()

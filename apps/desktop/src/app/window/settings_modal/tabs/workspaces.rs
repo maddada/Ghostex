@@ -1,7 +1,7 @@
 //! The Workspaces page: every workspace with its name, color, kind (Work or Personal), Linear API
-//! key, Jira sign-in, Claude account and browser sign-ins, plus New workspace and Delete. It reads
+//! key, Jira sign-in, Claude and Codex accounts and browser sign-ins, plus New workspace and Delete. It reads
 //! `/api/readWorkspaces`, `/api/readWorkModeStatus` (which keys exist, never their values) and
-//! `/api/agentAccounts` (the Claude accounts), and writes through `/api/createWorkspace`,
+//! `/api/agentAccounts` (the Claude and Codex accounts), and writes through `/api/createWorkspace`,
 //! `/api/updateWorkspace`, `/api/deleteWorkspace`, `/api/setLinearApiKey` and
 //! `/api/setJiraSignIn` (`workspaces/jira.rs`).
 //!
@@ -26,15 +26,16 @@ mod tracker;
 use super::super::catalog::SettingOption;
 use super::super::fields::notice::{greyed_out, is_service_unreachable, service_unreachable_state};
 use super::super::fields::{
-    ButtonVariant, FieldStates, RowSpec, SettingsPage, setting_row, settings_button, settings_icon,
-    settings_section, settings_segmented, settings_select, settings_text_input, static_note,
-    switch_control,
+    ButtonVariant, ComputerDropdownLook, ComputerOption, FieldStates, RowSpec, SettingsPage,
+    computer_dropdown, setting_row, settings_button, settings_icon, settings_section,
+    settings_segmented, settings_text_input, static_note, switch_control,
 };
 use super::super::model::SettingsTabId;
 use super::super::page::{PageBlock, settings_page};
 use super::super::palette::SettingsPalette;
 use super::super::rail::{rail_pages, render_no_matches};
 use super::super::store::{SettingsStore, post_store_message, store_gxserver_rpc};
+use crate::app::gx_chat::session_directory::machine_icon;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, AnyView, App, AppContext as _, Context, Entity, InteractiveElement as _,
@@ -65,6 +66,8 @@ pub(crate) fn workspaces_tab_view(store: &Entity<SettingsStore>, cx: &mut App) -
 
 pub(crate) struct WorkspacesTab {
     store: Entity<SettingsStore>,
+    /// Whether this is the page Settings shows, as of the store's last change.
+    shown: bool,
     fields: FieldStates,
     /// `sidebarWorkspaces` from the last read.
     workspaces: Option<Value>,
@@ -76,7 +79,8 @@ pub(crate) struct WorkspacesTab {
     /// Workspaces whose Jira sign-in is being checked and saved.
     saving_jira: HashSet<String>,
     /// The saved Claude accounts with their detected `claude.ai` connectors.
-    claude_accounts: Vec<claude_accounts::ClaudeAccountInfo>,
+    claude_accounts: Vec<claude_accounts::WorkspaceAccountInfo>,
+    codex_accounts: Vec<claude_accounts::WorkspaceAccountInfo>,
     /// Whether `/api/agentAccounts` is being refreshed.
     reloading_accounts: bool,
     /// Per-workspace file-backed agent instructions from `/api/readWorkspaceInstructions`.
@@ -115,13 +119,24 @@ impl SettingsPage for WorkspacesTab {
 
 impl WorkspacesTab {
     fn new(store: Entity<SettingsStore>, cx: &mut Context<Self>) -> Self {
-        cx.observe(&store, |_, _, cx| cx.notify()).detach();
+        cx.observe(&store, |page, store, cx| {
+            // Back on this page: an account added in Accounts meanwhile shows.
+            let shown = store.read(cx).active_tab() == SettingsTabId::Workspaces;
+            if shown && !page.shown {
+                page.reload_accounts(cx);
+            }
+            page.shown = shown;
+            cx.notify();
+        })
+        .detach();
+        let shown = store.read(cx).active_tab() == SettingsTabId::Workspaces;
         cx.spawn(async move |page, cx| {
             let _ = page.update(cx, |page, cx| page.reload(cx));
         })
         .detach();
         Self {
             store,
+            shown,
             fields: FieldStates::default(),
             workspaces: None,
             error: None,
@@ -129,6 +144,7 @@ impl WorkspacesTab {
             jira: None,
             saving_jira: HashSet::new(),
             claude_accounts: Vec::new(),
+            codex_accounts: Vec::new(),
             reloading_accounts: false,
             instructions: HashMap::new(),
             instructions_failed: false,
@@ -155,7 +171,7 @@ impl WorkspacesTab {
             .update(cx, |store, cx| store.toast(level, title, description, cx));
     }
 
-    /// Reads the workspaces, which Linear keys exist, and the Claude accounts.
+    /// Reads the workspaces, which Linear keys exist, and the Claude and Codex accounts.
     fn reload(&mut self, cx: &mut Context<Self>) {
         if !self.rpc_available(cx) {
             self.error = Some("Ghostex's background service is not reachable.".to_string());
@@ -199,7 +215,7 @@ impl WorkspacesTab {
             },
             cx,
         );
-        self.reload_claude_accounts(cx);
+        self.reload_accounts(cx);
         self.reload_all_workspace_instructions(cx);
     }
 
@@ -534,7 +550,7 @@ impl WorkspacesTab {
         rows.push(self.jira_row(p, &workspace_id, window, cx));
 
         // Workspace computer (shown when remote computers are saved or this workspace lives on
-        // another computer). Instructions, Claude accounts and connectors live only on that one
+        // another computer). Instructions, accounts and connectors live only on that one
         // computer's gxserver with no multi-machine sync.
         if let Some(row) = self.workspace_computer_row(p, workspace, window, cx) {
             rows.push(row);
@@ -547,6 +563,7 @@ impl WorkspacesTab {
 
             // Claude accounts (multi-account) and per-account claude.ai connectors + guide.
             rows.extend(self.claude_accounts_rows(p, workspace, cx));
+            rows.extend(self.codex_accounts_row(p, workspace, cx));
         } else {
             rows.push(self.remote_workspace_local_only_row(p, workspace, cx));
         }
@@ -692,38 +709,42 @@ impl WorkspacesTab {
             return None;
         }
         let local_name = crate::host_name::local_computer_name();
-        let mut options = vec![SettingOption {
-            label: format!("This computer ({local_name})").into(),
-            value: String::new(),
+        let mut options = vec![ComputerOption {
+            id: String::new(),
+            name: local_name,
+            icon: Some(machine_icon(ghostex_gx_core::LOCAL_MACHINE_ID)),
+            this_computer: true,
+            unavailable: None,
         }];
-        for (id, label) in &machines {
-            options.push(SettingOption {
-                label: label.clone().into(),
-                value: id.clone(),
-            });
-        }
+        options.extend(machines.iter().map(|(id, label)| ComputerOption {
+            id: id.clone(),
+            name: label.clone(),
+            icon: Some(machine_icon(id)),
+            this_computer: false,
+            unavailable: None,
+        }));
         if !current_id.is_empty() && !machines.iter().any(|(id, _)| id == &current_id) {
             let fallback = if saved_name.is_empty() {
                 current_id.clone()
             } else {
                 saved_name
             };
-            options.push(SettingOption {
-                label: fallback.into(),
-                value: current_id.clone(),
+            options.push(ComputerOption {
+                id: current_id.clone(),
+                name: fallback,
+                icon: Some(machine_icon(&current_id)),
+                this_computer: false,
+                unavailable: None,
             });
         }
         let names_by_id: HashMap<String, String> = machines.into_iter().collect();
         let target_workspace = workspace_id.clone();
-        let select = settings_select(
-            self,
+        let select = computer_dropdown(
             p,
             format!("workspace-home-machine-{workspace_id}"),
-            &options,
+            options,
             &current_id,
-            Some(260.0),
-            false,
-            None,
+            ComputerDropdownLook::fixed(260.0),
             move |page: &mut Self, value, _window, cx| {
                 if value.is_empty() {
                     page.update_workspace(
@@ -756,7 +777,7 @@ impl WorkspacesTab {
             p,
             format!("workspace-home-machine-{workspace_id}"),
             RowSpec::new("Workspace computer").description(
-                "Which computer owns this workspace's instructions file, Claude accounts and claude.ai connectors. They stay on that one computer and are not synced to other PCs.",
+                "Which computer owns this workspace's instructions file, Claude and Codex accounts and claude.ai connectors. They stay on that one computer and are not synced to other PCs.",
             ),
             None,
             select,
@@ -825,7 +846,7 @@ impl WorkspacesTab {
                             .line_height(px(16.0))
                             .text_color(super::super::super::native_modal_kit::hsla(p.muted))
                             .child(format!(
-                                "This workspace's instructions file, Claude accounts and claude.ai connectors live on {machine_label}'s Ghostex service and are not synced across computers. Open Settings > Workspaces on {machine_label} to edit them."
+                                "This workspace's instructions file, Claude and Codex accounts and claude.ai connectors live on {machine_label}'s Ghostex service and are not synced across computers. Open Settings > Workspaces on {machine_label} to edit them."
                             )),
                     ),
             )
@@ -1089,7 +1110,7 @@ impl Render for WorkspacesTab {
         }
         let intro = static_note(
             &p,
-            "Each workspace has its own projects, Spaces, Linear key, agent instructions, Claude accounts and browser sign-ins. Switch workspaces with the button left of your Spaces; each window shows one workspace.",
+            "Each workspace has its own projects, Spaces, Linear key, agent instructions, Claude and Codex accounts and browser sign-ins. Switch workspaces with the button left of your Spaces; each window shows one workspace.",
             false,
         );
         let new_button = settings_button(

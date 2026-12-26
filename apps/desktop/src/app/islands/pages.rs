@@ -82,6 +82,15 @@ impl GhostexGpuiApp {
         pages.filter_map(|page| page.surface.as_ref())
     }
 
+    /// Closes its tab, as the tab's x does.
+    pub(super) fn close_island_page(&mut self, id: ContentId, cx: &mut Context<Self>) {
+        let stage = self.islands_stage(cx);
+        let at = stage.read(cx).scene.lanes.place(id);
+        if let Some(at) = at {
+            self.islands_close(Action::CloseTab(at.tile, at.tab), "page", cx);
+        }
+    }
+
     /// Those that run, with their project.
     pub(crate) fn running_island_pages(
         &self,
@@ -245,14 +254,18 @@ impl GhostexGpuiApp {
     /// window.
     pub(super) fn run_unseen_island_pages(&mut self, cx: &mut Context<Self>) {
         for id in self.islands.unseen.clone() {
-            if self.island_page_surface(id).is_some() {
-                continue;
-            }
-            self.ensure_island_page(id, true, cx);
-            if let Some(surface) = self.island_page_surface(id).cloned() {
-                surface.update(cx, |surface, _| surface.set_visible(false));
-                self.size_background_browser_page(surface, cx);
-            }
+            self.run_island_page_out_of_view(id, cx);
+        }
+    }
+
+    pub(super) fn run_island_page_out_of_view(&mut self, id: ContentId, cx: &mut Context<Self>) {
+        if self.island_page_surface(id).is_some() {
+            return;
+        }
+        self.ensure_island_page(id, true, cx);
+        if let Some(surface) = self.island_page_surface(id).cloned() {
+            surface.update(cx, |surface, _| surface.set_visible(false));
+            self.size_background_browser_page(surface, cx);
         }
     }
 
@@ -443,6 +456,8 @@ impl GhostexGpuiApp {
         })
     }
 
+    /// CDXC:Browser 2026-12-26 DECISION:
+    /// User, of a link in Flow's browser that wants a new window: "it's openning new pane automatically, it should open new tab and switch to that tab instead please". So a page a page opens is a tab in the same pane, right behind it, in front only where it went in front before; a Cmd or middle click still leaves it in the background. This supersedes the pane beside it. Pages from chats, and from views that are no web page, still open beside what they came from.
     fn island_page_popups(
         &self,
         page: &PageKey,
@@ -463,7 +478,7 @@ impl GhostexGpuiApp {
                         let go = placement == cef::BrowserPopupPlacement::Selected
                             && app.islands.focused == by;
                         let reuse = GpuiBrowserRendererOpenReuse::None;
-                        let near = Near::Island(by);
+                        let near = by.map_or(Near::Island(None), Near::Tab);
                         // A site of another computer opens its own pages there too.
                         let machine = app
                             .island_page_tab(&page)
@@ -532,11 +547,7 @@ impl GhostexGpuiApp {
                 covers
             }
             PageEvent::CloseRequested => {
-                let stage = self.islands_stage(cx);
-                let at = stage.read(cx).scene.lanes.place(id);
-                if let Some(at) = at {
-                    self.islands_close(Action::CloseTab(at.tile, at.tab), "page", cx);
-                }
+                self.close_island_page(id, cx);
                 false
             }
             PageEvent::CopyToClipboard(item) => {

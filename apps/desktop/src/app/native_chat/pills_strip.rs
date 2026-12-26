@@ -15,8 +15,16 @@
 //! while the pills scroll (gx-chat-core extras/chat_pills.rs `view_chips` has the user's words).
 //! Before it, while a draft saved elsewhere is offered, the Saved draft pill (saved_draft_pill.rs),
 //! which alone is enough to show the strip, also on a chat with no rows yet.
-//! After the view chips, on a Codex chat idle for over 30 minutes, the "Option + Enter to compact then
-//! send" hint (`compact_hint_chip`).
+//!
+//! CDXC:SessionChat 2026-12-26 DECISION:
+//! User, of the "⌥↵ to compact then send (saves tokens)" pill an idle Codex chat showed here, over the Boost pill's edge: "please don't show this pill for compaction, it' shuouldn't be shown here fam". The strip carries no shortcut hints; Send's menu names Compact & Send's key (send_popup.rs). Supersedes the 2026-11-14 hint.
+//!
+//! CDXC:SessionChat 2026-12-26 DECISION:
+//! User, of the Resources, Workers and Autopilot pills here: "let's please keep all these pills always without the title of each one". A panel pill is its icon with its count and dots at every width; its name is in its tooltip, its screen reader name and the "+N" list. The where pill, Boost, a hidden page's pill (its title says which page) and the chips at the left keep their words. Supersedes the 2026-11-17 rule that these pills dropped their labels only when the row was tight, and the word on the Stashed pill (2026-11-02). The phone's PillsStrip.tsx matches.
+//!
+//! No pill covers or cuts another: in a band too narrow for what never folds, the pinned chips
+//! drop their labels, then Boost, then the where pill keeps its icons alone, then the
+//! chips step aside (`plan_band`).
 //!
 //! First of all, at the strip's left end, the where pill of a running session (where_pill.rs),
 //! which alone is enough to show the strip once the chat has rows. It counts in the fit
@@ -93,22 +101,31 @@ pub(super) struct PillsStripCells {
     pill_bounds: Rc<RefCell<Vec<Bounds<Pixels>>>>,
     /// What each drawn pill is, in row order (`pill_bounds`'s kinds).
     items: Rc<RefCell<Vec<StripItem>>>,
-    /// Every panel pill in row order with its label's width (unscaled), the hidden ones too.
-    order: Rc<RefCell<Vec<(String, f32)>>>,
-    /// Each panel pill's width (unscaled) with its label and without, as last drawn each way.
-    widths: Rc<RefCell<HashMap<String, (Option<f32>, Option<f32>)>>>,
+    /// Every panel pill in row order, the hidden ones too.
+    order: Rc<RefCell<Vec<String>>>,
+    /// Each panel pill's width (unscaled) as last drawn.
+    widths: Rc<RefCell<HashMap<String, f32>>>,
     /// A hidden page's pill's widths (unscaled) at its three tiers, known before it is drawn
     /// (minimized_pages.rs).
     presets: Rc<RefCell<HashMap<String, (f32, f32, f32)>>>,
     /// Room (unscaled) kept at the row's end for a page pill's floating x when that pill is last.
     end_room: Rc<Cell<f32>>,
-    /// Which pills drop their label and how many of the last ones wait in the "+N" pill.
+    /// Which page pills drop their title and how many of the last pills wait in the "+N" pill.
     plan: Rc<RefCell<StripPlan>>,
     /// The where pill's width at each of its tiers (unscaled), known before it is drawn.
-    where_widths: Rc<Cell<Option<[f32; 3]>>>,
+    where_widths: Rc<Cell<Option<[f32; 4]>>>,
     /// What the Remote screen button after the where pill takes, its gap included (unscaled); 0
     /// without one (remote_screen_pill.rs).
     remote_screen_room: Rc<Cell<f32>>,
+    /// What the labels dropped at `SQUEEZE_CHIPS` and `SQUEEZE_BOOST` take (unscaled), drawn or not.
+    labels: Cell<[f32; 2]>,
+    /// The widths (unscaled) of the groups pinned at the left beside the where pill: the draft
+    /// toggle pills, the Saved draft pill and the chips.
+    pinned: [Rc<Cell<f32>>; 3],
+    /// What the chips' labels take of `labels[0]`, and the chips' width without them as last drawn
+    /// (unscaled), which `SQUEEZE_OFFERS` frees.
+    offer_labels: Cell<f32>,
+    offers_bare: Rc<Cell<f32>>,
     /// The "+N" pill's width at its last paint (unscaled).
     overflow_width: Rc<Cell<Option<f32>>>,
     /// The pills in the "+N" pill's list, as the core described them.
@@ -121,24 +138,20 @@ pub(super) struct PillsStripCells {
     settle_booked: Cell<Option<u64>>,
 }
 
-/// What a drawn pill is: a fixed one (timers, ?, ↓, Links) always shows; a panel pill can drop its
-/// label or go into the "+N" pill (`plan_strip`).
+/// What a drawn pill is: a fixed one (timers, ?, ↓, Links) always shows; a panel pill can go into
+/// the "+N" pill (`plan_strip`).
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum StripItem {
     Fixed,
     Panel {
         id: String,
-        collapsed: bool,
-        /// The label's width (unscaled), which dropping it frees.
-        label: f32,
     },
     /// A hidden page's pill (minimized_pages.rs), at a width known before it is drawn.
     Page,
     Overflow,
 }
 
-/// How the row fits: the panel pills that drop their label, the page pills that drop their count
-/// too, and how many of the last panel pills wait in the "+N" pill.
+/// How the row fits: the page pills that drop their title, those that drop their count too, and how many of the last panel pills wait in the "+N" pill.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct StripPlan {
     collapsed: HashSet<String>,
@@ -148,24 +161,25 @@ pub(super) struct StripPlan {
     where_tier: super::where_pill::WhereTier,
     /// Whether the Remote screen button gives up its place (`remote_screen_fits`).
     remote_screen_dropped: bool,
+    /// Which labels that otherwise always show are dropped, 0 to `SQUEEZE_OFFERS` (`plan_band`).
+    squeeze: usize,
 }
+
+/// The squeezes of a band too narrow for what never folds, each on top of the one before: the
+/// pinned chips drop their labels, Boost drops its own, the where pill keeps its icons alone,
+/// the chips go.
+pub(super) const SQUEEZE_CHIPS: usize = 1;
+pub(super) const SQUEEZE_BOOST: usize = 2;
+const SQUEEZE_WHERE: usize = 3;
+/// Last, the chips that only offer or state something (v2, Switch to Native, the view) step aside.
+const SQUEEZE_OFFERS: usize = 4;
+/// The spare room (unscaled) a squeeze is undone at, so a label measured a little off never flips
+/// the band back and forth.
+const SQUEEZE_SLACK: f32 = 12.0;
 
 /// The gap between two pills (unscaled), and the "+N" pill's width before it has been drawn once.
 pub(super) const PILL_GAP: f32 = 6.0;
 const OVERFLOW_ESTIMATE: f32 = 56.0;
-
-/// What a panel pill measures with its label (`full`) and without (`icon`): the other from the one
-/// drawn when only that is known (the label, its 5px gap and the 1px of padding a label-less pill
-/// takes less on each side).
-fn pill_widths(full: Option<f32>, icon: Option<f32>, label: f32) -> Option<(f32, f32)> {
-    let freed = if label > 0.0 { label + 7.0 } else { 0.0 };
-    match (full, icon) {
-        (Some(full), Some(icon)) => Some((full, icon)),
-        (Some(full), None) => Some((full, (full - freed).max(0.0))),
-        (None, Some(icon)) => Some((icon + freed, icon)),
-        (None, None) => None,
-    }
-}
 
 /// How the row of pills fits `avail`: how many of the last panel pills go into the "+N" pill and how
 /// many of the last ones left drop their label, as few as can be, labels before pills. `fixed` are
@@ -186,7 +200,7 @@ pub(super) fn plan_strip(
 }
 
 /// `plan_strip` for pills with a third, narrowest width (a hidden page's pill, minimized_pages.rs:
-/// full, icon and count, icon and dot; a panel pill's last two are the same). The last pills shown
+/// full, icon and count, icon and dot; a panel pill's three are the same). The last pills shown
 /// take their narrowest width only once every pill shown has dropped its label, and before any
 /// goes into the "+N" pill: `(hidden, collapsed, tiny)`, `tiny` of the last `collapsed`.
 pub(super) fn plan_strip_tiers(
@@ -268,7 +282,7 @@ fn plan_total(
 /// The user asked for the where pill (Q3785, the left end of the strip) with the strip's label dropping kept working "with the pill counted in it". In the picked mockup the pills dropped their labels while the where pill stayed whole, so labels go first.
 pub(super) fn plan_strip_with_where(
     room: f32,
-    where_widths: Option<[f32; 3]>,
+    where_widths: Option<[f32; 4]>,
     fixed: &[f32],
     pills: &[(f32, f32, f32)],
     overflow: f32,
@@ -282,7 +296,7 @@ pub(super) fn plan_strip_with_where(
         );
     };
     let mut last = (WhereTier::Icon, (pills.len(), 0, 0));
-    for tier in WhereTier::ALL {
+    for tier in [WhereTier::Full, WhereTier::Short, WhereTier::Icon] {
         let avail = room - widths[tier.index()] - BAND_GAP;
         let plan = plan_strip_tiers(avail, fixed, pills, overflow, gap);
         last = (tier, plan);
@@ -293,12 +307,83 @@ pub(super) fn plan_strip_with_where(
     last
 }
 
+/// How the whole band fits (`plan_band`).
+struct BandFit {
+    where_tier: super::where_pill::WhereTier,
+    pills: (usize, usize, usize),
+    remote_screen_dropped: bool,
+    squeeze: usize,
+}
+
+/// `plan_strip_with_where` at the least squeeze that cuts nothing. `room` is what the where pill, the
+/// Remote screen button and the pills share as drawn at the squeeze `drawn`; `labels` is what
+/// `SQUEEZE_CHIPS` and `SQUEEZE_BOOST` free, `offers` what `SQUEEZE_OFFERS` does.
+#[allow(clippy::too_many_arguments)]
+fn plan_band(
+    room: f32,
+    drawn: usize,
+    labels: [f32; 2],
+    offers: f32,
+    where_widths: Option<[f32; 4]>,
+    button: f32,
+    fixed: &[f32],
+    pills: &[(f32, f32, f32)],
+    overflow: f32,
+) -> BandFit {
+    use super::where_pill::WhereTier;
+    let freed = |squeeze: usize| {
+        labels.iter().take(squeeze).sum::<f32>()
+            + if squeeze >= SQUEEZE_OFFERS {
+                offers
+            } else {
+                0.0
+            }
+    };
+    let mut squeeze = 0;
+    loop {
+        let slack = if squeeze < drawn { SQUEEZE_SLACK } else { 0.0 };
+        // `fixed` is measured as drawn, so a label dropped or back since then counts as room.
+        let room = room + freed(squeeze) - freed(drawn) - slack;
+        let remote_screen_dropped = button > 0.0
+            && !remote_screen_fits(room, where_widths, button, fixed, pills, overflow, PILL_GAP);
+        let shared = if remote_screen_dropped {
+            room
+        } else {
+            room - button
+        };
+        let (where_tier, plan) = match where_widths {
+            Some(widths) if squeeze >= SQUEEZE_WHERE => (
+                WhereTier::Glyphs,
+                plan_strip_tiers(
+                    shared - widths[WhereTier::Glyphs.index()] - BAND_GAP,
+                    fixed,
+                    pills,
+                    overflow,
+                    PILL_GAP,
+                ),
+            ),
+            _ => plan_strip_with_where(shared, where_widths, fixed, pills, overflow, PILL_GAP),
+        };
+        let where_room = where_widths.map_or(0.0, |widths| widths[where_tier.index()] + BAND_GAP);
+        let fits = where_room + plan_total(fixed, pills, plan, overflow, PILL_GAP) <= shared + 0.5;
+        if fits || squeeze == SQUEEZE_OFFERS {
+            return BandFit {
+                where_tier,
+                pills: plan,
+                remote_screen_dropped,
+                squeeze,
+            };
+        }
+        squeeze += 1;
+    }
+}
+
 /// Whether the Remote screen button, `button` wide with its gap, fits beside the where pill at its
 /// narrowest and the pills that never fold, with every panel pill in the "+N" pill. Without that
 /// room it would push the strip's last pills out of a narrow pane.
 fn remote_screen_fits(
     room: f32,
-    where_widths: Option<[f32; 3]>,
+    where_widths: Option<[f32; 4]>,
     button: f32,
     fixed: &[f32],
     pills: &[(f32, f32, f32)],
@@ -440,8 +525,7 @@ impl NativeChatView {
     }
 
     /// The panel pills, the ? and the armed timers that call for the strip; the ↓ only joins them.
-    /// A panel pill the row has no room for drops its label, or goes into the "+N" pill
-    /// (`StripPlan`).
+    /// A panel pill the row has no room for goes into the "+N" pill (`StripPlan`).
     fn strip_pills(
         &self,
         p: &ChatAppearance,
@@ -482,7 +566,7 @@ impl NativeChatView {
         }
         // CDXC:CoordinatorControl 2026-12-12 DECISION: Q30 F puts Control panel
         // immediately before Boost. It keeps its place when Boost is off, and uses
-        // the strip's normal icon and +N tiers as the box narrows.
+        // the strip's normal icon and "+N" pill as the box narrows.
         let control = self.control_panel_pill();
         if let Some(pill) = &control {
             panel.push(PanelPill::Snapshot(pill));
@@ -491,24 +575,9 @@ impl NativeChatView {
         let plan = self.pills_strip.plan.borrow().clone();
         let hidden = plan.hidden.min(panel.len());
         let visible = panel.len() - hidden;
-        let labels: Vec<f32> = panel
-            .iter()
-            .map(|pill| {
-                let pill = pill.value();
-                if self
-                    .minimized_page(&super::transcript::text(pill, "id"))
-                    .is_some()
-                {
-                    0.0
-                } else {
-                    self.pill_label_width(&super::transcript::text(pill, "label"), p, cx)
-                }
-            })
-            .collect();
         *self.pills_strip.order.borrow_mut() = panel
             .iter()
-            .zip(&labels)
-            .map(|(pill, label)| (super::transcript::text(pill.value(), "id"), *label))
+            .map(|pill| super::transcript::text(pill.value(), "id"))
             .collect();
         {
             let mut hidden_slot = self.pills_strip.hidden.borrow_mut();
@@ -523,14 +592,13 @@ impl NativeChatView {
             .chain(self.previous_question_icon_pill(p, cx))
             .map(|pill| (StripItem::Fixed, pill))
             .collect();
-        for (pill, label) in panel[..visible].iter().zip(&labels) {
+        for pill in &panel[..visible] {
             let pill = pill.value();
             let id = super::transcript::text(pill, "id");
-            let collapsed = plan.collapsed.contains(&id);
             if let Some(page) = self.minimized_page(&id) {
                 let tier = if plan.tiny.contains(&id) {
                     super::minimized_pages::PageTier::Icon
-                } else if collapsed {
+                } else if plan.collapsed.contains(&id) {
                     super::minimized_pages::PageTier::Count
                 } else {
                     super::minimized_pages::PageTier::Full
@@ -538,14 +606,7 @@ impl NativeChatView {
                 pills.push((StripItem::Page, self.minimized_page_pill(page, tier, p, cx)));
                 continue;
             }
-            pills.push((
-                StripItem::Panel {
-                    id,
-                    collapsed,
-                    label: *label,
-                },
-                self.chat_pill(pill, collapsed, p, cx),
-            ));
+            pills.push((StripItem::Panel { id }, self.chat_pill(pill, p, cx)));
         }
         if hidden > 0 {
             pills.push((StripItem::Overflow, self.strip_overflow_pill(hidden, p, cx)));
@@ -559,12 +620,6 @@ impl NativeChatView {
             pills.push((StripItem::Fixed, self.links_pill_element(links, p, cx)));
         }
         pills
-    }
-
-    /// How wide `label` is in a pill (unscaled), which dropping it frees.
-    fn pill_label_width(&self, label: &str, p: &ChatAppearance, cx: &gpui::App) -> f32 {
-        super::fonts::label_width(label, &p.font, gpui::FontWeight::NORMAL, 13.0 * p.scale, cx)
-            / p.scale
     }
 
     /// The view status chip at the strip's left: a click goes back to Normal view, and it shows an X
@@ -583,6 +638,9 @@ impl NativeChatView {
                 let id = chip["id"].as_str().unwrap_or_default().to_string();
                 let group = format!("chat-view-chip-{id}");
                 let command = chip["command"].clone();
+                let label = chip["label"].as_str().unwrap_or_default().to_string();
+                let shown_label =
+                    self.band_label(SQUEEZE_CHIPS, &label, gpui::FontWeight::NORMAL, 13.0, p, cx);
                 div()
                     .id(gpui::ElementId::Name(group.clone().into()))
                     .group(group.clone())
@@ -632,7 +690,12 @@ impl NativeChatView {
                                     .group_hover(group, |style| style.opacity(0.75)),
                             ),
                     )
-                    .child(chip["label"].as_str().unwrap_or_default().to_string())
+                    .when(shown_label.is_none(), |chip| {
+                        chip.tooltip(move |window, cx| {
+                            crate::app::screenshot_mode::tooltip(label.clone()).build(window, cx)
+                        })
+                    })
+                    .children(shown_label)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
                         this.invoke(command.clone(), cx);
@@ -640,51 +703,6 @@ impl NativeChatView {
                     .into_any_element()
             })
             .collect()
-    }
-
-    /// The "Option + Enter to compact then send" hint at the strip's left, after the view chips,
-    /// on a Codex chat idle for over 30 minutes (gx-chat-core composer/compact_hint.rs has the
-    /// user's words). It only names the key, so it takes no click; it reads "Alt" off a Mac
-    /// keyboard.
-    fn compact_hint_chip(&self, p: &ChatAppearance) -> Option<AnyElement> {
-        let hint = Some(&self.snapshot["compactHint"]).filter(|hint| hint.is_object())?;
-        let s = p.scale;
-        let key = if super::keyboard::chat_mac_keys() {
-            "macLabel"
-        } else {
-            "label"
-        };
-        Some(
-            div()
-                .id("chat-compact-hint")
-                .aria_label(hint["ariaLabel"].as_str().unwrap_or_default().to_string())
-                .flex()
-                .items_center()
-                .flex_shrink_0()
-                .gap(px(5.0 * s))
-                .px(px(8.0 * s))
-                .py(px(2.0 * s))
-                .rounded_full()
-                // The view chips' quiet look: a pill's height, a faint fill, no outline.
-                .border(px(s))
-                .border_color(gpui::transparent_black())
-                .bg(p.foreground.opacity(0.04))
-                .text_size(px(13.0 * s))
-                .line_height(px(19.0 * s))
-                .whitespace_nowrap()
-                .text_color(p.card_muted.opacity(0.85))
-                .child(
-                    svg()
-                        .path("titlebar/arrows-diagonal-minimize.svg")
-                        .size(px(14.0 * s))
-                        .flex_shrink_0()
-                        .text_color(p.card_muted.opacity(0.85)),
-                )
-                .child(crate::hotkey_label::text_with_key_icons(
-                    &hint[key].as_str().unwrap_or_default().replace(" + ", "+"),
-                ))
-                .into_any_element(),
-        )
     }
 
     /// The new-chat "No project" and "Coordinator" toggle pills at the strip's left end, matching
@@ -709,7 +727,12 @@ impl NativeChatView {
                          icon_off: &'static str,
                          active: bool,
                          label_for_readers: &'static str| {
-            let compact = compact_project && id == "chat-draft-no-project";
+            let shown_label = (!compact_project || id != "chat-draft-no-project")
+                .then(|| {
+                    self.band_label(SQUEEZE_CHIPS, label, gpui::FontWeight::NORMAL, 13.0, p, cx)
+                })
+                .flatten();
+            let compact = shown_label.is_none();
             let icon = if active && !compact {
                 "titlebar/check.svg"
             } else {
@@ -752,7 +775,7 @@ impl NativeChatView {
                         .flex_shrink_0()
                         .text_color(ink),
                 )
-                .when(!compact, |pill| pill.child(label))
+                .children(shown_label)
         };
         let no_project_says = if no_project {
             "No project is on. Click to pick a project"
@@ -822,8 +845,7 @@ impl NativeChatView {
             .is_some_and(|actions| !actions.is_empty());
         let chips = self.snapshot["viewChips"]
             .as_array()
-            .is_some_and(|chips| !chips.is_empty())
-            || self.snapshot["compactHint"].is_object();
+            .is_some_and(|chips| !chips.is_empty());
         self.list.item_count() > 0
             && (armed
                 || self.where_pill().is_some()
@@ -841,7 +863,10 @@ impl NativeChatView {
         // Only Classic's work area header asks: Flow has none.
         !self.config.in_flow
             && self.pills_strip_shown()
-            && self.pills_strip.plan.borrow().where_tier != super::where_pill::WhereTier::Icon
+            && !matches!(
+                self.pills_strip.plan.borrow().where_tier,
+                super::where_pill::WhereTier::Icon | super::where_pill::WhereTier::Glyphs
+            )
             && self.where_pill().is_some_and(|pill| {
                 pill["project"]
                     .as_str()
@@ -889,13 +914,22 @@ impl NativeChatView {
         if !shown && animating.is_none() {
             return None;
         }
-        let (draft_pills, where_pill, chips, pills) = if shown {
+        self.pills_strip.labels.set([0.0; 2]);
+        let (draft_pills, where_pill, saved_draft, chips, pills) = if shown {
             let draft_pills = self.draft_toggle_pills(p, cx);
+            let saved_draft = self.saved_draft_pill_element(p, cx);
+            let others = self.pills_strip.labels.get()[0];
             let mut chips: Vec<AnyElement> = self.coordinator_v2_chip(p, cx).into_iter().collect();
             chips.extend(self.native_switch_chip(p, cx));
-            chips.extend(self.saved_draft_pill_element(p, cx));
             chips.extend(self.view_chips(p, cx));
-            chips.extend(self.compact_hint_chip(p));
+            self.pills_strip
+                .offer_labels
+                .set(self.pills_strip.labels.get()[0] - others);
+            if chips.is_empty() {
+                self.pills_strip.offers_bare.set(0.0);
+            } else if self.pills_strip.plan.borrow().squeeze >= SQUEEZE_OFFERS {
+                chips.clear();
+            }
             self.pills_strip
                 .where_widths
                 .set(self.where_pill_widths(p, cx));
@@ -921,11 +955,12 @@ impl NativeChatView {
                         .children(where_pill)
                         .children(remote_screen)
                 }),
+                saved_draft,
                 chips,
                 self.strip_pills(p, cx),
             )
         } else {
-            (Vec::new(), None, Vec::new(), Vec::new())
+            (Vec::new(), None, None, Vec::new(), Vec::new())
         };
         // History (sent_history.rs) first, the leftmost pill that always shows, then a coordinator's
         // Low effort warning (chat_pills.rs `coordinator_quality_pill`). The ↓ is never in
@@ -977,6 +1012,7 @@ impl NativeChatView {
             .flex_col()
             .child(
                 div()
+                    .relative()
                     .h(px(STRIP_HEIGHT * s))
                     .flex_shrink_0()
                     .px(px(STRIP_PAD_X * s))
@@ -985,28 +1021,23 @@ impl NativeChatView {
                     .gap(px(BAND_GAP * s))
                     // The draft toggle pills, the where pill, the Saved draft pill and the chips
                     // stay pinned left; the pills fit in what is left beside them.
-                    .when(!draft_pills.is_empty(), |band| {
-                        band.child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .flex_shrink_0()
-                                .gap(px(6.0 * s))
-                                .children(draft_pills),
-                        )
-                    })
+                    .children(self.pinned_group(0, draft_pills, s))
                     .children(where_pill)
-                    .when(!chips.is_empty(), |band| {
-                        band.child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .flex_shrink_0()
-                                .gap(px(6.0 * s))
-                                .children(chips),
-                        )
-                    })
-                    .child(self.pills_strip_fit(row, p, cx)),
+                    .children(self.pinned_group(1, saved_draft.into_iter().collect(), s))
+                    .children(self.pinned_group(2, chips, s))
+                    // The pills' room: they sit at the right, whole, never scrolled or faded.
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .overflow_hidden()
+                            .flex()
+                            .items_center()
+                            .justify_end()
+                            .child(row),
+                    )
+                    .child(self.band_fit(p, cx)),
             )
             // The hairline under the band, the box's border colour.
             .child(div().h(px(1.0)).flex_shrink_0().bg(p.composer_border))
@@ -1037,7 +1068,7 @@ impl NativeChatView {
     }
 
     /// The pills, each measured: its border box for the "+N" and menus, and a panel pill's width for
-    /// the fit (`pills_strip_fit`), with its label or without as it was drawn.
+    /// the fit (`band_fit`).
     fn measured_strip_pills(&self, pills: Vec<(StripItem, AnyElement)>, s: f32) -> Vec<AnyElement> {
         let measured = self.pills_strip.pill_bounds.clone();
         {
@@ -1071,20 +1102,8 @@ impl NativeChatView {
                                     return;
                                 }
                                 match &item {
-                                    StripItem::Panel {
-                                        id,
-                                        collapsed,
-                                        label,
-                                    } => {
-                                        let mut widths = widths.borrow_mut();
-                                        let entry = widths.entry(id.clone()).or_default();
-                                        if *label <= 0.0 {
-                                            *entry = (Some(width), Some(width));
-                                        } else if *collapsed {
-                                            entry.1 = Some(width);
-                                        } else {
-                                            entry.0 = Some(width);
-                                        }
+                                    StripItem::Panel { id } => {
+                                        widths.borrow_mut().insert(id.clone(), width);
                                     }
                                     StripItem::Overflow => overflow_width.set(Some(width)),
                                     StripItem::Fixed | StripItem::Page => {}
@@ -1100,20 +1119,33 @@ impl NativeChatView {
             .collect()
     }
 
-    /// The pills' room: they sit at the right, whole. No pill is ever scrolled, cut or faded; when the
-    /// row is too wide the last panel pills drop their label first, then go into one "+N" pill
-    /// (`plan_strip`, strip_overflow.rs has the user's words).
+    /// A pill's label in the band, or `None` once the band is so narrow that it is dropped
+    /// (`at`: `SQUEEZE_CHIPS` or `SQUEEZE_BOOST`). Notes the room it takes for the fit.
+    pub(super) fn band_label(
+        &self,
+        at: usize,
+        label: &str,
+        weight: gpui::FontWeight,
+        size: f32,
+        p: &ChatAppearance,
+        cx: &gpui::App,
+    ) -> Option<String> {
+        let width = super::fonts::label_width(label, &p.font, weight, size * p.scale, cx) / p.scale;
+        let mut labels = self.pills_strip.labels.get();
+        // With the 5px gap before it.
+        labels[at - 1] += width + 5.0;
+        self.pills_strip.labels.set(labels);
+        (self.pills_strip.plan.borrow().squeeze < at).then(|| label.to_string())
+    }
+
+    /// Measures the drawn band and plans its next draw (`plan_band`): the band's last child, so the
+    /// pills before it are measured already.
     ///
     /// CDXC:SessionChat 2026-11-10 DECISION:
     /// User, of the row scrolling sideways behind edge fades (Board and Autopilot faded at its two
     /// edges once the pills grew to 13px): "the pills hiding is still bad, please make this simpler".
     /// Supersedes the 2026-10-28 and 2026-11-08 edge fades and the sideways scroll.
-    fn pills_strip_fit(
-        &self,
-        row: gpui::Div,
-        p: &ChatAppearance,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn band_fit(&self, p: &ChatAppearance, cx: &mut Context<Self>) -> AnyElement {
         let s = p.scale;
         let cells = &self.pills_strip;
         let pill_bounds = cells.pill_bounds.clone();
@@ -1123,119 +1155,124 @@ impl NativeChatView {
         let plan = cells.plan.clone();
         let overflow_width = cells.overflow_width.clone();
         let presets = cells.presets.clone();
-        let end_room = cells.end_room.clone();
-        let where_widths = cells.where_widths.clone();
-        let remote_screen_room = cells.remote_screen_room.clone();
+        let end_room = cells.end_room.get();
+        let where_widths = cells.where_widths.get();
+        let button = cells.remote_screen_room.get();
+        let labels = cells.labels.get();
+        let pinned = cells.pinned.clone();
+        let offer_labels = cells.offer_labels.get();
+        let offers_bare = cells.offers_bare.clone();
         let notify_target = self
             .composer_host
             .as_ref()
             .filter(|_| self.maximized_window.is_none())
             .map(|host| host.entity_id())
             .unwrap_or_else(|| cx.entity_id());
-        div()
-            .relative()
-            .flex_1()
-            .min_w_0()
-            .h_full()
-            .overflow_hidden()
-            .flex()
-            .items_center()
-            .justify_end()
-            .child(row.relative())
-            .child(
-                canvas(
-                    move |view, _, cx| {
-                        let avail = f32::from(view.size.width) / s - end_room.get();
-                        // The where pill sits outside this area, at its current tier, with the
-                        // Remote screen button while it shows; the room they share is this area
-                        // plus both and the gap.
-                        let where_widths = where_widths.get();
-                        let button = remote_screen_room.get();
-                        let (current_tier, button_dropped) = {
-                            let plan = plan.borrow();
-                            (plan.where_tier, plan.remote_screen_dropped)
-                        };
-                        let room = avail
-                            + where_widths
-                                .map_or(0.0, |widths| widths[current_tier.index()] + BAND_GAP)
-                            + if button_dropped { 0.0 } else { button };
-                        let fixed: Vec<f32> = items
-                            .borrow()
-                            .iter()
-                            .zip(pill_bounds.borrow().iter())
-                            .filter(|(item, _)| **item == StripItem::Fixed)
-                            .map(|(_, bounds)| f32::from(bounds.size.width) / s)
-                            .collect();
-                        let order = order.borrow();
-                        let current = plan.borrow().clone();
-                        let measured: Option<Vec<(f32, f32, f32)>> = order
-                            .iter()
-                            .map(|(id, label)| {
-                                if let Some(preset) = presets.borrow().get(id) {
-                                    return Some(*preset);
-                                }
-                                let (full, icon) =
-                                    widths.borrow().get(id).copied().unwrap_or_default();
-                                pill_widths(full, icon, *label)
-                                    .map(|(full, icon)| (full, icon, icon))
-                            })
-                            .collect();
-                        let next = match measured {
-                            Some(pills) => {
-                                let overflow = overflow_width.get().unwrap_or(OVERFLOW_ESTIMATE);
-                                let remote_screen_dropped = button > 0.0
-                                    && !remote_screen_fits(
-                                        room,
-                                        where_widths,
-                                        button,
-                                        &fixed,
-                                        &pills,
-                                        overflow,
-                                        PILL_GAP,
-                                    );
-                                let shared = if remote_screen_dropped {
-                                    room
-                                } else {
-                                    room - button
-                                };
-                                let (where_tier, (hidden, collapsed, tiny)) = plan_strip_with_where(
-                                    shared,
-                                    where_widths,
-                                    &fixed,
-                                    &pills,
-                                    overflow,
-                                    PILL_GAP,
-                                );
-                                let visible = order.len() - hidden;
-                                let ids = |from: usize| {
-                                    order[visible - from..visible]
-                                        .iter()
-                                        .map(|(id, _)| id.clone())
-                                        .collect()
-                                };
-                                StripPlan {
-                                    collapsed: ids(collapsed),
-                                    tiny: ids(tiny),
-                                    hidden,
-                                    where_tier,
-                                    remote_screen_dropped,
-                                }
-                            }
-                            // A pill never drawn has no width yet: show them all once to measure it.
-                            None if current.hidden > 0 => StripPlan::default(),
-                            None => return,
-                        };
-                        if next != current {
-                            *plan.borrow_mut() = next;
-                            cx.notify(notify_target);
+        canvas(
+            move |band, _, cx| {
+                let drawn = plan.borrow().squeeze;
+                let offers = pinned[2].get();
+                if offers > 0.0 {
+                    let labels = if drawn < SQUEEZE_CHIPS {
+                        offer_labels
+                    } else {
+                        0.0
+                    };
+                    offers_bare.set(offers - labels + BAND_GAP);
+                }
+                // What the where pill, the Remote screen button and the pills share.
+                let pinned: f32 = pinned
+                    .iter()
+                    .map(|width| width.get())
+                    .filter(|width| *width > 0.0)
+                    .map(|width| width + BAND_GAP)
+                    .sum();
+                let room = f32::from(band.size.width) / s - 2.0 * STRIP_PAD_X - end_room - pinned;
+                let fixed: Vec<f32> = items
+                    .borrow()
+                    .iter()
+                    .zip(pill_bounds.borrow().iter())
+                    .filter(|(item, _)| **item == StripItem::Fixed)
+                    .map(|(_, bounds)| f32::from(bounds.size.width) / s)
+                    .collect();
+                let order = order.borrow();
+                let current = plan.borrow().clone();
+                let measured: Option<Vec<(f32, f32, f32)>> = order
+                    .iter()
+                    .map(|id| {
+                        if let Some(preset) = presets.borrow().get(id) {
+                            return Some(*preset);
                         }
-                    },
-                    |_, _, _, _| {},
-                )
-                .absolute()
-                .inset_0(),
-            )
-            .into_any_element()
+                        let width = widths.borrow().get(id).copied()?;
+                        Some((width, width, width))
+                    })
+                    .collect();
+                let next = match measured {
+                    Some(pills) => {
+                        let fit = plan_band(
+                            room,
+                            current.squeeze,
+                            labels,
+                            offers_bare.get(),
+                            where_widths,
+                            button,
+                            &fixed,
+                            &pills,
+                            overflow_width.get().unwrap_or(OVERFLOW_ESTIMATE),
+                        );
+                        let (hidden, collapsed, tiny) = fit.pills;
+                        let visible = order.len() - hidden;
+                        let ids =
+                            |from: usize| order[visible - from..visible].iter().cloned().collect();
+                        StripPlan {
+                            collapsed: ids(collapsed),
+                            tiny: ids(tiny),
+                            hidden,
+                            where_tier: fit.where_tier,
+                            remote_screen_dropped: fit.remote_screen_dropped,
+                            squeeze: fit.squeeze,
+                        }
+                    }
+                    // A pill never drawn has no width yet: show them all once to measure it.
+                    None if current.hidden > 0 => StripPlan::default(),
+                    None => return,
+                };
+                if next != current {
+                    *plan.borrow_mut() = next;
+                    cx.notify(notify_target);
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .inset_0()
+        .into_any_element()
+    }
+
+    /// One of the band's pinned groups at its left, measured into `pinned[index]` (0 when empty).
+    fn pinned_group(&self, index: usize, pills: Vec<AnyElement>, s: f32) -> Option<gpui::Div> {
+        let width = self.pills_strip.pinned[index].clone();
+        if pills.is_empty() {
+            width.set(0.0);
+            return None;
+        }
+        Some(
+            div()
+                .relative()
+                .flex()
+                .items_center()
+                .flex_shrink_0()
+                .gap(px(PILL_GAP * s))
+                .children(pills)
+                .child(
+                    canvas(
+                        move |bounds, _, _| width.set(f32::from(bounds.size.width) / s),
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .inset_0(),
+                ),
+        )
     }
 }
 

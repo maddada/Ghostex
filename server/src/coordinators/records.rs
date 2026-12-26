@@ -1,15 +1,17 @@
 //! The `coordinators` and `coordinator_threads` rows (migration 0041).
 
-use std::collections::VecDeque;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Mutex, OnceLock};
-use std::time::{Duration, Instant};
+use std::sync::{
+    atomic::{AtomicU64, AtomicUsize, Ordering},
+    Arc,
+};
 
 use chrono::{SecondsFormat, Utc};
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde_json::{json, Value};
 
+use super::kept::{KeptCoordinators, KeptThreads};
 use crate::domain::DomainStateError;
+use crate::storage::kept_rows::{self, kept, KeptTable, View};
 
 static COORDINATOR_THREADS_WRITE_GEN: AtomicU64 = AtomicU64::new(1);
 
@@ -71,21 +73,6 @@ impl Drop for CoordinatorThreadsWriteGuard {
 pub struct CoordinatorKeyLifecycle {
     pub key: SessionKey,
     pub lifecycle_state: Option<String>,
-}
-
-const OPEN_THREADS_CACHE_MAX_DATABASES: usize = 4;
-const OPEN_THREADS_CACHE_MAX_AGE: Duration = Duration::from_secs(30);
-
-struct CachedOpenThreads {
-    database: String,
-    write_gen: u64,
-    cached_at: Instant,
-    threads: Vec<ThreadRecord>,
-}
-
-fn open_threads_cache() -> &'static Mutex<VecDeque<CachedOpenThreads>> {
-    static CACHE: OnceLock<Mutex<VecDeque<CachedOpenThreads>>> = OnceLock::new();
-    CACHE.get_or_init(Default::default)
 }
 
 /// A coordinator note never grows past this, so one careless paste cannot swallow the coordinator's memory.
@@ -278,7 +265,7 @@ pub(crate) fn sql_error(error: rusqlite::Error) -> DomainStateError {
     }
 }
 
-fn parse_memory(text: &str) -> Vec<CoordinatorMemoryNote> {
+pub(super) fn parse_memory(text: &str) -> Vec<CoordinatorMemoryNote> {
     let now = now_iso();
     let current_version = crate::constants::GXSERVER_VERSION;
     serde_json::from_str::<Value>(text)
@@ -316,7 +303,7 @@ fn parse_memory(text: &str) -> Vec<CoordinatorMemoryNote> {
         .collect()
 }
 
-fn coordinator_from_row(row: &Row<'_>) -> rusqlite::Result<CoordinatorRecord> {
+pub(super) fn coordinator_from_row(row: &Row<'_>) -> rusqlite::Result<CoordinatorRecord> {
     let memory: String = row.get("memoryJson")?;
     Ok(CoordinatorRecord {
         project_id: row.get("projectId")?,
@@ -353,15 +340,26 @@ pub(super) fn thread_from_row(row: &Row<'_>) -> rusqlite::Result<ThreadRecord> {
     })
 }
 
-const COORDINATOR_COLUMNS: &str =
+pub(super) const COORDINATOR_COLUMNS: &str =
     "projectId, sessionId, goal, instructions, memoryJson, createdAt, updatedAt";
 pub(super) const THREAD_COLUMNS: &str = "projectId, sessionId, coordinatorProjectId, coordinatorSessionId, task, resolvedAt, lastResolvedAt, observedWorking, reportedAt, reportedPromptKey, lastReport, lastNote, lastNoteAt, pendingMessage, pendingMessageAt, pendingMessageSendId, closedWithCoordinatorAt, createdAt, updatedAt";
+
+/// For one row by its key: inside a write transaction its own query costs less than putting the
+/// whole table in order again around the rows written so far.
+fn kept_outside_a_write<T: KeptTable>(db: &Connection) -> Option<Arc<T>> {
+    (kept_rows::view(db) == Some(View::Latest))
+        .then(|| kept::<T>(db))
+        .flatten()
+}
 
 pub fn read_coordinator(
     db: &Connection,
     project_id: &str,
     session_id: &str,
 ) -> Result<Option<CoordinatorRecord>, DomainStateError> {
+    if let Some(kept) = kept_outside_a_write::<KeptCoordinators>(db) {
+        return Ok(kept.get(project_id, session_id));
+    }
     db.query_row(
         &format!(
             "SELECT {COORDINATOR_COLUMNS} FROM coordinators WHERE projectId = ?1 AND sessionId = ?2"
@@ -401,6 +399,9 @@ pub fn list_coordinator_keys_with_lifecycle(
 }
 
 pub fn list_coordinators(db: &Connection) -> Result<Vec<CoordinatorRecord>, DomainStateError> {
+    if let Some(kept) = kept::<KeptCoordinators>(db) {
+        return Ok(kept.list());
+    }
     let mut statement = db
         .prepare(&format!(
             "SELECT {COORDINATOR_COLUMNS} FROM coordinators ORDER BY createdAt"
@@ -465,6 +466,10 @@ pub fn read_thread(
     project_id: &str,
     session_id: &str,
 ) -> Result<Option<ThreadRecord>, DomainStateError> {
+    if let Some(kept) = kept_outside_a_write::<KeptThreads>(db) {
+        let key = (project_id.to_string(), session_id.to_string());
+        return Ok(kept.by_key.get(&key).map(|thread| (**thread).clone()));
+    }
     db.query_row(
         &format!(
             "SELECT {THREAD_COLUMNS} FROM coordinator_threads WHERE projectId = ?1 AND sessionId = ?2"
@@ -492,22 +497,12 @@ pub fn list_threads(db: &Connection) -> Result<Vec<ThreadRecord>, DomainStateErr
 
 /// The threads that are not resolved, oldest first: the ones the supervisor watches.
 pub fn list_open_threads(db: &Connection) -> Result<Vec<ThreadRecord>, DomainStateError> {
-    let database = db
-        .path()
-        .filter(|path| !path.is_empty())
-        .map(str::to_string);
-    let active_before = coordinator_threads_active_writers();
-    let write_gen = coordinator_threads_write_generation();
-    if let (Some(database), true, 0) = (database.as_deref(), db.is_autocommit(), active_before) {
-        if let Ok(caches) = open_threads_cache().lock() {
-            if let Some(entry) = caches.iter().find(|entry| {
-                entry.database == database
-                    && entry.write_gen == write_gen
-                    && entry.cached_at.elapsed() < OPEN_THREADS_CACHE_MAX_AGE
-            }) {
-                return Ok(entry.threads.clone());
-            }
-        }
+    if let Some(kept) = kept::<KeptThreads>(db) {
+        return Ok(kept
+            .open
+            .iter()
+            .map(|(_, thread)| (**thread).clone())
+            .collect());
     }
     let mut statement = db
         .prepare_cached(&format!(
@@ -519,25 +514,28 @@ pub fn list_open_threads(db: &Connection) -> Result<Vec<ThreadRecord>, DomainSta
         .map_err(sql_error)?
         .collect::<Result<Vec<_>, _>>()
         .map_err(sql_error)?;
-    if let (Some(database), true, 0) = (database, db.is_autocommit(), active_before) {
-        if coordinator_threads_active_writers() == 0
-            && coordinator_threads_write_generation() == write_gen
-        {
-            if let Ok(mut caches) = open_threads_cache().lock() {
-                caches.retain(|entry| entry.database != database);
-                while caches.len() >= OPEN_THREADS_CACHE_MAX_DATABASES {
-                    caches.pop_front();
-                }
-                caches.push_back(CachedOpenThreads {
-                    database,
-                    write_gen,
-                    cached_at: Instant::now(),
-                    threads: rows.clone(),
-                });
-            }
-        }
-    }
     Ok(rows)
+}
+
+/// The sessions of a coordinator's threads, oldest thread first.
+pub(crate) fn list_thread_keys_for(
+    db: &Connection,
+    coordinator: &SessionKey,
+) -> rusqlite::Result<Vec<SessionKey>> {
+    if let Some(kept) = kept::<KeptThreads>(db) {
+        let threads = kept.by_coordinator.get(coordinator).into_iter().flatten();
+        return Ok(threads
+            .map(|(_, thread)| (thread.project_id.clone(), thread.session_id.clone()))
+            .collect());
+    }
+    db.prepare_cached(
+        "SELECT projectId, sessionId FROM coordinator_threads \
+         WHERE coordinatorProjectId = ?1 AND coordinatorSessionId = ?2 ORDER BY createdAt",
+    )?
+    .query_map([&coordinator.0, &coordinator.1], |row| {
+        Ok((row.get(0)?, row.get(1)?))
+    })?
+    .collect()
 }
 
 pub fn list_threads_for(
@@ -545,6 +543,14 @@ pub fn list_threads_for(
     coordinator_project_id: &str,
     coordinator_session_id: &str,
 ) -> Result<Vec<ThreadRecord>, DomainStateError> {
+    if let Some(kept) = kept::<KeptThreads>(db) {
+        let key = (
+            coordinator_project_id.to_string(),
+            coordinator_session_id.to_string(),
+        );
+        let threads = kept.by_coordinator.get(&key).into_iter().flatten();
+        return Ok(threads.map(|(_, thread)| (**thread).clone()).collect());
+    }
     let mut statement = db
         .prepare(&format!(
             "SELECT {THREAD_COLUMNS} FROM coordinator_threads WHERE coordinatorProjectId = ?1 AND coordinatorSessionId = ?2 ORDER BY createdAt"

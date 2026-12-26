@@ -653,8 +653,7 @@ impl GhostexGpuiApp {
                     return;
                 }
                 VisualPageModalCommand::OpenInBrowser { url } => {
-                    self.gx_air_close_page(cx);
-                    let _ = gpui_open_external_http_url(&url);
+                    self.open_visual_page_outside(url, key, cx);
                     return;
                 }
                 _ => {}
@@ -705,13 +704,16 @@ impl GhostexGpuiApp {
                 return;
             }
             VisualPageModalCommand::OpenInBrowser { url } => {
-                self.close_native_app_modal_from_bridge(cx);
-                let _ = gpui_open_external_http_url(&url);
+                self.open_visual_page_outside(url, key, cx);
                 return;
             }
             // The exported page is saved where the reader picks; the page stays open.
             VisualPageModalCommand::ExportPage { url } => {
                 self.export_visual_page_to_file(url, cx);
+                return;
+            }
+            VisualPageModalCommand::ExportPdf { surface } => {
+                self.export_page_as_pdf(surface, cx);
                 return;
             }
             VisualPageModalCommand::DismissContextMenu { .. } => return,
@@ -841,14 +843,7 @@ impl GhostexGpuiApp {
                 .filter(|name| !name.is_empty())
                 .unwrap_or("ghostex-page.html")
                 .to_string();
-            let folder = std::env::var_os("HOME")
-                .or_else(|| std::env::var_os("USERPROFILE"))
-                .map(std::path::PathBuf::from)
-                .map(|home| {
-                    let downloads = home.join("Downloads");
-                    if downloads.is_dir() { downloads } else { home }
-                })
-                .unwrap_or_else(std::env::temp_dir);
+            let folder = crate::app::visual_page_pdf::page_export_folder();
             let picked = cx.update(|cx| cx.prompt_for_new_path(&folder, Some(name.as_str())));
             let Ok(Ok(Some(path))) = picked.await else {
                 return;

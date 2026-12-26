@@ -174,8 +174,8 @@ async fn send_text(
 /// says whether it used the 1-hour cache (`ephemeral_1h_input_tokens`) or the 5-minute one
 /// (`ephemeral_5m_input_tokens`), and with no write to read it counts as 1 hour (a subscription's
 /// cache, so a worker is not compacted early); Codex's cached prefix lasts at least 30 minutes on
-/// GPT-5.6 and later (matching OpenAI's documented default minimum and the Codex compact-then-send
-/// hint in packages/gx-chat-core/src/composer/compact_hint.rs). Other agents' cache life is not
+/// GPT-5.6 and later (matching OpenAI's documented default minimum and the chat's
+/// Compact before sending card, packages/gx-chat-core/src/composer/compact_prompt.rs). Other agents' cache life is not
 /// known, so they are never compacted for this.
 /// SEE-ALSO: server/src/session_chat_send/send_reopen.rs (where the send is held),
 /// server/src/ghostex_cli/agents/delivery.rs (what the CLI prints).

@@ -311,6 +311,14 @@ pub(super) const DEFAULT_SIDEBAR_AGENTS: &[DefaultSidebarAgent] = &[
         icon: "dsh",
         name: "DeepSeek Harness",
     },
+    DefaultSidebarAgent {
+        agent_id: ghostex_gx_protocol::agent_presets::NEON_HUB_AGENT_ID,
+        command: "opencode",
+        // Starts off: it needs a Neon AI Gateway set up in OpenCode (guide/features.md, Neon Hub).
+        hidden_by_default: true,
+        icon: ghostex_gx_protocol::agent_presets::NEON_HUB_ICON,
+        name: ghostex_gx_protocol::agent_presets::NEON_HUB_NAME,
+    },
 ];
 
 /// The display name of a built-in agent (`Codex`, `Factory Droid`), for clients that list agents

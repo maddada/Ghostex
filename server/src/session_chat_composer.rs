@@ -424,9 +424,16 @@ pub fn session_chat_composer_agent_id(session: &serde_json::Value) -> Option<Str
             Some(icon) if icon == "acp" => {
                 crate::acp::local_command::family_for_custom_agent(&agent_id).or(Some(icon))
             }
+            // Neon Hub's logo names no CLI of its own: it runs OpenCode.
+            Some(icon) if icon == ghostex_gx_protocol::agent_presets::NEON_HUB_ICON => {
+                Some(ghostex_gx_protocol::agent_presets::NEON_HUB_FAMILY.to_string())
+            }
             icon => icon.or(Some(agent_id)),
         },
-        Some(agent_id) => Some(agent_id),
+        // Neon Hub's terminal is OpenCode's.
+        Some(agent_id) => ghostex_gx_protocol::agent_presets::preset_agent_family(&agent_id)
+            .map(str::to_string)
+            .or(Some(agent_id)),
         None => launch_icon_agent(),
     }
 }

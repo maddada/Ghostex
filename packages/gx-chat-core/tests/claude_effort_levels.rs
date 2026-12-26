@@ -113,6 +113,7 @@ fn chat_rows(coordinator: bool, effort: &str) -> Vec<Value> {
         value: value.to_string(),
         label: value.to_string(),
         description: None,
+        context_window: None,
         legacy: false,
         side_list: None,
     };

@@ -543,6 +543,10 @@ carry the area, as in the skeleton). `ghostex show --title "…"` overrides
   Columns you lay out yourself in it must also look right when they wrap to
   one: size the tracks to the mockup and add `justify-content: center`.
   `ghostex visual check` fails a wide block whose mockups fill one side only.
+  In `<gx-wide>` Ghostex lines up a tab bar, switch, legend or caption with
+  the page's text, or with the mockup's left edge when that is further left,
+  so give those no side margins; the check warns when your own CSS keeps one
+  far left of the text.
 - A mockup keeps its real size: give the mockup itself a fixed width and put
   it inside a `.gx-frame`, which scrolls sideways on a narrow window instead
   of squeezing it. Put notes and captions above or below it, never beside it.
@@ -795,7 +799,9 @@ works.
    also cap the HTML file itself at 512 KiB). `ghostex visual check` ends
    with the page's size, the space left and its largest parts first (each
    image by its path, inline scripts and styles, what Ghostex adds), so you
-   know what to shrink before `ghostex show` refuses it. Every other request must be
+   know what to shrink before `ghostex show` refuses it. Embed screenshots with
+   `<img>`, at full size while the page fits that limit: the reader can open such
+   a picture and zoom in (not a CSS background), and a shrunken one stays blurry. Every other request must be
    https. Video and audio never play on their own (on Ghostex newer than
    12.8.0 `autoplay` and a `play()` the reader didn't start are refused), so
    give every `<video>` and `<audio>` `controls`.

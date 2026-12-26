@@ -6,6 +6,8 @@
 //! `claude.ai` connectors from its local `.claude.json` profile (`claudeAiMcpEverConnected`),
 //! gently highlights missing Slack or Linear, and opens `claude.ai/customize/connectors` in that
 //! account's isolated Ghostex Browser profile.
+//!
+//! Codex accounts are picked the same way (`codexAccountIds`, issue #2274), without connectors.
 
 use super::super::super::super::native_modal_kit::{
     NoticeAction, PressExt as _, a11y_toggled, bind_press, hsla,
@@ -17,6 +19,76 @@ use super::*;
 use gpui::{FontWeight, rgba};
 use gpui_component::v_flex;
 
+/// The agents a workspace picks its own accounts for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum AccountsOf {
+    Claude,
+    Codex,
+}
+
+impl AccountsOf {
+    fn id(self) -> &'static str {
+        match self {
+            Self::Claude => "claude",
+            Self::Codex => "codex",
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Claude => "Claude",
+            Self::Codex => "Codex",
+        }
+    }
+
+    // Whole sentences, not built from `label`: each one is looked up in the language files as it is.
+    fn row_label(self) -> &'static str {
+        match self {
+            Self::Claude => "Claude accounts",
+            Self::Codex => "Codex accounts",
+        }
+    }
+
+    fn row_description(self) -> &'static str {
+        match self {
+            Self::Claude => {
+                "Pick one or more Claude accounts for this workspace's projects. Leave none selected to follow Settings > Accounts. Phone and remote sessions follow this choice automatically."
+            }
+            Self::Codex => {
+                "Pick one or more Codex accounts for this workspace's projects. Leave none selected to follow Settings > Accounts. Phone and remote sessions follow this choice automatically."
+            }
+        }
+    }
+
+    fn one_pinned(self) -> &'static str {
+        match self {
+            Self::Claude => "1 Claude account pinned for this workspace",
+            Self::Codex => "1 Codex account pinned for this workspace",
+        }
+    }
+
+    /// The workspace's picks, falling back to Claude's legacy `claudeAccountId`.
+    fn selected(self, workspace: &Value) -> Vec<String> {
+        match self {
+            Self::Claude => selected_claude_account_ids(workspace),
+            Self::Codex => account_id_list(workspace, "codexAccountIds"),
+        }
+    }
+
+    /// What saves `ids` as the workspace's picks; none clears them.
+    fn patch(self, ids: &[String]) -> Value {
+        let list = if ids.is_empty() {
+            Value::Null
+        } else {
+            json!(ids)
+        };
+        match self {
+            Self::Claude => json!({ "claudeAccountIds": list, "claudeAccountId": ids.first() }),
+            Self::Codex => json!({ "codexAccountIds": list }),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub(crate) struct ClaudeAiConnectorsInfo {
     pub(crate) detected: bool,
@@ -26,7 +98,7 @@ pub(crate) struct ClaudeAiConnectorsInfo {
 }
 
 #[derive(Clone, Debug)]
-pub(crate) struct ClaudeAccountInfo {
+pub(crate) struct WorkspaceAccountInfo {
     pub(crate) id: String,
     pub(crate) slot: String,
     pub(crate) label: String,
@@ -37,21 +109,21 @@ pub(crate) struct ClaudeAccountInfo {
     pub(crate) connectors: ClaudeAiConnectorsInfo,
 }
 
-impl ClaudeAccountInfo {
+impl WorkspaceAccountInfo {
     fn auto_selectable(&self) -> bool {
         !self.user_disabled && self.eligible && self.signed_in
     }
 }
 
-/// Parses registered Claude accounts from `/api/agentAccounts`, ordered by numeric slot.
-pub(super) fn parse_claude_accounts(result: &Value) -> Vec<ClaudeAccountInfo> {
-    let mut accounts: Vec<(f64, ClaudeAccountInfo)> = result
+/// Parses the registered accounts of an agent from `/api/agentAccounts`, ordered by numeric slot.
+fn parse_accounts(result: &Value, of: AccountsOf) -> Vec<WorkspaceAccountInfo> {
+    let mut accounts: Vec<(f64, WorkspaceAccountInfo)> = result
         .get("accounts")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
         .filter(|account| {
-            account.get("provider").and_then(Value::as_str) == Some("claude")
+            account.get("provider").and_then(Value::as_str) == Some(of.id())
                 && account.get("registered").and_then(Value::as_bool) == Some(true)
         })
         .filter_map(|account| {
@@ -101,7 +173,7 @@ pub(super) fn parse_claude_accounts(result: &Value) -> Vec<ClaudeAccountInfo> {
             };
             Some((
                 slot.parse::<f64>().unwrap_or(f64::MAX),
-                ClaudeAccountInfo {
+                WorkspaceAccountInfo {
                     id,
                     slot,
                     label,
@@ -123,17 +195,8 @@ pub(super) fn parse_claude_accounts(result: &Value) -> Vec<ClaudeAccountInfo> {
 }
 
 /// Selected Claude account ids on a workspace document, falling back to legacy `claudeAccountId`.
-pub(super) fn selected_claude_account_ids(workspace: &Value) -> Vec<String> {
-    let mut ids: Vec<String> = workspace
-        .get("claudeAccountIds")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .map(str::trim)
-        .filter(|id| !id.is_empty())
-        .map(str::to_string)
-        .collect();
+fn selected_claude_account_ids(workspace: &Value) -> Vec<String> {
+    let mut ids = account_id_list(workspace, "claudeAccountIds");
     if ids.is_empty() {
         let single = text(workspace, "claudeAccountId");
         if !single.trim().is_empty() {
@@ -143,8 +206,21 @@ pub(super) fn selected_claude_account_ids(workspace: &Value) -> Vec<String> {
     ids
 }
 
+fn account_id_list(workspace: &Value, key: &str) -> Vec<String> {
+    workspace
+        .get(key)
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
 impl WorkspacesTab {
-    pub(super) fn reload_claude_accounts(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn reload_accounts(&mut self, cx: &mut Context<Self>) {
         if !self.rpc_available(cx) {
             return;
         }
@@ -160,7 +236,8 @@ impl WorkspacesTab {
                 let _ = this.update(cx, |page, cx| {
                     page.reloading_accounts = false;
                     if let Ok(result) = result {
-                        page.claude_accounts = parse_claude_accounts(&result);
+                        page.claude_accounts = parse_accounts(&result, AccountsOf::Claude);
+                        page.codex_accounts = parse_accounts(&result, AccountsOf::Codex);
                     }
                     cx.notify();
                 });
@@ -169,31 +246,23 @@ impl WorkspacesTab {
         );
     }
 
-    fn toggle_workspace_claude_account(
+    fn toggle_workspace_account(
         &mut self,
+        of: AccountsOf,
         workspace_id: &str,
         account_id: &str,
         cx: &mut Context<Self>,
     ) {
-        let current = self
+        let mut next = self
             .workspace(workspace_id)
-            .map(selected_claude_account_ids)
+            .map(|workspace| of.selected(workspace))
             .unwrap_or_default();
-        let mut next = current;
         if let Some(pos) = next.iter().position(|id| id == account_id) {
             next.remove(pos);
         } else {
             next.push(account_id.to_string());
         }
-        let patch = if next.is_empty() {
-            json!({ "claudeAccountIds": Value::Null, "claudeAccountId": Value::Null })
-        } else {
-            json!({
-                "claudeAccountIds": next,
-                "claudeAccountId": next.first().cloned(),
-            })
-        };
-        self.update_workspace(workspace_id, patch, cx);
+        self.update_workspace(workspace_id, of.patch(&next), cx);
     }
 
     pub(super) fn claude_accounts_rows(
@@ -208,7 +277,7 @@ impl WorkspacesTab {
             let store = self.store.read(cx);
             store.bool("hideAccountEmails") || store.bool("screenshotMode")
         };
-        let active_accounts: Vec<ClaudeAccountInfo> = self
+        let active_accounts: Vec<WorkspaceAccountInfo> = self
             .claude_accounts
             .iter()
             .filter(|account| !account.user_disabled)
@@ -219,8 +288,9 @@ impl WorkspacesTab {
             return vec![self.no_claude_accounts_row(p, &workspace_id, cx)];
         }
         let mut rows = Vec::new();
-        rows.push(self.claude_accounts_picker_row(
+        rows.push(self.accounts_picker_row(
             p,
+            AccountsOf::Claude,
             &workspace_id,
             &selected_ids,
             &active_accounts,
@@ -236,6 +306,38 @@ impl WorkspacesTab {
             cx,
         ));
         rows
+    }
+
+    /// The Codex accounts this workspace's agents use; no row while no Codex account is saved.
+    pub(super) fn codex_accounts_row(
+        &mut self,
+        p: &SettingsPalette,
+        workspace: &Value,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let selected_ids = AccountsOf::Codex.selected(workspace);
+        let active_accounts: Vec<WorkspaceAccountInfo> = self
+            .codex_accounts
+            .iter()
+            .filter(|account| !account.user_disabled)
+            .cloned()
+            .collect();
+        if active_accounts.is_empty() && selected_ids.is_empty() {
+            return None;
+        }
+        let hide_emails = {
+            let store = self.store.read(cx);
+            store.bool("hideAccountEmails") || store.bool("screenshotMode")
+        };
+        Some(self.accounts_picker_row(
+            p,
+            AccountsOf::Codex,
+            &text(workspace, "workspaceId"),
+            &selected_ids,
+            &active_accounts,
+            hide_emails,
+            cx,
+        ))
     }
 
     /// No active Claude account saved: the Claude accounts row keeps its title with this warning
@@ -273,9 +375,7 @@ impl WorkspacesTab {
         .action(
             NoticeAction::secondary(
                 "Check again",
-                bind_press(cx, |page: &mut Self, _window, cx| {
-                    page.reload_claude_accounts(cx)
-                }),
+                bind_press(cx, |page: &mut Self, _window, cx| page.reload_accounts(cx)),
             )
             .busy(self.reloading_accounts),
         )
@@ -283,23 +383,26 @@ impl WorkspacesTab {
         with_row_card(row, Some(card))
     }
 
-    fn claude_accounts_picker_row(
+    #[allow(clippy::too_many_arguments)]
+    fn accounts_picker_row(
         &mut self,
         p: &SettingsPalette,
+        of: AccountsOf,
         workspace_id: &str,
         selected_ids: &[String],
-        active_accounts: &[ClaudeAccountInfo],
+        active_accounts: &[WorkspaceAccountInfo],
         hide_emails: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let summary = if selected_ids.is_empty() {
             "Following Settings > Accounts (Account for new sessions)".to_string()
         } else if selected_ids.len() == 1 {
-            "1 Claude account pinned for this workspace".to_string()
+            ghostex_i18n::tr(of.one_pinned()).to_string()
         } else {
             format!(
-                "{} Claude accounts in rotation for this workspace (ranked by your Accounts rule)",
-                selected_ids.len()
+                "{} {} accounts in rotation for this workspace (ranked by your Accounts rule)",
+                selected_ids.len(),
+                of.label()
             )
         };
 
@@ -351,7 +454,8 @@ impl WorkspacesTab {
                             let target_id = account.id.clone();
                             let mut chip = div()
                                 .id(SharedString::from(format!(
-                                    "workspace-claude-pick-{workspace_id}-{}",
+                                    "workspace-{}-pick-{workspace_id}-{}",
+                                    of.id(),
                                     account.id
                                 )))
                                 .role(gpui::Role::CheckBox)
@@ -393,8 +497,8 @@ impl WorkspacesTab {
                             }
                             if !disabled {
                                 chip = chip.on_press(cx, move |page, _window, cx| {
-                                    page.toggle_workspace_claude_account(
-                                        &target_ws, &target_id, cx,
+                                    page.toggle_workspace_account(
+                                        of, &target_ws, &target_id, cx,
                                     );
                                 });
                             }
@@ -417,7 +521,8 @@ impl WorkspacesTab {
                             row.child(settings_button(
                                 p,
                                 SharedString::from(format!(
-                                    "workspace-claude-clear-{workspace_id}"
+                                    "workspace-{}-clear-{workspace_id}",
+                                    of.id()
                                 )),
                                 "Use global default",
                                 None,
@@ -427,10 +532,7 @@ impl WorkspacesTab {
                                 move |page: &mut Self, _window, cx| {
                                     page.update_workspace(
                                         &clear_workspace,
-                                        json!({
-                                            "claudeAccountIds": Value::Null,
-                                            "claudeAccountId": Value::Null
-                                        }),
+                                        of.patch(&[]),
                                         cx,
                                     );
                                 },
@@ -443,11 +545,9 @@ impl WorkspacesTab {
 
         setting_row(
             p,
-            format!("workspace-claude-{workspace_id}"),
-            RowSpec::new("Claude accounts")
-                .description(
-                    "Pick one or more Claude accounts for this workspace's projects. Leave none selected to follow Settings > Accounts. Phone and remote sessions follow this choice automatically.",
-                )
+            format!("workspace-{}-{workspace_id}", of.id()),
+            RowSpec::new(of.row_label())
+                .description(of.row_description())
                 .wide(),
             None,
             control,
@@ -460,11 +560,11 @@ impl WorkspacesTab {
         p: &SettingsPalette,
         workspace_id: &str,
         selected_ids: &[String],
-        active_accounts: &[ClaudeAccountInfo],
+        active_accounts: &[WorkspaceAccountInfo],
         hide_emails: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let shown_accounts: Vec<&ClaudeAccountInfo> = if selected_ids.is_empty() {
+        let shown_accounts: Vec<&WorkspaceAccountInfo> = if selected_ids.is_empty() {
             active_accounts.iter().collect()
         } else {
             active_accounts
@@ -565,7 +665,7 @@ impl WorkspacesTab {
                     ButtonVariant::Ghost,
                     self.reloading_accounts || !self.rpc_available(cx),
                     None,
-                    |page: &mut Self, _window, cx| page.reload_claude_accounts(cx),
+                    |page: &mut Self, _window, cx| page.reload_accounts(cx),
                     cx,
                 )),
         );

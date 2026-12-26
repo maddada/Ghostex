@@ -44,7 +44,7 @@ Run `ghostex guide <chapter>` for the installed chapters:
   - **System**: macOS Permissions (Mac only), Notifications, Power & Sleep (start at login, Keep Awake, Memory guard).
   - **Extensions**: Extensions catalog (**Built-in**, **Views**, **Panels & menus**, **Staff picks**, **Beta**, **Community**) plus each enabled feature's own page: **Workspaces**, **Cloud Boxes**, **Connectors**, **Actions**, **Open In**, **Beads**, **Storage** (disk treemap & auto-cleanups), **Grok Bot Embed**, **Freefall** (voice & screen agent), **Default Apps**, and **Debugging**.
   - Bottom standalone page: **About** (usage analytics, Reset all settings).
-- **More windows & Dialogs**: `Cmd+Shift+N` (`Ctrl+Shift+N`) opens additional full windows; `Option/Alt-click` pops sessions into mini-windows.
+- **More windows & Dialogs**: `Cmd+Shift+N` (`Ctrl+Shift+N`) opens additional full windows; right-click a session > **Popout** puts it in a mini-window.
 
 ## Key concepts
 
@@ -52,12 +52,12 @@ Run `ghostex guide <chapter>` for the installed chapters:
 - **Session & Session Chat**: One persistent chat or terminal running an agent conversation (survives app restarts). Native chats render directly in Session Chat; Terminal-based sessions toggle between chat and terminal (`Option/Alt+G`). Agents can render **Ghostex visuals** (charts/tables/stats), **Ghostex forms** (structured questions), and **Live pages** (interactive HTML pages).
 - **Spaces vs. Workspaces**:
   - **Spaces** (**Settings > Sidebar**, `ghostex spaces`) are lightweight visual tabs in the sidebar for grouping projects (e.g., by area or focus), alongside **Home** and **Active projects**. Projects in different Spaces still share the same workspace settings.
-  - **Workspaces** (off by default, **Settings > Extensions > Workspaces**, `ghostex workspace`) are full isolation boundaries (e.g., Personal vs. Work). Each Workspace keeps its own projects, Spaces, **Connectors**, Linear/Jira keys, primary issue tracker, Claude account, team Slack/Convex backend, and Browser cookies.
+  - **Workspaces** (off by default, **Settings > Extensions > Workspaces**, `ghostex workspace`) are full isolation boundaries (e.g., Personal vs. Work). Each Workspace keeps its own projects, Spaces, **Connectors**, Linear/Jira keys, primary issue tracker, Claude and Codex accounts, team Slack/Convex backend, and Browser cookies.
 - **GBots vs. Bots**:
   - **GBots** (beta, off by default, **Settings > Extensions > GBots**, `ghostex gbots`) are Ghostex's own persistent AI bots (led by Ghostex AI) that run on any configured coding agent CLI with custom `SOUL.md`, auto-saved memory, scheduled routines, departments, voice calls, remote/Cloud Box execution, and a local Bot API.
   - **Bots** (off by default, **Settings > Extensions > Views > Bots**) is a dedicated sidebar mode solely for external **Hermes CLI** profiles (`~/.hermes/profiles`) and their cron run feed.
 - **Coordinator & Ghostex AI**: A **Coordinator** is a project-level lead agent that delegates tasks to parallel worker sessions ("threads") and rolls their approvals, questions, and work items into one Inbox and Work panel. **Ghostex AI** is the always-on top-of-sidebar meta-agent (one per computer) that oversees all projects, sessions, and connected computers.
-- **Extensions & Built-in features**: Optional features and views (**Actions**, **Cloud Boxes**, **Connectors**, **Workspaces**, **Beads**, **Automate**, **VS Code**, **GBots**, **Freefall**, **Storage**, **Gx Air**, **Ghostex Flow**, **Floating Capture**, etc.) live in **Settings > Extensions** and can be listed or toggled with `ghostex features [on|off <name>]` (turning one on asks the user to approve).
+- **Extensions & Built-in features**: Optional features and views (**Actions**, **Cloud Boxes**, **Connectors**, **Workspaces**, **Beads**, **Automate**, **VS Code**, **GBots**, **Freefall**, **Storage**, **Gx Air**, **Ghostex Flow**, **Floating Capture**, etc.) live in **Settings > Extensions** (Ghostex Flow has its own page, **Settings > Flow**) and can be listed or toggled with `ghostex features [on|off <name>]` (turning one on asks the user to approve).
 - **gxserver**: The local daemon owning sessions, projects, settings sync, automations, and the API used by the desktop app, `ghostex` CLI, web build, and mobile apps. Remote machines run their own `gxserver`, connected over Easy Connect or SSH.
 
 ## The `ghostex` CLI

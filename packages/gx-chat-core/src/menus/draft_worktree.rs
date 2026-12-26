@@ -30,6 +30,8 @@ pub const MODE_EXISTING: &str = "existingWorktree";
 pub use crate::menus::cloud_box::MODE_CLOUD_BOX;
 /// How often the tray reads a running move's progress.
 pub const POLL_MS: f64 = 1_000.0;
+/// How long the call that closes a moved draft keeps its chat.
+const FINISH_MS: i64 = 60_000;
 const POLL_TIMER: &str = "menus.draftWorktreePoll";
 /// Reads the choices again after gxserver did not answer.
 const READ_TIMER: &str = "menus.draftWorktreeRead";
@@ -69,6 +71,8 @@ pub struct DraftWorktreeState {
     /// The move's own calls in flight: its start, then its progress reads.
     pub start_request: Option<u64>,
     pub poll_request: Option<u64>,
+    /// The call after a finished move that closes this draft, and when it was made.
+    pub finish_request: Option<(u64, i64)>,
     /// The message the move carries, put back in the box if it fails.
     pub message: Option<String>,
     /// That message as this chat draws it while it moves ([`draw`]).
@@ -189,6 +193,20 @@ pub(super) fn moving(state: &ChatState) -> bool {
             tray.status,
             Some(MoveStatus::Creating { .. }) | Some(MoveStatus::Opened)
         )
+}
+
+/// Whether a message has not left yet: it waits out its Unsend, or the worktree it starts is being
+/// made. The chat needs its view until then, since gxserver keeps no copy of a worktree's message.
+/// [`MoveStatus::Opened`] never ends, so what counts after the move is its last call, for
+/// [`FINISH_MS`]: the draft's view may go before it hears the answer.
+pub fn message_is_leaving(state: &ChatState, now_ms: i64) -> bool {
+    let tray = &state.menus.draft_worktree;
+    !state.composer.unsend.waiting.is_empty()
+        || tray.start_request.is_some()
+        || tray
+            .finish_request
+            .is_some_and(|(_, asked_ms)| now_ms - asked_ms < FINISH_MS)
+        || matches!(tray.status, Some(MoveStatus::Creating { .. }))
 }
 
 /// Reads the tray once per draft. Runs on every event.
@@ -369,6 +387,7 @@ fn follow(state: &mut ChatState, context: &ChatContext, answer: &Value) -> Vec<E
                 )
             });
             let request_id = state.core.allocate_request_id();
+            state.menus.draft_worktree.finish_request = Some((request_id, context.now_millis()));
             let mut effects: Vec<Effect> = bubble.flatten().into_iter().collect();
             effects.extend([
                 Effect::HostAction {
@@ -442,6 +461,8 @@ pub fn settle(state: &mut ChatState, event: &Event, context: &ChatContext) -> Ve
                 }
             }
             state.core.request_render();
+        } else if tray.finish_request.map(|(id, _)| id) == id {
+            state.menus.draft_worktree.finish_request = None;
         } else if tray.start_request == id {
             state.menus.draft_worktree.start_request = None;
             effects.extend(match outcome.as_ref() {

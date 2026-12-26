@@ -65,7 +65,6 @@ impl GpuiAddProjectModalWindow {
         self.new_folder_name = None;
         self.error = None;
         self.clone_preview = None;
-        self.machine_menu_open = false;
         self.failed_columns.clear();
         self.clone_generation += 1;
         self.browse_generation += 1;
@@ -157,7 +156,6 @@ impl GpuiAddProjectModalWindow {
 
     /// Another computer: its places and its starting folder.
     pub(super) fn choose_machine(&mut self, machine_id: String) {
-        self.machine_menu_open = false;
         if self.busy.is_some() {
             return;
         }

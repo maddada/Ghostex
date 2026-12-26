@@ -256,7 +256,6 @@ fn a_saved_copy_shows_no_pill_that_may_have_ended_and_the_answer_brings_them() {
     let shown = document(&core);
     assert_eq!(shown["openQuestions"]["pillCount"], 0);
     assert_eq!(shown["coordinatorV2"], Value::Null);
-    assert_eq!(shown["compactHint"], Value::Null);
 
     snapshot(&mut core, chat(false, with(busy(), json!({"seq": 9}))));
     let live = pills(&core);
@@ -306,23 +305,6 @@ fn a_saved_copy_never_undoes_a_mode_the_sidebar_or_a_read_gave() {
     );
     assert_eq!(core.state().messages.list.len(), 1, "the copy is drawn");
     assert!(core.state().session.is_native());
-}
-
-#[test]
-fn a_codex_saved_copy_does_not_say_the_chat_has_been_idle() {
-    let old = context().now_ms as i64 - 2 * 60 * 60 * 1000;
-    let rows = json!([{"id": "m1", "role": "assistant", "source": "transcript",
-        "timestamp": old, "blocks": [{"type": "text", "text": "Done"}]}]);
-    let codex = |seq: i64| {
-        chat(
-            false,
-            json!({"agent": "codex", "messages": rows, "seq": seq, "queue": []}),
-        )
-    };
-    let mut core = open(true, Some(codex(5)), None);
-    assert_eq!(document(&core)["compactHint"], Value::Null);
-    snapshot(&mut core, codex(9));
-    assert!(document(&core)["compactHint"].is_object());
 }
 
 #[test]

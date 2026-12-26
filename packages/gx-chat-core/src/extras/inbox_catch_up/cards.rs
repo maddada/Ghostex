@@ -56,7 +56,8 @@ pub(super) fn status(
 ) -> Value {
     let note = note_status_id(id).is_some();
     let gone = !matches!(stand, Stand::Open);
-    let own = |op: &str| json!({ "type": "inboxCatchUp", "op": op });
+    // They name their card: a press that lands after the run went on does nothing (`names_another`).
+    let own = |op: &str| json!({ "type": "inboxCatchUp", "op": op, "key": id });
     let for_review = row["review"].is_object();
     // Seen or approved somewhere else: nothing is left to press but Next.
     let pass = json!({ "type": "inboxCatchUp", "op": "pass", "key": id, "how": "read" });

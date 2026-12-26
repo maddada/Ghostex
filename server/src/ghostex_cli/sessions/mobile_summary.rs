@@ -282,6 +282,10 @@ pub(super) fn mobile_session_list_with_preview(
     {
         map.insert("sidebarActiveProjects".to_string(), json!(false));
     }
+    // CDXC:GxAir 2026-12-26 SEE-ALSO: apps/desktop/src/app/gx_air/list.rs and switch.rs; the phone's Gx Air list follows the computer's big picture and Archive quiet projects (apps/mobile/app/src/contract/airList.ts). Sent only when picked; older phones ignore them.
+    for key in ["gxAirShowBig", "gxAirArchiveAfter"] {
+        insert_present(&mut map, key, settings.get(key));
+    }
     // Its Parked shelf shows only while session parking is on (the default).
     if settings
         .get("enableSessionParking")
@@ -428,8 +432,18 @@ pub(super) fn mobile_session_list_with_preview(
                         );
                         insert_present(
                             &mut project_map,
+                            "iconRef",
+                            identity_icon.and_then(|icon| icon.get("iconRef")),
+                        );
+                        insert_present(
+                            &mut project_map,
                             "themeColor",
                             identity_icon.and_then(|icon| icon.get("themeColor")),
+                        );
+                        insert_present(
+                            &mut project_map,
+                            "ghostColor",
+                            identity_icon.and_then(|icon| icon.get("ghostColor")),
                         );
                         insert_present(
                             &mut project_map,
@@ -1048,6 +1062,8 @@ fn to_mobile_session_summary(session: &Value) -> Value {
     insert_js(&mut map, "nonCliMode", &[s("nonCliMode")]);
     // The same trap for a GBot chat's bot and opener (server/src/gbots/presentation.rs).
     insert_js(&mut map, "gbotsChat", &[s("gbotsChat")]);
+    insert_js(&mut map, "lastMessage", &[s("lastMessage")]);
+    insert_js(&mut map, "lastUserMessageAt", &[s("lastUserMessageAt")]);
     insert_js(
         &mut map,
         "coordinatorProjectId",

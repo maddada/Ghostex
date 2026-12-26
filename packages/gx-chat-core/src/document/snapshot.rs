@@ -221,10 +221,6 @@ pub struct Document {
     /// Family d.
     #[serde(default)]
     pub saved_draft_pill: Option<super::panels::SavedDraftPill>,
-    /// The "Option + Enter to compact then send" hint on a Codex chat idle for over 30 minutes, pinned
-    /// at the left of the pill strip, or absent (`composer::compact_hint`). Family d.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub compact_hint: Option<super::panels::CompactHint>,
     /// The Ask-on-Enter compact-before-sending offer (`composer::compact_prompt`), present when
     /// the chat is long and its prompt cache has expired. Family d.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -425,6 +421,10 @@ pub struct Document {
     /// a sent message's answering pill reads. Family f.
     #[serde(default, skip_serializing_if = "Tri::is_absent")]
     pub question_states: Tri<SharedValue>,
+    /// The cards the user's messages here answered, by the `ref` of the message's `pageChange`
+    /// chip (`extras::reply_cards`): its title and what a click opens. Family f.
+    #[serde(default, skip_serializing_if = "Tri::is_absent")]
+    pub reply_cards: Tri<SharedValue>,
     /// The background tasks the agent left running (`extras::background_tasks`), which the
     /// Background pill's menu lists, or `null`. Family f.
     pub background_tasks_panel: Tri<Value>,

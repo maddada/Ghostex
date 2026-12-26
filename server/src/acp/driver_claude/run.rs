@@ -168,6 +168,13 @@ pub(in crate::acp) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
             s.pending_auth_retry.take()
         };
         if let Some(mut retry_user_msg) = retry_msg {
+            // Claude recorded this message with the failed turn; a second row can't have its name.
+            if let Some(uuid) = retry_user_msg["uuid"].as_str() {
+                let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
+                s.unrecorded.forget(uuid);
+                drop(s);
+                retry_user_msg["uuid"] = json!(uuid::Uuid::new_v4().to_string());
+            }
             let new_gen = process_gen.fetch_add(1, Ordering::AcqRel) + 1;
             *active_transport.lock().unwrap_or_else(|p| p.into_inner()) = None;
             stop_claude_gracefully(
@@ -237,6 +244,7 @@ pub(in crate::acp) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                     } else {
                         println!("[Claude Native] Replayed turn after credential refresh restart.");
                         let _ = std::io::stdout().flush();
+                        unrecorded::resend(&proc.transport, &state, false);
                     }
                 }
                 Err(err) => {
@@ -323,6 +331,7 @@ pub(in crate::acp) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                         "\r\n[Claude Native] Agent process restarted and conversation resumed."
                     );
                     let _ = std::io::stdout().flush();
+                    unrecorded::resend(&proc.transport, &state, true);
                     activity.sync();
                     continue;
                 }
@@ -336,6 +345,7 @@ pub(in crate::acp) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
             thread::sleep(Duration::from_millis(500));
             continue;
         };
+        let waits_for_record = unrecorded::settle(&state);
         let is_working_now = state.lock().unwrap_or_else(|p| p.into_inner()).working;
         let mut poll_params = json!({
             "action": "poll",
@@ -346,7 +356,7 @@ pub(in crate::acp) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
             "version": 1,
             "capabilities": capabilities,
         });
-        if is_working_now {
+        if is_working_now || waits_for_record {
             poll_params["holdMs"] = json!(1500);
         }
         if let Some(secret) = ep.channel_secret.as_deref() {
@@ -453,6 +463,7 @@ pub(in crate::acp) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                             state.lock().unwrap_or_else(|p| p.into_inner()).child_exited = true;
                             activity.sync();
                         } else {
+                            unrecorded::resend(&proc.transport, &state, true);
                             activity.sync();
                         }
                         break;
@@ -819,6 +830,11 @@ pub(in crate::acp) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                         if let Some(sid_str) = sid.as_deref() {
                             user_msg["session_id"] = json!(sid_str);
                         }
+                        let uuid = state
+                            .lock()
+                            .unwrap_or_else(|p| p.into_inner())
+                            .unrecorded
+                            .sending(&mut user_msg, &text, sid.as_deref());
                         println!("\r\n[Claude Native] Queued mid-turn message...");
                         let _ = std::io::stdout().flush();
                         match proc.transport.write_json(&user_msg) {
@@ -835,11 +851,18 @@ pub(in crate::acp) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                                 );
                             }
                             Err(err) => {
+                                state
+                                    .lock()
+                                    .unwrap_or_else(|p| p.into_inner())
+                                    .unrecorded
+                                    .forget(&uuid);
                                 ep.ack(id, false, Value::Null, Some(&err));
                             }
                         }
                         continue;
                     }
+                    let mut sent_again = 0;
+                    let mut restarted = false;
                     if is_working && interrupt {
                         let outcome = stop_claude_turn_or_kill(
                             &mut proc,
@@ -872,6 +895,8 @@ pub(in crate::acp) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                                 ep.ack(id, false, Value::Null, Some(&err));
                                 continue;
                             }
+                            restarted = true;
+                            sent_again = unrecorded::resend(&proc.transport, &state, false);
                         }
                     }
                     cancel_all_pending_claude(&proc.transport, &state);
@@ -904,10 +929,12 @@ pub(in crate::acp) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                     if let Some(sid_str) = sid.as_deref() {
                         user_msg["session_id"] = json!(sid_str);
                     }
-                    {
+                    let uuid = {
                         let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
+                        let uuid = s.unrecorded.sending(&mut user_msg, &text, sid.as_deref());
                         s.active_turn_user_msg = Some(user_msg.clone());
-                    }
+                        uuid
+                    };
                     // The user's rules can change between turns (a settings file edited).
                     refresh_claude_ask_rules(&proc.transport, &state);
                     activity.sync();
@@ -919,7 +946,13 @@ pub(in crate::acp) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                             ep.ack(
                                 id,
                                 true,
-                                json!({ "accepted": true, "sessionId": sid }),
+                                json!({
+                                    "accepted": true,
+                                    "sessionId": sid,
+                                    "interruptedTurn": is_working && interrupt,
+                                    "restartedAgent": restarted,
+                                    "sentAgain": sent_again,
+                                }),
                                 None,
                             );
                         }
@@ -927,6 +960,7 @@ pub(in crate::acp) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                             {
                                 let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
                                 s.working = false;
+                                s.unrecorded.forget(&uuid);
                                 s.last_turn_interrupted = true;
                                 s.turn_interrupt_requested = false;
                             }
@@ -942,6 +976,11 @@ pub(in crate::acp) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                         .map(str::trim)
                         .filter(|leaf| !leaf.is_empty())
                         .map(str::to_string);
+                    state
+                        .lock()
+                        .unwrap_or_else(|p| p.into_inner())
+                        .unrecorded
+                        .clear();
                     match rewind::rewind_claude(
                         &mut proc,
                         spec,

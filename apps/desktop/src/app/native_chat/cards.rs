@@ -265,12 +265,16 @@ impl SingleLineCard {
     /// The tile leading the row: `glyph` in a neutral rounded square. A badge (`check_badge`,
     /// `error_badge`) goes in as its child.
     pub(super) fn tile(&self, glyph: &'static str, p: &ChatAppearance) -> Div {
-        let tile = &self.tile;
+        self.tile_in(glyph, p.foreground.opacity(self.tile.glyph_alpha), p)
+    }
+
+    /// The tile with its glyph in a colour of its own.
+    pub(super) fn tile_in(&self, glyph: &'static str, ink: Hsla, p: &ChatAppearance) -> Div {
         self.tile_box(p).child(
             gpui::svg()
                 .path(glyph)
-                .size(px(tile.glyph_size * p.scale))
-                .text_color(p.foreground.opacity(tile.glyph_alpha)),
+                .size(px(self.tile.glyph_size * p.scale))
+                .text_color(ink),
         )
     }
 

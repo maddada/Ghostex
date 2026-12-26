@@ -1049,8 +1049,11 @@ impl NativeChatView {
                             .border_1()
                             .border_color(p.composer_border)
                             .children(kept.iter().enumerate().map(|(index, row)| {
+                                let asks = json!({ "kind": row["askKind"] });
                                 let (icon, color) = if row["kind"] == "status" {
                                     ("titlebar/file.svg", p.card_muted)
+                                } else if super::work_cards::asks_permission(&asks) {
+                                    super::work_cards::row_mark(&asks, p)
                                 } else {
                                     (
                                         "titlebar/help-circle.svg",

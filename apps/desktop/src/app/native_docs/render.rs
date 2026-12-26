@@ -284,6 +284,10 @@ impl GhostexGpuiApp {
                 .text_size(px(13.0))
                 .text_color(p.text)
                 .when(!p.glass, |this| this.bg(p.page))
+                .when_some(
+                    crate::app::helpers::art_reading_wash().filter(|_| p.glass),
+                    |this, wash| this.bg(wash),
+                )
                 .child(probe)
                 .child(div().flex_1().min_w_0().h_full().child(document))
                 .children(docked_files)

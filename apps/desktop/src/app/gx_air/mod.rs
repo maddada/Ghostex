@@ -6,6 +6,7 @@
 //! chats, worked out by `packages/gx-air-core`), `sidebar`, `rows` and `faces` (the sidebar), `header`
 //! (the chat's name over it), `details` (whose chat the
 //! details panel shows), `name_and_face` and `projects` (making a project, and changing one),
+//! `first_start` (the window over an empty Gx Air), `header_fade` (a chat passing under its name),
 //! `page_beside` (a Live page beside the chat), `search` (the small search window).
 //!
 //! CDXC:GxAir 2026-12-26 DECISION:
@@ -16,7 +17,9 @@
 
 mod details;
 mod faces;
+mod first_start;
 mod header;
+mod header_fade;
 mod list;
 mod name_and_face;
 mod page_beside;
@@ -26,4 +29,5 @@ mod search;
 mod sidebar;
 mod switch;
 
+pub(crate) use first_start::draw_first_start_face;
 pub(crate) use switch::{GxAir, SIDEBAR_WIDTH};

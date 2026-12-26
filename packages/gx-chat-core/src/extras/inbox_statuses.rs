@@ -200,7 +200,7 @@ fn status_row(state: &ChatState, context: &ChatContext, at: i64, mut row: Value)
 
 /// The optimistic mark of a to-do style status marked seen here, until gxserver's frame says so
 /// (the to-dos' `board_answers`, keyed `status-note:S3`).
-fn note_key(id: &str) -> String {
+pub(super) fn note_key(id: &str) -> String {
     format!("status-note:{id}")
 }
 
@@ -261,6 +261,7 @@ fn settle_note(
                 .panels
                 .board_answer_for(&key, &sent_at)
                 .is_some());
+    let queued = !seen && super::suggestion_queue::is_waiting(state, &note);
     // Double-click / double-hotkey dedupe: no-op when already in the target state.
     if seen == already_seen {
         return None;
@@ -297,15 +298,15 @@ fn settle_note(
             .insert(id_lower.clone());
     }
     state.core.request_publish();
-    let waits = (state.extras.panels.board_change_requests.values()).any(|request| {
-        matches!(request, crate::state::PendingBoardChange::MarkNoteSeen { id_lower: other, .. } if *other == id_lower)
-    });
+    let waits = note_call_runs(state, &id_lower);
     let params = json!({
         "projectId": state.identity.project_id,
         "sessionId": state.identity.session_id,
         "op": if seen { "seen" } else { "restore" },
         "item": id,
         "approved": approved,
+        // Take back, which gxserver refuses once the queue was sent.
+        "queued": queued,
     });
     if waits {
         (state.extras.panels.status_note_calls).push((
@@ -328,6 +329,19 @@ fn settle_note(
     (!waits).then(|| note_call(request_id, params))
 }
 
+/// Whether a call for the status `id_lower` is still on its way: the next one waits for it, so
+/// Queue it and Take back arrive in the order they were pressed.
+fn note_call_runs(state: &ChatState, id_lower: &str) -> bool {
+    let answering = note_key(id_lower);
+    (state.extras.panels.board_change_requests.values()).any(|request| match request {
+        crate::state::PendingBoardChange::MarkNoteSeen { id_lower: own, .. } => own == id_lower,
+        crate::state::PendingBoardChange::AnswerSuggestion { key, .. } => {
+            key.eq_ignore_ascii_case(&answering)
+        }
+        _ => false,
+    })
+}
+
 fn note_call(request_id: u64, params: Value) -> crate::effect::Effect {
     crate::effect::Effect::SendRpc {
         request_id,
@@ -345,7 +359,7 @@ pub fn next_note_call(state: &mut ChatState, id_lower: &str) -> Option<crate::ef
 }
 
 /// The session's to-do style statuses as gxserver's frame carries them (`needsYou.statuses`).
-fn notes(state: &ChatState) -> Vec<Value> {
+pub(super) fn notes(state: &ChatState) -> Vec<Value> {
     state
         .session
         .needs_you
@@ -371,7 +385,7 @@ fn kind_of_note(note: &Value) -> &str {
     }
 }
 
-/// Whether gxserver takes `what` (`answerable`, a suggestion's Do it and Reply; `replyable`, any
+/// Whether gxserver takes `what` (`answerable`, a suggestion's Queue it and Reply; `replyable`, any
 /// other status's Reply) on this note, which it says of an unseen one only.
 ///
 /// CDXC:Coordinators 2026-12-26 DECISION:
@@ -462,6 +476,64 @@ fn words_of<'a>(
     (format!("{detail}\n\n{details}").into(), "")
 }
 
+/// A to-do style status that was seen or answered, as a Recent row with its read-only view.
+fn seen_row(note: &Value, answer: &str, at: i64, now_ms: i64) -> Value {
+    let (id, title, kind) = (text(note, "id"), text(note, "title"), text(note, "kind"));
+    let (detail, for_agents) = words_of(kind, text(note, "detail"), text(note, "details"));
+    json!({
+        "key": format!("answered:{}", note_key(id)),
+        "kind": "answered",
+        "askKind": "todo",
+        // Its read-only view says "Seen 5m ago" where an answer's says "Answered".
+        "settledWord": match (answer.is_empty(), kind) {
+            (true, "suggestion") => "Dismissed",
+            (true, _) => "Seen",
+            _ => "Answered",
+        },
+        "title": title,
+        "titleRuns": crate::questions::form_links::word_runs(title),
+        "outcome": answer,
+        "age": crate::transcript::message_time::age_label(now_ms, at),
+        "at": at,
+        "body": crate::transcript::native_markdown::ask_markdown(&detail),
+        "availability": text(note, "availability"),
+        "detailsBody": crate::transcript::native_markdown::ask_markdown(for_agents),
+        "statusAction": action_of(note),
+        "readOnly": super::recent_answers::read_only(&[], ""),
+        "showInChat": Value::Null,
+        // Back under Statuses, unseen (`mark_note_seen`).
+        "markUnread": { "type": "markInboxUnread", "statusId": id },
+    })
+}
+
+/// A note's footer link (`statusAction`), or `null`.
+fn action_of(note: &Value) -> Value {
+    note.get("action")
+        .and_then(Value::as_object)
+        .and_then(|action| {
+            let label = action.get("label").and_then(Value::as_str)?.trim();
+            let url = action.get("url").and_then(Value::as_str)?.trim();
+            (!label.is_empty() && !url.is_empty()).then(|| status_action(label, url))
+        })
+        .unwrap_or(Value::Null)
+}
+
+/// The card of the status `matches` picks, however long ago it was seen, for the chip of a
+/// message that answered it (`reply_cards.rs`): its read-only view, or just the key of its open
+/// card while it is unseen. `None` once the session no longer holds it.
+pub(super) fn reply_card(
+    state: &ChatState,
+    now_ms: i64,
+    matches: impl Fn(&Value) -> bool,
+) -> Option<Value> {
+    // The newest first: a suggestion is found by its title, which can come back.
+    let note = notes(state).into_iter().rev().find(|note| matches(note))?;
+    Some(match super::work_cards::at_ms(text(&note, "seenAt")) {
+        Some(at) => seen_row(&note, text(&note, "answer"), at, now_ms),
+        None => json!({ "key": note_key(text(&note, "id")), "title": text(&note, "title") }),
+    })
+}
+
 /// The to-do style statuses: the unread ones as Statuses rows, in a to-do's shape (its row and
 /// floating card: title, Markdown details, Seen in place of Done, and its Reply), and the ones seen
 /// within Recent's day as Recent rows with their read-only view.
@@ -474,7 +546,8 @@ pub fn note_rows(
     let mut seen = Vec::new();
     for note in notes(state) {
         let id = text(&note, "id");
-        if id.is_empty() {
+        // A queued one is on the queue's own line until it was sent (`suggestion_queue`).
+        if id.is_empty() || super::suggestion_queue::is_waiting(state, &note) {
             continue;
         }
         let sent_at = super::work_cards::at_ms(text(&note, "sentAt")).unwrap_or(now_ms);
@@ -483,17 +556,15 @@ pub fn note_rows(
         let (detail, for_agents) =
             words_of(raw_kind, text(&note, "detail"), text(&note, "details"));
         let availability = text(&note, "availability");
-        let body = crate::transcript::native_markdown::ask_markdown(&detail);
+        // A suggestion others joined draws them on their own (`reports`), under its own words;
+        // `wholeBody` has everything in one text, for whoever shows only that.
+        let whole = crate::transcript::native_markdown::ask_markdown(&detail);
+        let body = match note["words"].as_str() {
+            Some(words) => crate::transcript::native_markdown::ask_markdown(words),
+            None => whole.clone(),
+        };
         let details_body = crate::transcript::native_markdown::ask_markdown(for_agents);
-        let status_action = note
-            .get("action")
-            .and_then(Value::as_object)
-            .and_then(|action| {
-                let label = action.get("label").and_then(Value::as_str)?.trim();
-                let url = action.get("url").and_then(Value::as_str)?.trim();
-                (!label.is_empty() && !url.is_empty()).then(|| status_action(label, url))
-            })
-            .unwrap_or(Value::Null);
+        let status_action = action_of(&note);
         let key = note_key(id);
         let id_lower = id.to_ascii_lowercase();
         let sent_at_raw = text(&note, "sentAt");
@@ -518,39 +589,13 @@ pub fn note_rows(
             if now_ms - at > super::recent_answers::RECENT_KEPT_MS {
                 continue;
             }
-            // A suggestion answered with Do it or Reply says so in Recent ("Do it", "Replied:
+            // A suggestion the user queued or replied to says so in Recent ("Sent", "Replied:
             // words"); a plain Seen says Seen, a Dismiss says Dismissed.
             let answer = Some(text(&note, "answer"))
                 .filter(|answer| !answer.is_empty())
                 .or(marked_here.filter(|mark| *mark != "Seen"))
                 .unwrap_or_default();
-            seen.push((
-                at,
-                json!({
-                    "key": format!("answered:{key}"),
-                    "kind": "answered",
-                    "askKind": "todo",
-                    // Its read-only view says "Seen 5m ago" where an answer's says "Answered".
-                    "settledWord": match (answer.is_empty(), text(&note, "kind")) {
-                        (true, "suggestion") => "Dismissed",
-                        (true, _) => "Seen",
-                        _ => "Answered",
-                    },
-                    "title": title,
-                    "titleRuns": crate::questions::form_links::word_runs(title),
-                    "outcome": answer,
-                    "age": crate::transcript::message_time::age_label(now_ms, at),
-                    "at": at,
-                    "body": body,
-                    "availability": availability,
-                    "detailsBody": details_body,
-                    "statusAction": status_action,
-                    "readOnly": super::recent_answers::read_only(&[], ""),
-                    "showInChat": Value::Null,
-                    // Back under Statuses, unseen (`mark_note_seen`).
-                    "markUnread": { "type": "markInboxUnread", "statusId": id },
-                }),
-            ));
+            seen.push((at, seen_row(&note, answer, at, now_ms)));
             continue;
         }
         let seen_command = json!({
@@ -574,11 +619,11 @@ pub fn note_rows(
         } else {
             "Seen"
         };
-        // gxserver offers Do it and Reply on an unseen suggestion (`answerable`); an older one
+        // gxserver offers Queue it and Reply on an unseen suggestion (`answerable`); an older one
         // does not, and its card keeps Seen.
         let answerable = takes(state, &note, "answerable");
         let suggestion = if answerable {
-            suggestion_actions(id, &key, title, &seen_command)
+            suggestion_actions(state, id, &key, title, &seen_command)
         } else {
             Value::Null
         };
@@ -610,6 +655,7 @@ pub fn note_rows(
             "title": title,
             "titleRuns": crate::questions::form_links::word_runs(title),
             "body": body,
+            "wholeBody": if whole == body { Value::Null } else { json!(whole) },
             "availability": availability,
             "detailsBody": details_body,
             "statusAction": status_action,
@@ -623,12 +669,18 @@ pub fn note_rows(
                 "icon": kind.icon,
             })),
             "foundBy": if note_kind == "suggestion" { found_by(&note) } else { String::new() },
+            "reports": super::suggestion_reports::of(&note, context),
+            "count": super::suggestion_reports::count_label(&note),
+            // When something joined it that brought it back to the top (`row_snooze::id_of`).
+            "raisedAt": text(&note, "raisedAt"),
             "sent": sent_label(sent_at, context),
             "sentTitle": crate::transcript::message_time::message_time(Some(sent_at), context)["title"].clone(),
             // CDXC:Coordinators 2026-12-21 DECISION: Finished shows the same elapsed
             // time as Pings (Q2169). Page rows already carry it. Keep sent for Catch up.
             "age": if note_kind == "suggestion" {
-                sent_label(sent_at, context)
+                Some(super::suggestion_reports::count_label(&note))
+                    .filter(|label| !label.is_empty())
+                    .unwrap_or_else(|| sent_label(sent_at, context))
             } else {
                 crate::transcript::message_time::age_label(now_ms, sent_at)
             },
@@ -640,6 +692,11 @@ pub fn note_rows(
             // Its card's one button, where a to-do's Done stands. A suggestion's card draws its own
             // three (`suggestion`) in place of it; an older renderer keeps this one.
             "buttons": [{ "label": seen_label, "command": seen_command }],
+            "dismissWhy": if answerable {
+                super::suggestion_reports::dismiss_why(state, id, &key, title)
+            } else {
+                Value::Null
+            },
             "suggestion": suggestion,
             "reply": reply,
             "showInChat": Value::Null,
@@ -669,6 +726,10 @@ fn chat_link(state: &ChatState, title: &str) -> String {
 
 /// "Came up 3 times · Fix the sidebar": how many threads sent a suggestion, and the last of them.
 fn found_by(note: &Value) -> String {
+    // Its card lists each of them with its words (`suggestion_reports`).
+    if note["reports"].is_object() {
+        return String::new();
+    }
     let times = note["times"].as_u64().unwrap_or(1);
     let thread = text(note, "thread");
     [
@@ -683,7 +744,7 @@ fn found_by(note: &Value) -> String {
 
 /// A suggestion card's foot: Dismiss at the left (its Seen: the card goes and the same
 /// suggestion is not sent again) and Later (`row_snooze::later`, added once the row is known to be
-/// listed: away until tomorrow), Reply and Do it at the right. Reply is every ping's Reply: its `reply` opens the
+/// listed: away until tomorrow), Reply and Queue it at the right. Reply is every ping's Reply: its `reply` opens the
 /// floating reply box (desktop reply_popover.rs, the phone's QuestionReply sheet) on the session's
 /// one Reply draft, and the box sends its words through `send` as `text`. The user's decision is in
 /// server/src/session_needs_you/suggestion_answers.rs.
@@ -692,7 +753,13 @@ fn found_by(note: &Value) -> String {
 /// User, of the first build's text field in the card: "this way of replying is different than the
 /// usual way i have on todo ping modals here in ghostex ... pls use the floating reply we use
 /// everywhere not this new one!!". Supersedes the 2026-12-07 box inside the card.
-fn suggestion_actions(id: &str, key: &str, title: &str, seen_command: &Value) -> Value {
+fn suggestion_actions(
+    state: &ChatState,
+    id: &str,
+    key: &str,
+    title: &str,
+    seen_command: &Value,
+) -> Value {
     let answer = |answer: &str| json!({ "type": "inboxStatuses", "op": "answer", "id": id, "answer": answer });
     json!({
         "notNow": { "label": suggestion_types::DISMISS, "command": seen_command },
@@ -702,7 +769,12 @@ fn suggestion_actions(id: &str, key: &str, title: &str, seen_command: &Value) ->
             "name": title,
             "send": answer("reply"),
         },
-        "doIt": { "label": suggestion_types::DO_IT, "command": answer("do") },
+        "doIt": {
+            "label": super::suggestion_queue::do_it_label(state),
+            "command": answer("do"),
+            // It waits with the others, so the card shows the next one.
+            "queues": super::suggestion_queue::queues(state),
+        },
     })
 }
 
@@ -719,11 +791,11 @@ fn reply_of(id: &str, key: &str, title: &str) -> Value {
     })
 }
 
-/// A suggestion's Do it (`answer: "do"`) or Reply (`answer: "reply"` with its `text`): the card goes
-/// at once, as a Seen does, and gxserver sends the coordinator the answer
+/// A suggestion's Queue it (`answer: "do"`) or Reply (`answer: "reply"` with its `text`): the card goes
+/// at once, as a Seen does, and gxserver queues it or sends the agent the words
 /// (`/api/coordinatorBoard {op: "do" | "reply", item: "S3", text}`, server/src/session_needs_you/
 /// suggestion_answers.rs), retrying on its own; a refusal comes back as a toast.
-fn answer_suggestion(
+pub(super) fn answer_suggestion(
     state: &mut ChatState,
     params: &serde_json::Map<String, Value>,
     request_id: u64,
@@ -740,6 +812,8 @@ fn answer_suggestion(
     let op = match answer.as_str() {
         "do" => "do",
         "reply" if !words.is_empty() => "reply",
+        // Dismiss, with why when it says so: nothing goes to the agent now, the next one reads it.
+        "dismiss" => "seen",
         _ => return None,
     };
     let note = notes(state).into_iter().find(|note| {
@@ -758,10 +832,10 @@ fn answer_suggestion(
     {
         return None;
     }
-    let mark = if op == "do" {
-        "Do it".to_string()
-    } else {
-        format!("Replied: {words}")
+    let mark = match op {
+        "do" => super::suggestion_queue::said(state).to_string(),
+        "seen" => "Seen".to_string(),
+        _ => format!("Replied: {words}"),
     };
     let previous_answer = state.extras.panels.board_answers.get(&key).cloned();
     let previous_version = state.extras.panels.board_answer_versions.get(&key).cloned();
@@ -781,26 +855,28 @@ fn answer_suggestion(
             .insert(key.clone(), sent_at);
     }
     state.core.request_publish();
+    let params = json!({
+        "projectId": state.identity.project_id,
+        "sessionId": state.identity.session_id,
+        "op": op,
+        "item": id,
+        "text": words,
+    });
+    let id_lower = id.to_ascii_lowercase();
+    let waits = note_call_runs(state, &id_lower);
+    if waits {
+        (state.extras.panels.status_note_calls).push((id_lower, request_id, params.clone()));
+    }
     state.extras.panels.board_change_requests.insert(
         request_id,
         crate::state::PendingBoardChange::AnswerSuggestion {
             key,
             previous_answer,
             previous_version,
-            reply_text: (op == "reply").then(|| words.clone()),
+            reply_text: (op != "do").then(|| words.clone()),
         },
     );
-    Some(crate::effect::Effect::SendRpc {
-        request_id,
-        method: crate::wire::ChatRpcMethod::CoordinatorBoard,
-        params: Box::new(json!({
-            "projectId": state.identity.project_id,
-            "sessionId": state.identity.session_id,
-            "op": op,
-            "item": id,
-            "text": words,
-        })),
-    })
+    (!waits).then(|| note_call(request_id, params))
 }
 
 /// An opened or read status as a Recent row, as an answered page's row reads
@@ -1276,6 +1352,8 @@ fn kind_sections(state: &ChatState, statuses: &[Value]) -> Vec<Value> {
                         "command": { "type": "inboxStatuses", "op": if all { "fewer" } else { "all" }, "section": id },
                     })
                 },
+                // Above Dismiss all in the ⋯ of Suggestions.
+                "queueAll": super::suggestion_queue::queue_all_action(&rows),
                 // What its header does with the whole section, and only with it (inbox_review.rs);
                 // a section only lists unread statuses, so it always has one. Finished shows it as
                 // two check marks, the others in a ⋯ (CDXC:Inbox 2026-12-26 on `clear_button` in
@@ -1288,7 +1366,7 @@ fn kind_sections(state: &ChatState, statuses: &[Value]) -> Vec<Value> {
                     })
                 } else {
                     json!({
-                        "label": if *id == FINISHED.0 { "Clear all" } else { "Dismiss all" },
+                        "label": if *id == FINISHED.0 { "Clear all" } else { ghostex_gx_protocol::suggestion_types::DISMISS_ALL },
                         "hint": if *id == FINISHED.0 { super::inbox_hints::FINISHED_CLEAR } else { super::inbox_hints::SUGGESTIONS_DISMISS },
                         "command": { "type": "markAllInboxRead", "pageIds": page_ids, "todoTags": [], "statusIds": status_ids, "undo": true },
                     })
@@ -1304,7 +1382,8 @@ pub fn section_toggle(id: &str, folded: bool) -> Value {
 }
 
 /// `inboxStatuses {op}`: fold or unfold the section, show every status or the first few, or answer
-/// a suggestion (`op: "answer"`, [`answer_suggestion`]).
+/// a suggestion (`op: "answer"`, [`answer_suggestion`]), or take something out of its card
+/// (`suggestion_reports`).
 pub fn handle(
     state: &mut ChatState,
     params: &serde_json::Map<String, Value>,
@@ -1313,6 +1392,14 @@ pub fn handle(
     let op = params.get("op").and_then(Value::as_str).unwrap_or_default();
     if op == "answer" {
         return answer_suggestion(state, params, next_request_id())
+            .into_iter()
+            .collect();
+    }
+    if let Some(effects) = super::suggestion_queue::handle(state, params, next_request_id) {
+        return effects;
+    }
+    if matches!(op, "apart" | "together") {
+        return super::suggestion_reports::handle(state, params, next_request_id())
             .into_iter()
             .collect();
     }

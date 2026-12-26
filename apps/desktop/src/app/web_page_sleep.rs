@@ -9,16 +9,21 @@ use std::time::Duration;
 /// How often hidden pages are checked. A page closes within one interval after its Auto Sleep time.
 const WEB_PAGE_SLEEP_SWEEP_INTERVAL: Duration = Duration::from_secs(30);
 
-fn start_sleep_timer<T: 'static>(cx: &gpui::Context<T>, sweep: fn(&mut T, &mut gpui::Context<T>)) {
+/// Runs `sweep` every `interval` until its entity is gone.
+pub(crate) fn start_sweep_timer<T: 'static>(
+    cx: &gpui::Context<T>,
+    interval: Duration,
+    sweep: fn(&mut T, &mut gpui::Context<T>),
+) {
     cx.spawn(async move |this, cx| {
-        let mut delay = WEB_PAGE_SLEEP_SWEEP_INTERVAL;
+        let mut delay = interval;
         loop {
             cx.background_executor().timer(delay).await;
             // CDXC:SessionSleep 2026-12-21 WHY: Windows can poll this timer inside keyboard
             // dispatch (#1926). Plain update panics on the nested App borrow before returning
             // a Result. update_in tries the borrow and lets us retry after dispatch instead.
             delay = match this.update_in(cx, |this, _, cx| sweep(this, cx)) {
-                Ok(()) => WEB_PAGE_SLEEP_SWEEP_INTERVAL,
+                Ok(()) => interval,
                 Err(_) if this.upgrade().is_none() => break,
                 Err(_) => Duration::from_secs(1),
             };
@@ -105,7 +110,11 @@ impl GhostexGpuiApp {
     /// User: "sleep the web runtime when we can if nothing is needing it so it stops taking ram", following the Auto Sleep settings. A page off screen for its Auto Sleep time is closed and its tab or view stays in place, reloading when selected: browser tabs of every project after Browser Auto Sleep, Files pages and website or extension views after Project Auto Sleep, and Off keeps them. Pages playing sound, pages whose last edited box still holds text (asked of the page, `cef/shell/page_keep_awake.rs`) and the page each background Space opens on stay awake, the last because the user wants swiping between Spaces "to show the web pages instant" (CDXC:Spaces 2026-09-30). The timers only marked views asleep and hid their pages, which kept every renderer running. VS Code keeps its own Auto Sleep, which also stops the code-server the other projects share. The runtime's own core cannot restart within one run, so it stays until the app quits.
     /// 2026-10-23: a Claude cloud session's claude.ai page also stays awake, but "only while the cloud session runs" (the user's answer), because the page is where Ghostex reads whether the session is working or needs the user (CDXC:ClaudeCloud in app/claude_cloud_page.rs); once the session is brought to this computer or fails, its page sleeps like any other.
     pub(crate) fn start_web_page_sleep_sweep(&mut self, cx: &mut gpui::Context<Self>) {
-        start_sleep_timer(cx, Self::sweep_hidden_web_pages);
+        start_sweep_timer(
+            cx,
+            WEB_PAGE_SLEEP_SWEEP_INTERVAL,
+            Self::sweep_hidden_web_pages,
+        );
     }
 
     fn sweep_hidden_web_pages(&mut self, cx: &mut gpui::Context<Self>) {
@@ -309,7 +318,7 @@ impl GhostexGpuiApp {
 
 #[cfg(all(test, feature = "modal-demo-snapshot"))]
 mod tests {
-    use super::{WEB_PAGE_SLEEP_SWEEP_INTERVAL, start_sleep_timer};
+    use super::{WEB_PAGE_SLEEP_SWEEP_INTERVAL, start_sweep_timer};
     use gpui::{Context, IntoElement, Render, TestAppContext, Window};
     use std::time::Duration;
 
@@ -325,7 +334,11 @@ mod tests {
     fn cleanup_retries_after_keyboard_input_and_keeps_running(cx: &mut TestAppContext) {
         let clock = cx.executor();
         let (view, window) = cx.add_window_view(|_, cx| {
-            start_sleep_timer(cx, |counter: &mut SweepCounter, _| counter.0 += 1);
+            start_sweep_timer(
+                cx,
+                WEB_PAGE_SLEEP_SWEEP_INTERVAL,
+                |counter: &mut SweepCounter, _| counter.0 += 1,
+            );
             SweepCounter(0)
         });
         let input_clock = clock.clone();

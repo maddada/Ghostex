@@ -20,6 +20,7 @@ use super::bar_buttons::DrawnBar;
 use super::body::Body;
 use super::driver::Driver;
 use super::element::StageElement;
+use super::from_sidebar::Carried;
 use super::page_bar::{Address, PageAsked, PageFace};
 use super::page_swipe::Asked;
 use super::picture::Pictures;
@@ -105,6 +106,10 @@ pub(crate) struct IslandsStage {
     pub(super) place: Place,
     pub(super) driver: Driver,
     pub(super) held: Option<Hold>,
+    /// The sidebar's row that is over the strip.
+    pub(super) carried: Option<Carried>,
+    /// The Escape being handled let go of something, which is all it does.
+    pub(super) escape_used: bool,
     /// The tab under the pointer, which has its button to close it.
     pub(super) hovered_tab: Option<TabId>,
     /// Where the stage was last drawn in the window.
@@ -168,6 +173,8 @@ impl IslandsStage {
             place: Place::default(),
             driver: Driver::new(),
             held: None,
+            carried: None,
+            escape_used: false,
             hovered_tab: None,
             origin: gpui::Point::default(),
             size: gpui::Size::default(),
@@ -331,11 +338,13 @@ impl IslandsStage {
 
     /// Goes to it where it is open, or opens it in `row`.
     /// `order` is the lanes' order with this one among them, so it opens in its place.
+    /// Not open yet, it takes the place of the first of `over` that is in front in the strip of `row`.
     pub(super) fn open_content(
         &mut self,
         content: Content,
         row: &Row,
         order: &[LaneId],
+        over: &[ContentId],
         cx: &mut Context<Self>,
     ) {
         self.held = None;
@@ -343,7 +352,7 @@ impl IslandsStage {
         if !order.is_empty() {
             self.scene.arrange(order);
         }
-        self.scene.open(content, row);
+        self.scene.open_over(content, row, over);
         self.note_change();
         self.nudge(cx);
         self.announce(cx);
@@ -360,6 +369,22 @@ impl IslandsStage {
         self.held = None;
         self.catch_up();
         self.scene.open_beside(content, by, go);
+        self.note_change();
+        self.nudge(cx);
+        self.announce(cx);
+    }
+
+    /// Puts it in a tab right behind the one of `by`.
+    pub(super) fn open_tab_behind(
+        &mut self,
+        content: Content,
+        by: ContentId,
+        go: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.held = None;
+        self.catch_up();
+        self.scene.open_tab_behind(content, by, go);
         self.note_change();
         self.nudge(cx);
         self.announce(cx);

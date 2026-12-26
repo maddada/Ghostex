@@ -177,6 +177,19 @@ pub(crate) fn handle_subworker_sessions(
             .collect()
     };
     let (asked, closing) = (named("subworkers"), named("close"));
+    let seen: HashMap<SessionKey, i64> = params
+        .get("seen")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|subworker| {
+            let text = |key: &str| Some(subworker.get(key)?.as_str()?.to_string());
+            Some((
+                (text("projectId")?, text("sessionId")?),
+                subworker.get("seenAtMs")?.as_i64()?,
+            ))
+        })
+        .collect();
     let now = crate::presentation::now_iso();
     let mut subworkers = Vec::new();
     for session in repository.list_sessions_excluding_stopped(None)? {
@@ -199,6 +212,9 @@ pub(crate) fn handle_subworker_sessions(
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .insert(key.clone(), Instant::now() + ASK_STANDS);
+        }
+        if let Some(seen_ms) = seen.get(&key) {
+            super::seen::note_seen_there(key.clone(), *seen_ms);
         }
         if !asked.contains(&key) && !openers.contains(&opener.reference.as_str()) {
             continue;

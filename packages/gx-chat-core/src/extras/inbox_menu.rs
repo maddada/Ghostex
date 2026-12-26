@@ -27,6 +27,8 @@ fn text<'a>(value: &'a Value, key: &str) -> &'a str {
 
 /// Shows or hides the row's `detailsBody` on its card.
 pub(super) const FOR_AGENTS: &str = "forAgents";
+/// Dismisses a suggestion with the user's reason (`suggestion_reports::dismiss_why`).
+pub(super) const DISMISS_WHY: &str = "dismissWhy";
 
 fn entry(action: &str, label: &str) -> Value {
     json!({ "action": action, "label": label })
@@ -94,6 +96,9 @@ fn rows_of(row: &Value) -> Vec<Value> {
         } else {
             entry("seen", "Seen")
         });
+        if has(DISMISS_WHY) {
+            off.push(entry(DISMISS_WHY, "Dismiss and say why\u{2026}"));
+        }
     } else if has("dismiss") {
         let label = Some(text(row, "dismissLabel"))
             .filter(|label| !label.is_empty())

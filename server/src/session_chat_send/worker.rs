@@ -37,6 +37,9 @@ pub(super) async fn run_session_chat_send_worker(
         let mut composer_agent: Option<String> = None;
         let mut clear_pending = false;
         let mut mid_turn_probe: Option<AgentMidTurnProbe> = None;
+        let mut outgoing: Option<Box<OutgoingMessage>> = None;
+        // The message went out from the input box as it was: nothing of it is typed again.
+        let mut submitted_in_box = false;
         let mut antigravity_queued_escape: Option<AntigravityQueuedEscapeGuard> = None;
         for step in steps {
             if job_generation != generation.load(Ordering::SeqCst) {
@@ -44,6 +47,19 @@ pub(super) async fn run_session_chat_send_worker(
                     SESSION_CHAT_SEND_CANCELLED.to_string(),
                 ));
                 break; // cancelled mid-sequence
+            }
+            if submitted_in_box
+                && matches!(
+                    &step,
+                    SessionChatSendStep::GuardedWrite { .. }
+                        | SessionChatSendStep::VerifyPasteLanded { .. }
+                        | SessionChatSendStep::KeepSinglePaste { .. }
+                        | SessionChatSendStep::VerifySubmitted { .. }
+                        | SessionChatSendStep::SubmitMessageInBox
+                        | SessionChatSendStep::SleepMs(_)
+                )
+            {
+                continue;
             }
             // The existing separate clear write and settle remain one sequence.
             // Prove their result before any following paste or Enter can run.
@@ -334,16 +350,38 @@ pub(super) async fn run_session_chat_send_worker(
                 }
                 SessionChatSendStep::ClearComposer { agent } => {
                     let cancelled = || job_generation != generation.load(Ordering::SeqCst);
-                    if let Err(error) = clear_session_chat_composer(
+                    let cleared = input_replace::clear_session_chat_composer_for(
                         &project_id,
                         &session_id,
                         &zmx_name,
                         &source,
                         &agent,
+                        outgoing.as_deref(),
                         &cancelled,
                     )
-                    .await
+                    .await;
+                    if let (Ok(input_replace::ClearedComposer::HoldsMessage), Some(message)) =
+                        (&cleared, outgoing.as_deref())
                     {
+                        if let Err(error) = message_in_box::submit_message_in_box(
+                            message,
+                            &project_id,
+                            &session_id,
+                            &zmx_name,
+                            &source,
+                            &cancelled,
+                            mid_turn_probe.as_ref(),
+                            job_started,
+                        )
+                        .await
+                        {
+                            outcome = Err(error);
+                            break;
+                        }
+                        submitted_in_box = true;
+                        continue;
+                    }
+                    if let Err(error) = cleared {
                         // The clear's one key may still be on its way to a mid-turn agent; another
                         // would land on the box it empties (busy_input_wait.rs).
                         let wait = match (&error.failure, &mid_turn_probe) {
@@ -373,6 +411,27 @@ pub(super) async fn run_session_chat_send_worker(
                                 break;
                             }
                         }
+                    }
+                }
+                SessionChatSendStep::OutgoingMessage(message) => outgoing = Some(message),
+                SessionChatSendStep::SubmitMessageInBox => {
+                    let Some(message) = outgoing.as_deref() else {
+                        continue;
+                    };
+                    if let Err(error) = message_in_box::submit_message_in_box(
+                        message,
+                        &project_id,
+                        &session_id,
+                        &zmx_name,
+                        &source,
+                        &|| job_generation != generation.load(Ordering::SeqCst),
+                        mid_turn_probe.as_ref(),
+                        job_started,
+                    )
+                    .await
+                    {
+                        outcome = Err(error);
+                        break;
                     }
                 }
                 SessionChatSendStep::GuardQueuedPromptEscape {
@@ -1014,6 +1073,12 @@ pub(super) async fn run_session_chat_send_worker(
                         }
                         outcome = Err(error);
                         break;
+                    }
+                    if outgoing.is_some() && guard == InputGuard::InputBox {
+                        crate::session_chat_returned_prompt::record_session_chat_send_typed(
+                            &project_id,
+                            &session_id,
+                        );
                     }
                 }
                 SessionChatSendStep::WriteFrom {

@@ -196,13 +196,26 @@ impl SessionChatOptionDetector {
             .ok()
             .map(|db| {
                 let repository = DomainRepository::new(&db, self.server_id.as_str());
-                let detected = crate::session_chat_options::detect_session_chat_terminal_state(
+                let mut detected = crate::session_chat_options::detect_session_chat_terminal_state(
                     &repository,
                     &session_chat_hook_state_directory(&self.paths),
                     project_id,
                     session_id,
                     agent,
                 );
+                if crate::agents::draft_switch_failed(project_id, session_id) {
+                    let session = repository
+                        .get_session(project_id, session_id)
+                        .ok()
+                        .flatten();
+                    detected.notice = crate::agents::failed_draft_switch_notice(
+                        project_id,
+                        session_id,
+                        session
+                            .as_ref()
+                            .and_then(crate::session_chat_start_failure::card_agent_name),
+                    );
+                }
                 auto_trust_plan = crate::session_chat_trust_memory::auto_trust_plan(
                     &repository,
                     project_id,

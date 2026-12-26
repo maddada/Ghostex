@@ -1,12 +1,13 @@
 //! The tabs in the bar of an island that holds several: how wide each of them is, and whether there
 //! is room for its title or only for its icon.
 
-use ghostex_islands_core::{Action, DragSource, Tile};
+use ghostex_islands_core::{Action, DragSource, Tile, TileId};
 use gpui::{
-    AnyElement, Context, InteractiveElement as _, IntoElement as _, MouseButton, MouseDownEvent,
-    ParentElement as _, Role, StatefulInteractiveElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _, px,
+    AnyElement, ClickEvent, Context, InteractiveElement as _, IntoElement as _, MouseButton,
+    MouseDownEvent, ParentElement as _, Pixels, Point, Role, StatefulInteractiveElement as _,
+    Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
+use gpui_component::ElementExt as _;
 
 use super::bar::{DOT, RADIUS, SPEAKER, TEXT, button, dot, face_icon, sound, text_width, title};
 use super::stage::{CloseAsked, Face, IslandsStage};
@@ -98,7 +99,18 @@ impl IslandsStage {
             .collect()
     }
 
+    /// The tab of `tile` that is drawn there.
+    pub(super) fn tab_at(&self, tile: TileId, position: Point<Pixels>) -> Option<usize> {
+        let bars = self.bars.borrow();
+        let tabs = bars.get(&tile)?.tabs.borrow();
+        let (tab, _) = tabs.iter().find(|(_, at)| at.contains(&position))?;
+        Some(*tab)
+    }
+
     /// `title` is the room for it, if there is any, and how wide all of it would be.
+    ///
+    /// CDXC:Workarea 2026-12-26 DECISION:
+    /// User: "pls make middle click on a tab always close it". So in every tab row of the app a middle click anywhere on a tab does what its own Close does, also on one too narrow for a close button and on a pinned one, which until then closed from its menu only.
     fn tab(
         &self,
         tile: &Tile,
@@ -124,6 +136,7 @@ impl IslandsStage {
         let room = room.filter(|room| readable(whole, *room));
         let speaker = self.speaker(tab.content.id, face, cx);
         let speaker = speaker.filter(|_| width >= bare(marks(face)));
+        let places = self.bars.borrow().get(&island).map(|bar| bar.tabs.clone());
         let tab = div()
             .id(("tab", id.0))
             .role(Role::Tab)
@@ -169,6 +182,18 @@ impl IslandsStage {
                     stage.show_menu(DragSource::Tab(island, i), event.position, window, cx);
                 }),
             )
+            .on_prepaint(move |bounds, _, _| {
+                if let Some(places) = &places {
+                    places.borrow_mut().push((i, bounds));
+                }
+            })
+            .on_aux_click(cx.listener(move |_, event: &ClickEvent, window, cx| {
+                if event.is_middle_click() {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                    cx.emit(CloseAsked(Action::CloseTab(island, i)));
+                }
+            }))
             .tooltip(move |window, cx| titlebar_tooltip(tip.clone(), window, cx))
             .children(face_icon(face, ICON))
             .children(room.map(|_| title(face, TEXT).flex_1()))

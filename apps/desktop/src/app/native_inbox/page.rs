@@ -38,11 +38,14 @@ pub(crate) struct InboxPage {
     pub(super) whole: HashSet<String>,
     /// The width of every row's age ([`super::rows::ages_width`]), measured before the rows are drawn.
     pub(super) ages_width: gpui::Pixels,
+    pub(super) queued_open: bool,
     pub(super) snoozed_open: bool,
     pub(super) muted_open: bool,
     /// The rows as last drawn, and when they last moved.
     drawn: Vec<String>,
     moved: Instant,
+    /// Queue it or Dismiss was pressed on a row, so the next move of the rows is the reader's own.
+    own_move: bool,
     /// Where the Projects button and each project's ⋯ were last painted.
     pub(super) projects_button: crate::app::native_sidebar::menus::MenuOwner,
     pub(super) page_bounds: crate::app::native_sidebar::menus::MenuOwner,
@@ -100,10 +103,12 @@ impl InboxPage {
             finished: HashSet::new(),
             whole: HashSet::new(),
             ages_width: gpui::px(0.0),
+            queued_open: false,
             snoozed_open: false,
             muted_open: false,
             drawn: Vec::new(),
             moved: Instant::now(),
+            own_move: false,
             projects_button: Default::default(),
             page_bounds: Default::default(),
             run_view: Default::default(),
@@ -176,7 +181,9 @@ impl InboxPage {
             .collect();
         if rows != self.drawn {
             self.drawn = rows;
-            self.moved = Instant::now();
+            if !std::mem::take(&mut self.own_move) {
+                self.moved = Instant::now();
+            }
         }
     }
 
@@ -199,6 +206,24 @@ impl InboxPage {
         self.with_app(cx, move |app, cx| {
             app.gx_store_answer_inbox_item(item, &offer, command, words, cx);
         });
+    }
+
+    /// Queue it or Dismiss on a suggestion's row: the next one takes its place under the pointer
+    /// and answers at once, so many can be pressed in a row. Queue it has no Undo (`words`): Take
+    /// back is on the Queued line.
+    pub(super) fn answer_on(
+        &mut self,
+        session: SessionKey,
+        row: &Value,
+        command: Value,
+        words: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.moved.elapsed() < SETTLE {
+            return;
+        }
+        self.own_move = true;
+        self.answer(session, row, command, words, cx);
     }
 
     pub(super) fn with_app(

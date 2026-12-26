@@ -12,13 +12,16 @@ use gpui::{
 };
 use gpui_component::ElementExt as _;
 
+use super::back_forward::BackForwardPlace;
 use super::bar_buttons::{self, SlotLook};
 use super::page_bar::{OUTSIDE, PageAsked, PageFace, PageWish, page_controls_least};
 use super::stage::{AddTabAsked, CloseAsked, Face, Favicon, IslandsStage};
 use super::tabs::{BETWEEN, readable};
+use crate::GhostexGpuiApp;
 use crate::app::consts::{TITLEBAR_ICON_DOTS, TITLEBAR_ICON_TERMINAL};
 use crate::app::helpers::*;
 use crate::app::model::TabSound;
+use crate::navigation_history::{BACK_FORWARD_WIDTH, GpuiNavigationHistoryState};
 
 pub(super) const TEXT: f32 = 13.5;
 const BUTTON: f32 = 26.0;
@@ -64,6 +67,8 @@ pub(super) struct BarLook {
     /// The user is in it, and then what it has of the header's controls.
     current: bool,
     slots: Vec<SlotLook>,
+    /// It has Back and Forward, and which of them has somewhere to go.
+    back_forward: Option<GpuiNavigationHistoryState>,
     /// The theme's.
     ink: Hsla,
 }
@@ -222,10 +227,26 @@ impl IslandsStage {
             .iter()
             .any(|tab| tab.content.kind == ContentKind::View);
         let alone = tile.tabs.len() == 1;
-        let start = if alone { 14.0 } else { 8.0 };
+        let back_forward = self.bar_back_forward(tile, cx).and_then(|_| {
+            let buttons = |app: &mut GhostexGpuiApp, cx: &mut Context<GhostexGpuiApp>| {
+                app.render_back_forward_buttons(1.0, cx)
+            };
+            self.app.update(cx, buttons).ok()
+        });
+        let start = if alone && back_forward.is_none() {
+            14.0
+        } else {
+            8.0
+        };
+        // The space a title or the tabs begin with stays right of the two buttons.
+        let before = if back_forward.is_some() {
+            BACK_FORWARD_WIDTH + if alone { ICON_GAP } else { GAP }
+        } else {
+            0.0
+        };
         let add_tab_room = if has_view { BUTTON + GAP } else { 0.0 };
         let menu_open = self.open_menu_trigger.as_deref() == Some(menu_trigger(id).as_str());
-        let room = width - 2.0 - start - END;
+        let room = width - 2.0 - start - before - END;
         // In a narrow bar a page's address gets shorter first, then the header's controls go, then
         // the default browser's button, then its title, and Annotate, which has its shortcut too,
         // goes last.
@@ -249,6 +270,7 @@ impl IslandsStage {
             let mut bars = self.bars.borrow_mut();
             let drawn = bars.entry(id).or_default();
             drawn.outside = outside;
+            drawn.tabs.borrow_mut().clear();
             drawn.slots = slots.iter().map(|(slot, ..)| *slot).collect();
             drawn.more.clone()
         };
@@ -336,6 +358,10 @@ impl IslandsStage {
                     stage.show_menu(DragSource::Tile(id), event.position, window, cx);
                 }),
             )
+            .children(back_forward.map(|buttons| {
+                let space = if alone { ICON_GAP } else { GAP } - GAP;
+                div().flex_none().mr(px(space)).child(buttons)
+            }))
             .child(what)
             .children(page.map(|page| {
                 let controls = self.page_controls(id, content, page, annotate, outside, cx);
@@ -389,6 +415,14 @@ impl IslandsStage {
             )
     }
 
+    /// Whether the bar has Back and Forward, and which of them has somewhere to go.
+    fn bar_back_forward(&self, tile: &Tile, cx: &App) -> Option<GpuiNavigationHistoryState> {
+        let app = self.app.upgrade().filter(|_| self.is_current(tile))?;
+        let app = app.read(cx);
+        (app.flow_back_forward_place() == Some(BackForwardPlace::Pane))
+            .then(|| app.navigation_history_state.clone())
+    }
+
     /// What the bar would show now.
     pub(super) fn bar_look(&self, tile: &Tile, cx: &App) -> BarLook {
         let faces = tile.tabs.iter().map(|tab| self.face(tab.content.id));
@@ -403,6 +437,7 @@ impl IslandsStage {
             active: tile.active,
             current: self.is_current(tile),
             slots: self.bar_slots(tile, cx),
+            back_forward: self.bar_back_forward(tile, cx),
             ink: titlebar_text_color(),
         }
     }

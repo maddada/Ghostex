@@ -69,6 +69,8 @@ pub(super) struct ClaudeState {
     pub(super) prompt_suggestion: Option<String>,
     /// The summary prepared beside the chat (driver_claude_background_compaction.rs).
     pub(super) background: background::BackgroundCompaction,
+    /// Messages Claude was given and has not recorded yet (unrecorded.rs).
+    pub(super) unrecorded: unrecorded::UnrecordedMessages,
 }
 
 impl ClaudeState {
@@ -144,6 +146,7 @@ impl ClaudeState {
             fresh_session_id: None,
             prompt_suggestion: None,
             background: background::BackgroundCompaction::default(),
+            unrecorded: Default::default(),
         }
     }
 
@@ -258,6 +261,7 @@ impl ClaudeState {
             "transcriptPath": transcript_path,
             "childPid": self.child_pid,
             "childExited": self.child_exited,
+            "unrecordedMessages": self.unrecorded.count(),
             "authError": self.last_auth_error,
             "lastError": last_error,
         })

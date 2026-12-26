@@ -187,7 +187,7 @@ impl InboxHost {
         for project in list["projects"].as_array_mut().into_iter().flatten() {
             let project_id = project["projectId"].clone();
             let mut unread = 0;
-            for field in ["pings", "finished", "snoozed", "suggestions"] {
+            for field in ["pings", "finished", "snoozed", "suggestions", "queued"] {
                 let Some(rows) = project[field].as_array_mut() else {
                     continue;
                 };

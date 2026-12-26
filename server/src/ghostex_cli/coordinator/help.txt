@@ -321,8 +321,8 @@ THREADS
   user's rule it followed. Ghostex's own
   rule decides instead when the user pinned an account for new sessions in
   Settings > Accounts, when no account has a reading, or when the agent runs on
-  its own login; a workspace's own Claude accounts stay its pool. --account is
-  never capped.
+  its own login. A workspace's own accounts stay its pool and go before a
+  pinned account. --account is never capped.
   --read-only starts the thread's agent in its read-only mode, for a reviewer
   or a researcher that should not change anything: Codex in its read-only
   sandbox (Read Only), which refuses writes; Claude in Plan mode, which blocks

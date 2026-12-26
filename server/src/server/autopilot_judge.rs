@@ -535,7 +535,7 @@ fn live_supervisor(state: &AppState) -> Option<(SupervisorRecord, Value)> {
 /// its launch takes the one of the agent its icon names.
 pub(crate) fn supervisor_agent_allowed(agent: &str) -> bool {
     let agent = agent.trim().to_ascii_lowercase();
-    if agent.starts_with("custom-") {
+    if ghostex_gx_protocol::agent_presets::is_agent_configuration_id(&agent) {
         return true;
     }
     let family = crate::agents::identity::normalize_agent_id(Some(&agent)).unwrap_or(agent);
