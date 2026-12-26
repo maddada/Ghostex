@@ -69,7 +69,7 @@ const UNSEND_WINDOW_MS: i64 = 5_000;
 /// a token, so it must not be able to type to the agent without end.
 const MAX_CHANGES: u32 = 20;
 const BATCH_PREFIX: &str = "card-";
-const RECORD_KEY: &str = "sentCards";
+pub(super) const RECORD_KEY: &str = "sentCards";
 const REPORT_TEXT_MAX_CHARS: usize = 120;
 /// How many newer versions of a page a report follows.
 const REPLACED_MAX_HOPS: usize = 8;
@@ -223,6 +223,14 @@ pub(super) fn own_answers(kit: &Map<String, Value>, key: &str, to: &str) -> Map<
             (format!("{to}{rest}"), value.clone())
         })
         .collect()
+}
+
+/// Whether two answers of the page say the same on the question `key`.
+pub(super) fn same_answers_of(key: &str, was: &Value, now: &Value) -> bool {
+    match (was.as_object(), now.as_object()) {
+        (Some(was), Some(now)) => own_answers(was, key, key) == own_answers(now, key, key),
+        _ => was == now,
+    }
 }
 
 /// Whether a card opened for a change differs from what was sent, the page's own suggestion

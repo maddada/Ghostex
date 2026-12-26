@@ -1114,6 +1114,15 @@ pub(super) async fn route_chat_http(
             crate::visual_pages::handle_withdraw_http(&state, endpoint.path, request_id, &body_json)
                 .await
         }
+        crate::visual_pages::TAKE_BACK_VISUAL_PAGE_ANSWERS_ENDPOINT => {
+            crate::visual_pages::handle_take_back_visual_page_answers_http(
+                &state,
+                endpoint.path,
+                request_id,
+                &body_json,
+            )
+            .await
+        }
         crate::visual_pages::UNDO_WITHDRAW_VISUAL_PAGE_ENDPOINT => {
             crate::visual_pages::handle_undo_withdraw_http(
                 &state,

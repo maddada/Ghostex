@@ -1779,6 +1779,7 @@ pub(crate) fn route_board_answer(
             after_approval::Subject {
                 reference: &tag,
                 title: &open_title,
+                again: "",
             },
             crate::coordinators::approval_in(&open_title, &words),
         )

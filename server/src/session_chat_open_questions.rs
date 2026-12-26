@@ -250,7 +250,11 @@ pub(crate) struct Ledger {
     asking: Vec<(ChatMessage, usize)>,
     /// The forms and pages whose answers are in the transcript.
     answered: Vec<String>,
-    /// Where each answers message starts in the file, by form or page id.
+    /// The pages whose answers the user took back (visual_pages/take_back.rs) as of the last
+    /// [`read_open`]: the transcript keeps their answers for good, and they count for nothing.
+    taken_back: Arc<HashSet<String>>,
+    /// Where each answers message starts in the file, by form or page id: the last one, since a
+    /// page can be answered again.
     answers_at: HashMap<String, u64>,
     /// How many messages the user (or anyone) sent.
     turns: usize,
@@ -2530,7 +2534,7 @@ impl Ledger {
                     let answers_ids = answers_page_ids(&text);
                     for id in &answers_ids {
                         if let Some(at) = message.byte_offset {
-                            self.answers_at.entry(id.clone()).or_insert(at);
+                            self.answers_at.insert(id.clone(), at);
                         }
                         self.answered.push(id.clone());
                         self.cached_tag_states = None;
@@ -2602,6 +2606,42 @@ impl Ledger {
         self.cached_entry_states.clear();
     }
 
+    /// Every form and page asked, settled by the answers the transcript holds and `also_answered`,
+    /// but for those the user took back.
+    fn settled(
+        &self,
+        also_answered: &[String],
+    ) -> Vec<ghostex_gx_chat_core::transcript::open_questions::Asker> {
+        let counts = |id: &&String| {
+            self.taken_back.is_empty() || !self.taken_back.contains(&id.to_ascii_lowercase())
+        };
+        let answered: Vec<String> = self
+            .answered
+            .iter()
+            .chain(also_answered)
+            .filter(counts)
+            .cloned()
+            .collect();
+        let back = |entry: &Found| matches!(entry, Found::Answers(id, _) if !counts(&id));
+        if self.taken_back.is_empty() || !self.found.iter().any(back) {
+            return settle_askers(&self.found, &answered);
+        }
+        let found: Vec<Found> = (self.found.iter())
+            .filter(|entry| !back(entry))
+            .cloned()
+            .collect();
+        settle_askers(&found, &answered)
+    }
+
+    /// Takes over which pages' answers are taken back now.
+    fn note_taken_back(&mut self, pages: Arc<HashSet<String>>) {
+        if *self.taken_back != *pages {
+            self.taken_back = pages;
+            self.cached_tag_states = None;
+            self.invalidate_settled_cache();
+        }
+    }
+
     /// The open forms and pages, given the answers waiting in the queue or sent from a page.
     #[allow(dead_code)]
     fn open(
@@ -2625,9 +2665,7 @@ impl Ledger {
             .iter()
             .map(|(message, turn)| (message.id.as_str(), *turn))
             .collect();
-        let mut answered = self.answered.clone();
-        answered.extend(also_answered.iter().cloned());
-        let mut found = settle_askers(&self.found, &answered);
+        let mut found = self.settled(also_answered);
         apply_cli_withdrawals(&mut found, cli_withdrawn);
         if let Some(forked_at) = forked_at {
             for asker in &mut found {
@@ -2704,9 +2742,7 @@ impl Ledger {
         page_answered: impl Fn(&str) -> bool,
         cli_withdrawn: &HashMap<String, i64>,
     ) -> HashMap<String, TagState> {
-        let mut answered = self.answered.clone();
-        answered.extend(also_answered.iter().cloned());
-        let mut settled = settle_askers(&self.found, &answered);
+        let mut settled = self.settled(also_answered);
         apply_cli_withdrawals(&mut settled, cli_withdrawn);
         for asker in &mut settled {
             if asker.kind == AskerKind::Page && !asker.answered && page_answered(&asker.id) {
@@ -2742,9 +2778,7 @@ impl Ledger {
         page_answered: impl Fn(&str) -> bool,
         cli_withdrawn: &HashMap<String, i64>,
     ) -> Vec<SettledEntryState> {
-        let mut answered = self.answered.clone();
-        answered.extend(also_answered.iter().cloned());
-        let mut settled = settle_askers(&self.found, &answered);
+        let mut settled = self.settled(also_answered);
         apply_cli_withdrawals(&mut settled, cli_withdrawn);
         if let Some(forked_at) = forked_at {
             for asker in &mut settled {
@@ -2920,6 +2954,7 @@ fn read_open(
         agent,
         Some(&saved_ledgers_dir(state)),
     );
+    ledger.note_taken_back(crate::visual_pages::taken_back_pages(&state.paths.root_dir));
     let (mut open, mut read) = if ledger.cached_settled_key.as_ref() == Some(&settled_key) {
         (
             ledger.cached_open.clone(),
@@ -3252,6 +3287,7 @@ impl Ledger {
             asking: saved.asking,
             answered: saved.answered,
             answers_at: saved.answers_at,
+            taken_back: Arc::default(),
             turns: saved.turns,
             notified: saved.notified.into_iter().collect(),
             entries: saved.entries,

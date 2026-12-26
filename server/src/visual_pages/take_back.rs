@@ -43,10 +43,12 @@ use super::{
 
 pub(crate) const TAKE_BACK_ENDPOINT: &str = "/api/takeBackVisualPageAnswers";
 /// On the page's record while its answers are taken back:
-/// `{answers, answeredAt, atMs, reached, sentCards?, retiredAt?, from?}`.
+/// `{answers, answeredAt, atMs, reached, unsent?, sentCards?, retiredAt?, from?}`.
 pub(super) const RECORD_KEY: &str = "takenBack";
 /// The answers a page sent before the ones it holds, oldest first.
 const EARLIER_KEY: &str = "earlierAnswers";
+/// The message of answers that never reached the agent, in [`RECORD_KEY`].
+const UNSENT_KEY: &str = "unsent";
 const EARLIER_MAX: usize = 20;
 /// What the reader had changed when they pressed Undo, for the next time they take the page back.
 const UNDONE_KEY: &str = "takenBackDraft";
@@ -208,7 +210,7 @@ fn take_back(state: &AppState, id: &str) -> Result<Value, DomainStateError> {
         return Err(conflict(why));
     }
     // An answer that still waits for its turn in the chat's queue never went out.
-    let unqueued = drop_from_queue(state, id, &existing);
+    let queued = waiting_in_queue(state, id, &existing);
     let now = chrono::Utc::now().timestamp_millis();
     let mut on_its_way = false;
     let mut failed_job = None;
@@ -216,21 +218,24 @@ fn take_back(state: &AppState, id: &str) -> Result<Value, DomainStateError> {
         if refusal(record, asks).is_some() {
             return None;
         }
-        let job = serde_json::from_value::<Delivery>(
-            record["answerDeliveries"][delivery::OWNER].clone(),
-        )
-        .ok();
-        let reached = match &job {
-            None => !unqueued,
-            Some(job) => match &job.failure {
-                // Typing it into the chat may have begun: it can't be stopped any more.
-                None => {
-                    on_its_way = true;
-                    return None;
-                }
-                Some(reason) => delivery::may_have_arrived(reason),
-            },
+        let job =
+            serde_json::from_value::<Delivery>(record["answerDeliveries"][delivery::OWNER].clone())
+                .ok();
+        // Typing it into the chat may have begun: it can't be stopped any more.
+        if delivery::is_sending(record) {
+            on_its_way = true;
+            return None;
+        }
+        let failure = job.as_ref().and_then(|job| job.failure.as_deref());
+        // The message the agent did not get, which Undo sends after all.
+        let unsent = match failure {
+            Some(reason) if !delivery::may_have_arrived(reason) => {
+                job.as_ref().map(|job| job.message.clone())
+            }
+            Some(_) => None,
+            None => queued.as_ref().map(|(_, _, prompt)| prompt.text.clone()),
         };
+        let reached = unsent.is_none();
         failed_job = job;
         let answers = record["answers"].take();
         let mut kept = json!({
@@ -239,13 +244,20 @@ fn take_back(state: &AppState, id: &str) -> Result<Value, DomainStateError> {
             "atMs": now,
             "reached": reached,
         });
+        if let Some(message) = unsent {
+            kept[UNSENT_KEY] = json!(message);
+        }
         let fields = record.as_object_mut()?;
         for key in ["answers", "answeredAt", "queuedAt", "deliveryError"] {
             fields.remove(key);
         }
-        for key in [super::cards::RECORD_KEY, "retiredAt"] {
-            if let Some(value) = fields.remove(key) {
-                kept[key] = value;
+        if let Some(at) = fields.remove("retiredAt") {
+            kept["retiredAt"] = at;
+        }
+        // Cards sent on their own stay sent while the rest of the page never went out.
+        if reached {
+            if let Some(cards) = fields.remove(super::cards::RECORD_KEY) {
+                kept[super::cards::RECORD_KEY] = cards;
             }
         }
         if let Some(jobs) = fields
@@ -276,6 +288,30 @@ fn take_back(state: &AppState, id: &str) -> Result<Value, DomainStateError> {
     if failed_job.is_some() {
         delivery::clear_notice(state, id, delivery::OWNER, failed_job);
     }
+    if let Some((project_id, session_id, prompt)) =
+        queued.filter(|_| record[RECORD_KEY][UNSENT_KEY].is_string())
+    {
+        if crate::session_chat_queue::drop_queued_prompt(
+            &state.paths,
+            &project_id,
+            &session_id,
+            &prompt.id,
+        ) {
+            crate::session_chat_queue_runtime::broadcast_session_chat_queue_state(
+                state,
+                &project_id,
+                &session_id,
+            );
+        } else {
+            // Its turn came in the meantime, so the agent has it.
+            update_answers_record(root, id, |record| {
+                let kept = record.get_mut(RECORD_KEY)?.as_object_mut()?;
+                kept.remove(UNSENT_KEY);
+                kept.insert("reached".to_string(), json!(true));
+                Some(())
+            });
+        }
+    }
     let since = record[RECORD_KEY]["answeredAt"]
         .as_str()
         .unwrap_or_default()
@@ -303,47 +339,56 @@ fn draft_of(answers: &Value, thumbs: Option<&Value>) -> Value {
     draft
 }
 
-/// Undo: the page is answered again, as it was, and nobody is told.
-fn put_back(state: &AppState, id: &str) -> Result<Value, DomainStateError> {
+/// Undo: the page is answered again, as it was, and nobody is told. An answer that was still on its
+/// way when it was taken back goes on its way again.
+fn put_back(state: &Arc<AppState>, id: &str) -> Result<Value, DomainStateError> {
     let root = &state.paths.root_dir;
-    let mut unsent = false;
     let put = update_answers_record(root, id, |record| {
         if answered_in(record) || record[RECORD_KEY]["from"].is_string() {
             return None;
         }
-        // The agent never got it: only Send can answer the page now.
-        if record[RECORD_KEY]["reached"] == json!(false) {
-            unsent = true;
-            return None;
-        }
-        let answered_at = record[RECORD_KEY]["answeredAt"].clone();
+        let kept = record.get(RECORD_KEY)?.clone();
         let draft = record["draft"].take();
         settle_as_before(record)?;
         if draft.is_object() {
-            record[UNDONE_KEY] = json!({"answeredAt": answered_at, "draft": draft});
+            record[UNDONE_KEY] = json!({"answeredAt": kept["answeredAt"], "draft": draft});
+        }
+        if let Some(message) = kept[UNSENT_KEY].as_str() {
+            let mut job = Delivery::new(message.to_string(), true);
+            job.request = format!("-again-{}", kept["atMs"]);
+            record["answerDeliveries"][delivery::OWNER] = json!(job);
         }
         Some(record.clone())
     });
     let Some(record) = put else {
-        return Err(conflict(if unsent {
-            "Your answer hadn't reached the agent yet. Send the page to answer it."
-        } else {
-            "This page's answer was already sent again."
-        }));
+        return Err(conflict("This page's answer was already sent again."));
     };
+    settled_again(state, id, &record);
+    if delivery::is_sending(&record) {
+        delivery::start(state.clone(), id.to_string(), delivery::OWNER.to_string());
+    }
+    Ok(json!({"pageId": id, "takenBack": false}))
+}
+
+/// The page counts as answered again, with what it was answered with.
+pub(super) fn settled_again(state: &AppState, id: &str, record: &Value) {
     if record["retiredAt"].is_string() {
         retire::retire(state, &[id.to_string()]);
     }
-    super::answers::note_answered(&record, id, false);
-    show(state, id, &record, None);
-    Ok(json!({"pageId": id, "takenBack": false}))
+    super::answers::note_answered(record, id, false);
+    show(state, id, record, None);
 }
 
 /// Puts the taken-back answers on the record as if they had never been taken back.
 fn settle_as_before(record: &mut Value) -> Option<()> {
     let fields = record.as_object_mut()?;
     let mut kept = fields.remove(RECORD_KEY)?;
-    for key in ["answers", "answeredAt", super::cards::RECORD_KEY, "retiredAt"] {
+    for key in [
+        "answers",
+        "answeredAt",
+        super::cards::RECORD_KEY,
+        "retiredAt",
+    ] {
         let value = kept[key].take();
         if !value.is_null() {
             fields.insert(key.to_string(), value);
@@ -395,8 +440,19 @@ fn show(state: &AppState, id: &str, record: &Value, reopened_since: Option<&str>
                 }
             }
         }
+        let mut reopened = false;
         for key in &coordinators {
-            let _ = crate::coordinators::reopen_page_asks(&db, key, &tags, since);
+            reopened |=
+                crate::coordinators::reopen_page_asks(&db, key, &tags, since).unwrap_or(false);
+        }
+        if reopened {
+            let repository =
+                crate::domain::DomainRepository::new(&db, state.metadata.server_id.as_str());
+            for (project_id, session_id) in
+                crate::coordinators::refresh_coordinator_panels(&db, &repository)
+            {
+                crate::server::republish_session_chat(state, &project_id, &session_id);
+            }
         }
     }
     for (project_id, session_id) in &chats {
@@ -405,13 +461,18 @@ fn show(state: &AppState, id: &str, record: &Value, reopened_since: Option<&str>
     super::user_actions::bump_and_emit_chats(state, &chats);
 }
 
-/// Takes the page's answers out of the queue of the chats that could hold them (the setting that
-/// waits until the agent is idle). `true` when they were there, so no agent has them.
-fn drop_from_queue(state: &AppState, id: &str, record: &Value) -> bool {
-    let Ok(db) = crate::storage::open_gxserver_database(&state.paths) else {
-        return false;
-    };
-    let mut dropped = false;
+/// The page's answers in the queue of the chat they go to (the setting that waits until the agent
+/// is idle), with that chat.
+fn waiting_in_queue(
+    state: &AppState,
+    id: &str,
+    record: &Value,
+) -> Option<(
+    String,
+    String,
+    crate::session_chat_queue::SessionChatQueuedPrompt,
+)> {
+    let db = crate::storage::open_gxserver_database(&state.paths).ok()?;
     for key in ["replyToSessionRef", "sessionRef"] {
         let Some((Some(project), Some(session))) = record[key]
             .as_str()
@@ -419,28 +480,20 @@ fn drop_from_queue(state: &AppState, id: &str, record: &Value) -> bool {
         else {
             continue;
         };
-        let waiting =
-            crate::session_chat_queue::read_session_chat_queue_snapshot_with(&db, &project, &session);
+        let waiting = crate::session_chat_queue::read_session_chat_queue_snapshot_with(
+            &db, &project, &session,
+        );
         for prompt in waiting.queue {
-            let mine = ghostex_gx_chat_core::transcript::page_answers::answers_page_ids(&prompt.text)
-                .iter()
-                .any(|page| page.eq_ignore_ascii_case(id));
-            if mine
-                && crate::session_chat_queue::drop_queued_prompt(
-                    &state.paths,
-                    &project,
-                    &session,
-                    &prompt.prompt_id,
-                )
-            {
-                dropped = true;
-                crate::session_chat_queue_runtime::broadcast_session_chat_queue_state(
-                    state, &project, &session,
-                );
+            let mine =
+                ghostex_gx_chat_core::transcript::page_answers::answers_page_ids(&prompt.text)
+                    .iter()
+                    .any(|page| page.eq_ignore_ascii_case(id));
+            if mine && prompt.state == "queued" {
+                return Some((project, session, prompt));
             }
         }
     }
-    dropped
+    None
 }
 
 /// What sending a taken-back page again comes to.
@@ -450,16 +503,63 @@ pub(super) enum Again {
     /// Nothing is different: the page is answered as it was, and the agent hears nothing.
     Unchanged,
     /// What to add to the answers message, and what was sent before.
-    Changed { note: String, sent_at: String },
+    Changed(Change),
+}
+
+/// What an answer that replaces an earlier one brings along.
+pub(super) struct Change {
+    note: String,
+    sent_at: String,
+    /// The cards sent on their own whose answer is still the same.
+    cards: serde_json::Map<String, Value>,
+}
+
+impl Change {
+    /// `message` as a second answer: the time of the one it replaces on its envelope, for the
+    /// chat's card, and the note after it.
+    ///
+    /// CDXC:LivePages 2026-12-26 WHY:
+    /// The note travels as a `<ghostex-system>` block because every app since 11.2.1 leaves those
+    /// out of the user's own bubble; in any other wrapping a phone that has not updated would show
+    /// it as words the user typed.
+    pub(super) fn finish(&self, message: String) -> String {
+        let mut message = message;
+        if let Some(end) = message.find('>') {
+            message.insert_str(end, &format!(" replaces=\"{}\"", self.sent_at));
+        }
+        let note = self.note.replace('<', "\u{2039}");
+        format!("{message}\n\n<ghostex-system>\n{note}\n</ghostex-system>")
+    }
+
+    pub(super) fn keep_cards(self, record: &mut Value) {
+        if !self.cards.is_empty() {
+            record[super::cards::RECORD_KEY] = Value::Object(self.cards);
+        }
+    }
+}
+
+/// What tells this answer's send apart from the page's earlier ones, whose request a chat takes
+/// only once: empty for the first.
+pub(super) fn request_of(record: &Value) -> String {
+    match record[EARLIER_KEY].as_array().map_or(0, Vec::len) {
+        0 => String::new(),
+        _ => format!("-{}", chrono::Utc::now().timestamp_millis()),
+    }
+}
+
+/// The answers an answered page's agent had before the ones it has now, if it had any.
+pub(super) fn replaced_answers(record: &Value) -> Option<&Value> {
+    let last = record.get(EARLIER_KEY)?.as_array()?.last()?;
+    (last["reached"] != json!(false)).then(|| &last["answers"])
 }
 
 /// Settles `record`'s taken-back state for `answers`, which are about to be stored on it.
-pub(super) fn send_again(
-    record: &mut Value,
-    answers: &Value,
-    questions: &[PageQuestion],
-) -> Again {
-    let Some(kept) = record.get(RECORD_KEY).filter(|kept| kept.is_object()).cloned() else {
+pub(super) fn send_again(record: &mut Value, answers: &Value, questions: &[PageQuestion]) -> Again {
+    let Some(kept) = record
+        .get(RECORD_KEY)
+        .filter(|kept| kept.is_object())
+        .cloned()
+    else {
         return Again::First;
     };
     let sent_at = kept["answeredAt"].as_str().unwrap_or_default().to_string();
@@ -476,18 +576,13 @@ pub(super) fn send_again(
     fields.remove(RECORD_KEY);
     fields.remove(UNDONE_KEY);
     // A card that shows how its own work goes keeps doing so while its answer is the same.
-    if let Some(cards) = kept[super::cards::RECORD_KEY].as_object() {
-        let still: serde_json::Map<String, Value> = cards
-            .iter()
-            .filter(|(key, _)| {
-                super::cards::same_answers_of(key, &kept["answers"], answers)
-            })
-            .map(|(key, card)| (key.clone(), card.clone()))
-            .collect();
-        if !still.is_empty() {
-            fields.insert(super::cards::RECORD_KEY.to_string(), Value::Object(still));
-        }
-    }
+    let cards: serde_json::Map<String, Value> = kept[super::cards::RECORD_KEY]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(key, _)| super::cards::same_answers_of(key, &kept["answers"], answers))
+        .map(|(key, card)| (key.clone(), card.clone()))
+        .collect();
     let earlier = fields.entry(EARLIER_KEY).or_insert_with(|| json!([]));
     if let Some(earlier) = earlier.as_array_mut() {
         earlier.push(json!({
@@ -501,10 +596,11 @@ pub(super) fn send_again(
     if !reached {
         return Again::First;
     }
-    Again::Changed {
+    Again::Changed(Change {
         note: note_for(&sent_at, &changes, moved_here),
         sent_at,
-    }
+        cards,
+    })
 }
 
 /// What the agent is told under a second answer.
@@ -552,22 +648,6 @@ fn note_for(sent_at: &str, changes: &Changes, newer_version: bool) -> String {
         "Adjust what you already did to match. If something can't be undone any more (for example it is already merged), say so.",
     );
     note
-}
-
-/// `message` as a second answer: the time of the one it replaces on its envelope, for the chat's
-/// card, and the note after it.
-///
-/// CDXC:LivePages 2026-12-26 WHY:
-/// The note travels as a `<ghostex-system>` block because every app since 11.2.1 leaves those out
-/// of the user's own bubble; in any other wrapping a phone that has not updated would show it as
-/// words the user typed.
-pub(super) fn finish(message: String, sent_at: &str, note: &str) -> String {
-    let mut message = message;
-    if let Some(end) = message.find('>') {
-        message.insert_str(end, &format!(" replaces=\"{sent_at}\""));
-    }
-    let note = note.replace('<', "\u{2039}");
-    format!("{message}\n\n<ghostex-system>\n{note}\n</ghostex-system>")
 }
 
 /// `from`'s taken-back answers go along to the page that replaces it, so its answer still says
