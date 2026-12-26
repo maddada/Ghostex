@@ -2869,7 +2869,7 @@
  "After yield": "ターン終了後",
  "After you switch to another project or Space, keep the terminals, chats, and view that were open in the previous project running for this many minutes so switching back is instant. 0 releases them right away. Keep views loaded (Auto Sleep) keeps every side panel view until its Auto Sleep time instead.": "別のプロジェクトやスペースに切り替えたあと、前のプロジェクトで開いていたターミナル、チャット、ビューをこの分数だけ動かし続けるので、すぐに戻れます。0 だとすぐに解放します。「ビューを読み込んだままにする(自動スリープ)」は、自動スリープの時間まですべてのサイドパネルビューを保持します。",
  "Agent": "エージェント",
- "Agent Adds a Project": "エージェントがプロジェクトを追加",
+ "AI Adds a Project": "AI がプロジェクトを追加",
  "Agent CLI": "エージェント CLI",
  "Agent CLIs installed with Ghostex's Node.js stop working until it's installed again.": "Ghostex の Node.js でインストールしたエージェント CLI は、再インストールするまで動作しなくなります。",
  "Agent Hooks": "エージェントフック",

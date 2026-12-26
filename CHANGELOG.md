@@ -2,8 +2,8 @@
 
 ## Unreleased
 
-- **New session has a menu.** The arrow at its end lists everything else you can start: Terminal, Coordinator and Browser, which were in the ☰ menu, and **Agent Adds a Project**. A click on New session itself still starts a chat right away.
 - **Ask an agent for a project.** In Add Project, press **Ask an agent** and say which one you want, such as "Get the pricing site". It looks on your computers, then on GitHub, clones it if needed, adds it to the sidebar and goes on with you in it. It asks when it isn't sure and never overwrites a folder.
+- **New session has a menu.** The arrow at its end lists everything else you can start: Terminal, Coordinator and Browser, which were in the ☰ menu, and **AI Adds a Project**. A click on New session itself still starts a chat right away.
 - **Pick your main computer, and all your computers can use each other.** Ghostex asks once, with one button for all of them. A computer you connect after that comes in by itself, whichever of yours you connect it to. One that had its own group comes over after you say so. Settings > Devices > Your computers has Change main computer.
 - **Menus in the browser no longer let the words behind them through.** On themes with a picture they show it blurred, as in the app. On the others they are solid.
 - **A chat keeps the record of its earlier agents** whenever its settings change.

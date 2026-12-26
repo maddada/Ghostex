@@ -46,7 +46,7 @@ pub const ADD_PROJECT_ACTION: &str = "addProject";
 
 /// The menu's Coordinator row, which opens a new draft with Coordinator mode enabled.
 pub const NEW_COORDINATOR_ACTION: &str = "newCoordinator";
-/// "Agent Adds a Project": Add Project, open on Ask an agent.
+/// "AI Adds a Project": Add Project, open on Ask an agent.
 pub const ASK_FOR_PROJECT_ACTION: &str = "askForProject";
 
 /// The message a row for one of the app's panels posts: `{ type, panel }`, `panel` being one of
@@ -521,8 +521,8 @@ pub fn more_menu(input: &MoreMenuInput<'_>) -> Vec<MenuItem> {
 
 /// The menu of the arrow beside New session: everything else the sidebar starts.
 ///
-/// CDXC:Sidebar 2026-12-25 DECISION:
-/// User, of the New session button: it should "have a dropdown next to it" with a row for getting a project by chatting. They named the row "Agent Adds a Project", picked "Everything you can start" for the rest (Terminal, Coordinator and Browser moved here from New in the ☰ menu) and asked to "put agent adds a project under a separator line as the last optino in this menu".
+/// CDXC:Sidebar 2026-12-26 DECISION:
+/// User, of the New session button: it should "have a dropdown next to it" with a row for getting a project by chatting. They picked "Everything you can start" for the rest (Terminal, Coordinator and Browser moved here from New in the ☰ menu) and asked to "put agent adds a project under a separator line as the last optino in this menu", then renamed that row: "AI Adds a Project" not "Agent Adds a Project".
 pub fn new_session_menu(settings: &SidebarSettings) -> Vec<MenuItem> {
     let intent = |label: &str, icon: &str, action: &str| {
         MenuItem::row(label, icon, MenuCommand::sidebar_action(action))
@@ -548,7 +548,7 @@ pub fn new_session_menu(settings: &SidebarSettings) -> Vec<MenuItem> {
     }
     rows.push(MenuItem::separator());
     rows.push(intent(
-        "Agent Adds a Project",
+        "AI Adds a Project",
         "folder-plus",
         ASK_FOR_PROJECT_ACTION,
     ));

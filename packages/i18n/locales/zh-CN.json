@@ -2859,7 +2859,7 @@
  "After yield": "让出后",
  "After you switch to another project or Space, keep the terminals, chats, and view that were open in the previous project running for this many minutes so switching back is instant. 0 releases them right away. Keep views loaded (Auto Sleep) keeps every side panel view until its Auto Sleep time instead.": "切换到另一个项目或空间后，让上一个项目中打开的终端、聊天和视图继续运行这么多分钟，以便切回时立即可用。0 表示立即释放。“保持视图已加载（自动休眠）”则会保留每个侧面板视图，直到其自动休眠时间。",
  "Agent": "智能体",
- "Agent Adds a Project": "智能体添加项目",
+ "AI Adds a Project": "AI 添加项目",
  "Agent CLI": "智能体 CLI",
  "Agent CLIs installed with Ghostex's Node.js stop working until it's installed again.": "用 Ghostex 的 Node.js 安装的智能体 CLI 在重新安装之前将无法工作。",
  "Agent Hooks": "智能体钩子",

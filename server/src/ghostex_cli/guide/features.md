@@ -1118,7 +1118,7 @@ first row: a chat in No project, on the computer its chip shows.
 On the computer, both sidebars have a wide New session button in a row of its
 own under the top row: a plus and New session, with its shortcut (Cmd+N) shown
 while you point at it or it has the keyboard. The arrow at its end opens a menu with everything else
-you can start: Terminal, Coordinator, Browser and, under a line, **Agent Adds a Project** (below). The top row holds
+you can start: Terminal, Coordinator, Browser and, under a line, **AI Adds a Project** (below). The top row holds
 Add project, the bell (off by default) and the menu (☰); on a very narrow sidebar Add project
 leaves that row and becomes the menu's first row. The button is there with several computers, while bots are showing and
 in the sidebar that slides in while the sidebar is hidden. Click it (or press
@@ -1740,7 +1740,7 @@ makes macOS ask once to let "Ghostex Server" read it: that is Ghostex's own
 background service, and Add Project says so before macOS asks. Allow it, or
 your agents can't work in that folder (System Settings > Privacy & Security >
 Files and Folders changes it later).
-To get a project by asking for it, pick Agent Adds a Project in the menu at the end
+To get a project by asking for it, pick AI Adds a Project in the menu at the end
 of New session, or press Ask an agent at the top of Add Project,
 beside Clone a repo, and say which one you want, such as "Get the pricing site".
 The window closes and a chat with your default agent opens on the computer
