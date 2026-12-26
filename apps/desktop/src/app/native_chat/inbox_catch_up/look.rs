@@ -53,18 +53,22 @@ pub(crate) const PAGE_LAID_OUT_SCRIPT: &str = r#"(async () => {
 })()"#;
 
 /// Answers once the page asked for was parsed and drawn, so its text can be read. Its pictures and
-/// films may still be on their way.
+/// films may still be on their way, and one that a script holds up is shown as far as it is.
 #[cfg(not(ghostex_web))]
 const PAGE_READABLE_SCRIPT: &str = r#"(async () => {
   if (location.protocol === 'chrome-error:') return 'failed';
   if (location.href.split('#')[0] !== __URL__) return 'other';
   if ((performance.getEntriesByType('navigation')[0] || {}).responseStatus >= 400) return 'failed';
-  if (document.readyState === 'loading') await new Promise((done) => document.addEventListener('DOMContentLoaded', done, { once: true }));
-  const drawn = () => performance.getEntriesByName('first-contentful-paint').length;
-  if (!drawn()) await Promise.race([
-    new Promise((done) => new PerformanceObserver(() => { if (drawn()) done(); }).observe({ type: 'paint', buffered: true })),
-    new Promise((done) => setTimeout(done, 400)),
-  ]);
+  const late = new Promise((done) => setTimeout(done, 1000));
+  const readable = (async () => {
+    if (document.readyState === 'loading') await new Promise((done) => document.addEventListener('DOMContentLoaded', done, { once: true }));
+    const drawn = () => performance.getEntriesByName('first-contentful-paint').length;
+    if (!drawn()) await Promise.race([
+      new Promise((done) => new PerformanceObserver(() => { if (drawn()) done(); }).observe({ type: 'paint', buffered: true })),
+      new Promise((done) => setTimeout(done, 400)),
+    ]);
+  })();
+  await Promise.race([readable, late]);
   return 'ready';
 })()"#;
 

@@ -95,6 +95,13 @@ impl LivePage {
     /// Puts `next` in the place of the page on screen, and gives that one.
     pub(super) fn change_view(&mut self, next: PageView, cx: &mut gpui::App) -> PageView {
         self.find.close(self.view.surface.as_ref(), cx);
+        if let Some(state) = self.change_box.put_away()
+            && let Some(surface) = &self.view.surface
+        {
+            surface.update(cx, |surface, _| {
+                surface.execute_app_owned_script(&state.script())
+            });
+        }
         std::mem::replace(&mut self.view, next)
     }
 }
@@ -490,7 +497,6 @@ impl InboxPage {
             return;
         }
         live.hidden = true;
-        live.change_box.close();
         let left = live.change_view(PageView::default(), cx);
         self.put_page_away(left, cx);
     }

@@ -171,8 +171,9 @@ fn put_to_rest(surface: &Entity<CefSurface>, cx: &mut gpui::App) {
 }
 
 impl PagesAhead {
-    /// Closes every page that is not on screen.
+    /// Closes every page that is not on screen, and the one about to be opened stays closed.
     pub(super) fn close(&mut self) {
+        self.starts = None;
         self.next.clear();
         self.last = None;
     }
