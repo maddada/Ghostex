@@ -372,6 +372,22 @@ impl IslandsStage {
         self.announce(cx);
     }
 
+    /// Puts it in a tab right behind the one of `by`.
+    pub(super) fn open_tab_behind(
+        &mut self,
+        content: Content,
+        by: ContentId,
+        go: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.held = None;
+        self.catch_up();
+        self.scene.open_tab_behind(content, by, go);
+        self.note_change();
+        self.nudge(cx);
+        self.announce(cx);
+    }
+
     /// Adds a new active tab directly inside `tile`.
     pub(super) fn open_tab_in(&mut self, tile: TileId, content: Content, cx: &mut Context<Self>) {
         self.held = None;

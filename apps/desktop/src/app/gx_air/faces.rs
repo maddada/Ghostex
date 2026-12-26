@@ -43,7 +43,7 @@ fn pick(id: &str, choices: usize) -> usize {
     (sum >> 4) as usize % choices
 }
 
-fn ghost(color: u32, expression: &str, size: f32) -> gpui::Div {
+pub(super) fn ghost(color: u32, expression: &str, size: f32) -> AnyElement {
     let layer = |path: String, color: u32| {
         svg()
             .absolute()
@@ -59,6 +59,7 @@ fn ghost(color: u32, expression: &str, size: f32) -> gpui::Div {
         .flex_shrink_0()
         .child(layer("gbots/ghost.svg".into(), color))
         .child(layer(format!("gbots/face-{expression}.svg"), INK))
+        .into_any_element()
 }
 
 /// `badge` over the bottom right corner of `big`, a little past it.
@@ -120,14 +121,14 @@ impl<'a> Face<'a> {
         let small = size * BADGE;
         match big {
             BigFace::Ghost => with_badge(
-                ghost(self.color, self.expression, size).into_any_element(),
+                ghost(self.color, self.expression, size),
                 self.icon(light, small),
                 behind,
                 size,
             ),
             BigFace::Icon => with_badge(
                 self.icon(light, size),
-                ghost(self.color, self.expression, small).into_any_element(),
+                ghost(self.color, self.expression, small),
                 gpui::transparent_black(),
                 size,
             ),
@@ -181,7 +182,7 @@ pub(super) fn project_face(
 
 /// One of a project's other coordinators: the project's colour with an expression of its own.
 pub(super) fn coordinator_face(project: &AirProject, row_id: &str, size: f32) -> AnyElement {
-    ghost(ghost_color(project), expression(row_id), size).into_any_element()
+    ghost(ghost_color(project), expression(row_id), size)
 }
 
 pub(super) fn gx_ai_face(ink: Hsla, behind: Hsla, size: f32) -> AnyElement {
@@ -198,6 +199,6 @@ pub(super) fn gx_ai_face(ink: Hsla, behind: Hsla, size: f32) -> AnyElement {
                 .text_color(ink),
         )
         .into_any_element();
-    let ghost = ghost(GX_AI_COLOR, "eyes", size).into_any_element();
+    let ghost = ghost(GX_AI_COLOR, "eyes", size);
     with_badge(ghost, star, behind, size)
 }

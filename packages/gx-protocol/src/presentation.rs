@@ -1620,6 +1620,10 @@ pub struct PresentationRemoteThread {
     pub session_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thread_state: Option<String>,
+    /// It runs a background process there (its grey dot), which `thread_state` doesn't say. Absent
+    /// otherwise and from an older gxserver.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub background_work: bool,
     /// A subworker the session opened there (`is_subworker`), and whether it works under a coordinator.
     #[serde(default, skip_serializing_if = "is_false")]
     pub is_subworker: bool,

@@ -133,6 +133,9 @@ pub fn document_with(
         autopilot: crate::extras::autopilot_card::line(state, context),
         real: Default::default(),
         loading: card.loading,
+        permission: prompt
+            .as_ref()
+            .is_some_and(InteractivePrompt::is_permission_card),
         approval_ask: match prompt.as_ref() {
             Some(InteractivePrompt::Approval { tool, .. }) => approval_ask(tool).to_string(),
             _ => String::new(),
@@ -228,9 +231,7 @@ pub fn document_with(
 /// of what is asked, and gxserver already shortens long values field by field
 /// (server/src/connectors/agent/calls.rs `card_input`).
 fn decorate_prompt(raw: &Value, parsed: Option<&InteractivePrompt>) -> Value {
-    let is_connector_approval = parsed
-        .and_then(InteractivePrompt::tool_use_id)
-        .is_some_and(|id| id.starts_with("connectorcard:"));
+    let is_connector_approval = parsed.is_some_and(InteractivePrompt::is_permission_card);
     if !is_connector_approval {
         return raw.clone();
     }

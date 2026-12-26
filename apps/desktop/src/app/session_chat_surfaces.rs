@@ -18,7 +18,7 @@ pub(crate) fn session_chat_agent_for_icon(icon: &'static str) -> Option<&'static
     if icon == ghostex_gx_core::CLAUDE_CLOUD_AGENT_ID {
         return Some(icon);
     }
-    let family = ghostex_gx_core::protocol::session_chat_transcript_family(icon)?;
+    let family = ghostex_gx_core::protocol::session_chat_icon_family(icon)?;
     Some(match icon {
         "hermes-agent" | "omp" => icon,
         _ => family,

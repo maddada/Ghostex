@@ -3,9 +3,8 @@
 //! `wake_account.rs`, `limit_wait.rs`), and for a new session's account (`agents/launch_plan.rs`).
 //! A chat whose Space ticked accounts of the provider gets those instead (`space_pool.rs`).
 //!
-//! Returns `None` when Workspaces is off, the provider is not Claude, the session skips workspace
-//! context (GBot API chats, Help chats), or the project's workspace does not pin any Claude
-//! accounts. In all those cases, callers behave identically to unscoped provider-wide pools.
+//! Returns `None` when Workspaces is off, the session skips workspace context (GBot API chats,
+//! Help chats), or the project's workspace does not pin any account of the provider. In all those cases, callers behave identically to unscoped provider-wide pools.
 
 use super::model::{Provider, Registry};
 use crate::domain::DomainStateError;
@@ -63,9 +62,9 @@ impl std::ops::Deref for Pool {
     }
 }
 
-/// Returns the accounts `session`'s Space ticked, else the Claude account IDs pinned by `project`'s
-/// workspace, or `None` when automatic switches should stay unscoped (non-Claude provider,
-/// Workspaces off, workspace-skipped chat, or no accounts pinned on that workspace).
+/// Returns the accounts `session`'s Space ticked, else the account IDs of `provider` pinned by
+/// `project`'s workspace, or `None` when automatic switches should stay unscoped (Workspaces off,
+/// workspace-skipped chat, or no accounts pinned on that workspace).
 pub(super) fn session_pool(
     db: &Connection,
     project: &Value,
@@ -83,7 +82,7 @@ pub(super) fn of_workspace(
     session: &Value,
     provider: Provider,
 ) -> Option<Pool> {
-    if provider != Provider::Claude || !crate::workspaces::workspaces_feature_enabled() {
+    if !crate::workspaces::workspaces_feature_enabled() {
         return None;
     }
     if crate::workspaces::session_skips_workspace_context(
@@ -92,7 +91,7 @@ pub(super) fn of_workspace(
     ) {
         return None;
     }
-    crate::workspaces::project_claude_account_ids(db, project)
+    crate::workspaces::project_account_ids(db, project, provider)
         .ok()
         .and_then(workspace)
 }
@@ -118,12 +117,10 @@ pub(crate) fn new_session_pool(
     if let Some(pool) = super::space_pool::of_new_session(db, project, runtime, params, provider) {
         return Ok(Some(pool));
     }
-    if provider != Provider::Claude
-        || crate::workspaces::session_skips_workspace_context(project, Some(runtime))
-    {
+    if crate::workspaces::session_skips_workspace_context(project, Some(runtime)) {
         return Ok(None);
     }
-    crate::workspaces::project_claude_account_ids(db, project).map(workspace)
+    crate::workspaces::project_account_ids(db, project, provider).map(workspace)
 }
 
 /// Whether `account_id` belongs to the optional workspace pool (`None` or empty allows all).

@@ -150,7 +150,7 @@ impl AgentsTab {
     /// The CLI an agent runs: a custom agent that works like a built-in runs that built-in's CLI.
     pub(super) fn cli_agent_id(&self, agent: &AgentButton) -> String {
         super::model::default_agent_by_icon(agent.icon.as_deref())
-            .map(|default| default.agent_id.clone())
+            .map(|default| super::model::cli_agent_of(&default.agent_id).to_string())
             .unwrap_or_else(|| agent.agent_id.clone())
     }
 

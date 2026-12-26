@@ -26,6 +26,7 @@
 use serde_json::{json, Value};
 
 use crate::extras::{inbox_menu, row_snooze, work_cards, work_source};
+use crate::questions::approval_text::plain_visible;
 use crate::questions::model::{InteractivePrompt, TerminalNotice};
 use crate::questions::model_switch::is_model_switch;
 use crate::state::{ChatContext, ChatState};
@@ -38,6 +39,25 @@ pub const REPLY: &str = "inboxReply";
 
 /// The most of an approval's command or an item's details a row carries.
 const MAX_CHARS: usize = 4_000;
+
+/// What an approval allows, and the line under it that says what is not shown: `left_out`, what the
+/// computer cut already, and what is cut here.
+fn cut_saying_so(words: &str, left_out: &str) -> (String, String) {
+    let more = words.trim().chars().count().saturating_sub(MAX_CHARS);
+    let here = match more {
+        0 => String::new(),
+        1 => "1 more character isn't shown here. Open the chat to see all of it.".to_string(),
+        more => {
+            format!("{more} more characters aren't shown here. Open the chat to see all of it.")
+        }
+    };
+    let said = [here.as_str(), left_out]
+        .into_iter()
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n");
+    (cut(words), said)
+}
 
 /// The most of a finished item's own words: they show whole on its card, so only a runaway text is
 /// cut (an older one can have more than gxserver takes now).
@@ -70,7 +90,9 @@ fn page_of(row: &Value) -> Value {
 /// (`work_cards::details_fields`), or why a line of work is stuck.
 fn body_of(row: &Value) -> String {
     if row["note"] == true {
-        return cut_at(text(row, "body"), MAX_NOTE_CHARS);
+        // One text here, so what joined a suggestion's card is in it.
+        let words = row["wholeBody"].as_str().unwrap_or(text(row, "body"));
+        return cut_at(words, MAX_NOTE_CHARS);
     }
     if row["details"] == true {
         return cut(text(row, "body"));
@@ -138,13 +160,15 @@ fn dismiss_of(row: &Value) -> Value {
 /// The row's own ⋯ (`menu`) for a list outside the chat, where there is always a way into it: a row
 /// without Show in chat gets it here, at its place. For agents stays out: a client that knows it adds
 /// the row itself from the item's `forAgents`, and a phone from before it would draw a row that does
-/// nothing.
+/// nothing, as it would "Dismiss and say why…", which the chat's own Inbox has.
 fn menu_of(row: &Value) -> Value {
     let Some(rows) = row["menu"].as_array() else {
         return Value::Null;
     };
     let mut rows = rows.clone();
-    rows.retain(|entry| entry["action"] != inbox_menu::FOR_AGENTS);
+    rows.retain(|entry| {
+        entry["action"] != inbox_menu::FOR_AGENTS && entry["action"] != inbox_menu::DISMISS_WHY
+    });
     if !rows.iter().any(|entry| entry["action"] == "showInChat") {
         let elsewhere = "Use elsewhere";
         let headed = rows.iter().any(|entry| entry["heading"] == true);
@@ -240,10 +264,14 @@ fn ping(state: &ChatState, context: &ChatContext, row: &Value) -> Value {
             text(value, code)
         };
         let path = text(value, "path");
+        let (code, more) = cut_saying_so(
+            if words.trim().is_empty() { path } else { words },
+            text(value, cut_field),
+        );
         json!({
-            "code": cut(if words.trim().is_empty() { path } else { words }),
+            "code": code,
             "path": if words.trim().is_empty() { "" } else { path },
-            "more": text(value, cut_field),
+            "more": more,
             "why": text(&value[if display == "codeDisplay" { "reason" } else { "note" }], "text"),
         })
     };
@@ -303,7 +331,7 @@ fn ping(state: &ChatState, context: &ChatContext, row: &Value) -> Value {
         "allows": allows,
         "busy": row["busy"] == true || approval["busy"] == true,
         "page": page,
-        "answers": found.list,
+        "answers": if is_approval { answers::with_roles(found.list) } else { found.list },
         "multiple": row["multiple"] == true,
         "choices": choices,
         "urgent": urgent,
@@ -505,7 +533,7 @@ fn one_question(prompt: &InteractivePrompt) -> Option<&crate::questions::model::
 
 /// A question card the agent is waiting on, which takes the chat box's place and so is no row of
 /// the dock. One question to pick an answer for is answered from the list; any other in its chat.
-fn question_card(state: &ChatState) -> Option<Value> {
+fn question_card(state: &ChatState, context: &ChatContext) -> Option<Value> {
     let Some((id, prompt)) = open_prompt(state) else {
         // Claude's own menu after a safety check, in a terminal chat.
         return TerminalNotice::parse(state.session.terminal_notice.as_ref())
@@ -531,6 +559,9 @@ fn question_card(state: &ChatState) -> Option<Value> {
             })
         }))
     });
+    if let Some(question) = only.filter(|_| prompt.is_permission_card()) {
+        return Some(permission_card(state, context, &id, question, answers));
+    }
     let words = only.is_some_and(|question| question.allow_custom != Some(false));
     let detail = match prompt.questions().len() {
         0 | 1 => cut(rest),
@@ -542,6 +573,41 @@ fn question_card(state: &ChatState) -> Option<Value> {
         Value::Null
     };
     Some(card(state, &id, title, &detail, answers, reply))
+}
+
+/// A permission card, which is an approval like any other in the Inbox (CDXC:SessionStatus 2026-12-26
+/// in server/src/session_approval.rs): a short title, and on its own card what the agent sends.
+fn permission_card(
+    state: &ChatState,
+    context: &ChatContext,
+    id: &str,
+    question: &crate::questions::model::Question,
+    answers: Value,
+) -> Value {
+    let (asked, sends) = title_and_rest(&question.question);
+    let title = question.permission_title();
+    let held = crate::extras::autopilot_card::line(state, context);
+    let mut item = card(
+        state,
+        id,
+        &plain_visible(title.unwrap_or(asked)),
+        "",
+        answers::with_roles(answers),
+        Value::Null,
+    );
+    item["kind"] = json!("approval");
+    item["from"] = json!("");
+    // Its row, as every notice's (extras/notice_rows.rs).
+    item["notice"] = item["title"].clone();
+    let (code, more) = cut_saying_so(&plain_visible(sends), "");
+    item["allows"] = json!({
+        "code": code,
+        // The whole sentence, over what it sends.
+        "path": title.map(|_| plain_visible(asked)).unwrap_or_default(),
+        "more": more,
+        "why": held.as_ref().map_or("", |line| text(line, "held")),
+    });
+    item
 }
 
 fn card(
@@ -634,14 +700,19 @@ fn finished(state: &ChatState, row: &Value) -> Value {
     out
 }
 
-/// A suggestion: Do it or Dismiss, and Reply, as its card in the chat has them. One from a gxserver
+/// A suggestion: Queue it or Dismiss, and Reply, as its card in the chat has them. One from a gxserver
 /// that takes no answer to it has only its Seen.
 fn suggestion(state: &ChatState, row: &Value) -> Value {
     let id = status_id(row);
     let own = &row["suggestion"];
     let answers = if own.is_object() {
         json!([
-            { "label": own["doIt"]["label"], "command": own["doIt"]["command"], "tone": "primary" },
+            {
+                "label": own["doIt"]["label"],
+                "command": own["doIt"]["command"],
+                "tone": "primary",
+                "queues": own["doIt"]["queues"],
+            },
             { "label": own["notNow"]["label"], "command": own["notNow"]["command"] },
         ])
     } else {
@@ -651,6 +722,8 @@ fn suggestion(state: &ChatState, row: &Value) -> Value {
         "id": id,
         "kind": "suggestion",
         "suggestionType": row["suggestionType"],
+        // "3 times +1", when other agents came across it too.
+        "count": row["count"],
         "finished": false,
         "title": row["title"],
         "from": why::from(state, row, "", why::Item::Suggestion),
@@ -674,13 +747,14 @@ fn suggestion(state: &ChatState, row: &Value) -> Value {
     })
 }
 
-/// `{pings, finished, snoozed, suggestions}` of this chat, or `None` when it has none of them.
-/// `suggestions` came later: a client that does not know the field leaves them out, as before.
+/// `{pings, finished, snoozed, suggestions, queued}` of this chat, or `None` when it has none of
+/// them. `suggestions` and `queued` came later: a client that does not know a field leaves them
+/// out, as before.
 pub fn items(state: &ChatState, context: &ChatContext) -> Option<Value> {
     let dock = super::super::work_cards::dock(state, context);
     let rows = |value: &Value| value.as_array().cloned().unwrap_or_default();
     let dock_rows = rows(&dock["rows"]);
-    let pings: Vec<Value> = question_card(state)
+    let pings: Vec<Value> = question_card(state, context)
         .into_iter()
         .chain(
             ask_rows(&dock_rows)
@@ -712,12 +786,20 @@ pub fn items(state: &ChatState, context: &ChatContext) -> Option<Value> {
             })
         })
         .collect();
-    if pings.is_empty() && done.is_empty() && snoozed.is_empty() && suggestions.is_empty() {
+    let queued = crate::extras::suggestion_queue::items(&dock);
+    if [&pings, &done, &snoozed, &suggestions, &queued]
+        .iter()
+        .all(|rows| rows.is_empty())
+    {
         return None;
     }
-    Some(
-        json!({ "pings": pings, "finished": done, "snoozed": snoozed, "suggestions": suggestions }),
-    )
+    Some(json!({
+        "pings": pings,
+        "finished": done,
+        "snoozed": snoozed,
+        "suggestions": suggestions,
+        "queued": queued,
+    }))
 }
 
 /// The command that makes the done item `id` open again ([`super::looking`]).
@@ -727,6 +809,7 @@ pub fn restores(state: &ChatState, context: &ChatContext, id: &str) -> Option<Va
     super::Past {
         recent: &rows(&dock["recent"]),
         snoozed: &rows(&dock["snoozed"]),
+        queued: crate::extras::suggestion_queue::rows_of(&dock),
     }
     .way_back(id)
 }

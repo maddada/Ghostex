@@ -202,6 +202,18 @@ pub(crate) fn window_art_stylised() -> bool {
             .is_some_and(|art| art.tone.style != ArtStyle::Picture)
 }
 
+/// The calm ground small text sits on over an ASCII or Dither artwork: the work area's colour at 70%
+/// (the strength is the user's, CDXC:Theming 2026-11-25 DECISION on `art_reading_panel` in
+/// native_chat/render.rs). `None` over a Picture and without an artwork.
+///
+/// CDXC:Theming 2026-12-26 DECISION:
+/// User, of the Session details panel, where the artwork's dots ran brighter than behind the chat: "the bg here is annoying to read man, in the cht it's darker and it's easier to read". The panels beside a chat (Session details, Work, Files, Changes) lay the chat's own wash over the artwork, edge to edge.
+pub(crate) fn art_reading_wash() -> Option<gpui::Hsla> {
+    const STRENGTH: f32 = 0.7;
+    window_art_stylised()
+        .then(|| crate::app::helpers::workspace_background_color().opacity(STRENGTH))
+}
+
 /// How much of the artwork the sidebar's tint covers.
 pub(crate) fn window_art_sidebar_alpha() -> f32 {
     f32::from(ART_SIDEBAR_PERCENT.load(Ordering::Relaxed)) / 100.0

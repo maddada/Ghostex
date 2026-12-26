@@ -129,7 +129,7 @@ impl GpuiOnboardingWindow {
             self.enter_sign_in(cx);
             cx.notify();
         } else {
-            self.go(Screen::Integrations, cx);
+            self.go(self.after_agents(), cx);
         }
     }
 
@@ -254,6 +254,9 @@ impl GpuiOnboardingWindow {
             self.sign_in.auto_started = true;
             self.start_sign_in(cx);
         }
+        if self.sign_in.signed_in == Some(true) {
+            self.air_signed_in(cx);
+        }
         cx.notify();
     }
 
@@ -281,7 +284,7 @@ impl GpuiOnboardingWindow {
         }
     }
 
-    fn start_sign_in(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn start_sign_in(&mut self, cx: &mut Context<Self>) {
         let agent_id = self.sign_in.agent_id.clone();
         if agent_id.is_empty() {
             return;
@@ -391,7 +394,7 @@ impl GpuiOnboardingWindow {
     }
 
     /// What the screen shows: a mark, one line, and the actions beside it.
-    fn sign_in_status(
+    pub(super) fn sign_in_status(
         &mut self,
         name: &str,
         cx: &mut Context<Self>,
@@ -496,6 +499,21 @@ impl GpuiOnboardingWindow {
         (ui::Mark::Info, line.into(), None, Vec::new())
     }
 
+    /// The box shows while a sign-in that takes a code waits for one, once its page is out.
+    pub(super) fn sign_in_takes_code_now(&mut self) -> bool {
+        let state = &self.sign_in;
+        let takes = state.signing_in
+            && state.takes_code
+            && !state.code_sent
+            && state.url.is_some()
+            && state.sign_in_id.is_some()
+            && state.needs_update.is_none();
+        if !takes {
+            self.sign_in_code.0 = None;
+        }
+        takes
+    }
+
     fn cancel_link(&self, cx: &mut Context<Self>) -> AnyElement {
         ui::link_button(
             &self.palette,
@@ -516,19 +534,9 @@ impl GpuiOnboardingWindow {
         let (mark, line, info, actions) = self.sign_in_status(&agent.name, cx);
         let unverified = matches!(mark, ui::Mark::Info);
         let state = self.sign_in.clone();
-        // The box shows while a sign-in that takes a code waits for one, once its page is out.
-        let code_box = state.signing_in
-            && state.takes_code
-            && !state.code_sent
-            && state.url.is_some()
-            && state.sign_in_id.is_some()
-            && state.needs_update.is_none();
-        let code_row = if code_box {
-            Some(self.render_sign_in_code_row(window, cx))
-        } else {
-            self.sign_in_code.0 = None;
-            None
-        };
+        let code_row = self
+            .sign_in_takes_code_now()
+            .then(|| self.render_sign_in_code_row(window, cx));
         let panel = modal_panel(&p)
             .group("onboarding-sign-in-panel")
             .px(px(20.0))
@@ -650,7 +658,7 @@ impl GpuiOnboardingWindow {
     }
 
     /// The code box with Finish sign-in, and gxserver's refusal of the last code under it.
-    fn render_sign_in_code_row(
+    pub(super) fn render_sign_in_code_row(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,

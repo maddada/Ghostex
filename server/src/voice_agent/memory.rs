@@ -10,7 +10,7 @@
 //! CDXC:VoiceMode 2026-10-20 WHY:
 //! The summary is made from gxserver's own captions after the call, not by the voice model before hang-up: it works the same after Hang up, the idle hang-up, a dropped provider connection or a restart (the pending file waits on disk), costs a fraction of a cent instead of voice-rate audio tokens, and xAI documents no silent text reply.
 //! CDXC:VoiceMode 2026-11-26 SEE-ALSO: the card is no longer offered at the start of a call; that DECISION, which supersedes the card part above, is on `offered_at_start`.
-//! CDXC:VoiceMode 2026-11-28 WHY: notes can carry an approval's diff or command a call heard while it was summarized. So each call records which of the two were kept from the provider for all of it (`readOutOmitted`, read_out.rs `Omitted`): a kind counts as kept back only while it was omitted when the call started, whenever a line was recorded, and at every read that built approval content for the provider during the call (`ReadOut::for_provider`, which also catches content built just before the setting changed). Continue, recall and the next summary use earlier notes only while every kind kept from the provider now was kept from it when they were made (`ReadOut::allows_notes`); otherwise the agent says they are not used. Notes from before these settings count as made with nothing kept back.
+//! CDXC:VoiceMode 2026-11-28 WHY: notes can carry an approval's diff or command, or what a card or to-do asks, that a call heard while it was not left out. So each call records which of the three were kept from the provider for all of it (`readOutOmitted`, read_out.rs `Omitted`): a kind counts as kept back only while it was omitted when the call started, whenever a line was recorded, and at every read that built such content for the provider during the call (`ReadOut::for_provider`, which also catches content built just before the setting changed). Continue, recall and the next summary use earlier notes only while every kind kept from the provider now was kept from it when they were made (`ReadOut::allows_notes`); otherwise the agent says they are not used. Notes from before these settings count as made with nothing kept back.
 
 use std::fs;
 use std::io::Write as _;
@@ -360,7 +360,7 @@ pub(super) fn continue_message(memory: &Memory) -> String {
 }
 
 /// Why earlier notes are not used (memory.rs's 2026-11-28 WHY at the top).
-const WITHHELD_NOTES: &str = "The notes from the previous voice conversation are not used: they were made before the user's read-out setting kept diffs or commands from you.";
+const WITHHELD_NOTES: &str = "The notes from the previous voice conversation are not used: they were made before the user's read-out setting kept diffs, commands or questions from you.";
 
 /// Whether `memory`'s notes may go to the provider under the read-out settings saved now.
 pub(super) fn notes_allowed(paths: &GxserverPaths, memory: &Memory) -> bool {

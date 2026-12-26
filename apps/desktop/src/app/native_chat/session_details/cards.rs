@@ -66,15 +66,6 @@ fn str_of(value: &Value, key: &str) -> String {
 /// The card folds from its title. The core says `foldable: false` for a Context card whose usage
 /// line, bar and Compact context are all it holds, and `pinnedOpen` for a card that is always open
 /// (Agent).
-/// The fill and hairline of every card in the panel: the Settings window's cards
-/// (`SettingsBackdrop`), over an artwork and without one, in light and dark.
-///
-/// CDXC:SessionDetails 2026-12-15 DECISION:
-/// User, of the panel's cards next to a Settings page: "bg here for each of these cards is not like the one in settings pls fix — should be like this bg". The cards take Settings' card fill and hairline instead of the chat's card colour, which is clear under window glass.
-fn card_fill() -> crate::app::helpers::SettingsBackdrop {
-    crate::app::helpers::SettingsBackdrop::current()
-}
-
 fn foldable(section: &Value) -> bool {
     section["foldable"] != false && section["pinnedOpen"] != true
 }
@@ -616,7 +607,6 @@ impl NativeChatView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let s = p.scale;
-        let fill = card_fill();
         let mut column = div()
             .flex()
             .flex_col()
@@ -662,8 +652,8 @@ impl NativeChatView {
                     .py(px(CARD_PADDING_Y * s))
                     .rounded(px(10.0 * s))
                     .border_1()
-                    .border_color(fill.line)
-                    .bg(fill.card)
+                    .border_color(p.border)
+                    .bg(p.card_panel)
                     .text_size(px(13.0 * s))
                     .child(
                         div()
@@ -726,7 +716,6 @@ impl NativeChatView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let s = p.scale;
-        let fill = card_fill();
         let id = str_of(section, "id");
         let collapsed = shut(section);
         let key = card_key(&id);
@@ -757,6 +746,8 @@ impl NativeChatView {
         let flash = (id == "background")
             .then(|| self.background_flash(p))
             .flatten();
+        // CDXC:SessionDetails 2026-12-26 DECISION:
+        // User: "the bg here is annoying to read man, in the cht it's darker and it's easier to read". The cards take the chat's own card fill and hairline, over the chat's wash (`art_reading_wash`). Supersedes the Settings window's card fill (2026-12-15).
         div()
             .id(SharedString::from(format!("session-details-card-{id}")))
             .role(gpui::Role::Group)
@@ -768,8 +759,8 @@ impl NativeChatView {
             .py(px(CARD_PADDING_Y * s))
             .rounded(px(10.0 * s))
             .border_1()
-            .border_color(fill.line)
-            .bg(fill.card)
+            .border_color(p.border)
+            .bg(p.card_panel)
             .text_size(px(13.0 * s))
             .child(header)
             .children(summary)

@@ -215,6 +215,26 @@ pub(crate) fn answers_per_line(answers: &[AnswerWords], room: f32, gap: f32, aro
         .unwrap_or(1)
 }
 
+/// How many answers share a line of a window with room: all of them when they are two or three with
+/// nothing to say under their labels, such as Allow and Deny, else one.
+///
+/// CDXC:Inbox 2026-12-26 DECISION:
+/// User, of an approval's card with Allow over Deny: "since this is just allow deny hope we can put them side by side (when text is short and can fit side by side would be better like that". Their order and number keys stay.
+/// SEE-ALSO: the phone's `shortAnswersPerLine` (src/chat/native/cards/ReadOn.tsx).
+pub(crate) fn short_answers_per_line(
+    answers: &[AnswerWords],
+    room: f32,
+    gap: f32,
+    around: f32,
+) -> usize {
+    let all = answers.len();
+    let short = (2..=3).contains(&all) && answers.iter().all(|answer| answer.more == 0.0);
+    match short && answers_per_line(answers, room, gap, around) == all {
+        true => all,
+        false => 1,
+    }
+}
+
 /// The answers as lines of `per_line`.
 pub(crate) fn answer_lines(
     answers: Vec<AnyElement>,

@@ -34,6 +34,8 @@ pub(crate) fn normalize_agent_id(value: Option<&str>) -> Option<String> {
         "command-code" | "command code" | "commandcode" => "command-code",
         "mastra" | "mastra code" | "mastracode" => "mastra",
         "devin" => "devin",
+        // The bare word `neon` is not an alias: it is also Gemini 4 Neon, Antigravity's model.
+        "neon-hub" | "neon hub" => ghostex_gx_protocol::agent_presets::NEON_HUB_AGENT_ID,
         other => other,
     };
     let cleaned = mapped
@@ -142,6 +144,13 @@ pub(crate) fn launch_agent_mismatch(session: &Value, incoming_agent_id: Option<&
 }
 
 pub(crate) fn session_launch_agent_provider_id(session: &Value) -> Option<String> {
+    // A preset entry (Neon Hub) names its family by id: a start by id alone carries no icon.
+    if let Some(family) = locked_session_agent_id(session)
+        .as_deref()
+        .and_then(ghostex_gx_protocol::agent_presets::preset_agent_family)
+    {
+        return Some(family.to_string());
+    }
     let icon = normalize_agent_id(
         object_field(session, "launchSettings")
             .get("icon")
@@ -156,6 +165,10 @@ pub(crate) fn session_launch_agent_provider_id(session: &Value) -> Option<String
         {
             return Some(family);
         }
+    }
+    // A custom agent that borrows Neon Hub's logo runs OpenCode too.
+    if icon.as_deref() == Some(ghostex_gx_protocol::agent_presets::NEON_HUB_ICON) {
+        return Some(ghostex_gx_protocol::agent_presets::NEON_HUB_FAMILY.to_string());
     }
     icon
 }
@@ -179,7 +192,8 @@ pub(crate) fn align_observed_identity_with_launch_profile(
         into that wrong agent, so the row could never recover.
         */
         if let Some(launch_agent_id) = locked_session_agent_id(session).filter(|locked| {
-            Some(locked.as_str()) == observed_agent_id.as_deref() || locked.starts_with("custom-")
+            Some(locked.as_str()) == observed_agent_id.as_deref()
+                || ghostex_gx_protocol::agent_presets::is_agent_configuration_id(locked)
         }) {
             identity.agent_id = Some(launch_agent_id);
         }

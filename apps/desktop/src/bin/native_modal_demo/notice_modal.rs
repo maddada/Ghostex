@@ -5,7 +5,7 @@
 //! agents with this Mac?", opening with Deny focused; `GHOSTEX_NATIVE_MODAL_DEMO_KEYS=tab` shows
 //! Approve focused), `approval-phone` ("Add iPhone 17 to this Mac?"), `approval-mesh-on`, `-off`,
 //! `-add` and `-remove` (a phone asking to change the mesh, worded by `plain_ask`), `account`,
-//! `setup-failed` (a failed install: Retry and Copy details), `agent-not-installed` (Pick another agent and Install Codex), `views-off`, `files-off`, `sync-undo`, `chief-undo`, `homebrew`, `remote-copy-path`,
+//! `setup-failed` (a failed install: Retry and Copy details), `approve-elsewhere` (its button names two computers with long names), `agent-not-installed` (Pick another agent and Install Codex), `views-off`, `files-off`, `sync-undo`, `chief-undo`, `homebrew`, `remote-copy-path`,
 //! `file-too-big`, `display-scale`, `linux-update`, `terminal-error`, `terminal-folder-missing`, `terminal-gone`,
 //! `terminal-unreachable`, `git-error`, `gxserver-failed`, `queue`
 //! (three waiting: "1 of 3"), `copied` (Copy details just pressed). Every click is printed and the
@@ -102,6 +102,21 @@ fn case(state: &str) -> NoticeModalItem {
                 "Let m7-arch connect to M7-Desktop?",
                 "",
                 Some("Approve"),
+                None,
+            )
+        },
+        // A request only its owner can answer, from a computer with a 40 character name.
+        "approve-elsewhere" => NoticeModalItem {
+            source: Vec::new(),
+            message: Some("Let design-laptop connect to workstation-in-the-back-office-3rd-floor-1? Approve it in Ghostex on the computer or phone that owns workstation-in-the-back-office-3rd-floor-1.".to_string()),
+            middle_label: None,
+            middle_lasts: false,
+            ..item(
+                "approve-elsewhere",
+                Info,
+                "workstation-in-the-back-office-3rd-floor-1 asks for your approval",
+                "",
+                Some("Let design-laptop-on-the-ground-floor-by-door manage workstation-in-the-back-office-3rd-floor-1"),
                 None,
             )
         },

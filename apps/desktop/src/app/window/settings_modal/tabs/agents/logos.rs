@@ -12,7 +12,7 @@ use gpui::{
 };
 
 /// The agent icons shipped under `agent-icons/` (`SidebarAgentIcon`).
-const AGENT_ICONS: [&str; 30] = [
+const AGENT_ICONS: [&str; 31] = [
     "acp",
     "amp-cli",
     "antigravity-cli",
@@ -33,6 +33,7 @@ const AGENT_ICONS: [&str; 30] = [
     "grok-build",
     "hermes-agent",
     "mastra",
+    "neon",
     "kimi",
     "kiro",
     "muse",
@@ -62,6 +63,7 @@ fn brand_color(icon: &str) -> u32 {
         "hermes-agent" => 0xf3c46b,
         "kimi" => 0x7b6cf6,
         "kiro" => 0xa6e3ff,
+        "neon" => 0x37c38f,
         "muse" => 0x0082fb,
         "omp" => 0xa663ed,
         "openclaude" => 0xf0a68a,

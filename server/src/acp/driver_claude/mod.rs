@@ -64,6 +64,7 @@ mod start;
 mod state;
 mod stop;
 mod transport;
+mod unrecorded;
 
 use approval_level::*;
 pub(super) use launch::*;

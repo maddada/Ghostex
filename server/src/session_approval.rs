@@ -19,6 +19,24 @@ pub fn session_awaits_approval(session: &Value, generated_at: &str) -> bool {
             && (screen_shows_approval(session) || session_awaits_secret(session)))
 }
 
+/// Whether a running session asks for the user's permission in any way: an approval, or the card of
+/// an app's or Ghostex's own tool, which is stored as a question.
+///
+/// CDXC:SessionStatus 2026-12-26 DECISION:
+/// User, of two red shields and a pink question mark in the Inbox: "i dont like how one of these is ping and other 2 are red? i dont get it, also why different icon, all of them are permisions request no?", then picked "The same red shield for all". Red always means an agent asks for permission, in the Inbox, on the chat's card and as the dot beside the chat; pink stays for real questions. What a send or a queue does while such a card waits still goes by `session_awaits_answer`.
+/// SEE-ALSO: packages/gx-chat-core/src/questions/model.rs (`is_permission_card`).
+pub fn session_asks_permission(session: &Value, generated_at: &str) -> bool {
+    session_awaits_approval(session, generated_at) || session_holds_permission_card(session)
+}
+
+/// Whether what a running session waits for is a permission card stored as a question.
+pub fn session_holds_permission_card(session: &Value) -> bool {
+    effective_lifecycle_state(session) == "running"
+        && session_chat_prompt_setting(session)
+            .and_then(|stored| parse_stored_session_chat_prompt(&stored))
+            .is_some_and(|prompt| crate::connectors::is_connector_card(&prompt))
+}
+
 fn session_awaits_secret(session: &Value) -> bool {
     let (Some(pid), Some(sid)) = (
         session.get("projectId").and_then(Value::as_str),

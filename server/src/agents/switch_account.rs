@@ -92,6 +92,11 @@ pub(crate) fn switchable_session_agents(
     let Some(current_agent_id) = read_text_value(session, "agentId") else {
         return Vec::new();
     };
+    // Neon Hub is OpenCode on another provider, not another account of it: moved to the OpenCode
+    // row the conversation would keep the gateway's model under OpenCode's name.
+    if ghostex_gx_protocol::agent_presets::is_neon_hub(&current_agent_id) {
+        return Vec::new();
+    }
     let Some(family) = session_agent_family_id(project, session) else {
         return Vec::new();
     };
