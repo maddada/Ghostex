@@ -99,6 +99,9 @@ pub(crate) fn note_imported() {
 
 /// Each app that has chats here: its logo's source id, its name, and its new chats.
 fn found(scan: &Value) -> Vec<(&'static str, &'static str, u64)> {
+    if scan["allowed"] != true || scan["hasImported"] == true {
+        return Vec::new();
+    }
     let new = |id: &str| {
         scan["sources"]
             .as_array()
@@ -168,9 +171,6 @@ impl GhostexGpuiApp {
             }
             state.scan.clone()
         })?;
-        if scan["allowed"] != true || scan["hasImported"] == true {
-            return None;
-        }
         let found = found(&scan);
         if found.is_empty() {
             return None;
@@ -199,10 +199,10 @@ impl GhostexGpuiApp {
                     return;
                 }
             };
-            // The same count as before redraws nothing.
+            // The same card as before redraws nothing.
             let changed = with_state(|state| {
                 state.asking = false;
-                let changed = state.scan.as_ref() != Some(&scan);
+                let changed = state.scan.as_ref().map(found).unwrap_or_default() != found(&scan);
                 state.scan = Some(scan);
                 state.scanned_at = Some(std::time::Instant::now());
                 changed

@@ -312,10 +312,13 @@ impl GhostexGpuiApp {
                     return;
                 }
             };
-            // The same answer as before redraws nothing.
+            // The same card as before redraws nothing.
             let changed = with_state(|state| {
                 state.asking = false;
-                let changed = state.paired.as_ref() != Some(&paired);
+                let answers = state.answers.clone().flatten();
+                let card =
+                    |paired: &Value| pick_card(paired, answers.as_ref()?, state.away_pending);
+                let changed = state.paired.as_ref().and_then(card) != card(&paired);
                 state.paired = Some(paired);
                 changed
             });
