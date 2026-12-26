@@ -1,0 +1,222 @@
+name: GPUI release - first-use parts
+
+# CDXC:FirstUseParts 2026-12-26 DECISION:
+# User ("for the desktop app i wanna be max around 55mb so i can advertise that the app does so much
+# while remaining small"; approved cuts in the app size plan): rarely used parts of the desktop app
+# download the first time they are needed. The list the apps and this workflow share is
+# packages/first-use/parts.json; what each part is built from is in tooling/first-use-parts.
+#
+# Each part is one on-demand component per platform: signed like the app's own programs (Developer
+# ID, notarized and stapled on macOS; Certum on Windows), attested, Ghostex-signed
+# (component-signing.mjs) and published to the components repository. A part's version is a hash of
+# its build inputs, so a release whose inputs did not change builds nothing and nobody downloads the
+# part again. The macOS, Linux and Windows jobs wait for the published archives right before they
+# seal on-demand-resources.json (tooling/first-use-parts/parts.mjs seal).
+#
+# A manual dispatch with `publish: false` builds every part for every platform without publishing
+# and keeps the archives as run artifacts.
+
+on:
+  workflow_call:
+    inputs:
+      publish:
+        required: false
+        default: true
+        type: boolean
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the archives to the components repository (off builds only)
+        required: true
+        default: false
+        type: boolean
+
+# The component signing key is set only on the step that publishes, never workflow-wide.
+env:
+  GHOSTEX_REQUIRE_COMPONENT_SIGNATURES: '1'
+
+permissions:
+  attestations: write
+  contents: write
+  id-token: write
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      any: ${{ steps.plan.outputs.any }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: false
+      - name: List the archives this release has to build
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ARGS=(matrix)
+          if [[ '${{ inputs.publish }}' != 'true' ]]; then ARGS+=(--all); fi
+          MATRIX="$(node tooling/first-use-parts/parts.mjs "${ARGS[@]}")"
+          echo "matrix=$MATRIX" >> "$GITHUB_OUTPUT"
+          echo "any=$(jq '.include | length > 0' <<<"$MATRIX")" >> "$GITHUB_OUTPUT"
+          echo "::notice::First-use parts to build: $(jq -c '[.include[] | "\(.part) \(.platform)"]' <<<"$MATRIX")"
+
+  build:
+    needs: plan
+    if: ${{ needs.plan.outputs.any == 'true' }}
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    name: ${{ matrix.part }} (${{ matrix.platform }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    env:
+      OUTPUT_DIR: build/first-use-parts/out
+      # The Certum certificate's SHA-1 thumbprint, as release-gpui-windows.yml sets it.
+      GHOSTEX_CERTUM_CERT_SHA1: ${{ vars.CERTUM_CERT_SHA1 || 'E81BEDC91DEA38C8BB2DA3651E161ADA280B6734' }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.5
+      - name: Install JavaScript dependencies
+        run: tooling/release-gpui/retry.sh 3 5 -- bun install --frozen-lockfile
+      - name: Import Developer ID certificate
+        if: ${{ startsWith(matrix.platform, 'darwin-') }}
+        env:
+          CERTIFICATE_BASE64: ${{ secrets.APPLE_DEVELOPER_ID_P12_BASE64 }}
+          CERTIFICATE_PASSWORD: ${{ secrets.APPLE_DEVELOPER_ID_P12_PASSWORD }}
+          KEYCHAIN_PASSWORD: ${{ secrets.APPLE_KEYCHAIN_PASSWORD }}
+          NOTARY_KEY_BASE64: ${{ secrets.APPLE_NOTARY_KEY_BASE64 }}
+          NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+          NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
+          NOTARY_APPLE_ID: ${{ secrets.APPLE_NOTARY_APPLE_ID }}
+          NOTARY_TEAM_ID: ${{ secrets.APPLE_NOTARY_TEAM_ID }}
+          NOTARY_APP_PASSWORD: ${{ secrets.APPLE_NOTARY_APP_PASSWORD }}
+        run: |
+          if [[ -z "$CERTIFICATE_BASE64" ]]; then
+            if [[ '${{ inputs.publish }}' == 'true' ]]; then
+              echo "::error::No Developer ID certificate: macOS would refuse an unsigned part."
+              exit 1
+            fi
+            echo "::warning::No Developer ID certificate; the macOS part stays unsigned (build-only)."
+            exit 0
+          fi
+          CERTIFICATE_PATH="$RUNNER_TEMP/developer-id.p12"
+          KEYCHAIN_PATH="$RUNNER_TEMP/ghostex-signing.keychain-db"
+          printf '%s' "$CERTIFICATE_BASE64" | base64 --decode > "$CERTIFICATE_PATH"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security import "$CERTIFICATE_PATH" -P "$CERTIFICATE_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+          security set-key-partition-list -S apple-tool:,apple: -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security default-keychain -d user -s "$KEYCHAIN_PATH"
+          security list-keychain -d user -s "$KEYCHAIN_PATH" login.keychain-db
+          echo "FIRST_USE_PART_SIGN_IDENTITY=Developer ID Application: Mohamad Youssef (KTKP595G3B)" >> "$GITHUB_ENV"
+          if [[ -n "$NOTARY_KEY_BASE64" && -n "$NOTARY_KEY_ID" && -n "$NOTARY_ISSUER_ID" ]]; then
+            NOTARY_KEY_PATH="$RUNNER_TEMP/AuthKey_${NOTARY_KEY_ID}.p8"
+            printf '%s' "$NOTARY_KEY_BASE64" | base64 --decode > "$NOTARY_KEY_PATH"
+            xcrun notarytool store-credentials notarytool-profile \
+              --key "$NOTARY_KEY_PATH" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER_ID"
+          elif [[ -n "$NOTARY_APPLE_ID" && -n "$NOTARY_TEAM_ID" && -n "$NOTARY_APP_PASSWORD" ]]; then
+            xcrun notarytool store-credentials notarytool-profile \
+              --apple-id "$NOTARY_APPLE_ID" --team-id "$NOTARY_TEAM_ID" --password "$NOTARY_APP_PASSWORD"
+          else
+            echo "Configure either App Store Connect API-key or Apple ID notarization secrets" >&2
+            exit 1
+          fi
+          echo "GHOSTEX_NOTARY_PROFILE=notarytool-profile" >> "$GITHUB_ENV"
+      # Certum's key stays in its cloud; SimplySign Desktop mounts it once logged in
+      # (tooling/release-gpui/certum-simplysign-login.ps1). The two architectures log in on
+      # alternate 30-second codes because Certum accepts each code once.
+      - name: Install SimplySign Desktop for Certum signing
+        if: ${{ startsWith(matrix.platform, 'windows-') && inputs.publish }}
+        id: certum
+        shell: pwsh
+        env:
+          CERTUM_SIMPLYSIGN_EMAIL: ${{ secrets.CERTUM_SIMPLYSIGN_EMAIL }}
+        run: |
+          if (-not $env:CERTUM_SIMPLYSIGN_EMAIL) {
+            Write-Output "::notice::No Certum account configured; the Windows part ships unsigned like the rest of the Windows app."
+            "enabled=false" >> $env:GITHUB_OUTPUT
+            exit 0
+          }
+          tooling/release-gpui/certum-simplysign-login.ps1 -Install
+          "enabled=true" >> $env:GITHUB_OUTPUT
+      - name: Log in to SimplySign for Certum signing
+        if: ${{ steps.certum.outputs.enabled == 'true' }}
+        shell: pwsh
+        env:
+          CERTUM_SIMPLYSIGN_EMAIL: ${{ secrets.CERTUM_SIMPLYSIGN_EMAIL }}
+          CERTUM_SIMPLYSIGN_TOTP: ${{ secrets.CERTUM_SIMPLYSIGN_TOTP }}
+          GHOSTEX_CERTUM_LOGIN_SLOT: ${{ matrix.platform == 'windows-arm64' && 'odd' || 'even' }}
+        run: tooling/release-gpui/certum-simplysign-login.ps1 -Login
+      - name: Build the part
+        id: build
+        env:
+          RUSTC_WRAPPER: ''
+        run: |
+          ARGS=('${{ matrix.part }}' '${{ matrix.platform }}' --out "$OUTPUT_DIR")
+          if [[ -n "${FIRST_USE_PART_SIGN_IDENTITY:-}" ]]; then ARGS+=(--sign-identity "$FIRST_USE_PART_SIGN_IDENTITY" --notarize); fi
+          if [[ '${{ steps.certum.outputs.enabled }}' == 'true' ]]; then ARGS+=(--certum); fi
+          ARCHIVE="$(tooling/first-use-parts/build-part.sh "${ARGS[@]}")"
+          echo "archive=$ARCHIVE" >> "$GITHUB_OUTPUT"
+          echo "- ${{ matrix.part }} (${{ matrix.platform }}): $(du -k "$ARCHIVE" | cut -f1) KB" >> "$GITHUB_STEP_SUMMARY"
+      - name: Attest build provenance
+        if: ${{ inputs.publish }}
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: ${{ env.OUTPUT_DIR }}/*.tar.xz
+      - uses: actions/upload-artifact@v7
+        with:
+          name: first-use-part-${{ matrix.part }}-${{ matrix.platform }}
+          path: ${{ env.OUTPUT_DIR }}/
+          if-no-files-found: error
+          retention-days: 14
+
+  # What built is published even when another part failed: the packages wait for each part they need.
+  publish:
+    needs: [plan, build]
+    if: ${{ always() && inputs.publish && needs.plan.outputs.any == 'true' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: false
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: first-use-part-*
+          path: build/first-use-parts/assets
+          merge-multiple: true
+      - name: Publish the archives
+        env:
+          GHOSTEX_COMPONENT_SIGNING_KEY: ${{ secrets.GHOSTEX_COMPONENT_SIGNING_KEY }}
+          GH_TOKEN: ${{ github.token }}
+          COMPONENTS_GITHUB_TOKEN: ${{ secrets.COMPONENTS_GITHUB_TOKEN }}
+        run: |
+          if [[ -z "$COMPONENTS_GITHUB_TOKEN" ]]; then
+            echo "::error::COMPONENTS_GITHUB_TOKEN is not configured (tooling/release-gpui/components-repo-setup.md)."
+            exit 1
+          fi
+          for PART in $(jq -r '[.include[].part] | unique[]' <<<'${{ needs.plan.outputs.matrix }}'); do
+            VERSION="$(node tooling/first-use-parts/parts.mjs version "$PART")"
+            if ! compgen -G "build/first-use-parts/assets/$PART-$VERSION-*.tar.xz" >/dev/null; then
+              echo "::warning::$PART built for no platform."
+              continue
+            fi
+            tooling/release-gpui/retry.sh 4 2 -- node tooling/release-gpui/publish-component.mjs \
+              --require-sha256-sidecars \
+              --component "$PART" \
+              --version "$VERSION" \
+              --asset-dir build/first-use-parts/assets \
+              --output build/first-use-parts/components.json
+          done

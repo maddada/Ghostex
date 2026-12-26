@@ -261,6 +261,7 @@ if [[ "$ON_DEMAND_COMPONENTS" != "1" && "${GHOSTEX_LOCAL_CODE_GRAMMARS:-1}" == "
 		'if errorlevel 1 exit /b %errorlevel%'
 	)
 fi
+FIRST_USE_PARTS="$REPO_ROOT/tooling/first-use-parts"
 # Keep the native build independent of user PATH entries, which may point at
 # disconnected or BitLocker-locked volumes. VsDevCmd adds the MSVC and SDK
 # directories before the pinned Ghostex tools are prepended.

@@ -2636,6 +2636,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "ghostex-first-use"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "flate2",
+ "ghostex-gx-protocol",
+ "hex",
+ "liblzma",
+ "ring",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "tar",
+]
+
+[[package]]
 name = "ghostex-gpui"
 version = "0.1.0"
 dependencies = [
@@ -2655,6 +2671,7 @@ dependencies = [
  "ghostex-client-storage",
  "ghostex-docs",
  "ghostex-editor-client",
+ "ghostex-first-use",
  "ghostex-gx-air-core",
  "ghostex-gx-chat-client",
  "ghostex-gx-chat-core",

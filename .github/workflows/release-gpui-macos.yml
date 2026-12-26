@@ -303,6 +303,8 @@ jobs:
           echo "GHOSTEX_LANGUAGES_SEAL=1" >> "$GITHUB_ENV"
           # Likewise the code-grammars component (release-gpui-code-grammars.yml, tooling/code-grammars/seal-component.sh).
           echo "GHOSTEX_CODE_GRAMMARS_SEAL=1" >> "$GITHUB_ENV"
+          # Leave out and record the parts that download on first use (release-gpui-first-use-parts.yml, tooling/first-use-parts/parts.mjs).
+          echo "GHOSTEX_FIRST_USE_PARTS_SEAL=1" >> "$GITHUB_ENV"
       - name: Prepare references and GhosttyKit
         env:
           GH_TOKEN: ${{ github.token }}

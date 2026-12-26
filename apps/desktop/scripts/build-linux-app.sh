@@ -207,6 +207,8 @@ prepare_cef_component() {
 	"$REPO_ROOT/tooling/i18n/seal-languages.sh" "$component_manifest"
 	# The grammars of the ten heaviest languages, downloaded on first use (apps/desktop/src/app/native_docs/code_grammars.rs); release builds only.
 	"$REPO_ROOT/tooling/code-grammars/seal-component.sh" "linux-$CEF_COMPONENT_ARCH" "$component_manifest"
+	# The parts that download on first use (packages/first-use/parts.json); release builds only.
+	node "$REPO_ROOT/tooling/first-use-parts/parts.mjs" seal "linux-$CEF_COMPONENT_ARCH" "$component_manifest"
 	# The Easy Connect helper, which this package leaves out and gxserver downloads the first time
 	# Easy Connect needs it (CDXC:RemotePairing 2026-12-03 in server/src/tailcat/install.rs). It is
 	# the gxserver package's own prebuilt tailcat; linux-publish-components.sh publishes it.

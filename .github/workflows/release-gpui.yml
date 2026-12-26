@@ -628,6 +628,19 @@ jobs:
       publish: ${{ !inputs.build_only }}
     secrets: inherit
 
+  # The parts of the desktop app that download on first use (release-gpui-first-use-parts.yml).
+  # Like Collab, the OS jobs wait for the published archives right before they seal.
+  first-use-parts:
+    needs: prepare
+    permissions:
+      attestations: write
+      contents: write
+      id-token: write
+    uses: ./.github/workflows/release-gpui-first-use-parts.yml
+    with:
+      publish: ${{ !inputs.build_only }}
+    secrets: inherit
+
   reuse:
     if: ${{ needs.prepare.outputs.reuse_count != '0' }}
     needs: prepare

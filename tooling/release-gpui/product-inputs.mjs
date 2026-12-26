@@ -147,6 +147,10 @@ const DESKTOP_APP_PATHSPECS = Object.freeze([
   { pathspec: ':(exclude)packages/settings-catalog/target' },
   { pathspec: 'server/**' },
   { pathspec: ':(exclude)server/target' },
+  /* The parts that download on first use: the list and how the apps fetch one, and what each is built from. */
+  { pathspec: 'packages/first-use/**' },
+  { pathspec: ':(exclude)packages/first-use/target' },
+  { pathspec: 'tooling/first-use-parts/**' },
   { pathspec: 'packages/shared/**' },
   { pathspec: 'packages/core-ui/**' },
   { pathspec: 'packages/components/**' },
@@ -197,6 +201,8 @@ const GXSERVER_PATHSPECS = Object.freeze([
   { pathspec: ':(exclude)packages/find/target' },
   { pathspec: 'packages/settings-catalog/**' },
   { pathspec: ':(exclude)packages/settings-catalog/target' },
+  { pathspec: 'packages/first-use/**' },
+  { pathspec: ':(exclude)packages/first-use/target' },
   /* The chat core's Files and links rules, which `readSessionFilesLinks` runs. */
   { pathspec: 'packages/gx-chat-core/**' },
   { pathspec: ':(exclude)packages/gx-chat-core/target' },

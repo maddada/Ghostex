@@ -667,6 +667,7 @@ fn main() {
         // Ids dispatch through the shared runGhostexHotkeyAction route regardless of which
         // surface has focus.
         crate::app::shell_hotkeys::gpui_bind_hotkeys_from_settings(cx);
+        crate::app::first_use::note_install();
         gpui_prewarm_ghostex_editor_daemon();
         cx.on_action(|_: &NewGhostexGpuiWindow, cx| {
             // A key press dispatches while its window is mid-update; the new window reads that

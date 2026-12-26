@@ -111,6 +111,7 @@ pub async fn run_gxserver_foreground(
         eprintln!("gxserver: the security upgrade notice could not be prepared: {error:#}");
     }
     let new_database = matches!(paths.state_db_file.try_exists(), Ok(false));
+    crate::first_use::note_install(!new_database);
     let storage = initialize_gxserver_storage(&paths)?;
     crate::storage::hold_gxserver_database_open(&paths)?;
     crate::native_mode_default::seed_fresh_install_native_mode_once(&paths, new_database);

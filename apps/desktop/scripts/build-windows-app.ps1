@@ -528,6 +528,11 @@ if ($OnDemandComponents -or ($WslCodeServerArchive -and (Test-Path $WslCodeServe
         & $GitBash (Join-Path $RepoRoot "tooling/code-grammars/seal-component.sh") "windows-$ReleaseArch" $ComponentManifest
         if ($LASTEXITCODE -ne 0) { throw "Could not record the code-grammars component" }
     }
+    # The parts that download on first use (packages/first-use/parts.json); release builds only.
+    if ($env:GHOSTEX_FIRST_USE_PARTS_SEAL -eq "1") {
+        & node (Join-Path $RepoRoot "tooling/first-use-parts/parts.mjs") seal "windows-$ReleaseArch" $ComponentManifest
+        if ($LASTEXITCODE -ne 0) { throw "Could not record the first-use parts" }
+    }
     & node (Join-Path $RepoRoot "tooling/release-gpui/on-demand-manifest.mjs") seal `
         --build-manifest $OnDemandBuildManifest `
         --component-manifest $ComponentManifest `

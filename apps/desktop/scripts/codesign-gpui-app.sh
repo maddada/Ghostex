@@ -18,6 +18,10 @@ SIGN_TARGET="${1:-}"
 if [[ "$SIGN_TARGET" == "--cef-framework" ]]; then
 	SIGN_MODE="cef-framework"
 	SIGN_TARGET="${2:-}"
+elif [[ "$SIGN_TARGET" == "--part" ]]; then
+	# A folder with one first-use part (tooling/first-use-parts/build-part.sh), signed as it was inside the app.
+	SIGN_MODE="part"
+	SIGN_TARGET="${2:-}"
 fi
 CODE_SIGN_IDENTITY="${GHOSTEX_GPUI_SIGN_IDENTITY:--}"
 CODE_SIGN_TIMESTAMP_FLAG="${GHOSTEX_GPUI_SIGN_TIMESTAMP_FLAG:---timestamp}"
@@ -25,7 +29,7 @@ HELPER_APP_GLOB="${GHOSTEX_GPUI_HELPER_APP_GLOB:-Ghostex Helper*.app}"
 LID_SLEEP_HELPER_LABEL="${GHOSTEX_GPUI_LID_SLEEP_HELPER_LABEL:-}"
 
 if [[ -z "$SIGN_TARGET" ]]; then
-	echo "Usage: $0 /path/to/Ghostex.app | $0 --cef-framework /path/to/Chromium\\ Embedded\\ Framework.framework" >&2
+	echo "Usage: $0 /path/to/Ghostex.app | $0 --cef-framework /path/to/Chromium\\ Embedded\\ Framework.framework | $0 --part /path/to/folder" >&2
 	exit 2
 fi
 if [[ ! -d "$SIGN_TARGET" ]]; then
@@ -441,6 +445,15 @@ if [[ -d "$GHOSTEX_MICROPHONE_DRIVER" ]] && ! reuse_signature "$GHOSTEX_MICROPHO
 		"$CODE_SIGN_TIMESTAMP_FLAG" \
 		--sign "$CODE_SIGN_IDENTITY" \
 		"$GHOSTEX_MICROPHONE_DRIVER"
+fi
+
+if [[ "$SIGN_MODE" == "part" ]]; then
+	sign_nested_resource_code "$SIGN_TARGET"
+	sign_gxserver_bundles "$SIGN_TARGET"
+	for bundle in "$SIGN_TARGET"/*.app; do
+		[[ ! -d "$bundle" ]] || codesign --verify --deep --strict --verbose=2 "$bundle"
+	done
+	exit 0
 fi
 
 sign_nested_resource_code "$APP_PATH/Contents/Resources/Web"

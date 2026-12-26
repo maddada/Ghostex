@@ -936,6 +936,8 @@ stage_on_demand_remote_gxserver_manifest() {
 	"$REPO_ROOT/tooling/i18n/seal-languages.sh" "$component_manifest"
 	# The grammars of the ten heaviest languages, downloaded on first use (apps/desktop/src/app/native_docs/code_grammars.rs); release builds only.
 	"$REPO_ROOT/tooling/code-grammars/seal-component.sh" "darwin-$GHOSTEX_MACOS_ARCH" "$component_manifest"
+	# The parts that download on first use (packages/first-use/parts.json); release builds only.
+	node "$REPO_ROOT/tooling/first-use-parts/parts.mjs" seal "darwin-$GHOSTEX_MACOS_ARCH" "$component_manifest"
 	manifest_args=(
 		seal
 		--build-manifest "$build_manifest"
@@ -1008,6 +1010,10 @@ stage_local_code_grammars() {
 	"$REPO_ROOT/tooling/code-grammars/build-component.sh" --platform "$platform" \
 		--stage-only "$WEB_DIR/code-grammars" >/dev/null
 	write_cache_stamp "$(bundle_stamp_key local-code-grammars)" "$grammars_digest"
+}
+
+first_use_platform() {
+	if [[ "$GHOSTEX_MACOS_ARCH" == "x86_64" ]]; then echo darwin-x64; else echo darwin-arm64; fi
 }
 
 resolve_gpui_marketing_version() {

@@ -83,6 +83,8 @@ ghostex-islands-core = { path = "../../packages/islands-core" }
 ghostex-gx-air-core = { path = "../../packages/gx-air-core" }
 ghostex-settings-catalog = { path = "../../packages/settings-catalog" }
 ghostex-i18n = { path = "../../packages/i18n" }
+# The pieces of the app that download the first time they are needed (app/first_use.rs).
+ghostex-first-use = { path = "../../packages/first-use" }
 ghostex-agent-sync = { path = "../../packages/agent-sync" }
 ghostex-docs = { path = "../../packages/project-docs" }
 # CDXC:Docs 2026-09-24 DECISION: User: build native Docs on zorite-editor, the MIT crate from packetThrower/zorite ("you can look at the gpl code but dont copy it verbatim"). The live-preview editor, math (RaTeX) and Mermaid (mermaid-rs-renderer, rasterized by resvg) are the prototype the user reviewed ("ok this looks AWESOME ... let's keep going this way").
