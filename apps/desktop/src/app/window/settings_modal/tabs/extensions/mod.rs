@@ -21,6 +21,7 @@ mod download_failure;
 mod filter_bar;
 mod folder_install;
 mod gx_air_card;
+mod header_pins_rows;
 mod on_tab;
 pub(crate) mod page_tabs;
 pub(crate) mod place;
