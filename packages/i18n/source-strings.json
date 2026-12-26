@@ -1515,6 +1515,7 @@
  "Close Tab",
  "Close a session on its own a few minutes after its agent finishes, so finished work clears itself out of the sidebar. A session already set to close still closes while this is off.",
  "Close agent",
+ "Close all tabs",
  "Close buttons",
  "Close by itself again",
  "Close connect computers",
