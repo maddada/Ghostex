@@ -346,6 +346,7 @@ impl GhostexGpuiApp {
             changed: now,
             written: now,
             caught_up: false,
+            heard_to: Duration::ZERO,
             loud: now,
             spoke_up: None,
             circles: Vec::new(),
@@ -419,14 +420,17 @@ impl GhostexGpuiApp {
             if news {
                 talk.words = words::sentence(said);
                 talk.written = now;
-                // CDXC:HeyGhostex 2026-12-26 WHY: the countdown began when Hex had written the last word, so on a busy computer a message went out 8 to 10 seconds after it was spoken instead of 5. Hex says how far into the sound its words go.
+                // CDXC:HeyGhostex 2026-12-26 WHY: the countdown began when Hex had written the last word, so on a busy computer a message went out 8 to 10 seconds after it was spoken instead of 5. Hex says how far into the sound it was when it wrote them, silence included: a new word was spoken after the sound it had before, and not after the last sound of a voice.
                 talk.changed = match talk.stage {
                     Stage::Talking if !heard.until.is_zero() => {
-                        (talk.sound_began + heard.until).clamp(talk.began.min(now), now)
+                        let from = talk.sound_began + talk.heard_to.min(heard.until);
+                        let spoken = talk.loud.clamp(from, talk.sound_began + heard.until);
+                        spoken.clamp(talk.began.min(now), now)
                     }
                     _ => now,
                 };
             }
+            talk.heard_to = heard.until;
             if matches!(talk.stage, Stage::Talking) {
                 talk.guess_circles(heard.until);
                 if news {
