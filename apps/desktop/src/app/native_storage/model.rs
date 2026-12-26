@@ -158,6 +158,8 @@ pub(crate) struct Mark {
     pub(crate) space_item: bool,
     /// A worktree among the Ghostex space items: its chat stays, asleep.
     pub(crate) worktree: bool,
+    /// A project's Live pages: they do not come back, and have no folder of their own to name.
+    pub(crate) live_pages: bool,
     /// When not, `detail` says why; it shows unticked in the review.
     pub(crate) removable: bool,
 }
@@ -439,6 +441,7 @@ impl StoragePage {
                     bytes: tile.bytes,
                     space_item: false,
                     worktree: false,
+                    live_pages: false,
                     removable: true,
                 },
             );

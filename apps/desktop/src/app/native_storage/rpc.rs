@@ -209,7 +209,7 @@ impl StoragePage {
             let answer = gx_rpc(
                 target,
                 STORAGE_GHOSTEX_SPACE_ENDPOINT,
-                json!({ "refresh": refresh }),
+                json!({ "refresh": refresh, "livePages": true }),
             )
             .await;
             let _ = this.update(cx, |this, cx| {

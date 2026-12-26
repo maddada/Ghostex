@@ -50,6 +50,7 @@ mod serve_lane;
 mod shared;
 mod size_report;
 mod source;
+pub(crate) mod space;
 mod status_page;
 mod store;
 mod take_back;
