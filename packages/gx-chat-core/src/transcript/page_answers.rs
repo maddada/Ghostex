@@ -339,9 +339,41 @@ impl super::presentation::ProjectionScope<'_> {
                         .is_some_and(|pages| pages.contains(&asker.id.to_ascii_lowercase())));
             askers.push(asker);
         }
+        // An answered worker page's row asks nothing, so no asker names it (`published_pages.rs`).
+        for row in self.messages {
+            if let Some(id) = super::published_pages::answered_row_page_id(row) {
+                if known.insert(id) {
+                    ids.push(id);
+                }
+            }
+        }
         let ids = ids.into_iter().map(str::to_owned).collect();
         (ids, askers)
     }
+}
+
+/// When each answered page was answered, worded like the time under a message (the document's
+/// `pageAnsweredAt`). gxserver's index holds the time; a page that only waited to be looked at says
+/// Seen, which carries none.
+///
+/// CDXC:LivePages 2026-12-26 DECISION:
+/// User: a Live page they answered shows "the time it was answered to the left of the word "Answered"". See `published_pages.rs` for the row a worker's page gets. The card and the Quiet View line of answers this chat received say it too (`answeredTime`).
+pub(super) fn answered_times(
+    answered: &[String],
+    index: &crate::questions::resource_index::IndexView,
+    context: &crate::state::ChatContext,
+) -> std::collections::BTreeMap<String, Value> {
+    answered
+        .iter()
+        .filter_map(|id| {
+            let entry = index.page_by_id_ignore_ascii_case(id)?;
+            let at = entry.settled_at_ms.filter(|_| !entry.seen_only())?;
+            Some((
+                id.clone(),
+                super::message_time::message_time(Some(at), context),
+            ))
+        })
+        .collect()
 }
 
 fn clip(text: String) -> String {

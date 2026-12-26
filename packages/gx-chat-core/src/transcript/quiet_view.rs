@@ -241,6 +241,11 @@ fn page_answers(row: &Value) -> Option<QuietAnswers> {
             }
         }
     };
+    // A Live page's answers say when, left of the words (CDXC:LivePages 2026-12-26 in page_answers.rs).
+    let text = match first["answeredTime"].as_str() {
+        Some(time) if !time.is_empty() => format!("{time} \u{b7} {text}"),
+        _ => text,
+    };
     Some(QuietAnswers {
         key: format!("quiet-answers:{id}"),
         text,

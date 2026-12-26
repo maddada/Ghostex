@@ -402,6 +402,13 @@ impl NativeChatView {
                 .as_array()
                 .is_some_and(|ids| ids.iter().any(|id| id == page_id))
         });
+        // When, for the words left of Answered (gx-chat-core page_answers.rs `answered_times`).
+        let answered_at = page_id
+            .as_deref()
+            .filter(|_| answered)
+            .map(|page_id| &self.snapshot["pageAnsweredAt"][page_id])
+            .and_then(|time| Some((time["label"].as_str()?, time["title"].as_str()?)))
+            .map(|(label, title)| (label.to_string(), title.to_string()));
         // Answered, with the reader's answers card right under it, which names the page and opens
         // it again (Q2995).
         if answered
@@ -795,7 +802,14 @@ impl NativeChatView {
             .gap(px(if resolved { 8.0 } else { 12.0 } * s))
             .px(px(v.footer_padding_x * s))
             .py(px(if resolved { 7.0 } else { v.footer_padding_y } * s))
-            .children(compact_picture)
+            // On a narrow chat the picture gives way before the title does.
+            .children(compact_picture.map(|picture| {
+                div()
+                    .min_w_0()
+                    .flex_shrink(1.0)
+                    .overflow_hidden()
+                    .child(picture)
+            }))
             .when(resolved && starred, |this| this.child(starred_mark(p)))
             .child(
                 div()
@@ -803,7 +817,7 @@ impl NativeChatView {
                     .flex()
                     .flex_col()
                     .flex_1()
-                    .min_w_0()
+                    .min_w(px(if resolved { 96.0 * s } else { 0.0 }))
                     .child(
                         div()
                             .truncate()
@@ -907,6 +921,20 @@ impl NativeChatView {
             })
             .when_some(waiting.zip(page_id.clone()), |this, (_, page_id)| {
                 this.child(later_button(key, &page_id, later, p, cx))
+            })
+            .when_some(answered_at, |this, (label, title)| {
+                this.child(
+                    div()
+                        .id(SharedString::from(format!("visual-page-answered-at:{key}")))
+                        .flex_shrink_0()
+                        .whitespace_nowrap()
+                        .text_size(px(11.0 * s))
+                        .text_color(p.muted)
+                        .tooltip(move |window, cx| {
+                            crate::app::screenshot_mode::tooltip(title.clone()).build(window, cx)
+                        })
+                        .child(label),
+                )
             })
             .when(answered, |this| {
                 let good = super::page_answers::answered_color(p);
