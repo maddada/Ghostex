@@ -13,10 +13,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use crate::{
     ghostex_cli::visual_page_check::{can_picture_cards, card_pictures},
+    logging::{GxserverLogInput, GxserverLogger, LogLevel},
     paths::GxserverPaths,
 };
 
@@ -30,8 +31,9 @@ use super::{
 /// Pages waiting at most. Scrolling through a long chat asks for many: the oldest ask is dropped,
 /// and its card asks again while it is on screen.
 const WAITING_MAX: usize = 8;
-/// How long a page that could not be pictured is left alone; doubled each time, up to the most.
-const FAILED_WAIT: Duration = Duration::from_secs(10 * 60);
+/// How long a page that could not be pictured is left alone; doubled each time, up to the most. The
+/// first wait is short: a very busy computer runs out of time on pages it pictures a minute later.
+const FAILED_WAIT: Duration = Duration::from_secs(60);
 const FAILED_WAIT_MAX: Duration = Duration::from_secs(6 * 60 * 60);
 const FAILED_MAX: usize = 200;
 
@@ -42,7 +44,7 @@ struct Failure {
 
 impl Failure {
     fn waits(&self) -> bool {
-        let wait = FAILED_WAIT * 2u32.pow(self.times.saturating_sub(1).min(6));
+        let wait = FAILED_WAIT * 2u32.pow(self.times.saturating_sub(1).min(9));
         self.at.elapsed() < wait.min(FAILED_WAIT_MAX)
     }
 }
@@ -135,11 +137,14 @@ fn work(paths: &GxserverPaths) {
         };
         // A panic in one page's picture must not leave the thread's mark behind it.
         let made = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| make(paths, &id)))
-            .unwrap_or(false);
+            .unwrap_or_else(|_| Err("Making the picture panicked.".to_string()));
+        if let Err(error) = &made {
+            log_failure(paths, &id, error);
+        }
         let mut maker = maker();
         maker.running = None;
         let failed = maker.failed.get_or_insert_with(HashMap::new);
-        if made {
+        if made.is_ok() {
             failed.remove(&id);
         } else {
             if failed.len() >= FAILED_MAX {
@@ -157,16 +162,29 @@ fn work(paths: &GxserverPaths) {
     }
 }
 
-/// Pictures the page and stores it. False only when the page could not be pictured, not when there
-/// is nothing to picture any more or no browser free.
-fn make(paths: &GxserverPaths, id: &str) -> bool {
+fn log_failure(paths: &GxserverPaths, id: &str, error: &str) {
+    let _ = GxserverLogger::new(paths.clone()).log(GxserverLogInput {
+        level: LogLevel::Warn,
+        event: "visualPages.pictureFailed".to_string(),
+        server_id: None,
+        request_id: None,
+        client: None,
+        duration_ms: None,
+        error: Some(error.to_string()),
+        details: Some(json!({ "pageId": id })),
+    });
+}
+
+/// Pictures the page and stores it. An error only when the page could not be pictured, not when
+/// there is nothing to picture any more or no browser free.
+fn make(paths: &GxserverPaths, id: &str) -> Result<(), String> {
     let dir = &paths.root_dir;
     let broadcasting = || crate::session_chat_notice::screenshot_mode_on_at(paths);
     let (Some(record), Some(page)) = (read_record(dir, id), read_page(dir, id)) else {
-        return true;
+        return Ok(());
     };
     if broadcasting() || !thumbnail::wants_picture(dir, id, &record) {
-        return true;
+        return Ok(());
     }
     let answered = thumbnail::is_answered(&record);
     // As the reader sees it, answers included, but not what they typed and have not sent.
@@ -182,17 +200,17 @@ fn make(paths: &GxserverPaths, id: &str) -> bool {
         None,
     );
     let Ok(html) = String::from_utf8(page) else {
-        return false;
+        return Err("The page is not text.".to_string());
     };
     let pictures = match card_pictures(&html) {
         Ok(Some(pictures)) => pictures,
         // Its card asks again.
-        Ok(None) => return true,
-        Err(_) => return false,
+        Ok(None) => return Ok(()),
+        Err(error) => return Err(error.to_string()),
     };
     // Broadcast mode may have come on meanwhile, and this is the page unmasked.
     if broadcasting() {
-        return true;
+        return Ok(());
     }
     // A page with one look has the same picture for both.
     let light = pictures.light.as_ref().unwrap_or(&pictures.dark);
@@ -202,7 +220,11 @@ fn make(paths: &GxserverPaths, id: &str) -> bool {
             thumbnail::store(dir, id, &png, Some(theme), seen_through, primary, answered).is_ok()
         })
     };
-    put("dark", &pictures.dark, true) && put("light", light, false)
+    if put("dark", &pictures.dark, true) && put("light", light, false) {
+        Ok(())
+    } else {
+        Err("The picture could not be stored.".to_string())
+    }
 }
 
 /// The picture as a PNG no larger than a stored one may be.
