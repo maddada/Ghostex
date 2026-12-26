@@ -164,6 +164,7 @@ pub(crate) mod remote_gxserver_install_modal_lifecycle;
 pub(crate) mod rename_session_modal_lifecycle;
 pub(crate) mod rename_worktree_modal_lifecycle;
 pub(crate) mod render;
+pub(crate) mod row_open;
 pub(crate) mod scrollbar_system;
 pub(crate) mod security_upgrade_modal_lifecycle;
 pub(crate) mod session_chat;

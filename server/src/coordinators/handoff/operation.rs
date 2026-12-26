@@ -1,5 +1,5 @@
 //! Host-local handoff phases and peer reconciliation.
-use super::super::{create, records, role_addresses, state, work};
+use super::super::{create, records, remote_threads, role_addresses, state, work};
 use super::*;
 
 fn parse_carry_notes(params: &Map<String, Value>) -> Vec<usize> {
@@ -604,6 +604,7 @@ pub(crate) async fn handle_role_handoff_http(
                 // presentation_event_sequence -> SQLite BEGIN IMMEDIATE (presentation_write).
                 let needs_you_lock = crate::session_needs_you::write_lock();
                 let threads_guard = records::CoordinatorThreadsWriteGuard::new();
+                let remote_threads_guard = remote_threads::RemoteThreadsWriteGuard::new();
                 let (mut out, post_step, mut import_post) =
                     crate::server::presentation_write(&run_state, &db, |events| {
                         let hid = text("handoffId").ok_or_else(|| {
@@ -725,6 +726,7 @@ pub(crate) async fn handle_role_handoff_http(
                         ))
                     })?;
                 drop(threads_guard);
+                drop(remote_threads_guard);
                 import_post.apply_under_needs_you_lock(&run_state, &db, out.get_mut("import"));
                 drop(needs_you_lock);
                 import_post.apply_after_commit(&run_state, &db, &repository, out.get_mut("import"));

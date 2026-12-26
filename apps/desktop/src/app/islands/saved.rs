@@ -152,6 +152,17 @@ impl Contents {
         })
     }
 
+    /// The session was closed as `id` and is opened again: it is that one still.
+    pub(super) fn is_again(&mut self, id: ContentId, key: SessionKey, listed: bool) {
+        if self.open.contains_key(&id) || self.id_of(&key).is_some() {
+            return;
+        }
+        let new = self.give(What::Session(key), (!listed).then(Instant::now));
+        if let Some(open) = self.open.remove(&new) {
+            self.open.insert(id, open);
+        }
+    }
+
     /// Notes that the session is in its computer's list, or is not.
     pub(super) fn listed(&mut self, id: ContentId, listed: bool) -> Listing {
         let Some(open) = self.open.get_mut(&id) else {
