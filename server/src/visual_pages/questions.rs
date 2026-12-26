@@ -39,6 +39,8 @@ pub(crate) struct PageQuestion {
     /// Questions with the same word here are answered and sent together (cards.rs); empty for a
     /// question that stands on its own.
     pub(crate) together: String,
+    /// Its number on the page, such as `2.4` (section_numbers.rs); empty on a page without them.
+    pub(crate) section: String,
 }
 
 /// The questions read from one stored page, kept while its `<id>.html` keeps the length and
@@ -433,6 +435,9 @@ fn read_questions(markup: &str) -> Vec<PageQuestion> {
             multiple: has_attribute(head, "multiple"),
             text,
             together: decode(attribute(head, "together").unwrap_or_default().trim()),
+            section: attribute(head, super::section_numbers::NUMBER)
+                .unwrap_or_default()
+                .to_string(),
             choices: if text {
                 Vec::new()
             } else {
@@ -617,7 +622,7 @@ fn parse_choices(body: &str) -> Vec<PageChoice> {
 
 /// The choice's text the kit shows as its label: its content without `<small>` details or tags,
 /// whitespace collapsed.
-fn label_text(inner: &str) -> String {
+pub(super) fn label_text(inner: &str) -> String {
     let mut text = String::new();
     let mut rest = inner;
     while let Some(at) = rest.find("<small") {

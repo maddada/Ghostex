@@ -71,7 +71,8 @@ fn page_id_param(body: &Value) -> Result<String, DomainStateError> {
 /// `createdAtMs` when it was published, in milliseconds since the epoch, null when its record has no
 /// time (added 2026-11-25 for the page window's ⋯ menu). With `"questions": true` in the request it
 /// also answers `questions`, the page's questions as the chat's answers receipt shows them
-/// (`page_questions_json`; added 2026-12-21, so an older gxserver leaves it out).
+/// (`page_questions_json`; added 2026-12-21, so an older gxserver leaves it out), and with
+/// `"numbers": true` `numbers`, what each section number on the page stands for (added 2026-12-26).
 pub(crate) fn handle_read_http(
     state: &AppState,
     endpoint_path: String,
@@ -198,6 +199,15 @@ pub(crate) fn handle_read_http(
         .ok()
         .and_then(|params| params.get("questions").and_then(Value::as_bool))
         == Some(true);
+    let wants_numbers = read_domain_rpc_params(body)
+        .ok()
+        .and_then(|params| params.get("numbers").and_then(Value::as_bool))
+        == Some(true);
+    if wants_numbers {
+        answer["numbers"] = super::store::read_page(&state.paths.root_dir, &id)
+            .map(|html| section_numbers_json(&String::from_utf8_lossy(&html)))
+            .unwrap_or(Value::Null);
+    }
     if wants_questions {
         answer["questions"] = page_questions_json(questions.as_deref().map(Vec::as_slice));
     }
@@ -237,6 +247,22 @@ fn page_questions_json(questions: Option<&[super::questions::PageQuestion]>) -> 
             })
             .collect(),
     )
+}
+
+/// A page's numbered sections, pictures, options and questions in reading order (section_numbers.rs).
+pub(super) fn section_numbers_json(html: &str) -> Value {
+    super::section_numbers(html)
+        .into_iter()
+        .map(|number| {
+            json!({
+                "number": number.number,
+                "kind": number.kind,
+                "title": number.title,
+                "tag": number.tag,
+                "line": number.line(),
+            })
+        })
+        .collect()
 }
 
 /// `/api/refreshVisualPage` `{pageId}`: prepares the page's file again and serves it at the same

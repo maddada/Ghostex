@@ -5,7 +5,8 @@ use crate::ghostex_cli::rpc::{
     request_gxserver_rpc, resolve_gxserver_server_target, CliError, CliResult,
 };
 use crate::visual_pages::{
-    page_id_of, REPORT_VISUAL_PAGE_CARD_ENDPOINT, RETIRE_VISUAL_PAGES_ENDPOINT,
+    page_id_of, READ_VISUAL_PAGE_SOURCE_ENDPOINT, REPORT_VISUAL_PAGE_CARD_ENDPOINT,
+    RETIRE_VISUAL_PAGES_ENDPOINT,
 };
 
 /// `ghostex page retire <page>... [--json]`: takes back Ghostex pages the agent published and
@@ -15,6 +16,7 @@ pub fn page_command(args: &[String]) -> CliResult<()> {
     match args.first().map(String::as_str) {
         Some("retire") => retire_command(&args[1..]),
         Some("card") => card_command(&args[1..]),
+        Some("numbers") => numbers_command(&args[1..]),
         None | Some("help") => {
             println!("{}", crate::ghostex_cli::usage::command_usage("page"));
             Ok(())
@@ -54,6 +56,60 @@ fn card_command(args: &[String]) -> CliResult<()> {
         println!("{card} now shows as {state} on the page.");
     }
     Ok(())
+}
+
+/// `ghostex page numbers <page> [<2.4>...]`: what each section number on a Live page stands for.
+fn numbers_command(args: &[String]) -> CliResult<()> {
+    let parsed = parse_args(args);
+    let id = parsed.rest.first().and_then(|page| page_id_of(page));
+    let Some(id) = id else {
+        return Err(CliError::Other(
+            "page numbers needs a Live page's id or address: ghostex page numbers <page> [<2.4>...] [--json]"
+                .to_string(),
+        ));
+    };
+    let wanted = &parsed.rest[1..];
+    let params = json!({ "pageId": id, "numbers": true });
+    let target = resolve_gxserver_server_target(&parsed.flags, &params)?;
+    let result = request_gxserver_rpc(
+        &target,
+        READ_VISUAL_PAGE_SOURCE_ENDPOINT,
+        &params,
+        &parsed.flags,
+    )?;
+    let mut numbers = result["numbers"].as_array().cloned().unwrap_or_default();
+    let on_page = !numbers.is_empty();
+    numbers.retain(|item| {
+        wanted.is_empty()
+            || wanted.iter().any(|number| {
+                item["number"]
+                    .as_str()
+                    .is_some_and(|own| own == number || own.starts_with(&format!("{number}.")))
+            })
+    });
+    if parsed.flags.truthy("json") {
+        println!("{}", json!({ "pageId": id, "numbers": numbers }));
+    } else if !on_page {
+        println!("This page has no section numbers: it was published before Ghostex added them.");
+    } else if numbers.is_empty() {
+        println!("The page has no {}.", wanted.join(" or "));
+    } else {
+        println!("{}", number_lines(&Value::Array(numbers)).join("\n"));
+    }
+    Ok(())
+}
+
+/// The lines of a `numbers` answer, a part indented under its section.
+pub(super) fn number_lines(numbers: &Value) -> Vec<String> {
+    numbers
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|item| {
+            let depth = item["number"].as_str()?.matches('.').count();
+            Some(format!("{}{}", "  ".repeat(depth), item["line"].as_str()?))
+        })
+        .collect()
 }
 
 /// The page id and card a `start-thread --card <page>#<Q12>` names.

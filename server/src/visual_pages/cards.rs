@@ -80,6 +80,9 @@ const REPLACED_MAX_HOPS: usize = 8;
 pub(super) struct SentCard {
     tag: String,
     title: String,
+    /// Its number on the page when it was sent, such as `2.4`.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    section: String,
     /// The card's own keys only: its pick and its notes.
     answers: Map<String, Value>,
     at_ms: i64,
@@ -302,21 +305,22 @@ fn escape_attribute(value: &str) -> String {
         .replace('>', "&gt;")
 }
 
+/// ` tags="Q1 Q2"` and ` sections="2.1 3.1"`: each card's tag and its number on the page.
 fn tags_attribute(cards: &[&(String, SentCard)]) -> String {
-    if cards.iter().all(|(_, card)| card.tag.is_empty()) {
-        return String::new();
-    }
-    let tags: Vec<&str> = cards
-        .iter()
-        .map(|(_, card)| {
-            if card.tag.is_empty() || card.tag.contains(char::is_whitespace) {
-                "-"
-            } else {
-                card.tag.as_str()
-            }
-        })
-        .collect();
-    format!(" tags=\"{}\"", escape_attribute(&tags.join(" ")))
+    let words = |name: &str, word: fn(&SentCard) -> &str| {
+        if cards.iter().all(|(_, card)| word(card).is_empty()) {
+            return String::new();
+        }
+        let words: Vec<&str> = cards
+            .iter()
+            .map(|(_, card)| match word(card) {
+                word if word.is_empty() || word.contains(char::is_whitespace) => "-",
+                word => word,
+            })
+            .collect();
+        format!(" {name}=\"{}\"", escape_attribute(&words.join(" ")))
+    };
+    words("tags", |card| &card.tag) + &words("sections", |card| &card.section)
 }
 
 fn pretty(value: &Value) -> String {
@@ -612,6 +616,7 @@ fn hold(
         let mut card = SentCard {
             tag: question.map_or_else(String::new, |question| question.tag.trim().to_string()),
             title: question.map_or_else(String::new, |question| question.title.clone()),
+            section: question.map_or_else(String::new, |question| question.section.clone()),
             answers,
             at_ms: now,
             batch: batch.clone(),
@@ -1499,6 +1504,7 @@ mod tests {
                 text: false,
                 choices: Vec::new(),
                 together: if n > 4 { "pair".into() } else { String::new() },
+                section: String::new(),
             })
             .collect()
     }

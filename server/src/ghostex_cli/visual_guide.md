@@ -620,6 +620,23 @@ A file is one page. Both refuse a file that holds a second copy of the page or
 anything after its closing `</html>`, which a script patching the built file
 easily leaves behind. Change the spec and build again instead.
 
+### Section numbers
+
+Ghostex numbers every section, part, option, picture and question of a page
+(1, 1.1, 2.4), so the reader can write "make 2.4 smaller". Write headings
+without numbers (`<h2>Where it sits</h2>`, `<h3>A. Its own icon</h3>`), and
+name things by their number when you talk about the page.
+
+- `ghostex show` prints the numbers when it publishes, and
+  `ghostex page numbers <page> 2.4` says what one stands for. In a published
+  page's HTML it is the element's `data-gx-n`.
+- A new version of a page (the same file, or `--replaces`) keeps the number of
+  everything that stayed, also when you reorder sections; new things get the
+  next free number, and a removed one's number is not used again.
+- Numbers you wrote yourself stay when they count the page's own sections
+  (1. 2. 3., or 1.1 1.2). `data-gx-no-number` on a mockup keeps its headings
+  out of the numbering.
+
 ### No page chrome of your own
 
 Ghostex injects the page's look, so a page that styles itself fights it:
@@ -859,7 +876,8 @@ carry over automatically). To take back a page that is out of date, with its
 open questions, run `ghostex page retire <page>` (newer Ghostex;
 `ghostex page --help` says how). When the reader asks for edits from a Live
 page's menu or send bar, Ghostex sends `<ghostex-page-change>` with their
-note, picks so far, and the exact `--replaces` command; when they withdraw a
+note, what the section numbers in it stand for, picks so far, and the exact
+`--replaces` command; when they withdraw a
 page, Ghostex delivers `<ghostex-page-withdrawn>` so you stop waiting for its
 answers.
 
@@ -1044,13 +1062,14 @@ and `data-choice` (first bullet below), which gives it a Pick button:
   counts the page as unanswered and links its tags.
 - After pasting the card, end your turn. Don't poll or wait in a loop: the
   answers arrive as the next user message, which the chat shows as an answers
-  card while the page's card reads Answered. A note arrives under the
+  card while the page's card reads Answered. `tags` and `sections` name each
+  answer's tag and its number on the page, in order (`-` for none). A note arrives under the
   question's key plus ` (note)`, and the "Anything else?" box, when filled
   in, arrives last as `"Additional notes"`. A pasted or attached image arrives as an
   `[Image #N](path)` reference you can open:
 
   ```text
-  <ghostex-page-answers page="7ea5c5be1f2d68ebc9e40f790db0ef29" title="Settings redesign">
+  <ghostex-page-answers page="7ea5c5be1f2d68ebc9e40f790db0ef29" title="Settings redesign" tags="Q1 Q2 -" sections="1.4 2.3 -">
   {
     "Which layout should I build?": "tabs",
     "Which layout should I build? (note)": "keep search at the top",
