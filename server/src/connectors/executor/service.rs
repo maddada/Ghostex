@@ -172,8 +172,7 @@ fn enter_with(executable: &Path, may_repair: bool) -> Result<InCall, String> {
             return Err("The Executor choice changed. Check its status again.".to_string());
         }
         let pid = running_pid();
-        let gone =
-            pid.is_some_and(|pid| crate::zmx::process_context::working_folder_gone(pid.into()));
+        let gone = pid.is_some_and(|pid| crate::zmx::working_folder_gone(pid.into()));
         let mut now = state();
         if now.changing {
             while now.changing {

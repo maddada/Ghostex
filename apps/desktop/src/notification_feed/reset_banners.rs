@@ -23,6 +23,9 @@ const HUB_GOOGLE_LOGIN_NOTICE_PREFIX: &str = "cliproxy-google:";
 pub(crate) const ACCOUNT_RESET_BANNER_PREFIX: &str = "account-reset:";
 /// A low-space banner's id prefix: a click opens Storage, not a session.
 pub(crate) const STORAGE_BANNER_PREFIX: &str = "storage-low:";
+/// The prefix of a banner about a share link that can't come back: a click opens Settings > Share
+/// Links.
+pub(crate) const SHARE_LINKS_BANNER_PREFIX: &str = "share-links:";
 pub(crate) const RESET_EXPIRY_SYSTEM_NOTIFICATIONS_SETTINGS_KEY: &str =
     "resetExpirySystemNotifications";
 /// On the first feed this process reads, only warnings this recent are new enough to announce;
@@ -61,7 +64,16 @@ impl GhostexGpuiApp {
                 // low on space (server/src/storage_extension/notices.rs) also shows as a system
                 // notification, once, on any computer's feed; a click opens Storage. What a
                 // cleanup freed is written read and never gets here.
-                if item.open_view.as_deref() == Some("storage") {
+                // A share link that can't come back (server/src/sharing/notice.rs) is said the same
+                // way, for this computer's own links.
+                let share_links =
+                    item.open_view.as_deref() == Some("shareLinks") && item.machine.is_local();
+                if share_links || item.open_view.as_deref() == Some("storage") {
+                    let prefix = if share_links {
+                        SHARE_LINKS_BANNER_PREFIX
+                    } else {
+                        STORAGE_BANNER_PREFIX
+                    };
                     if !item.read
                         && seen.insert(item.id.clone())
                         && (!first_read
@@ -70,7 +82,7 @@ impl GhostexGpuiApp {
                                 .is_some_and(|at| now - at <= FIRST_READ_RECENT_SECS))
                     {
                         fresh_storage.push(GpuiSessionAttentionNotificationCandidate {
-                            session_id: format!("{STORAGE_BANNER_PREFIX}{}", item.id),
+                            session_id: format!("{prefix}{}", item.id),
                             title: item.title.clone(),
                             subtitle: None,
                             body: item.body.clone(),

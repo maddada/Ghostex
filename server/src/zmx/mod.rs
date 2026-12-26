@@ -20,7 +20,8 @@ pub mod launch;
 #[cfg(test)]
 mod omp_identity_tests;
 pub mod probe_cache;
-pub(crate) mod process_context;
+mod process_context;
+pub(crate) use process_context::{process_context, working_folder_gone};
 pub mod process_identity;
 #[cfg(unix)]
 mod process_owner;
