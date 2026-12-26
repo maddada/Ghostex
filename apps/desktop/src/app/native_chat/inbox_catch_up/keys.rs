@@ -78,7 +78,11 @@ impl NativeChatView {
         }
     }
 
-    pub(super) fn take_catch_up_keys(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::app::native_chat) fn take_catch_up_keys(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if !self.inbox_catch_up().is_object() || self.catch_up_writes(window, cx) {
             return;
         }

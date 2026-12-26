@@ -598,7 +598,11 @@ impl NativeChatView {
         let surface = self.board.catch_up_page.surface.clone();
         let find = &mut self.board.catch_up_page.find;
         match command {
-            PageFindCommand::Close => find.close_to_page(surface.as_ref(), window, cx),
+            // The keyboard goes back to Catch up: the page has it only after a click in it.
+            PageFindCommand::Close => {
+                find.close(surface.as_ref(), cx);
+                self.take_catch_up_keys(window, cx);
+            }
             PageFindCommand::Next => {
                 find.navigate(true, surface.as_ref(), cx);
             }
