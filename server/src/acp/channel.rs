@@ -363,7 +363,7 @@ pub(crate) async fn send_while(
         Ok(result) => Ok(result),
         Err(ChannelError::Unavailable(_)) => Err(DomainStateError {
             code: crate::session_chat_send_wake::SESSION_CHAT_SESSION_STARTING,
-            message: "The Native host is reconnecting. Your message will be retried automatically."
+            message: "The agent is reconnecting. Your message will be retried automatically."
                 .to_string(),
         }),
         Err(ChannelError::Failed(message)) if message == "ACP_AGENT_RESTARTING" => {
@@ -421,7 +421,7 @@ pub(crate) async fn steer(
         Err(ChannelError::Unsupported(_)) => send(paths, target, text, &[], true).await,
         Err(ChannelError::Unavailable(_)) => Err(DomainStateError {
             code: crate::session_chat_send_wake::SESSION_CHAT_SESSION_STARTING,
-            message: "The Native host is reconnecting. Your answer will be retried automatically."
+            message: "The agent is reconnecting. Your answer will be retried automatically."
                 .to_string(),
         }),
         Err(ChannelError::Failed(message)) if message == "ACP_AGENT_RESTARTING" => {
@@ -470,7 +470,7 @@ pub(crate) async fn abort(project_id: &str, session_id: &str) -> Result<(), Doma
     if live(project_id, session_id, "abort").is_none() {
         return Err(DomainStateError {
             code: "dependencyUnavailable",
-            message: "The Native host is not connected.".to_string(),
+            message: "The agent is not connected.".to_string(),
         });
     }
     match request(
@@ -524,7 +524,7 @@ pub(crate) async fn answer_permission(
     if live(project_id, session_id, "approve").is_none() {
         return Err(DomainStateError {
             code: "dependencyUnavailable",
-            message: "The Native host is not connected to receive this approval.".to_string(),
+            message: "The agent is not connected to receive this approval.".to_string(),
         });
     }
     request(
@@ -556,7 +556,7 @@ pub(crate) async fn answer_question(
     if live(project_id, session_id, "answer_question").is_none() {
         return Err(DomainStateError {
             code: "dependencyUnavailable",
-            message: "The Native host is not connected to receive this answer.".to_string(),
+            message: "The agent is not connected to receive this answer.".to_string(),
         });
     }
     request(
@@ -573,11 +573,11 @@ pub(crate) async fn answer_question(
     .map_err(|error| match error {
         ChannelError::Failed(msg) if msg == "NO_PENDING_QUESTION" => DomainStateError {
             code: "noPendingQuestion",
-            message: "No blocking Native question prompt is pending.".to_string(),
+            message: "The agent isn't waiting for an answer any more.".to_string(),
         },
         other => DomainStateError {
             code: "invalidState",
-            message: format!("Could not answer the Native question: {other}"),
+            message: other.to_string(),
         },
     })
 }
@@ -623,7 +623,7 @@ pub(crate) async fn set_model(
     if host_family.is_none() || wrong_host {
         return Err(DomainStateError {
             code: "dependencyUnavailable",
-            message: "The Native host is not connected yet.".to_string(),
+            message: "The agent is not connected yet.".to_string(),
         });
     }
     request(
@@ -688,7 +688,7 @@ pub(crate) async fn set_codex_turn_options(
     if live(project_id, session_id, "state").is_none() {
         return Err(DomainStateError {
             code: "dependencyUnavailable",
-            message: "The Native host is not connected yet.".to_string(),
+            message: "The agent is not connected yet.".to_string(),
         });
     }
     if let Some(error) = codex_turn_options_refusal(project_id, session_id) {
@@ -724,7 +724,7 @@ pub(crate) async fn set_agent(
     if live(project_id, session_id, "model").is_none() {
         return Err(DomainStateError {
             code: "dependencyUnavailable",
-            message: "The Native host is not connected yet.".to_string(),
+            message: "The agent is not connected yet.".to_string(),
         });
     }
     request(
@@ -1294,7 +1294,7 @@ async fn set_approval_level_locked(
                 crate::pi_chat_channel::mark_approval_sync_needed(project_id, session_id);
                 return Err(DomainStateError {
                     code: "dependencyUnavailable",
-                    message: "The Native host is busy or reconnecting. Your approval level was saved and will apply on its next poll.".to_string(),
+                    message: "The agent is busy or reconnecting. Your approval level was saved and will apply as soon as it is ready.".to_string(),
                 });
             }
             Err(error) => {
@@ -1350,7 +1350,7 @@ async fn set_approval_level_locked(
 
     Err(DomainStateError {
         code: "dependencyUnavailable",
-        message: "The Native host is starting or reconnecting. Your approval level was saved and will apply as soon as it reconnects.".to_string(),
+        message: "The agent is starting or reconnecting. Your approval level was saved and will apply as soon as it is ready.".to_string(),
     })
 }
 

@@ -111,6 +111,12 @@ fn theme_keys() -> Vec<String> {
         .general_section("theming")
         .map(|section| section.settings.iter().map(|row| row.key.clone()).collect())
         .unwrap_or_default();
+    // The terminal's colours are on Settings > Terminal, and still part of a theme.
+    keys.extend(
+        ghostex_settings_catalog::terminal_look::TERMINAL_THEME_KEYS
+            .iter()
+            .map(|key| key.to_string()),
+    );
     keys.retain(|key| !NOT_IN_A_THEME.contains(&key.as_str()));
     keys.extend(WITHOUT_ROWS.iter().map(|key| key.to_string()));
     keys

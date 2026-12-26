@@ -1342,6 +1342,8 @@ impl SettingsStore {
     /// CDXC:Settings 2026-10-29 WHY (in model.rs): General is several pages now, so a General
     /// section deep link (`initialSection: "power"`, `"sidebarTags"` with `createTag`) opens the
     /// page that renders that section, whichever General page (or `settings`) the message named.
+    /// A Terminal section wins over any page named: Terminal colours was on Themes and Terminal
+    /// text on Text & Fonts until 2026-12-27, and links that name those pages still work.
     fn initial_tab(&self) -> SettingsTabId {
         let section_page = self
             .request
@@ -1359,7 +1361,9 @@ impl SettingsStore {
         }
         if let Some(requested) = self.request.initial_tab {
             let tab = match section_page {
-                Some(page) if requested.is_general_page() => page,
+                Some(page) if requested.is_general_page() || page == SettingsTabId::Terminal => {
+                    page
+                }
                 _ => requested,
             };
             return self.resolve_tab(tab);
@@ -1496,10 +1500,6 @@ impl SettingsStore {
         }
         self.devices_results = false;
         let tab = self.resolve_tab(tab);
-        // The other setup's preview lasts while the Themes page shows it.
-        if tab != SettingsTabId::Theme {
-            self.end_setup_preview(cx);
-        }
         if self.page_history.get(self.page_history_index) != Some(&tab) {
             self.page_history.truncate(self.page_history_index + 1);
             self.page_history.push(tab);
@@ -1542,6 +1542,9 @@ impl SettingsStore {
             if super::page_listing::asks_gxserver(prev) {
                 self.optional_page_left = Some((prev, false));
             }
+            // The other setup's preview lasts while the page that shows it (Themes, or Terminal's
+            // Colors) stays open.
+            self.end_setup_preview(cx);
             // Re-arm scroll restoration for both the page being unmounted and the incoming page:
             // GPUI drops an unmounted scroll element's live offset, so returning to a page within
             // the same Settings window must run `take_scroll_restore` again.

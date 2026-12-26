@@ -126,7 +126,6 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
         | "agentManagerZoomPercent"
         | "sessionChatZoomPercent"
         | "filesZoomPercent"
-        | "terminalFontSize"
         | "linuxDisplayScale" => INTERFACE_SCALE,
         // What people call it, its names until 2026-12-25 among them, and the buttons of its card.
         "computerMesh" => &[
@@ -437,6 +436,10 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
 pub fn section_search_keywords(section_id: &str) -> &'static [&'static str] {
     match section_id {
         "sidebarTags" => &["sidebar tags"],
+        // Terminal's Colors and Text and cursor were Terminal colours (Themes) and Terminal text
+        // (Text & Fonts) until 2026-12-27.
+        "terminalColours" => &["terminal colours", "terminal colors"],
+        "terminalText" => &["terminal text"],
         "terminalBehavior" => &["terminal behavior"],
         "terminalScrolling" => &["terminal scrolling"],
         "dictations" => &["dictation history"],

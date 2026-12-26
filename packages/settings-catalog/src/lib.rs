@@ -45,6 +45,7 @@ mod search_keywords;
 pub mod setups;
 pub mod spaces;
 pub mod swipe_keys;
+pub mod terminal_look;
 pub mod theme_colours;
 pub mod theme_roles;
 pub mod update_checks;
