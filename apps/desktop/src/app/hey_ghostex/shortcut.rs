@@ -10,36 +10,7 @@ use std::sync::Mutex;
 
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 
-/// Why the key doesn't work.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum Refused {
-    /// Another app or the desktop has it.
-    Taken,
-    /// This desktop gives no app a key.
-    Desktop,
-    /// Not a key that can be asked for.
-    Key,
-}
-
-impl Refused {
-    /// A title and what to do.
-    pub(crate) fn words(self) -> (&'static str, &'static str) {
-        match self {
-            Self::Taken => (
-                "Shortcut already in use",
-                "Something else on this computer has it. Click the keys and pick others.",
-            ),
-            Self::Desktop => (
-                "No shortcut on this desktop",
-                "It doesn't let apps have keys of their own. It works on Hyprland and X11.",
-            ),
-            Self::Key => (
-                "These keys can't be used",
-                "Other apps need them. Click the keys and pick others.",
-            ),
-        }
-    }
-}
+pub(crate) use crate::settings_modal::tabs::hey_ghostex_shortcut::Refused;
 
 /// A chord, as the systems want it.
 #[derive(Clone, Debug, PartialEq)]
@@ -83,29 +54,6 @@ impl Chord {
         let held = chord.command || chord.control || chord.option;
         (held && !chord.key.is_empty()).then_some(chord)
     }
-}
-
-static REFUSED: Mutex<Option<Refused>> = Mutex::new(None);
-
-pub(super) fn note_refused(refused: Option<Refused>) {
-    if let Ok(mut slot) = REFUSED.lock() {
-        *slot = refused;
-    }
-}
-
-/// Why the shortcut the user chose doesn't work, for Settings.
-pub(crate) fn refused() -> Option<Refused> {
-    REFUSED.lock().ok().and_then(|slot| *slot)
-}
-
-/// The keys as a user reads them, "Ctrl+Alt+D", while they work.
-pub(crate) fn label() -> Option<String> {
-    let settings = crate::shared_settings::shared_sidebar_settings_snapshot();
-    let shortcut = settings
-        .hey_ghostex_shortcut()
-        .filter(|_| refused().is_none())?;
-    let keystroke = crate::app::hotkeys::gpui_keystroke_from_shared_hotkey(&shortcut)?;
-    Some(crate::terminal_element::terminal_overlay_hotkey_chord_label(&keystroke))
 }
 
 static PRESSED: Mutex<Option<UnboundedSender<()>>> = Mutex::new(None);

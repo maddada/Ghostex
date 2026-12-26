@@ -10,6 +10,7 @@ use super::super::fields::{
 };
 use super::super::palette::SettingsPalette;
 use super::super::store::store_host_message;
+use super::hey_ghostex_shortcut;
 use super::voice_agent::VoiceAgentTab;
 use ghostex_settings_catalog::help::{HEY_GHOSTEX_SETTING as SETTING, HEY_GHOSTEX_SHORTCUT};
 use gpui::{AnyElement, Context, IntoElement as _, ParentElement as _, Styled as _, div, px};
@@ -114,11 +115,12 @@ impl VoiceAgentTab {
         if on && visible(SHORTCUT) {
             let (title, subtitle, _) = Self::catalog_row(SHORTCUT).unwrap_or_default();
             let shown = |chord: &str| {
-                crate::app::hotkeys::gpui_platform_hotkey_for_action(SHORTCUT, chord).to_string()
+                let platform = ghostex_settings_catalog::Platform::current();
+                ghostex_settings_catalog::platform_hotkey(SHORTCUT, chord, platform).to_string()
             };
             let saved = self.store.read(cx).value(SHORTCUT);
             let chord = shown(saved.as_str().unwrap_or(HEY_GHOSTEX_SHORTCUT));
-            let refused = crate::app::hey_ghostex::shortcut::refused();
+            let refused = hey_ghostex_shortcut::refused();
             let original = shown(HEY_GHOSTEX_SHORTCUT);
             let field =
                 hotkey_recorder_field(self, p, SHORTCUT, &chord, &original, refused.is_some(), cx);

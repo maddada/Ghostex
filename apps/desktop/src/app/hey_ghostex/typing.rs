@@ -15,6 +15,7 @@ use super::state::{Stage, Talk};
 use crate::GhostexGpuiApp;
 use crate::app::ghostex_capture::platform;
 use crate::app::voice_agent::recorder;
+use crate::settings_modal::tabs::hey_ghostex_shortcut;
 use crate::shared_settings::SharedSidebarSettingsSnapshot;
 
 /// Said after `before`.
@@ -51,7 +52,7 @@ impl GhostexGpuiApp {
         self.hey_ghostex.shortcut = wanted.clone();
         self.hey_ghostex.shortcut_presses = None;
         shortcut::unregister();
-        shortcut::note_refused(None);
+        hey_ghostex_shortcut::tell(None);
         if wanted.is_empty() {
             return;
         }
@@ -61,8 +62,9 @@ impl GhostexGpuiApp {
             .and_then(|keystroke| shortcut::register(&keystroke));
         let mut presses = match registered {
             Ok(presses) => presses,
-            Err(refused) => return shortcut::note_refused(Some(refused)),
+            Err(refused) => return hey_ghostex_shortcut::tell(Some(Err(refused))),
         };
+        hey_ghostex_shortcut::tell(Some(Ok(wanted)));
         platform::start_frontmost_tracking();
         self.hey_ghostex.shortcut_presses = Some(cx.spawn(async move |this, cx| {
             while presses.next().await.is_some() {

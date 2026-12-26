@@ -21,28 +21,6 @@ mod gbot_team_modal_lifecycle;
 pub(crate) mod gx_chat;
 pub(crate) mod gx_store;
 pub(crate) mod helpers;
-/// Hey Ghostex runs in the desktop app only. Its Settings rows and its setup are the desktop's
-/// files, which ask how the shortcut does.
-pub(crate) mod hey_ghostex {
-    pub(crate) mod shortcut {
-        /// No browser refuses one, because none asks for one.
-        pub(crate) enum Refused {}
-
-        impl Refused {
-            pub(crate) fn words(self) -> (&'static str, &'static str) {
-                match self {}
-            }
-        }
-
-        pub(crate) fn refused() -> Option<Refused> {
-            None
-        }
-
-        pub(crate) fn label() -> Option<String> {
-            None
-        }
-    }
-}
 pub(crate) mod hotkeys;
 /// The link menu's stand-in (the desktop's `link_menu.rs`).
 pub(crate) mod link_menu;
