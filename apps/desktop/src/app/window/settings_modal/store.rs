@@ -347,6 +347,9 @@ pub(crate) struct SettingsStore {
     advanced_folds: HashMap<SettingsTabId, bool>,
     /// Which pages' Power User Flags folds are open (`power_user_fold_open`).
     power_user_folds: HashMap<SettingsTabId, bool>,
+    /// The optional page left last, until gxserver's next answer says whether it is set up now, and
+    /// whether that was asked already (page_listing.rs).
+    optional_page_left: Option<(SettingsTabId, bool)>,
     closed: bool,
     /// The dialogs and forms the last visit left open (settings_modal/restore.rs).
     open_forms: OpenFormMemory,
@@ -430,6 +433,7 @@ impl SettingsStore {
             window_scroll_tops: HashMap::new(),
             advanced_folds: HashMap::new(),
             power_user_folds: HashMap::new(),
+            optional_page_left: None,
             closed: false,
             open_forms,
             picked_machine: None,
@@ -940,6 +944,11 @@ impl SettingsStore {
             let store = cx.entity();
             cx.defer(move |cx| super::fields::primary_line::refresh_followed_settings(&store, cx));
         }
+        if kind == super::page_listing::PAGES_IN_USE_PAYLOAD
+            && self.optional_page_left.is_some_and(|(_, asked)| asked)
+        {
+            self.optional_page_left = None;
+        }
         self.apply_host_answer(&kind, &payload, cx);
         self.host_payloads.insert(kind.clone(), payload);
         // An uninstall or install of the built-in browser hides or shows its rows at once.
@@ -1087,6 +1096,7 @@ impl SettingsStore {
     fn open_page_of_named_row(&mut self, cx: &mut Context<Self>) {
         let shown = |tab: SettingsTabId, section: &str, key: &str| {
             self.resolve_tab(tab) == tab
+                && self.page_turned_off(tab).is_none()
                 && if settings_catalog().extra_tab(tab.id()).is_some() {
                     self.tab_searches
                         .get(tab.id())
@@ -1294,18 +1304,32 @@ impl SettingsStore {
         self.collab_component()["installed"] == true
     }
 
-    /// `resolveSettingsModalTabForVisibility`.
+    /// Where asking for page `tab` leads: itself, whether or not the rail lists it (one whose
+    /// extension is off offers to turn it on, off_page.rs), but Extensions for Shared Chats until
+    /// Collab is installed there, and Chat for a page this kind of computer doesn't have.
     pub(crate) fn resolve_tab(&self, tab: SettingsTabId) -> SettingsTabId {
         if tab == SettingsTabId::Collab && !self.collab_installed() {
             return SettingsTabId::Extensions;
         }
-        if (tab == SettingsTabId::OsIntegration && !self.os_integration_visible())
-            || (tab == SettingsTabId::Connectors && !self.connectors_visible())
-            || !self.built_in_extension_allows_page(tab)
-        {
+        if !self.built_in_extension_allows_page(tab) && self.page_turned_off(tab).is_none() {
             SettingsTabId::Chat
         } else {
             tab
+        }
+    }
+
+    pub(crate) fn optional_page_left(&self) -> Option<SettingsTabId> {
+        self.optional_page_left.map(|(tab, _)| tab)
+    }
+
+    /// An optional page was left and nobody asked gxserver about it since; the caller does.
+    pub(crate) fn take_optional_page_read(&mut self) -> bool {
+        match &mut self.optional_page_left {
+            Some((_, asked)) if !*asked => {
+                *asked = true;
+                true
+            }
+            _ => false,
         }
     }
 
@@ -1350,6 +1374,8 @@ impl SettingsStore {
                 .and_then(Value::as_str)
                 .and_then(SettingsTabId::from_id)
         });
+        // The page open last whose extension was turned off since is not asked for by anybody.
+        let remembered = remembered.filter(|tab| self.page_turned_off(*tab).is_none());
         self.resolve_tab(remembered.unwrap_or(requested))
     }
 
@@ -1497,9 +1523,7 @@ impl SettingsStore {
                 (false, index) => index + 1,
             };
             let tab = self.page_history[index];
-            let hidden = (tab == SettingsTabId::OsIntegration && !self.os_integration_visible())
-                || (tab == SettingsTabId::Connectors && !self.connectors_visible())
-                || !self.built_in_extension_allows_page(tab);
+            let hidden = !self.built_in_extension_allows_page(tab);
             if tab != self.active_tab && !hidden {
                 self.page_history_index = index;
                 self.set_search_query(String::new(), cx);
@@ -1515,6 +1539,9 @@ impl SettingsStore {
         let prev = self.active_tab;
         self.remember_active_scroll();
         if prev != tab {
+            if super::page_listing::asks_gxserver(prev) {
+                self.optional_page_left = Some((prev, false));
+            }
             // Re-arm scroll restoration for both the page being unmounted and the incoming page:
             // GPUI drops an unmounted scroll element's live offset, so returning to a page within
             // the same Settings window must run `take_scroll_restore` again.
@@ -1670,7 +1697,8 @@ impl SettingsStore {
         )
     }
 
-    /// Whether page `tab`'s Advanced fold (a General page's, Autopilot's or Cloud Boxes') is open.
+    /// Whether page `tab`'s Advanced fold (a General page's, Autopilot's or Cloud Boxes') is open,
+    /// or Hotkeys shows all of them.
     pub(crate) fn advanced_fold_open(&self, tab: SettingsTabId) -> bool {
         self.advanced_folds.get(&tab).copied().unwrap_or(false)
     }
@@ -2135,6 +2163,7 @@ pub(crate) fn new_settings_store(
     // The rail lists Settings > Shared Chats only while Collab is installed.
     refresh_collab_component(&store, cx);
     refresh_claude_rows(&store, cx);
+    super::page_listing::refresh_pages_in_use(&store, cx);
     // The rows' "From <primary>" line (fields/primary_line.rs).
     super::fields::primary_line::refresh_followed_settings(&store, cx);
     store

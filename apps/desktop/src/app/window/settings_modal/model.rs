@@ -1143,7 +1143,7 @@ mod tests {
             grouped,
             [
                 ("Updates", "Updates", vec!["Updates"]),
-                ("Experience", "Experience", vec!["Experience"]),
+                ("General", "General", vec!["General"]),
                 (
                     "Interface",
                     "Interface",

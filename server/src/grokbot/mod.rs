@@ -23,6 +23,11 @@ mod store;
 pub(crate) use api::{handle, notify_internal, resume_delivery, GROKBOT_ENDPOINT};
 pub use feature::TURNED_OFF;
 
+/// Whether this computer's setup reached the Grok app: its Grok Bot connection is saved.
+pub(crate) fn connected(paths: &crate::paths::GxserverPaths) -> bool {
+    store::read_connection(paths).is_some()
+}
+
 /// What the user pastes into the Grok Bot bot (`ghostex grokbot instructions`).
 pub const INSTRUCTIONS: &str = include_str!("instructions.md");
 /// The bot's current command list and rules (`ghostex grokbot brief`).

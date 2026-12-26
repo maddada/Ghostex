@@ -165,6 +165,13 @@ fn config_path(state_dir: &Path) -> PathBuf {
     sharing_dir(state_dir).join("config.json")
 }
 
+/// Whether the user shared a link here or changed how links are shared.
+pub(crate) fn used_before(state_dir: &Path) -> bool {
+    config_path(state_dir).is_file()
+        || fs::read_dir(sharing_dir(state_dir).join("links"))
+            .is_ok_and(|mut links| links.next().is_some())
+}
+
 pub(crate) fn load_config(state_dir: &Path) -> SharingConfig {
     let path = config_path(state_dir);
     let Ok(bytes) = fs::read(&path) else {

@@ -244,7 +244,7 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                 for payload in settings_e::answers(&message) {
                     deliver(&host_slot, payload, cx);
                 }
-                for payload in settings_browser_profiles::answers(&message) {
+                for payload in settings_browser_profiles::answers(&host_state, &message) {
                     deliver(&host_slot, payload, cx);
                 }
                 for payload in settings_web_runtime::answers(&host_state, &message) {
@@ -417,6 +417,16 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                         let _ = cx.update(|cx| reply(result, cx));
                     })
                     .detach();
+                    return;
+                }
+                // A computer with nothing optional set up, so the rail shows what a new user sees.
+                if path == "/api/readSettingsPagesInUse" {
+                    let pages = json!({
+                        "autopilot": false, "computerUse": false, "dictation": false,
+                        "grokBot": false, "mediaGen": false, "secrets": false, "sharing": false,
+                        "storage": false, "sync": false, "voiceAgent": false,
+                    });
+                    cx.defer(move |cx| reply(Ok(json!({ "pages": pages })), cx));
                     return;
                 }
                 if let Some(result) = orchestrator_playbook_rpc(&host_state, &path, &params) {

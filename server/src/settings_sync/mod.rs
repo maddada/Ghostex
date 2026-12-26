@@ -28,3 +28,9 @@ pub(crate) use http::{handle_settings_sync_http, set_main_computer, SETTINGS_SYN
 pub(crate) use lists_bridge::agents_synced_from_elsewhere;
 pub(crate) use runner::{nudge_presence_sync, nudge_settings_sync, start_settings_sync};
 pub(crate) use spaces_bridge::synced_project_spaces;
+
+/// Whether this computer ever synced settings with another one.
+pub(crate) fn synced_before(paths: &crate::paths::GxserverPaths) -> bool {
+    crate::storage::open_gxserver_database(paths)
+        .is_ok_and(|db| store::SyncStore::load(&db).is_ok_and(|store| store.met_a_computer()))
+}
