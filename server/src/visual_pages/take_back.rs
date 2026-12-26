@@ -137,14 +137,16 @@ pub(super) fn answer_state(record: &Value, asks: bool) -> Option<&'static str> {
     refusal(record, asks).is_none().then_some("sent")
 }
 
-/// What a taken-back page is told: the answers it had, and whether the agent has them.
+/// What a taken-back page is told: the answers its agent has, when it has any.
 pub(super) fn page_state(record: &Value) -> Option<Value> {
     let kept = record.get(RECORD_KEY).filter(|kept| kept.is_object())?;
+    let known = known_answer(record);
+    let shown = known.unwrap_or(kept);
     Some(json!({
-        "answers": kept["answers"],
-        "answeredAt": kept["answeredAt"],
-        "reached": kept["reached"] != json!(false),
-        "moved": kept["from"].is_string(),
+        "answers": shown["answers"],
+        "answeredAt": shown["answeredAt"],
+        "reached": known.is_some(),
+        "moved": shown["from"].is_string(),
     }))
 }
 
@@ -706,13 +708,15 @@ fn note_for(sent_at: &str, changes: &Changes, newer_version: bool) -> String {
 /// `from`'s taken-back answers go along to the page that replaces it, so its answer still says
 /// what it replaces.
 pub(super) fn carry(root: &Path, from: &str, to: &str) {
-    let Some(mut kept) = read_record(root, from)
-        .and_then(|record| record.get(RECORD_KEY).cloned())
-        .filter(|kept| kept.is_object() && kept["reached"] != json!(false))
+    let Some(record) = read_record(root, from).filter(|record| record[RECORD_KEY].is_object())
     else {
         return;
     };
+    let Some(mut kept) = known_answer(&record).cloned() else {
+        return;
+    };
     if let Some(fields) = kept.as_object_mut() {
+        fields.insert("atMs".to_string(), record[RECORD_KEY]["atMs"].clone());
         fields.remove(super::cards::RECORD_KEY);
         fields.remove("retiredAt");
         fields.insert("from".to_string(), json!(from));
@@ -724,4 +728,54 @@ pub(super) fn carry(root: &Path, from: &str, to: &str) {
         record[RECORD_KEY] = kept;
         Some(())
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn taken_back(answers: Value, reached: bool, earlier: Value) -> Value {
+        json!({
+            RECORD_KEY: {"answers": answers, "answeredAt": "2026-12-26T07:00:00Z", "atMs": 1, "reached": reached},
+            EARLIER_KEY: earlier,
+        })
+    }
+
+    /// The agent has the first answer, never got the second, and the user sends a third: it hears
+    /// what is different from the one it has.
+    #[test]
+    fn an_answer_that_never_arrived_is_not_what_the_agent_is_told_it_had() {
+        let first = json!([{"answers": {"Merge it?": "Merge"}, "answeredAt": "2026-12-26T06:00:00Z", "reached": true}]);
+        let mut record = taken_back(json!({"Merge it?": "Not yet"}), false, first.clone());
+        let Again::Changed(change) = send_again(&mut record, &json!({"Merge it?": "Later"}), &[])
+        else {
+            panic!("a changed answer");
+        };
+        let message =
+            change.finish("<ghostex-page-answers page=\"p\">\n{}\n</ghostex-page-answers>".into());
+        assert!(
+            message.contains("replaces=\"2026-12-26T06:00:00Z\""),
+            "{message}"
+        );
+        assert!(message.contains("was “Merge”, now “Later”"), "{message}");
+
+        let mut record = taken_back(json!({"Merge it?": "Not yet"}), false, first);
+        assert!(matches!(
+            send_again(&mut record, &json!({"Merge it?": "Merge"}), &[]),
+            Again::Unchanged
+        ));
+        assert_eq!(record["answers"], json!({"Merge it?": "Merge"}));
+        assert!(record.get(RECORD_KEY).is_none());
+    }
+
+    /// An answer the agent never got is not lost as "nothing changed" when it is sent again.
+    #[test]
+    fn an_answer_that_never_arrived_is_sent_again_as_it_was() {
+        let answers = json!({"Merge it?": "Merge"});
+        let mut record = taken_back(answers.clone(), false, json!([]));
+        assert!(matches!(
+            send_again(&mut record, &answers, &[]),
+            Again::First
+        ));
+    }
 }
