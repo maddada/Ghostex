@@ -184,7 +184,9 @@ pub fn read_remote_thread_wait(
     if !started_by_peer_coordinator(&session, &sender, &coordinator) {
         return Err(not_a_thread());
     }
-    Ok(peer_read(thread, &session))
+    let mut read = peer_read(thread.clone(), &session);
+    super::remote_agent_change::insert_agent_change(&mut read, &thread, params);
+    Ok(read)
 }
 
 /// What another computer reads of the session `thread` it started here (a coordinator's thread, or a
