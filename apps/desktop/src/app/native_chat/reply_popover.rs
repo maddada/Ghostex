@@ -379,10 +379,16 @@ impl NativeChatView {
         self.reply_popover.last = Some((window.window_handle(), command.clone()));
         // Opened again after a failed send: the words typed, and why it did not go. Else what was
         // typed on this row before and not sent (`KEPT_REPLIES`).
-        // Every Reply card, a quoted selection's too, keeps the session's one draft.
+        // Every Reply card, a quoted selection's too, keeps the session's one draft. Why a
+        // suggestion is dismissed is no reply: it stays with its own card, and a reply begun
+        // elsewhere never becomes the reason.
+        let why = command["question"]["sendLabel"].is_string();
         let kept = {
-            let row = SESSION_REPLY_ROW.to_owned();
-            Some((self.kept_reply_key(&row), row, false))
+            let row = match command["question"]["key"].as_str() {
+                Some(key) if why => key,
+                _ => SESSION_REPLY_ROW,
+            };
+            Some((self.kept_reply_key(row), row.to_owned(), false))
         };
         let mut typed = command["text"].as_str().unwrap_or_default().to_owned();
         // Type to reply (selection_bar.rs): the key that opened the card goes after what was
@@ -393,7 +399,7 @@ impl NativeChatView {
         }
         // Keys typed while the card's window is on its way are kept as the draft, so the card reads
         // it again once it is built.
-        let typing = self.reply_takes_first_keys(window, cx);
+        let typing = !why && self.reply_takes_first_keys(window, cx);
         let reread =
             (typing || typed_first.is_some()).then(|| self.kept_reply_key(SESSION_REPLY_ROW));
         if let Some((key, row, seen)) = &kept {
@@ -764,8 +770,12 @@ impl NativeChatView {
         }
     }
 
-    /// A Reply box's words changed on `row`: saved `SAVE_AFTER` after the last edit.
+    /// A Reply box's words changed on `row`: saved `SAVE_AFTER` after the last edit. gxserver keeps
+    /// the session's one draft only (any other row read back becomes it).
     fn note_reply_edit(&mut self, row: String, cx: &mut Context<Self>) {
+        if row != SESSION_REPLY_ROW {
+            return;
+        }
         self.reply_popover.unsaved.insert(row);
         self.reply_popover.save_generation += 1;
         self.reply_popover.mutation_generation += 1;
