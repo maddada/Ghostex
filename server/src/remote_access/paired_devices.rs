@@ -29,11 +29,7 @@ pub fn paired_device_json(device: &RemotePairedDeviceRecord) -> Value {
         "status": device.status.as_str(),
         "deviceKeyId": device.device_key.as_ref().map(|key| key.key_id.as_str()),
         "tokenExpiresAt": device.api_token_expires_at,
-        // Paired through its own SSH login (`/api/pairOverSsh`): a token, but neither an SSH key
-        // line nor an Easy Connect key.
-        "overSsh": device.api_token_hash.is_some()
-            && device.ssh_key_fingerprint.is_empty()
-            && device.tailcat_client_key.is_none(),
+        "overSsh": device.is_over_ssh(),
     })
 }
 
@@ -137,12 +133,16 @@ pub fn list_paired_devices_json(db: &Connection) -> Result<Value> {
             .as_ref()
             .filter(|_| device.api_token_hash.is_some());
         // `allComputers`: a phone that may use every computer of the user. `outEverywhere`: Remove
-        // takes it out on the others, too.
+        // takes it out on the others, too. `keepsOwnSsh`: on one of those it signs in with an SSH
+        // login of its own, which stays.
         if phone.is_some_and(|key| everywhere.contains(&key.key_id)) {
             json["allComputers"] = json!(true);
         }
-        if phone.is_some() && others {
+        if let Some(key) = phone.filter(|_| others) {
             json["outEverywhere"] = json!(true);
+            if mesh::has_own_login_elsewhere(&key.public_key) {
+                json["keepsOwnSsh"] = json!(true);
+            }
         }
         json
     });
