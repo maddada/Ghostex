@@ -561,20 +561,31 @@ pub(crate) fn handle_needs_you_request_with_window(
                     }
                 }
             };
+            let kind = text(params, "kind");
+            if kind.eq_ignore_ascii_case("suggestion") {
+                return super::suggestions::post(
+                    state,
+                    db,
+                    repository,
+                    params,
+                    &owner,
+                    &key,
+                    &from_thread,
+                );
+            }
             let _lock = store::write_lock();
             let session = session_of(repository, &owner.0, &owner.1)?;
             let mut record = NeedsYouRecord::of(&session);
-            let kind = text(params, "kind");
             let review = super::review::what_to_check(params.get("review"))?;
             let checkpoint = params.get("checkpoint").and_then(Value::as_bool) == Some(true);
-            let mut title = text(params, "title");
+            let title = text(params, "title");
             // CDXC:Coordinators 2026-12-12 DECISION (Q1105-Q1107 `server-completion-gate`,
             // `explicit-milestone-only`):
             // While a worker thread's attached work item (or its multi-step parent / shared R#
             // group) is still open, `needs-you status` (without `--checkpoint`) updates In
             // progress silently instead of dropping a mid-step Seen card into Inbox > Finished.
             if let Some(ref thread) = thread {
-                if !kind.eq_ignore_ascii_case("suggestion") && !checkpoint {
+                if !checkpoint {
                     if let Ok(all_items) = crate::coordinators::list_work_items(db, &owner) {
                         if let Some(reason) = crate::coordinators::thread_midstep_hold_reason(
                             &all_items,
@@ -614,11 +625,6 @@ pub(crate) fn handle_needs_you_request_with_window(
                         }
                     }
                 }
-            }
-            if kind.eq_ignore_ascii_case("suggestion")
-                && !title.to_ascii_lowercase().starts_with("suggestion:")
-            {
-                title = format!("Suggestion: {title}");
             }
             let mut note = record.add_status_with_kind(
                 &title,
@@ -1272,7 +1278,10 @@ pub(crate) fn add_auto_status_note_with_extras(
                 .iter()
                 .any(|existing| same_work(existing) && existing.detail == clean_detail)
         };
-        if known {
+        if known
+            || (kind == "suggestion"
+                && super::suggestions::is_known(&record, &clipped_title, &clean_detail))
+        {
             return None;
         }
         // The item finished again before the user read its last card: the new words replace it.
@@ -1501,6 +1510,7 @@ fn changed_with_sync(
     record: &NeedsYouRecord,
 ) -> crate::notification_feed::screen_target::SyncResult {
     remember(project_id, session_id, record);
+    crate::inbox_list::hurry();
     let sync =
         super::window::sync_after_needs_you_change(state, db, project_id, session_id, record);
     crate::server::republish_session_chat(state, project_id, session_id);

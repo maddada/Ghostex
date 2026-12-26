@@ -120,6 +120,7 @@ impl NativeChatView {
             } => (url, remote_project),
             ResolvedVisualPageUrl::Disconnected { machine_name } => {
                 self.hide_catch_up_page(cx);
+                self.catch_up_page_away(cx);
                 let p = ChatAppearance::current(&self.snapshot);
                 let s = p.scale;
                 return Some(
@@ -170,6 +171,7 @@ impl NativeChatView {
             return None;
         };
 
+        self.catch_up_page_back(cx);
         *self.board.catch_up_page.remote_project.borrow_mut() = remote_project;
         *self.board.catch_up_page.current_url.borrow_mut() = resolved_url.clone();
         self.board.catch_up_page.hidden = false;
@@ -263,7 +265,7 @@ impl NativeChatView {
         if page.failed || page.making {
             return None;
         }
-        let Some(parent) = self.drawn_native_view else {
+        let Some(parent) = self.drawn_page_parent else {
             return None;
         };
         page.making = true;
@@ -410,6 +412,9 @@ impl NativeChatView {
                                                     .then(|| chat_machine_id.clone())
                                             });
                                         let body = body.to_string();
+                                        let _ = chat.update(cx, |chat, cx| {
+                                            chat.catch_up_page_answered(cx);
+                                        });
                                         let _ = cx.update(|cx| {
                                             crate::app::pending_actions::enqueue_live_page_hand_off(
                                                 &message,
@@ -454,6 +459,11 @@ impl NativeChatView {
         None
     }
 
+    /// The page on the card was answered from here: Catch up goes on once it leaves the Inbox.
+    fn catch_up_page_answered(&mut self, cx: &mut Context<Self>) {
+        self.invoke(json!({"type": "inboxCatchUp", "op": "sent"}), cx);
+    }
+
     /// The page's "Ask for changes" (app/page_change_box.rs), from the page on screen only.
     fn take_change_box_message(
         &mut self,
@@ -465,6 +475,7 @@ impl NativeChatView {
         if self.board.catch_up_page.hidden {
             return;
         }
+        self.catch_up_page_answered(cx);
         let machine_id = self
             .board
             .catch_up_page

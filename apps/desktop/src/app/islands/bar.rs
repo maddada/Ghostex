@@ -7,12 +7,11 @@ use gpui::{
     AnyElement, App, ClickEvent, Context, Div, Hsla, InteractiveElement as _, IntoElement as _,
     MouseButton, MouseDownEvent, ParentElement as _, Role, SharedString, Stateful,
     StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
-    relative,
 };
 use gpui_component::ElementExt as _;
 
 use super::bar_project;
-use super::page_bar::{OUTSIDE, PAGE_CONTROLS_LEAST, PageAsked, PageFace, PageWish};
+use super::page_bar::{OUTSIDE, PageAsked, PageFace, PageWish, page_controls_least};
 use super::stage::{AddTabAsked, CloseAsked, Face, Favicon, IslandsStage};
 use super::tabs::{BETWEEN, readable};
 use crate::app::consts::{TITLEBAR_ICON_DOTS, TITLEBAR_ICON_TERMINAL};
@@ -24,6 +23,8 @@ pub(super) const TEXT: f32 = 13.5;
 const BUTTON: f32 = 26.0;
 pub(super) const DOT: f32 = 8.0;
 const ICON: f32 = 15.4;
+/// Between an island's icon, title, dot and speaker.
+const ICON_GAP: f32 = 9.0;
 const SMALL_TEXT: f32 = 12.0;
 const SMALL_ICON: f32 = 12.0;
 const SMALL_GAP: f32 = 5.0;
@@ -33,7 +34,8 @@ const GAP: f32 = 2.0;
 const END: f32 = 6.0;
 /// How much of the bar a page's title has at least.
 const LEAST: f32 = 0.2;
-/// What a chat's title or an island's tabs keep beside Start, Open and Commit.
+/// What a chat's title or an island's tabs keep beside Start, Open and Commit, and the tabs beside
+/// a page's Annotate.
 const NAME_LEAST: f32 = 120.0;
 const BAR_GROUP: &str = "island-bar";
 
@@ -141,14 +143,26 @@ pub(super) fn still_button(
     keys: &'static str,
 ) -> Stateful<Div> {
     let label = ghostex_i18n::tr(label).to_string();
-    let tip = SharedString::from(if keys.is_empty() {
+    let tip = if keys.is_empty() {
         label.clone()
     } else {
         format!(
             "{label} ({})",
             crate::hotkey_label::terminal_overlay_hotkey_chord_label(keys)
         )
-    });
+    };
+    button_that_says(id, icon, size, side, label.into(), tip.into())
+}
+
+/// The same with a tooltip that is not its name and a fixed key.
+pub(super) fn button_that_says(
+    id: &'static str,
+    icon: &'static str,
+    size: f32,
+    side: f32,
+    label: SharedString,
+    tip: SharedString,
+) -> Stateful<Div> {
     div()
         .id(id)
         .role(Role::Button)
@@ -223,12 +237,18 @@ impl IslandsStage {
         let menu_open =
             has_menu && self.open_menu_trigger.as_deref() == Some(menu_trigger(id).as_str());
         let room = width - 2.0 - start - END;
-        let name = match page {
-            Some(_) if alone => PAGE_CONTROLS_LEAST + GAP + room * LEAST,
-            Some(_) => PAGE_CONTROLS_LEAST + GAP + NAME_LEAST,
-            None => NAME_LEAST,
+        // In a narrow bar a page's address gets shorter first, then Start, Open and Commit go, then
+        // the default browser's button, then its title, and Annotate, which has its shortcut too,
+        // goes last.
+        let heard = page.is_some_and(|page| page.sound.is_some());
+        let marks = ICON + if heard { ICON_GAP + SPEAKER } else { 0.0 };
+        let free = room - own_buttons - GAP - add_tab_room;
+        let name = match (page, alone) {
+            (Some(_), true) => page_controls_least(true) + GAP + room * LEAST,
+            (Some(_), false) => page_controls_least(true) + GAP + NAME_LEAST,
+            (None, _) => NAME_LEAST,
         };
-        let spare = room - own_buttons - GAP - add_tab_room - name;
+        let spare = free - name;
         let outside = page.is_some_and(|page| page.web) && spare >= OUTSIDE;
         // Its menu has it then.
         let mut with_button = self.outside_buttons.borrow_mut();
@@ -238,9 +258,12 @@ impl IslandsStage {
         };
         drop(with_button);
         let outside_room = if outside { OUTSIDE } else { 0.0 };
-        let spare = spare - outside_room;
-        let project = self.project_buttons(tile, spare, window, cx);
+        let project = self.project_buttons(tile, spare - outside_room, window, cx);
         let buttons = own_buttons + bar_project::width(project.len());
+        let controls = page_controls_least(true) + outside_room;
+        let beside = room - add_tab_room - buttons - 2.0 * GAP - controls;
+        let annotate = beside >= if alone { marks } else { NAME_LEAST };
+        let what_least = beside.min(room * LEAST).max(marks);
         let add_tab_btn = has_view.then(|| {
             button("add-tab", "titlebar/plus.svg", 13.5, BUTTON, "Add tab", "").on_click(
                 cx.listener(move |_, _, _, cx| {
@@ -254,7 +277,7 @@ impl IslandsStage {
             // A page's address is in the middle of the bar, or beside the tabs.
             .map(|what| match page {
                 Some(_) if !alone => what,
-                Some(_) => what.flex_1().min_w(relative(LEAST)),
+                Some(_) => what.flex_1().min_w(px(what_least)),
                 None => what.flex_1(),
             })
             .flex()
@@ -267,21 +290,22 @@ impl IslandsStage {
                     let shows = page.is_none_or(|page| {
                         // It has the space left of a page's buttons and address, which are in the
                         // middle, and a fifth of the bar at least.
-                        let controls =
-                            self.page_controls_width(content, page, window) + outside_room;
+                        let controls = self.page_controls_width(content, page, annotate, window)
+                            + outside_room;
                         let side = (room - controls) / 2.0 - GAP;
                         let side = side.min(room - controls - buttons - 2.0 * GAP);
-                        let title = side.max(room * LEAST) - ICON - 9.0;
+                        let title = side.max(what_least) - ICON - ICON_GAP;
                         readable(text_width(&face.title, TEXT, window), title)
                     });
-                    what.gap(px(9.0))
+                    what.gap(px(ICON_GAP))
                         .children(face_icon(face, ICON))
                         .when(shows, |what| what.child(title(face, TEXT)))
                         .children(face.dot.map(dot))
                         .children(self.speaker(content, face, cx))
                         .children(add_tab_btn)
                 } else {
-                    let page = page.map_or(0.0, |_| PAGE_CONTROLS_LEAST + outside_room + GAP);
+                    let page =
+                        page.map_or(0.0, |_| page_controls_least(annotate) + outside_room + GAP);
                     let room = (room - buttons - GAP - page - add_tab_room).max(0.0);
                     what.gap(px(BETWEEN))
                         .children(self.tabs(tile, room, window, cx))
@@ -311,7 +335,7 @@ impl IslandsStage {
             )
             .child(what)
             .children(page.map(|page| {
-                let controls = self.page_controls(id, content, page, outside, cx);
+                let controls = self.page_controls(id, content, page, annotate, outside, cx);
                 let middle = div().min_w_0().flex().justify_center().child(controls);
                 middle.when(!alone, |middle| middle.flex_1())
             }))
