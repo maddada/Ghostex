@@ -36,6 +36,6 @@ pub fn reclaim_free_database_pages(db: &Connection) -> Result<bool> {
     }
     // `VACUUM` may renumber the rows of a table without an integer primary key.
     let _renumbering = super::kept_rows::Renumbering::begin();
-    db.execute_batch("VACUUM")?;
+    super::vacuum(db)?;
     Ok(true)
 }

@@ -12,8 +12,8 @@ use std::{
 use anyhow::{Context, Result};
 use rusqlite::Connection;
 
-use super::apply_wal_durability;
 use super::kept_rows::RowWrites;
+use super::{apply_wal_durability, sort_in_memory};
 
 /// The busy wait every borrow gets unless it asks for its own: spent in turn (`fair_busy`). A pooled connection is reset to it on each borrow, because a caller may have changed it for its own statements.
 pub(super) const DEFAULT_BUSY_TIMEOUT: Duration = Duration::from_millis(5_000);
@@ -325,6 +325,7 @@ pub(super) fn open_unpooled_gxserver_database(
         }
     }
     apply_wal_durability(&db)?;
+    sort_in_memory(&db)?;
     // A turn the PRAGMAs took in the busy queue ends here, not when the connection is first used.
     super::fair_busy::release_current_thread();
     Ok(db)
