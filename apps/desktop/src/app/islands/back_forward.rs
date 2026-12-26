@@ -18,6 +18,7 @@ use serde_json::Value;
 use super::pages::PageKey;
 use crate::GhostexGpuiApp;
 use crate::app::model::BrowserTabId;
+use crate::shared_settings;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum BackForwardPlace {
