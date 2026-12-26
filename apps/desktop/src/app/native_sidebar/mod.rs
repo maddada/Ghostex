@@ -94,6 +94,7 @@ pub(crate) use threads::OlderThreadsRow;
 pub(crate) mod file_drop;
 mod screenshot_chip;
 pub(crate) mod tooltips;
+mod top_rows;
 #[cfg(not(ghostex_web))]
 pub(crate) mod undo;
 pub(crate) mod unified;
