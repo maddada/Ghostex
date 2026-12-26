@@ -86,6 +86,9 @@ impl GhostexGpuiApp {
     /// The header's view-panel toggle: close the panel when it is open, otherwise come back to this
     /// project's last tab, or open the picker when it has none.
     pub(crate) fn toggle_view_panel(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) {
+        if self.gx_air_keeps_out(cx) {
+            return;
+        }
         // Flow has no side panel: its views are panes.
         if self.islands_on() {
             self.islands_open_new_pane(cx);
@@ -111,6 +114,9 @@ impl GhostexGpuiApp {
     /// Open the panel onto the picker. The picker takes shell focus so its single-letter shortcuts
     /// reach it rather than the terminal the user was typing in a moment ago.
     pub(crate) fn open_view_picker(&mut self, cx: &mut gpui::Context<Self>) {
+        if self.gx_air_keeps_out(cx) {
+            return;
+        }
         if self.islands_on() {
             self.islands_open_new_pane(cx);
             return;

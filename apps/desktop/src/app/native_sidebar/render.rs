@@ -63,6 +63,10 @@ impl GhostexGpuiApp {
         let bare = std::mem::take(&mut self.native_sidebar.bare);
         self.native_sidebar.focus_stops.begin_frame();
         let entry_handle = self.native_sidebar.focus_stops.entry_handle(cx);
+        #[cfg(not(ghostex_web))]
+        if self.gx_air_on() {
+            return self.render_gx_air_sidebar(&snapshot, entry_handle, window, cx);
+        }
         // The list keeps showing the outgoing Space while its exit fade runs; the selector row above it already shows the new one.
         let content = self
             .native_sidebar
