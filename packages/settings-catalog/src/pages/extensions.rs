@@ -82,7 +82,10 @@ pub(crate) fn official(platform: Platform) -> Section {
             let description = crate::help::supplemental_subtitle(key)
                 .or_else(|| entry.get("description").and_then(J::as_str))
                 .unwrap_or("");
-            (!rows.iter().any(|row| row.key == id)).then(|| row(id, title, description))
+            // A switch with a page of its own is a row there.
+            let elsewhere = crate::built_in_extensions::switch_page(id).is_some();
+            (!elsewhere && !rows.iter().any(|row| row.key == id))
+                .then(|| row(id, title, description))
         })
         .collect();
     rows.extend(extra);
