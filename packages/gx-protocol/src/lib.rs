@@ -68,6 +68,8 @@ pub mod snooze;
 pub mod space_icon;
 pub mod starting;
 pub mod storage_component;
+/// The words in front of an agent's suggestions; used module-qualified.
+pub mod suggestion_types;
 pub mod tri;
 pub mod worktree_name;
 

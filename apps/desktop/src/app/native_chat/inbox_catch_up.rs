@@ -574,6 +574,7 @@ impl NativeChatView {
                 other => other.to_string(),
             },
             !page_url.is_empty(),
+            true,
             cx,
         );
         let mut foot = None;
@@ -891,8 +892,8 @@ impl NativeChatView {
         self.catch_up_page_card(page, live, has_list, p, cx)
     }
 
-    /// Between the statuses and the asks: what was read and kept and how many asks wait; Go to
-    /// the asks and Stop here are in the bar.
+    /// The end of the list with things still waiting above: what was done and what waits. Start from
+    /// the top and Stop here are in the bar.
     fn catch_up_pause(&self, pause: &Value, p: &ChatAppearance) -> AnyElement {
         centered(
             done_column(&text(pause, "title"), &pause["chips"], p)

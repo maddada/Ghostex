@@ -603,7 +603,7 @@ impl InboxPage {
                 .child(row_age(entry.row["at"].as_i64(), p))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     let id = id.clone();
-                    this.run_step(cx, move |run| run.open(id));
+                    this.pick_run_step(id, cx);
                 }))
         });
         v_flex()

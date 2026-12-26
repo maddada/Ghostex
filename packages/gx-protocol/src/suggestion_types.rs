@@ -1,0 +1,104 @@
+//! What a suggestion in the Inbox is about, in one or two words: the one list gxserver checks an
+//! agent's `--type` against, the command help prints, and the chat core puts in front of the title.
+//!
+//! CDXC:Coordinators 2026-12-26 DECISION:
+//! User: "Let's add some sort of word in front of each suggestion when the agent is suggesting
+//! something", then on the page with the choices picked these six, "Own icon and word", "Dismiss
+//! and Later", and "No, only when I press Do it" for a nightly run. "Rule" was offered and left
+//! out: a wrong instruction is a Save time.
+//!
+//! The stored title carries the word too ("Save time: The notice test fails"), as an untyped one
+//! carries "Suggestion:", so a phone from before the types still shows it; [`plain_title`] takes
+//! it off where the word is drawn on its own.
+
+/// One type of suggestion.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SuggestionType {
+    /// What is stored and sent (`suggestionType`).
+    pub id: &'static str,
+    /// The word in front of the title.
+    pub word: &'static str,
+    /// Its mark: the name of a Tabler icon both apps have.
+    pub icon: &'static str,
+}
+
+pub const SUGGESTION_TYPES: [SuggestionType; 6] = [
+    SuggestionType {
+        id: "save-time",
+        word: "Save time",
+        icon: "clock",
+    },
+    SuggestionType {
+        id: "bug",
+        word: "Bug",
+        icon: "bug",
+    },
+    SuggestionType {
+        id: "risk",
+        word: "Risk",
+        icon: "alert-triangle",
+    },
+    SuggestionType {
+        id: "save-usage",
+        word: "Save usage",
+        icon: "bolt",
+    },
+    SuggestionType {
+        id: "clean-up",
+        word: "Clean up",
+        icon: "eraser",
+    },
+    SuggestionType {
+        id: "idea",
+        word: "Idea",
+        icon: "bulb",
+    },
+];
+
+/// The words on a suggestion's buttons (Reply is every card's own).
+pub const DISMISS: &str = "Dismiss";
+pub const LATER: &str = "Later";
+pub const DO_IT: &str = "Do it";
+
+/// The type an agent named, however it wrote it ("save time", "Save-Time", "saveTime").
+pub fn parse(words: &str) -> Option<&'static SuggestionType> {
+    let letters = |text: &str| -> String {
+        text.chars()
+            .filter(|c| c.is_alphanumeric())
+            .flat_map(char::to_lowercase)
+            .collect()
+    };
+    let wanted = letters(words);
+    SUGGESTION_TYPES
+        .iter()
+        .find(|kind| letters(kind.id) == wanted)
+}
+
+/// The type whose word a stored title starts with ("Bug: The list is cut off").
+pub fn of_title(title: &str) -> Option<&'static SuggestionType> {
+    let (word, _) = title.trim().split_once(':')?;
+    SUGGESTION_TYPES
+        .iter()
+        .find(|kind| kind.word.eq_ignore_ascii_case(word))
+}
+
+/// `save time, bug, risk, save usage, clean up or idea`, for a refusal and the help.
+pub fn names() -> String {
+    let words: Vec<String> = SUGGESTION_TYPES
+        .iter()
+        .map(|kind| kind.word.to_lowercase())
+        .collect();
+    let (last, first) = words.split_last().expect("there are types");
+    format!("{} or {last}", first.join(", "))
+}
+
+/// A suggestion's title without the word stored in front of it: its type's, or "Suggestion:".
+pub fn plain_title<'a>(title: &'a str, type_id: &str) -> &'a str {
+    let title = title.trim();
+    let word = parse(type_id).map_or("Suggestion", |kind| kind.word);
+    title
+        .get(..word.len())
+        .filter(|head| head.eq_ignore_ascii_case(word))
+        .and_then(|_| title[word.len()..].strip_prefix(':'))
+        .map_or(title, str::trim)
+}

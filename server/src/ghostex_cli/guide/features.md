@@ -1026,13 +1026,14 @@ also under **Inbox** in the ☰ menu. Nothing shows when nothing waits.
   projects you want to leave out, then press **Start** (Enter), or pick just a part, such as **Quick
   answers** or **Finished** (keys 1 to 4). With one thing to go through, it opens right away.
   - Items come one by one as cards, **Urgent** first, then project by project. A question shows its
-    answers under its card, with keys 1 to 9. A Live page opens out of its card to read and answer
-    right there; **Hide the list** at its top right gives it the list's room too, and **Show the
+    answers under its card, with keys 1 to 9. A Live page opens at its full size to read and answer
+    right there, and grows out of its card when it comes after another kind of item; **Hide the list** at its top right gives it the list's room too, and **Show the
     list** brings the list back. What a project finished comes as one card with **Mark all seen**.
   - The bar under each item is always in the same place: **Later** (←), **Snooze**, **Reply** (R) and
     **Approve** or **Seen** (→). **Undo** (Z) takes the last step back for five seconds.
-  - The list shows what is done and what is left. Click any row to jump to it, and **Skip** on a
-    project leaves it for later. **Stop** (Escape) ends it; the rest stays in your Inbox.
+  - The list shows what is done and what is left. Click any row to jump to it: Catch up goes on with
+    the one below it, and never goes back up by itself. At the end of the list it says how many wait
+    above, with **Start from the top**. **Skip** on a project leaves it for later. **Stop** (Escape) ends it; the rest stays in your Inbox.
   - On the phone it fills the screen, and the list button at the top right opens the list.
 - **Dismiss all pings**: of one project, in its **⋯** (hold the project on the phone); of every project
   shown, in the **⋯** at the top of the list (on the phone, at the end of the projects menu). It does what
@@ -6540,7 +6541,7 @@ version of the Projects features in Cursor and Claude Code.
   computer and its time turns into a check: click it to mark it **Seen**; the
   phone shows that check at the end of every status. Statuses have no
   right-click menu or swipe. Statuses are split into three sections:
-  **Suggestions** (the coordinator's ideas, which want an answer),
+  **Suggestions** (what agents came across and think is worth fixing),
   **Review** (what you should look at) and **Finished** (news you only need to
   read). Ghostex puts something under Review when it is a new Live page, has
   pictures, or belongs to a pull request that is not merged yet, and an agent
@@ -6572,11 +6573,20 @@ version of the Projects features in Cursor and Claude Code.
   **Recent** right after you answered that item's Live page or ask (and
   `--no-status` skips posting a status card). One you approved, marked Seen or read in Catch
   up moves to Recent. Agents send a to-do style status with `ghostex
-  needs-you status "<outcome>" --detail "<markdown>"`. A coordinator's
-  suggestion (bulb icon, `ghostex coordinator suggest`) opens with **Not now**,
-  **Reply** and **Do it** instead of Seen: **Do it** tells the coordinator to go
-  ahead, **Reply** opens the usual reply box to send it your own words (or
-  put them in the chat box), and **Not now** only clears it. The card leaves at once and the message
+  needs-you status "<outcome>" --detail "<markdown>"`. A
+  suggestion says what it is about in front, with an icon: **Save time**
+  (something slowed the work), **Bug**, **Risk**, **Save usage** (tokens or
+  money for nothing), **Clean up** or **Idea**. A thread sends one or two when
+  its task ends, and only when something is worth it; its card says what
+  happened, how to see it again and what it cost. When several threads come
+  across the same thing it stays one card, which says how often it came up.
+  The card has four buttons: **Do it** gives all of it to the coordinator,
+  which starts the work, **Reply** opens the usual reply box to send it your
+  own words (or put them in the chat box), **Later** puts it under **Snoozed**
+  until this time tomorrow, and **Dismiss** clears it, and agents don't send it again.
+  The check on a row and **Dismiss all** on the section's header dismiss too, with **Undo** on Dismiss all.
+  Nothing starts until you press **Do it**. Agents send them with `ghostex needs-you suggest
+  "<what is wrong>" --type <type>`. The card leaves at once and the message
   is retried on its own; you get a ping only if it can't be delivered. Statuses never count in the pink number, make a sound or
   send a notification. While the Inbox is folded, its bar says how many wait in
   Review (an eye and **3 to review**; click it to open them); what is finished is not counted. Open, the
@@ -6600,9 +6610,11 @@ version of the Projects features in Cursor and Claude Code.
   shows as **Image #1**: hover it to see the picture, click it (tap it on the
   phone) to open it. On a wide screen
   the list beside the card highlights the current item. Click another item to jump
-  to it, or expand **Done** to see what you handled. Each item is a card, and a Live
-  page opens out of its card to read, scroll and answer right there, on the phone
-  too. On a wide screen the page stands beside the list; **Fill the window** at the
+  to it: Catch up then goes on with the one below it, and what is above stays in the
+  list. Expand **Done** to see what you handled. Each item is a card, and a Live
+  page opens to read, scroll and answer right there, on the phone too. On the
+  computer it has its full size at once, and grows out of its card when it comes
+  after another kind of item. On a wide screen the page stands beside the list; **Fill the window** at the
   page's top right gives it the whole window, and **Show the list** brings the list
   back. Cmd+F (Ctrl+F on Windows and Linux) finds text in
   it. On a status, the bar's Reply and Seen stand in for the page's own; a page with
@@ -6621,8 +6633,8 @@ version of the Projects features in Cursor and Claude Code.
   Inbox's Snooze row; Enter and Escape stay fixed.
   With the Inbox focused (Cmd+Shift+I, Ctrl+Shift+I on Windows and Linux), R
   replies to the highlighted item, O opens its link and → marks it seen, next
-  to ↑ ↓, Enter and S. If you jump ahead to Finished with pings still waiting,
-  the last status leads to **Go to the pings** or **Stop here**. Every ask shows
+  to ↑ ↓, Enter and S. If something still waits above when the list ends, Catch up says
+  so, with **Start from the top** and **Stop here**. Every ask shows
   inside the same card: a Live page to answer there, any other ask with its
   description and its answers right above the bar, a thread's approval with
   what it wants to run and **Allow** and **Deny**. Keys 1 to 4 pick an answer by its
