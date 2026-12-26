@@ -70,9 +70,33 @@ pub(in crate::app::native_chat) enum MenuSide {
     /// anchor's sides) and shifted to stay inside the box, these bounds
     /// (`PillsStripCells::menu_anchor` in pills_strip.rs has the user's words).
     Pill(Bounds<Pixels>),
+    /// Under the button it opens from (above it when there is no room below), never over that
+    /// button's row, and between the left and right edges of these bounds (an ask's Choices,
+    /// answers_menu.rs).
+    Under(Bounds<Pixels>),
     /// A row of the details panel docked right of the chat (session_details/air.rs): in the chat
     /// beside the row, their tops level, as tall as it needs.
     Row,
+}
+
+/// The least room between a `MenuSide::Under` menu and the edges it stays inside (unscaled).
+const UNDER_INSET: f32 = 8.0;
+
+/// The left edge of a `MenuSide::Under` menu: its button's, else its right edge on the button's
+/// right edge, and inside `within` either way.
+fn under_left(
+    anchor: Bounds<Pixels>,
+    within: Bounds<Pixels>,
+    width: Pixels,
+    inset: Pixels,
+) -> Pixels {
+    let left = if anchor.left() + width <= within.right() - inset {
+        anchor.left()
+    } else {
+        anchor.right() - width
+    };
+    left.min(within.right() - inset - width)
+        .max(within.left() + inset)
 }
 
 /// How the message was going when a menu opened.
@@ -290,7 +314,9 @@ impl ChatOptionMenu {
         // A menu above its trigger stays above it, as `open_panel_at` placed it.
         let room_above = anchor.top() - px(4.0 * scale) - (available.top() + px(12.0 * scale));
         let above = depth == 0
-            && self.side.is_some_and(|side| side != MenuSide::Row)
+            && self
+                .side
+                .is_some_and(|side| !matches!(side, MenuSide::Row | MenuSide::Under(_)))
             && room_above >= px(MIN_ROOM_ABOVE * scale);
         let height = if above {
             height.min(room_above)
@@ -736,7 +762,17 @@ impl ChatOptionMenu {
             }
             Some(MenuSide::Left) => width.min(available.right() - px(12.0 * scale) - anchor.left()),
             Some(MenuSide::Pill(within)) => width.min(within.size.width),
-            Some(MenuSide::Row) | None => width,
+            Some(MenuSide::Row | MenuSide::Under(_)) | None => width,
+        };
+        let under = match self.side {
+            Some(MenuSide::Under(within)) if depth == 0 && below => Some(within),
+            _ => None,
+        };
+        let width = match under {
+            Some(within) => width
+                .max(anchor.size.width)
+                .min(within.size.width - px(2.0 * UNDER_INSET * scale)),
+            None => width,
         };
         // CDXC:ContextMenus 2026-11-29 SEE-ALSO: a quick row's tiles that don't fit this width at
         // their normal size become rows under it (gx-core sidebar_menu/quick_fit.rs), as in the
@@ -817,7 +853,16 @@ impl ChatOptionMenu {
         } else {
             height
         };
-        let x = if let Some(place) = side_list {
+        // Whichever side of the button has more room when neither holds it all: it scrolls there.
+        let height = if under.is_some() {
+            let room_below = available.bottom() - margin - (anchor.bottom() + px(4.0 * scale));
+            height.min(room_above.max(room_below) - px(1.0))
+        } else {
+            height
+        };
+        let x = if let Some(within) = under {
+            under_left(anchor, within, width, px(UNDER_INSET * scale))
+        } else if let Some(place) = side_list {
             match place {
                 SideListPlace::Left => anchor.left() - width - px(4.0 * scale),
                 SideListPlace::Right => anchor.right() + px(4.0 * scale),
@@ -1374,6 +1419,23 @@ impl NativeChatView {
         );
     }
 
+    /// A menu that opens from `trigger` and stays between the sides of `within`
+    /// (`MenuSide::Under`), both in the content of `window`, which is one of the chat's own child
+    /// windows with `within_window`.
+    pub(in crate::app::native_chat) fn show_chat_menu_under(
+        &mut self,
+        rows: Vec<Value>,
+        trigger: Bounds<Pixels>,
+        within: Bounds<Pixels>,
+        width: f32,
+        within_window: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.menu_side = Some(MenuSide::Under(within));
+        self.open_chat_menu(rows, trigger, width, true, within_window, window, cx);
+    }
+
     pub(in crate::app::native_chat) fn show_chat_menu(
         &mut self,
         rows: Vec<Value>,
@@ -1497,6 +1559,7 @@ fn on_screen(
     let moved = |bounds: Bounds<Pixels>| Bounds::new(origin + bounds.origin, bounds.size);
     let side = side.map(|side| match side {
         MenuSide::Pill(within) => MenuSide::Pill(moved(within)),
+        MenuSide::Under(within) => MenuSide::Under(moved(within)),
         side => side,
     });
     (moved(trigger), side)

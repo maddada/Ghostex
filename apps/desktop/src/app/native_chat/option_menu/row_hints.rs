@@ -69,7 +69,28 @@ pub(super) fn row_hint_height(
     Ok(height + HINT_PAD_Y * 2.0)
 }
 
+/// The words behind a row's "i" when they open in the card beside the menu (an ask's answers,
+/// answers_menu.rs).
+fn beside_info(row: &serde_json::Value) -> Option<&str> {
+    row["info"].as_str().filter(|_| row["infoCard"] == "beside")
+}
+
 impl ChatOptionMenuPanel {
+    /// The arrow keys reached row `index`: the words behind its "i" show beside the menu at once,
+    /// since the keyboard has no pointer to rest on it.
+    pub(super) fn key_row_hint(
+        &mut self,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.row_hint_wait = None;
+        self.row_hint = None;
+        if self.rows.get(index).and_then(beside_info).is_some() {
+            self.show_row_hint(index, window, cx);
+        }
+    }
+
     /// The pointer went onto (or off) row `index`, which has a `tooltip`: its card opens beside
     /// the menu after the tooltip delay, and closes when the pointer leaves the row. A submenu a
     /// press opened stays, and no card opens while it is up.
@@ -118,7 +139,7 @@ impl ChatOptionMenuPanel {
         let Some(text) = self
             .rows
             .get(index)
-            .and_then(|row| row["tooltip"].as_str())
+            .and_then(|row| row["tooltip"].as_str().or_else(|| beside_info(row)))
             .map(str::to_owned)
         else {
             return;
