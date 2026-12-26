@@ -626,10 +626,12 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
     needs.sort_by(|left, right| left.0.cmp(&right.0).then(right.1.cmp(&left.1)));
     later.sort_by(|left, right| right.0.cmp(&left.0));
     done_entries.sort_by(|left, right| right.0.cmp(&left.0));
-    // Secret requests lead (`secret_requests::dock_rows`), then the approval the agent waits on and
-    // the one just answered (`dock_approvals`).
-    let rows: Vec<Value> = crate::extras::secret_requests::dock_rows(state)
+    // What only the user may allow leads (`owner_asks::dock_rows`), then secret requests
+    // (`secret_requests::dock_rows`), then the approval the agent waits on and the one just
+    // answered (`dock_approvals`).
+    let rows: Vec<Value> = crate::extras::owner_asks::dock_rows(state)
         .into_iter()
+        .chain(crate::extras::secret_requests::dock_rows(state))
         .map(|(at, mut row)| {
             row["age"] = json!(crate::transcript::message_time::age_label(now_ms, at));
             since(row, at, now_ms)
@@ -978,7 +980,10 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
 
 /// Whether an agent is stopped on this row, so the dock is never hidden over it.
 pub(super) fn stops_agent(row: &Value) -> bool {
-    matches!(text(row, "kind"), "approval" | "secret")
+    matches!(
+        text(row, "kind"),
+        "approval" | "secret" | crate::extras::owner_asks::KIND
+    )
 }
 
 /// The line under Mark everything as read: what it does to which rows, and that nothing is deleted.
