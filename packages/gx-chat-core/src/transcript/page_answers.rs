@@ -357,7 +357,7 @@ impl super::presentation::ProjectionScope<'_> {
 /// Seen, which carries none.
 ///
 /// CDXC:LivePages 2026-12-26 DECISION:
-/// User: a Live page they answered shows "the time it was answered to the left of the word "Answered"". See `published_pages.rs` for the row a worker's page gets.
+/// User: a Live page they answered shows "the time it was answered to the left of the word "Answered"". See `published_pages.rs` for the row a worker's page gets. The card and the Quiet View line of answers this chat received say it too (`answeredTime`).
 pub(super) fn answered_times(
     answered: &[String],
     index: &crate::questions::resource_index::IndexView,

@@ -802,7 +802,14 @@ impl NativeChatView {
             .gap(px(if resolved { 8.0 } else { 12.0 } * s))
             .px(px(v.footer_padding_x * s))
             .py(px(if resolved { 7.0 } else { v.footer_padding_y } * s))
-            .children(compact_picture)
+            // On a narrow chat the picture gives way before the title does.
+            .children(compact_picture.map(|picture| {
+                div()
+                    .min_w_0()
+                    .flex_shrink()
+                    .overflow_hidden()
+                    .child(picture)
+            }))
             .when(resolved && starred, |this| this.child(starred_mark(p)))
             .child(
                 div()
@@ -810,7 +817,7 @@ impl NativeChatView {
                     .flex()
                     .flex_col()
                     .flex_1()
-                    .min_w_0()
+                    .min_w(px(if resolved { 96.0 * s } else { 0.0 }))
                     .child(
                         div()
                             .truncate()
