@@ -9250,5 +9250,10 @@
  "{name} (click Delete the key there)": "{name} (orada Anahtarı sil'e tıklayın)",
  "{name} (offline)": "{name} (çevrimdışı)",
  "{name} (update Ghostex)": "{name} (Ghostex'i güncelleyin)",
- "{name} (no answer yet)": "{name} (henüz yanıt yok)"
+ "{name} (no answer yet)": "{name} (henüz yanıt yok)",
+ "Its own SSH login stays.": "Kendi SSH girişi kalır.",
+ "{name} (remove it there too)": "{name} (orada da kaldırın)",
+ "{phone} can use {computer} now": "{phone} artık {computer} bilgisayarını kullanabilir",
+ "You approved it for all your computers": "Tüm bilgisayarlarınız için onayladınız",
+ "Remove it in Settings › Devices if you don't want that.": "Bunu istemiyorsanız Ayarlar › Cihazlar bölümünden kaldırın."
 }

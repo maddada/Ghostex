@@ -162,10 +162,17 @@ pub(super) fn device_rows(
                         .child(detail(
                             t,
                             if device.out_everywhere {
-                                ghostex_i18n::tr_args(
+                                let asks = ghostex_i18n::tr_args(
                                     "Remove {name} from all your computers?",
                                     &[("name", &shown_name)],
-                                )
+                                );
+                                match device.over_ssh {
+                                    true => format!(
+                                        "{asks} {}",
+                                        ghostex_i18n::tr("Its own SSH login stays.")
+                                    ),
+                                    false => asks,
+                                }
                             } else {
                                 format!("Remove {shown_name}?")
                             },

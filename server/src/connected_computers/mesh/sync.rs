@@ -464,13 +464,13 @@ fn sync_with(member: &str) -> Result<()> {
             return Ok(());
         };
         let version = mesh.version();
+        state.phones.heard(member, reply.phones.is_some());
         state.heard.insert(
             member.to_owned(),
             Heard {
                 at_ms: now_ms(),
                 agreement: reply.agreement,
                 route,
-                phones: reply.phones.is_some(),
             },
         );
         // One from before it says nothing about Easy Connect.
@@ -538,13 +538,13 @@ pub(in crate::connected_computers) fn answer(id: &Id, request: &[u8]) -> Result<
     let version = mesh.version();
     // Which way it came isn't known here, so keep what this computer's own round found.
     let route = state.heard.get(&sender).map(|h| h.route);
+    state.phones.heard(&sender, request.phones.is_some());
     state.heard.insert(
         sender.clone(),
         Heard {
             at_ms: now_ms(),
             agreement: request.agreement,
             route: route.unwrap_or(Route::Direct),
-            phones: request.phones.is_some(),
         },
     );
     let same = |part| state.with_easy(|easy, mesh| easy.same(&sender, part, mesh));

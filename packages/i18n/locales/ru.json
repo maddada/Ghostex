@@ -9252,5 +9252,10 @@
  "{name} (click Delete the key there)": "{name} (нажмите там «Удалить ключ»)",
  "{name} (offline)": "{name} (не в сети)",
  "{name} (update Ghostex)": "{name} (обновите Ghostex)",
- "{name} (no answer yet)": "{name} (ответа пока нет)"
+ "{name} (no answer yet)": "{name} (ответа пока нет)",
+ "Its own SSH login stays.": "Собственный вход этого телефона по SSH останется.",
+ "{name} (remove it there too)": "{name} (удалите и там)",
+ "{phone} can use {computer} now": "{phone} теперь может использовать {computer}",
+ "You approved it for all your computers": "Вы одобрили его для всех своих компьютеров",
+ "Remove it in Settings › Devices if you don't want that.": "Удалите его в «Настройки › Устройства», если это не нужно."
 }

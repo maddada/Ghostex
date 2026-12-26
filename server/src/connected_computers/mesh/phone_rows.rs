@@ -183,7 +183,11 @@ fn follow(prompt: Option<&str>) -> Result<()> {
             Ok(()) => {
                 note(&device.name, "can’t use this computer any more");
                 if phone_lines::read(&tools.paths).contains_key(&device.id) {
-                    note_key_left(&device.name);
+                    note_here(
+                        &device.name,
+                        crate::audit::PHONE_KEY_LEFT,
+                        "can still sign in to {here} over SSH",
+                    );
                 }
             }
             Err(error) => {
@@ -223,6 +227,13 @@ fn follow(prompt: Option<&str>) -> Result<()> {
                 here.insert(card.device_key.clone());
                 if new {
                     note(&card.name, "can use this computer, too");
+                    let mut guard = mesh();
+                    if (guard.as_mut())
+                        .is_some_and(|state| state.phones.came_with_the_update(&card.device_key))
+                    {
+                        drop(guard);
+                        note_here(&card.name, crate::audit::PHONE_CAME, "can use {here} now");
+                    }
                 }
             }
             Ok(Added::NeedsPrompt) => {
@@ -281,16 +292,12 @@ fn note(phone: &str, what: &str) {
     );
 }
 
-/// Its line waits for somebody at this computer, who may be anywhere: this one reaches the bell and
-/// the other phones.
-fn note_key_left(phone: &str) {
-    let here = super::super::this_computer_name();
+/// Somebody has to look at this computer, `{here}`, and may be anywhere: this one reaches the bell
+/// and the other phones.
+fn note_here(phone: &str, action: &'static str, what: &str) {
+    let what = what.replace("{here}", &super::super::this_computer_name());
     crate::audit::record(
-        crate::audit::Action::new(
-            crate::audit::PHONE_KEY_LEFT,
-            format!("{phone} can still sign in to {here} over SSH"),
-        )
-        .target(phone.to_owned()),
+        crate::audit::Action::new(action, format!("{phone} {what}")).target(phone.to_owned()),
         crate::audit::Actor::Ghostex,
         crate::audit::Outcome::Done,
         None,

@@ -45,6 +45,10 @@ const SENT: &[&str] = &[
     // A removed phone's key that waits for a click (server/src/audit/notify.rs).
     "{phone} can still sign in to {computer} over SSH",
     "It was removed, but its SSH key is still there. Click Delete the key in Settings › Devices on that computer.",
+    // A phone that came with an update (the same file).
+    "{phone} can use {computer} now",
+    "You approved it for all your computers",
+    "Remove it in Settings › Devices if you don't want that.",
     "Asleep",
     "Closed",
     "Changing model",

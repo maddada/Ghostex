@@ -9255,5 +9255,10 @@
  "{name} (click Delete the key there)": "{name}（请在那里点击“删除密钥”）",
  "{name} (offline)": "{name}（离线）",
  "{name} (update Ghostex)": "{name}（请更新 Ghostex）",
- "{name} (no answer yet)": "{name}（尚无响应）"
+ "{name} (no answer yet)": "{name}（尚无响应）",
+ "Its own SSH login stays.": "它自己的 SSH 登录仍会保留。",
+ "{name} (remove it there too)": "{name}（在那里也要移除）",
+ "{phone} can use {computer} now": "{phone} 现在可以使用 {computer}",
+ "You approved it for all your computers": "你已批准它使用你的所有电脑",
+ "Remove it in Settings › Devices if you don't want that.": "如果不需要，请在“设置 › 设备”中移除。"
 }

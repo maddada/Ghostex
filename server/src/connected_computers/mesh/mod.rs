@@ -142,8 +142,6 @@ struct Heard {
     at_ms: i64,
     agreement: Id,
     route: Route,
-    /// It told of the user's phones: one from before that doesn't follow a removal.
-    phones: bool,
 }
 
 /// This computer's fresh identity while its owner lets it in.
@@ -264,6 +262,9 @@ impl State {
             easy: easy::Easy::load(paths),
             phones: phones::Book::load(paths),
         };
+        if let Some(joined) = &state.saved.joined {
+            state.phones.started_in(&joined.mesh);
+        }
         state.refresh();
         Ok(state)
     }

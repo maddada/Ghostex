@@ -9250,5 +9250,10 @@
  "{name} (click Delete the key there)": "{name} (haz clic allí en Eliminar la clave)",
  "{name} (offline)": "{name} (sin conexión)",
  "{name} (update Ghostex)": "{name} (actualiza Ghostex)",
- "{name} (no answer yet)": "{name} (sin respuesta aún)"
+ "{name} (no answer yet)": "{name} (sin respuesta aún)",
+ "Its own SSH login stays.": "Su propio acceso por SSH se mantiene.",
+ "{name} (remove it there too)": "{name} (quítalo allí también)",
+ "{phone} can use {computer} now": "{phone} ya puede usar {computer}",
+ "You approved it for all your computers": "Lo aprobaste para todos tus equipos",
+ "Remove it in Settings › Devices if you don't want that.": "Quítalo en Ajustes › Dispositivos si no lo quieres."
 }

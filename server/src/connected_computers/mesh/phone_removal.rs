@@ -7,7 +7,7 @@
 //! SEE-ALSO: the marks in packages/pair-route/src/phones.rs, phone_rows.rs, which follows them.
 use super::{
     file, mesh, phone_rows,
-    phones::{now, Book},
+    phones::{now, Book, Left, Removed},
     sync, State, BROKEN,
 };
 use crate::paths::GxserverPaths;
@@ -21,8 +21,9 @@ use std::{
 
 /// How long Remove waits for the computers that are on.
 const WAITS: Duration = Duration::from_secs(5);
-/// A computer that can't say whether the phone is still there is named for so long.
-const MAYBE_MS: u64 = 7 * 24 * 60 * 60 * 1000;
+/// Once this computer is out itself nobody tells it any more that a phone is gone, so what it knew
+/// last is said for so long.
+const LEFT_MS: u64 = 30 * 24 * 60 * 60 * 1000;
 
 /// Somebody removed the phone with this device key here: it is out on all of the computers.
 pub(crate) fn phone_removed(paths: &GxserverPaths, key: &str, name: &str) -> Result<()> {
@@ -83,8 +84,7 @@ impl State {
         let mut open: Vec<Open> = others
             .filter_map(|m| {
                 let note = self.phones.notes().get(&m.id);
-                let older = self.heard.get(&m.id).is_some_and(|heard| !heard.phones);
-                let waits = match (older, self.online(&m.id)) {
+                let waits = match (self.phones.is_older(&m.id), self.online(&m.id)) {
                     (true, _) => "update",
                     (false, true) => SOON,
                     (false, false) => "offline",
@@ -107,22 +107,27 @@ impl State {
         open
     }
 
-    /// Forgets the removed phones that are out everywhere, or in again.
+    /// Forgets the removed phones that are out everywhere, or in again. A computer counts until it
+    /// has followed or is out itself.
     pub(super) fn drop_closed(&mut self) {
-        let kept: Vec<String> = self
-            .phones
-            .removed()
-            .iter()
-            .filter(|(key, removed)| {
-                let open = self.open_to(key);
-                let sure = open.iter().any(|one| one.sure);
-                let lately = now().saturating_sub(removed.at_ms) < MAYBE_MS;
-                !self.phones.phones().is_live(key) && (sure || (lately && !open.is_empty()))
-            })
-            .map(|(key, _)| key.clone())
-            .collect();
-        self.phones
-            .keep_removed(|key| kept.iter().any(|kept| kept == key));
+        let there = |(key, removed): (&String, &Removed)| {
+            let open = match self.mesh() {
+                Some(_) => self
+                    .open_to(key)
+                    .into_iter()
+                    .map(|one| Left {
+                        name: one.name,
+                        sure: one.sure,
+                    })
+                    .collect(),
+                None if now().saturating_sub(removed.at_ms) < LEFT_MS => removed.open.clone(),
+                None => vec![],
+            };
+            let kept = !open.is_empty() && !self.phones.phones().is_live(key);
+            kept.then(|| (key.clone(), open))
+        };
+        let kept = self.phones.removed().iter().filter_map(there).collect();
+        self.phones.keep_removed(kept);
     }
 }
 
@@ -136,12 +141,18 @@ pub(crate) fn still_open() -> Vec<Value> {
     let mut all: Vec<_> = removed
         .filter(|(key, _)| !state.phones.phones().is_live(key))
         .filter_map(|(key, removed)| {
-            let at: Vec<Value> = state
-                .open_to(key)
-                .into_iter()
-                .filter(|one| one.sure || one.why != SOON)
-                .map(|one| json!({"name":one.name,"why":one.why,"sure":one.sure}))
-                .collect();
+            let at: Vec<Value> = match state.mesh() {
+                Some(_) => state
+                    .open_to(key)
+                    .into_iter()
+                    .filter(|one| one.sure || one.why != SOON)
+                    .map(|one| json!({"name":one.name,"why":one.why,"sure":one.sure}))
+                    .collect(),
+                // This computer is out by now, so its Remove doesn't get there any more.
+                None => (removed.open.iter())
+                    .map(|one| json!({"name":one.name,"why":"there","sure":one.sure}))
+                    .collect(),
+            };
             (!at.is_empty()).then(|| (removed.at_ms, json!({"phone":removed.name,"at":at})))
         })
         .collect();

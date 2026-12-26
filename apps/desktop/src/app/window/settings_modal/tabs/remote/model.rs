@@ -371,6 +371,7 @@ fn still_open_line(phone: &Value) -> Option<String> {
                     Some("click") => tr_args("{name} (click Delete the key there)", &name),
                     Some("offline") => tr_args("{name} (offline)", &name),
                     Some("update") => tr_args("{name} (update Ghostex)", &name),
+                    Some("there") => tr_args("{name} (remove it there too)", &name),
                     _ => tr_args("{name} (no answer yet)", &name),
                 })
             })

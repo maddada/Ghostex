@@ -9253,5 +9253,10 @@
  "{name} (click Delete the key there)": "{name}（そこで「キーを削除」をクリック）",
  "{name} (offline)": "{name}（オフライン）",
  "{name} (update Ghostex)": "{name}（Ghostex をアップデート）",
- "{name} (no answer yet)": "{name}（まだ応答なし）"
+ "{name} (no answer yet)": "{name}（まだ応答なし）",
+ "Its own SSH login stays.": "そのスマートフォン自身の SSH ログインは残ります。",
+ "{name} (remove it there too)": "{name}（そちらでも削除してください）",
+ "{phone} can use {computer} now": "{phone} が {computer} を使えるようになりました",
+ "You approved it for all your computers": "すべてのパソコンで使うことを承認済みです",
+ "Remove it in Settings › Devices if you don't want that.": "不要な場合は「設定 › デバイス」で削除してください。"
 }

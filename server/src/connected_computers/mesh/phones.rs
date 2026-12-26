@@ -5,7 +5,7 @@
 use super::{now_ms, Id, State};
 use crate::paths::GxserverPaths;
 use ghostex_pair_route::{
-    mesh::{Mesh, Signed},
+    mesh::{MemberId, Mesh, Signed},
     phones::{
         self, AllFollowed, Card, Followed, Host, Hosts, Outs, Phones, SignedFollowed, SignedHost,
     },
@@ -40,6 +40,11 @@ struct Saved {
     /// The phones taken out on this computer, until all of the others have followed.
     #[serde(default)]
     pub(super) removed: BTreeMap<String, Removed>,
+    /// Which computers sent no phones part last: they need a newer Ghostex first.
+    #[serde(default)]
+    older: BTreeSet<MemberId>,
+    #[serde(default)]
+    updated: Option<Updated>,
     /// What each phone paired with this computer itself showed, by its device key.
     #[serde(default)]
     cards: BTreeMap<String, Signed>,
@@ -50,6 +55,26 @@ struct Saved {
 pub(super) struct Removed {
     pub(super) name: String,
     pub(super) at_ms: u64,
+    /// The computers it could still use when this one last looked, for when it is out itself.
+    #[serde(default)]
+    pub(super) open: Vec<Left>,
+}
+
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub(super) struct Left {
+    pub(super) name: String,
+    /// That computer said so itself.
+    pub(super) sure: bool,
+}
+
+/// This computer was in `mesh` before it knew of phones. One that was approved by then and removed
+/// here comes back with the update, so each is said once.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Updated {
+    mesh: String,
+    at_ms: u64,
+    said: BTreeSet<String>,
 }
 
 pub(super) struct Book {
@@ -59,6 +84,8 @@ pub(super) struct Book {
     pub(super) waiting: BTreeSet<String>,
     /// The file couldn't be written yet.
     unsaved: bool,
+    /// There was no file.
+    first: bool,
 }
 
 /// What the check-ins carry of it. Copies from before it skip this part.
@@ -83,11 +110,41 @@ impl Book {
             eprintln!("[gxserver] computer-phones.json could not be read; asking your other computers for it");
         }
         Self {
+            first: !path.exists(),
             path,
             saved: saved.and_then(Result::ok).unwrap_or_default(),
             waiting: BTreeSet::new(),
             unsaved: false,
         }
+    }
+
+    /// `mesh` is the one this computer was in when it started.
+    pub(super) fn started_in(&mut self, mesh: &Mesh) {
+        if self.first {
+            self.change(|saved| {
+                saved.updated = Some(Updated {
+                    mesh: mesh.id().to_owned(),
+                    at_ms: now(),
+                    said: BTreeSet::new(),
+                });
+            });
+        }
+    }
+
+    /// Whether the phone with this device key was approved before this computer's update, and that
+    /// it can come here now wasn't said yet.
+    pub(super) fn came_with_the_update(&mut self, key: &str) -> bool {
+        let approved = self.saved.phones.get(key).and_then(phones::Phone::let_in);
+        let Some(approved) = approved else {
+            return false;
+        };
+        self.change(|saved| {
+            if let Some(updated) = &mut saved.updated {
+                if approved.mesh == updated.mesh && approved.n <= updated.at_ms {
+                    updated.said.insert(key.to_owned());
+                }
+            }
+        })
     }
 
     fn save(&mut self) {
@@ -128,6 +185,7 @@ impl Book {
             saved.phones.merge(&Phones::default(), mesh);
             saved.hosts.retain(|id| mesh.member(id).is_some());
             saved.notes.retain(|id| mesh.member(id).is_some());
+            saved.older.retain(|id| mesh.member(id).is_some());
         });
     }
 
@@ -149,6 +207,20 @@ impl Book {
 
     pub(super) fn removed(&self) -> &BTreeMap<String, Removed> {
         &self.saved.removed
+    }
+
+    /// `id` was heard from, with a phones part or without.
+    pub(super) fn heard(&mut self, id: &str, phones: bool) {
+        self.change(|saved| {
+            match phones {
+                true => saved.older.remove(id),
+                false => saved.older.insert(id.to_owned()),
+            };
+        });
+    }
+
+    pub(super) fn is_older(&self, id: &str) -> bool {
+        self.saved.older.contains(id)
     }
 
     pub(super) fn was_in_a_mesh(&self) -> bool {
@@ -206,30 +278,33 @@ impl Book {
         })
     }
 
-    /// Takes the phone with this device key out for all of them. Its pairing here is gone by now.
-    /// `alone`: this computer is in no mesh. Returns whether that is saved.
+    /// Takes the phone with this device key out for all of them. This computer follows the mark
+    /// like any other, which also ends a second pairing of that phone here. `alone`: it is in no
+    /// mesh. Returns whether that is saved.
     pub(super) fn take_out(&mut self, key: &str, name: &str, alone: bool) -> bool {
         self.change(|saved| {
             let mark = saved.phones.take_out(key);
-            let marks = saved.phones.outs(key).cloned().unwrap_or_default();
             if alone {
                 saved.alone.entry(key.to_owned()).or_default().insert(mark);
             } else {
                 let removed = Removed {
                     name: name.to_owned(),
                     at_ms: now(),
+                    open: vec![],
                 };
                 saved.removed.insert(key.to_owned(), removed);
             }
-            saved.followed.insert(key.to_owned(), marks);
         });
         !self.unsaved
     }
 
-    /// The phone with this device key was paired with this computer by hand. While it was in no
-    /// mesh, that is all there is to say about a Remove here.
+    /// The phone with this device key was paired with this computer by hand, which no mark from
+    /// before undoes. While it was in no mesh, that is all there is to say about a Remove here.
     pub(super) fn paired_again(&mut self, key: &str) {
         self.change(|saved| {
+            if let Some(marks) = saved.phones.outs(key).cloned() {
+                saved.followed.insert(key.to_owned(), marks);
+            }
             saved.removed.remove(key);
             if let Some(marks) = saved.alone.remove(key) {
                 saved.phones.unmark(key, &marks);
@@ -256,9 +331,17 @@ impl Book {
         });
     }
 
-    /// Keeps only the removed phones that `keep` says are still somewhere.
-    pub(super) fn keep_removed(&mut self, keep: impl Fn(&str) -> bool) {
-        self.change(|saved| saved.removed.retain(|key, _| keep(key)));
+    /// Keeps only the removed phones that are still somewhere: those in `open`, with where.
+    pub(super) fn keep_removed(&mut self, mut open: BTreeMap<String, Vec<Left>>) {
+        self.change(|saved| {
+            saved.removed.retain(|key, removed| match open.remove(key) {
+                Some(open) => {
+                    removed.open = open;
+                    true
+                }
+                None => false,
+            });
+        });
     }
 
     /// Keeps the card a phone paired with this computer showed: what the owner's app asks about.
