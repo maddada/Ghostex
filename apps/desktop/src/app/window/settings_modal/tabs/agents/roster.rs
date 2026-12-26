@@ -113,6 +113,7 @@ impl AgentsTab {
     pub(super) fn toggle_expanded(&mut self, agent_id: &str, cx: &mut Context<Self>) {
         if let Some(position) = self.expanded.iter().position(|id| id == agent_id) {
             self.expanded.remove(position);
+            self.more_open.retain(|open| open != agent_id);
             self.cli_unmount(super::cli::CliSlot::Panel, agent_id);
         } else {
             self.expanded.push(agent_id.to_string());

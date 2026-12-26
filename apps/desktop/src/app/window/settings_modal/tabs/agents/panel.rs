@@ -1,9 +1,10 @@
 //! The expanded panel of an Agents row (`settings-list-panel`). While the agent is off it holds
-//! only the CLI group and the Agent actions (`off_note`). While it is on, in these groups: Start (Name,
-//! Works like for custom agents, Command, Permission mode, Default interface for chat-capable
-//! agents, CDXC:AgentProviders 2026-08-27), Context (Claude Code's in claude_context.rs; Antigravity's,
-//! OpenCode's and Grok's Compact idle chats in idle_compaction.rs), CLI (the
-//! agent CLI controls) and Session resume hook;
+//! only the CLI group and the Agent actions (`off_note`). While it is on, Permission mode and
+//! Default model come first and the rest waits in the More settings fold (more_settings.rs), in
+//! these groups: Start (Name, Works like for custom agents, Command, Default interface for
+//! chat-capable agents, CDXC:AgentProviders 2026-08-27, Session mode), Context (Claude Code's in
+//! claude_context.rs; Antigravity's, OpenCode's and Grok's Compact idle chats in
+//! idle_compaction.rs), CLI (the agent CLI controls) and Session resume hook;
 //! then Duplicate as custom agent, Reset to defaults (built-in agents) and Delete agent (custom
 //! agents only: a built-in agent is turned off with its switch). Its rows sit inside the list
 //! inset, so they drop their own side padding and divide with hairlines.
@@ -22,6 +23,7 @@ use super::model::{
     preferred_interface_override_options, session_mode_native, session_mode_options,
     supports_accept_all, supports_chat_view,
 };
+use super::more_settings::arrange_groups;
 use super::roster::hook_detail_icon;
 use super::select::DropdownOption;
 use gpui::prelude::FluentBuilder as _;
@@ -35,7 +37,7 @@ use serde_json::{Map, Value, json};
 use std::time::Duration;
 
 /// A setting row or list item inside the panel: the row's own 20px sides are given back.
-fn panel_child(element: AnyElement) -> AnyElement {
+pub(super) fn panel_child(element: AnyElement) -> AnyElement {
     div()
         .mx(px(-ROW_PADDING_X))
         .child(element)
@@ -43,7 +45,7 @@ fn panel_child(element: AnyElement) -> AnyElement {
 }
 
 /// The small heading of a panel group.
-fn group_title(p: &SettingsPalette, title: &'static str) -> AnyElement {
+pub(super) fn group_title(p: &SettingsPalette, title: &'static str) -> AnyElement {
     div()
         .pt(px(14.0))
         .pb(px(2.0))
@@ -303,9 +305,12 @@ impl AgentsTab {
     ) -> AnyElement {
         let agent_id = agent.agent_id.clone();
         let loading = self.hook_status_loading;
+        // What an agent that is on shows first, and what names and starts it; `children` is what
+        // the More settings fold holds then, or the whole panel of an agent that is off.
+        let mut front: Vec<AnyElement> = Vec::new();
+        let mut start: Vec<AnyElement> = Vec::new();
         let mut children: Vec<AnyElement> = Vec::new();
         if agent.enabled {
-            children.push(group_title(p, "Start"));
             let name_agent = agent.clone();
             let name_input = self.inline_input(
                 p,
@@ -320,7 +325,7 @@ impl AgentsTab {
                 window,
                 cx,
             );
-            children.push(panel_child(setting_row(
+            start.push(panel_child(setting_row(
                 p,
                 SharedString::from(format!("agent-name-row-{agent_id}")),
                 RowSpec::new("Name"),
@@ -366,7 +371,7 @@ impl AgentsTab {
                     window,
                     cx,
                 );
-                children.push(panel_child(setting_row(
+                start.push(panel_child(setting_row(
                     p,
                     SharedString::from(format!("agent-works-like-row-{agent_id}")),
                     RowSpec::new("Works like").description(
@@ -398,7 +403,7 @@ impl AgentsTab {
                 window,
                 cx,
             );
-            children.push(panel_child(setting_row(
+            start.push(panel_child(setting_row(
                 p,
                 SharedString::from(format!("agent-command-row-{agent_id}")),
                 RowSpec::new("Command").description("What Ghostex runs for a new session."),
@@ -430,7 +435,7 @@ impl AgentsTab {
             );
             // An ACP agent takes the chat's own Mode menu instead.
             if !acp_agent {
-                children.push(panel_child(setting_row(
+                let row = panel_child(setting_row(
                     p,
                     SharedString::from(format!("agent-permission-row-{agent_id}")),
                     RowSpec::new("Permission mode")
@@ -438,10 +443,20 @@ impl AgentsTab {
                     None,
                     mode_select,
                     cx,
-                )));
+                ));
+                // One the agent has no choice for (the row says so) isn't worth the front.
+                if accept_supported {
+                    front.push(row);
+                } else {
+                    children.push(row);
+                }
             }
             // An ACP agent runs only in Chat View, so it has no choice to make here.
-            if !acp_agent && supports_chat_view(&agent.agent_id, agent.icon.as_deref()) {
+            // Nor while agents in the terminal are hidden (Settings > General).
+            if !acp_agent
+                && supports_chat_view(&agent.agent_id, agent.icon.as_deref())
+                && !self.panel_flag_hidden("preferredAgentInterfaceOverrides", cx)
+            {
                 let (global, overrides) = {
                     let store = self.store.read(cx);
                     (
@@ -523,7 +538,9 @@ impl AgentsTab {
                     control,
                     cx,
                 );
-                children.push(panel_child(session_mode_row));
+                if !self.panel_flag_hidden("agentSessionMode", cx) {
+                    children.push(panel_child(session_mode_row));
+                }
                 if family == "codex" {
                     let values = self.store.read(cx).values();
                     let row = toggle_field(
@@ -564,7 +581,7 @@ impl AgentsTab {
                     if options.is_empty()
                         && ghostex_gx_protocol::agent_presets::is_neon_hub(&agent.agent_id)
                     {
-                        children.push(panel_child(setting_row(
+                        front.push(panel_child(setting_row(
                             p,
                             SharedString::from(format!("agent-default-model-row-{agent_id}")),
                             RowSpec::new("Default model").description(
@@ -622,7 +639,7 @@ impl AgentsTab {
                                 },
                                 cx,
                             );
-                            children.push(panel_child(row));
+                            front.push(panel_child(row));
                         } else {
                         let save_family = model_family.clone();
                         let select = settings_select(
@@ -640,7 +657,7 @@ impl AgentsTab {
                             window,
                             cx,
                         );
-                        children.push(panel_child(setting_row(
+                        front.push(panel_child(setting_row(
                             p,
                             SharedString::from(format!("agent-default-model-row-{agent_id}")),
                             RowSpec::new("Default model").description(
@@ -690,6 +707,7 @@ impl AgentsTab {
                 let row = self.pi_messages_row(p, &agent_id, window, cx);
                 children.push(panel_child(row));
             }
+            (front, children) = arrange_groups(p, front, start, children);
         } else {
             children.push(off_note(p, &agent.name));
         }
@@ -708,8 +726,15 @@ impl AgentsTab {
             children.push(panel_child(row));
         }
         if let Some(controls) = self.render_cli_controls(p, cli_agent, window, cx) {
-            children.push(group_title(p, "CLI"));
-            children.push(controls);
+            // A CLI that is missing or whose install went wrong is what the agent needs now.
+            let first =
+                agent.enabled && self.cli_group_in_front(&agent_id, cli_agent, hook_status, cx);
+            let group = [group_title(p, "CLI"), controls];
+            if first {
+                front.splice(0..0, group);
+            } else {
+                children.extend(group);
+            }
         }
         // A Native agent's hook does not matter, so its panel says nothing about it
         // (CDXC:AgentHooks 2026-11-30 in server/src/agent_hooks/native_mode.rs).
@@ -877,6 +902,9 @@ impl AgentsTab {
             None,
             Some(actions.into_any_element()),
         )));
+        if agent.enabled {
+            children = self.with_more_settings(p, &agent_id, front, children, cx);
+        }
         let hairline = hsla(p.hairline);
         v_flex()
             .w_full()

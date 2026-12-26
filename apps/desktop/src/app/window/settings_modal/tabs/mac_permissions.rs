@@ -776,7 +776,7 @@ impl MacPermissionsTab {
         let fold = settings_fold_row(
             p,
             FoldRow {
-                id: "mac-permissions-later",
+                id: "mac-permissions-later".into(),
                 label: "macOS asks for these when they come up".into(),
                 open,
                 frame: FoldFrame::SectionRow,

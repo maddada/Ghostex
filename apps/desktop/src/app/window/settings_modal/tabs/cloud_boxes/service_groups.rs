@@ -101,7 +101,7 @@ impl CloudBoxesTab {
         settings_fold_row(
             p,
             FoldRow {
-                id: "cloud-services-fold",
+                id: "cloud-services-fold".into(),
                 label: format!("{} ({count})", tr_text("Not connected")).into(),
                 open: open || searching,
                 frame: FoldFrame::ListRow,
