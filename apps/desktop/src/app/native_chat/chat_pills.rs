@@ -541,11 +541,14 @@ impl NativeChatView {
         // hover, after its name.
         let hint = text(pill, "hint");
         let tooltip = if !hint.is_empty() {
-            Some(if !name.is_empty() && !hint.starts_with(&name) {
-                format!("{name}: {hint}")
-            } else {
-                hint
-            })
+            // Autopilot's own line names it, whatever it stands at.
+            Some(
+                if switch.is_none() && !name.is_empty() && !hint.starts_with(&name) {
+                    format!("{name}: {hint}")
+                } else {
+                    hint
+                },
+            )
         } else if row_menu || !name.is_empty() {
             Some(text(pill, "ariaLabel"))
         } else {
