@@ -211,20 +211,27 @@ impl NativeChatView {
                                         "dock-recent-restore:{key}:{idx}"
                                     )))
                                     .role(gpui::Role::Button)
+                                    .aria_label("Restore")
                                     .flex_shrink_0()
-                                    .px(px(7.0 * s))
-                                    .rounded(px(5.0 * s))
-                                    .bg(p.foreground.opacity(0.08))
-                                    .text_size(px(PROSE_SIZE * 0.88 * s))
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(p.foreground)
+                                    .size(px(dock_trail_button() * s))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .rounded(px(6.0 * s))
                                     .chat_cursor_pointer()
-                                    .hover(|style| style.bg(p.foreground.opacity(0.14)))
+                                    .hover(|style| style.bg(p.foreground.opacity(0.08)))
                                     .tooltip(|window, cx| {
-                                        crate::app::screenshot_mode::tooltip(inbox_hints::RESTORE)
-                                            .build(window, cx)
+                                        crate::app::screenshot_mode::tooltip(
+                                            inbox_hints::RESTORE_ICON,
+                                        )
+                                        .build(window, cx)
                                     })
-                                    .child("Restore")
+                                    .child(
+                                        svg()
+                                            .path("titlebar/arrow-back-up.svg")
+                                            .size(px(14.0 * s))
+                                            .text_color(p.card_muted),
+                                    )
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         cx.stop_propagation();
                                         this.invoke(restore.clone(), cx);

@@ -29,7 +29,7 @@ The user's decision (2026-12-25): "i pick main machine. and all my machines bein
 
 ## A change asked for on a phone
 
-The user's decision (2026-12-25): "The phone asks, a computer approves". `/api/meshChangeRequests` (`mesh/requests.rs`) lets a paired phone read who is in the mesh and ask for one change: Agent access on or off, remove a computer, or add one this computer is already connected to. The ask is an ordinary approval request of the kind `meshChange` and changes nothing. On Approve, the desktop app does what a click in Devices does (`device_checks/mesh_asked.rs`): the same checks against its own copy, the same presence prompt, a record it signs itself, handed to `/api/computerMesh` with the ask's id. gxserver takes that only when it does exactly what the card says.
+The user's decision (2026-12-25): "The phone asks, a computer approves". `/api/meshChangeRequests` (`mesh/requests.rs`) lets a paired phone read who is in the mesh and ask for one change: Agent access on or off, remove a computer, or add one this computer is already connected to. The ask is an ordinary approval request of the kind `meshChange` and changes nothing. On Approve, the desktop app does what a click in Devices does (`device_checks/mesh_asked.rs`): the same checks against its own copy, the same presence prompt, a record it signs itself, handed to `/api/computerMesh` with the ask's id. It can also ask to turn Fall back to Easy Connect. gxserver takes that only when it does exactly what the card says.
 
 - Only an app with an owner session answers it. A phone neither sees nor answers one, its own or another phone's; the token file can only decline.
 - An ask names the mesh's version and ends when the mesh changes, the phone cancels or isn't paired any more, or ten minutes pass. It is used once.
@@ -64,6 +64,18 @@ A call goes over one link, once. The hub is only tried when the direct connectio
 
 Each computer asks every other one each minute, and at once after a change (`mesh/sync.rs`). They compare versions first and send the records only when they differ. This runs while Agent access is off, so removals and off switches always get through. When two can't connect directly, the hub passes the encrypted bytes on; it can't read them.
 
+## When Tailscale is off or missing
+
+The user's decision (2026-12-26): Easy Connect takes over by itself, with a switch, **Fall back to Easy Connect**, on by default (`packages/pair-route/src/easy.rs`, `mesh/easy.rs`, `mesh/door.rs`, `server/src/tailcat/group.rs`).
+
+- **One switch for all of them.** A click signs a rule with the app's key. Each computer's last off and last on are kept. An off counts from anyone who was ever let in, and holds until an on names it; an on names the offs its app knew and counts only while the computer that signed it is in. So an off made on a computer that was away wins over an on that didn't know of it, whatever the clocks say. No off means on. A computer keeps asking the ones that didn't confirm the offs, also through their doors, and does nothing else there. The remover signs the on again when the computer that signed it is taken out; one that leaves by itself takes its on along.
+- **Each computer has a door**: a tailcat helper of its own, apart from the user's Easy Connect for phones, with its own keys and an allow-list of the other computers' keys. Behind it is a loopback listener that answers mesh links and nothing else, so the same TLS link with the same certificates runs inside. A computer signs its door's address and keys with the certificate of its place, and any computer may pass that on.
+- **Rules and doors are not records.** Copies from before this refuse a saved file with a kind they don't know. They travel in a part of the check-in those copies skip, and are saved in `pairing/computer-doors.json`. When that file can't be read the switch is off here until an app says otherwise. While it can't be written, a click says so and the others don't take it as confirmed.
+- **Tailscale first.** A call tries Tailscale, then the door, then the main computer the same two ways. While a door answered in the last minute calls use it first; the round every minute always tries Tailscale first, so it goes back there. A door that doesn't answer is left alone for a while, longer each time.
+- **A computer without Tailscale** has an address in its records that Tailscale never gives out (`stand_in_address`). When it gets Tailscale later, its door says where.
+- The app waits for both doors before it brings such a computer in, and says "still being set up" while a helper is downloaded or, on a Mac, built. A computer that had the switch off where it was, also in a group it isn't in any more, comes in with it on only when the user turned it on for that; otherwise the card asks, with the switch off. While the switch is off no helper is set up.
+- **In Connect a computer** an off is kept at the click (`MeshNote::easy`), signed when a computer is connected or the window closes, and never runs out. An on counts only with a computer that is connected from there.
+
 ## Offline
 
 - Computers that connect directly carry on while the hub, or any other computer, is off.
@@ -94,4 +106,5 @@ When it had many made-up computers turn a real one off, those offs stay after it
 - A computer that was removed keeps the names and Tailscale addresses it knew (`Saved::left`), with no key that opens anything.
 - A late addition from a computer that was behind puts a removed computer back in the list, switched off, and it is a member again: whoever holds its app can sign changes from it, also an on for itself. That takes a real add of it on the computer that was behind. Removing it again ends it. Records have no order, so the copies can't tell its place from a wanted one without shutting out computers it rightly added.
 - A computer whose switch nobody touched turns off when it is added again after somebody else removed an earlier place of it, or when another entry of it is removed. Its older links then stay shut until it is turned on.
-- A changed Tailscale address needs the computer to be added again.
+- A changed Tailscale address needs the computer to be added again to be reached over Tailscale. Until then its door is used, while the switch is on.
+- Every computer in the group keeps one more helper connected to the relay while the switch is on.
