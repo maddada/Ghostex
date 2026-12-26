@@ -49,6 +49,39 @@ impl HotkeyDefinition {
     }
 }
 
+/// The hotkeys Settings > Hotkeys opens on, in the order it lists them.
+///
+/// CDXC:Settings 2026-12-27 DECISION:
+/// User: "i wanna simplify ghostex a lot", and picked "A short Hotkeys page: 200 rows today. Show the 25 most used, then Show all", under "Nothing is deleted: the rest is one click or a search away." So the page opens on these 25, plus every hotkey the user changed and every one that shares its keys with another, then Show all hotkeys; a search looks through all of them, and the rail's rows open the full page. Hotkeys about agents in the terminal (agents_in_terminal.rs) never belong here: most people don't see them.
+/// SEE-ALSO: apps/desktop/src/app/window/settings_modal/tabs/hotkeys/short_list.rs.
+pub const EVERYDAY_HOTKEY_IDS: [&str; 25] = [
+    "createAgentSession",
+    "openSearch",
+    "openSessionSearchPalette",
+    "openProjectSearchPalette",
+    "openCommandPalette",
+    "focusSessionInbox",
+    "nextWaitingQuestion",
+    "focusNextSession",
+    "focusPreviousSession",
+    "renameActiveSession",
+    "sleepFocusedSession",
+    "closeFocusedSurface",
+    "reopenClosedSession",
+    "openModelPicker",
+    "toggleDictation",
+    "toggleSidebarCollapsed",
+    "toggleViewPanel",
+    "openBrowserPane",
+    "createSession",
+    "openCommandsPanel",
+    "splitMore",
+    "findInFocusedView",
+    "zoomInFocusedView",
+    "zoomOutFocusedView",
+    "openSettings",
+];
+
 /// Hotkeys that act only while one view has focus, so their chord may also belong to an app-wide
 /// hotkey without the two clashing (Settings marks no duplicate for them).
 pub const VIEW_SCOPED_HOTKEY_IDS: &[&str] = &[

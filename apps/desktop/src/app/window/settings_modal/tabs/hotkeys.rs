@@ -1,7 +1,8 @@
 //! The Hotkeys page (packages/core-ui/settings-modal/tabs/hotkeys.tsx (deleted 2026-10-01)): the six sections of
 //! `HOTKEY_SETTINGS_SECTIONS`, one recorder per action (duplicates marked), the Jump to Project
 //! and Skip sleeping sessions toggles, and Reset Hotkeys. The same top search filters the rows
-//! (`rail::hotkey_section_searches`), and the rail jumps to a section by its id.
+//! (`rail::hotkey_section_searches`), and the rail jumps to a section by its id. The page opens on
+//! a short list of them (hotkeys/short_list.rs); a search and the rail's rows show the rest.
 use super::super::super::native_modal_kit::*;
 use super::super::catalog::settings_catalog;
 use super::super::fields::{
@@ -28,6 +29,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
+mod short_list;
 mod swipe;
 
 const HOTKEYS_MODULE: &str = super::super::catalog::module::HOTKEYS;
@@ -248,8 +250,17 @@ pub(crate) struct HotkeysTab {
 impl HotkeysTab {
     fn new(store: Entity<SettingsStore>, cx: &mut Context<Self>) -> Self {
         cx.observe(&store, |_, _, cx| cx.notify()).detach();
-        let preview_recording =
-            store.read(cx).request().preview_state.as_deref() == Some("hotkeys-recording");
+        let preview_state = store.read(cx).request().preview_state.clone();
+        let preview_recording = preview_state.as_deref() == Some("hotkeys-recording");
+        store.update(cx, |store, _| {
+            if preview_recording || preview_state.as_deref() == Some("hotkeys-all") {
+                store.open_advanced_fold(SettingsTabId::Hotkeys);
+            }
+            // The short list opens at its top: the remembered position is the full page's.
+            if !store.advanced_fold_open(SettingsTabId::Hotkeys) {
+                store.take_scroll_restore(SettingsTabId::Hotkeys);
+            }
+        });
         // Whether macOS takes Dictate's Ctrl+Alt+Space for input sources (the note under its row).
         if cfg!(target_os = "macos") {
             super::super::store::post_store_message(
@@ -758,12 +769,24 @@ impl Render for HotkeysTab {
             self.terminal_fallbacks(cx).into_iter().collect();
         let mut blocks: Vec<PageBlock> = Vec::new();
         let mut any_visible = false;
+        let show_all = searching || self.shows_all(&searches, cx);
+        let mut short: Vec<HotkeyRowSpec> = Vec::new();
+        let mut count = 0;
+        if show_all && !searching {
+            blocks.push(PageBlock::section(
+                short_list::FULL_LIST_ANCHOR,
+                self.show_all_button(&p, true, 0, cx),
+            ));
+        }
         for (section_id, title, result) in &searches {
             if !should_show_section(result, None) {
                 continue;
             }
             any_visible = true;
             if section_id == ghostex_settings_catalog::swipe_keys::SECTION_ID {
+                if !show_all && !self.swipe_keys_changed(cx) {
+                    continue;
+                }
                 let rows = self.swipe_rows(&p, result, &hidden_flags, window, cx);
                 blocks.extend(
                     settings_section(&p, title.clone(), None, None, rows)
@@ -836,6 +859,15 @@ impl Render for HotkeysTab {
                     specs.push(HotkeyRowSpec::SkipSleeping);
                 }
             }
+            if !show_all {
+                count += specs.len();
+                specs.retain(|spec| self.in_short_list(spec));
+                // The Terminal focused keys are a table of their own, so a changed one keeps its
+                // section's name.
+                if !terminal_section {
+                    short.append(&mut specs);
+                }
+            }
             if specs.is_empty() {
                 continue;
             }
@@ -853,6 +885,19 @@ impl Render for HotkeysTab {
                         .map(|section| PageBlock::section(section_id.clone(), section)),
                 );
             }
+        }
+        if !show_all {
+            self.sort_short_list(&mut short);
+            let rows: Vec<AnyElement> = short
+                .iter()
+                .map(|spec| self.render_row_spec(&p, spec, cx))
+                .collect();
+            blocks.splice(
+                0..0,
+                settings_section(&p, short_list::SHORT_LIST_TITLE, None, None, rows)
+                    .map(|section| PageBlock::section(short_list::SHORT_LIST_ANCHOR, section)),
+            );
+            blocks.push(PageBlock::plain(self.show_all_button(&p, false, count, cx)));
         }
         if !searching {
             let rows = vec![
