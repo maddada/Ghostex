@@ -280,8 +280,6 @@ impl GhostexGpuiApp {
                         });
                     self.restart_gpui_remote_gxserver_presentation_stream(
                         remote_machine_id.clone(),
-                        gpui_remote_gxserver_presentation_client_id(remote_machine_id.as_str()),
-                        None,
                         cx,
                     );
                     // Its Ghostex version and update, for the machine tab and Settings > Devices (app_update.rs).

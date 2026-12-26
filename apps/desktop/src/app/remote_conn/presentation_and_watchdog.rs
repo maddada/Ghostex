@@ -77,8 +77,6 @@ impl GhostexGpuiApp {
     pub(crate) fn restart_gpui_remote_gxserver_presentation_stream(
         &mut self,
         remote_machine_id: String,
-        client_id: String,
-        last_revision: Option<u64>,
         cx: &mut gpui::Context<Self>,
     ) -> bool {
         if !self
@@ -109,8 +107,6 @@ impl GhostexGpuiApp {
             target,
             generation,
             cancel,
-            client_id,
-            last_revision,
             cx,
         );
         true
@@ -122,25 +118,17 @@ impl GhostexGpuiApp {
         target: GpuiRemoteGxserverRequestTarget,
         generation: u64,
         cancel: Arc<AtomicBool>,
-        client_id: String,
-        last_revision: Option<u64>,
         cx: &mut gpui::Context<Self>,
     ) {
         /*
         CDXC:RemoteMachines 2026-06-24-19:54:
-        A connected remote machine needs the same live gxserver presentation contract as local GPUI, but CEF must not receive remote base URLs or bearer tokens. Rust opens `/api/events` through the localhost SSH tunnel, subscribes with the shared sidebar client id, and forwards only sanitized snapshot/delta payloads. A terminal stream failure enters the shared broken-status funnel, which tears down the stale tunnel before the sidebar schedules a full reconnect.
+        A connected remote machine keeps one quiet event stream open through its localhost SSH tunnel as a sign of life (websocket_presentation.rs). A terminal stream failure enters the shared broken-status funnel, which tears down the stale tunnel before the sidebar schedules a full reconnect.
         */
         let (tx, mut rx) = mpsc::unbounded::<GpuiRemoteGxserverPresentationStreamMessage>();
         let background = cx.background_executor().clone();
         background
             .spawn(async move {
-                gpui_remote_gxserver_presentation_stream_loop(
-                    target,
-                    cancel,
-                    tx,
-                    client_id,
-                    last_revision,
-                );
+                gpui_remote_gxserver_presentation_stream_loop(target, cancel, tx);
             })
             .detach();
         cx.spawn(async move |this, cx| {
