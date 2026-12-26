@@ -19,6 +19,7 @@ use serde_json::Value;
 
 use super::bar::{GAP, text_width};
 use super::chats::shell_id;
+use super::middle_click::BarButton;
 use super::stage::IslandsStage;
 use crate::GhostexGpuiApp;
 use crate::app::consts::{TITLEBAR_BUTTON_HORIZONTAL_PADDING, WORKAREA_HEADER_COMPACT_WIDTH};
@@ -60,6 +61,9 @@ pub(super) struct DrawnBar {
     pub(super) more: MenuOwner,
     /// Where each of its tabs is.
     pub(super) tabs: Rc<RefCell<Vec<(usize, Bounds<Pixels>)>>>,
+    /// Where it is itself, and what in it a middle click leaves alone (middle_click.rs).
+    pub(super) place: MenuOwner,
+    pub(super) buttons: Rc<RefCell<Vec<BarButton>>>,
 }
 
 /// A row that waits for its pane to stand still, for what it opens hangs from the pane's bar.

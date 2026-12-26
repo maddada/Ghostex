@@ -106,6 +106,8 @@ pub(crate) struct IslandsStage {
     pub(super) place: Place,
     pub(super) driver: Driver,
     pub(super) held: Option<Hold>,
+    /// The pane whose bar the middle button went down on.
+    pub(super) middle_pressed: Option<TileId>,
     /// The sidebar's row that is over the strip.
     pub(super) carried: Option<Carried>,
     /// The Escape being handled let go of something, which is all it does.
@@ -173,6 +175,7 @@ impl IslandsStage {
             place: Place::default(),
             driver: Driver::new(),
             held: None,
+            middle_pressed: None,
             carried: None,
             escape_used: false,
             hovered_tab: None,

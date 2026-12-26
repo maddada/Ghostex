@@ -85,8 +85,11 @@ pub(super) fn listen(stage: &Entity<IslandsStage>, lid: Hitbox, window: &mut Win
     let entity = stage.clone();
     window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
         if phase == DispatchPhase::Capture
-            && event.button == MouseButton::Left
-            && entity.update(cx, |stage, cx| stage.release(event.position, window, cx))
+            && entity.update(cx, |stage, cx| match event.button {
+                MouseButton::Left => stage.release(event.position, window, cx),
+                MouseButton::Middle => stage.middle_release(event.position, cx),
+                _ => false,
+            })
         {
             take(window, cx);
         }
@@ -245,6 +248,7 @@ impl IslandsStage {
         self.catch_up();
         self.scene.finish_pinch();
         self.scene.stop_coasting();
+        self.middle_pressed = None;
         let at = on_stage(event.position, self.origin);
         let hit = self.scene.hit(at);
         let left = event.button == MouseButton::Left;
@@ -297,6 +301,11 @@ impl IslandsStage {
                         cx.emit(CloseAsked(Action::CloseTab(tile, tab)));
                     }
                     return !whole;
+                }
+                if event.button == MouseButton::Middle
+                    && self.middle_press(tile, whole, event.position)
+                {
+                    return true;
                 }
                 let focused = |stage: &Self| stage.scene.focused().map(|tile| tile.id);
                 let before = focused(self);
