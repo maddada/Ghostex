@@ -1161,6 +1161,7 @@ mod tests {
                         "Window & Layout",
                         "Sidebar",
                         "Sessions",
+                        "Flow",
                         "Broadcast Mode"
                     ]
                 ),
