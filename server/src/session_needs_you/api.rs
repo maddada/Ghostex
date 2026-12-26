@@ -1501,6 +1501,7 @@ fn changed_with_sync(
     record: &NeedsYouRecord,
 ) -> crate::notification_feed::screen_target::SyncResult {
     remember(project_id, session_id, record);
+    crate::inbox_list::hurry();
     let sync =
         super::window::sync_after_needs_you_change(state, db, project_id, session_id, record);
     crate::server::republish_session_chat(state, project_id, session_id);

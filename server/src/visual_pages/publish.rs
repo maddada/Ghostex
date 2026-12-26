@@ -276,6 +276,33 @@ fn publish_page_detailed(
     route_worker_to_coordinator: bool,
     replaces: &[String],
 ) -> Result<PublishOutcome, PublishError> {
+    let outcome = store_published_page(
+        state,
+        caller,
+        title,
+        html,
+        session_ref,
+        source,
+        awaits_seen,
+        route_worker_to_coordinator,
+        replaces,
+    )?;
+    crate::inbox_list::hurry();
+    Ok(outcome)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn store_published_page(
+    state: &Arc<AppState>,
+    caller: Option<&crate::security::Principal>,
+    title: &str,
+    html: &str,
+    session_ref: Option<&str>,
+    source: Option<&std::path::Path>,
+    awaits_seen: bool,
+    route_worker_to_coordinator: bool,
+    replaces: &[String],
+) -> Result<PublishOutcome, PublishError> {
     // Here too, so an older `ghostex` or another computer's page cannot get past it.
     if let Some(refusal) = super::doubled_page_refusal(html) {
         return Err(PublishError::Refused(refusal));
