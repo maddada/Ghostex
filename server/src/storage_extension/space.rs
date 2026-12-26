@@ -548,24 +548,26 @@ fn live_page_items(state: &AppState) -> Vec<Candidate> {
             .get(id)
             .cloned()
             .unwrap_or_else(|| "Projects no longer here".to_string());
-        let mut add =
-            |path: &str, title: String, detail: String, group: &crate::visual_pages::space::PageGroup| {
-                items.push(Candidate {
-                    group: LIVE_PAGES,
-                    item: SpaceItem {
-                        path: format!("{path}{id}"),
-                        title,
-                        detail,
-                        kind: SpaceKind::LivePages,
-                        bytes: group.bytes,
-                        last_used_ms: group.newest_ms,
-                        removable: path == LIVE_PAGES_PATH,
-                    },
-                    removal: Removal::LivePages {
-                        project_id: id.clone(),
-                    },
-                });
-            };
+        let mut add = |path: &str,
+                       title: String,
+                       detail: String,
+                       group: &crate::visual_pages::space::PageGroup| {
+            items.push(Candidate {
+                group: LIVE_PAGES,
+                item: SpaceItem {
+                    path: format!("{path}{id}"),
+                    title,
+                    detail,
+                    kind: SpaceKind::LivePages,
+                    bytes: group.bytes,
+                    last_used_ms: group.newest_ms,
+                    removable: path == LIVE_PAGES_PATH,
+                },
+                removal: Removal::LivePages {
+                    project_id: id.clone(),
+                },
+            });
+        };
         if project.removable.pages > 0 {
             let newest = match days_ago(project.removable.newest_ms) {
                 0 => "newest from today".to_string(),
