@@ -106,8 +106,14 @@ impl Scene {
                 .strips
                 .get(&coast.lane)
                 .is_none_or(|strip| strip.cam.settled());
-        if there || self.coast_now().is_none() {
+        let gone = self.coast_now().is_none();
+        if there || gone {
             self.coast = None;
+        }
+        // Something was opened or picked while fingers rest on the strip they caught: it goes there.
+        if gone && self.swipe.caught.is_some() {
+            self.end_coast();
+            self.relayout(true);
         }
     }
 
@@ -166,8 +172,12 @@ impl Scene {
     }
 
     /// The fingers left without a swipe: the strip settles at the stop nearest to where they held it.
+    /// Something picked meanwhile has it instead.
     pub(crate) fn let_strip_go(&mut self, id: LaneId) {
-        if let Some((col, stop)) = self.nearest_stop(id) {
+        if self.coast_now().is_none() {
+            self.end_coast();
+            self.relayout(true);
+        } else if let Some((col, stop)) = self.nearest_stop(id) {
             self.send_strip(id, col, stop, 0.0);
         }
     }
@@ -211,7 +221,10 @@ impl Scene {
             .swipe
             .base
             .or_else(|| tile.map(|tile| Base { tile, rest }));
-        self.focus_column(id, col);
+        let to = self.focus_column(id, col);
+        if let (Some(coast), Some(to)) = (&mut self.coast, to) {
+            coast.to = to;
+        }
         self.refocus();
         true
     }

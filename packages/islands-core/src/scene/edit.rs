@@ -225,6 +225,7 @@ impl Scene {
     /// focus there, or in a lane of its own.
     pub fn open(&mut self, content: Content, row: &Row) {
         self.drag_cancel();
+        self.end_coast();
         self.unblur();
         self.leave_overview();
         self.recall(|l| l.id == row.lane || l.place(content.id).is_some());
