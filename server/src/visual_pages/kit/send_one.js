@@ -46,8 +46,13 @@ function sendOne(questions,host){
   }
   function titleOf(fold){
     var h=fold.node!==fold.qs[0].el&&Array.prototype.filter.call(fold.node.querySelectorAll("h2,h3,h4,h5"),function(h){return !h.closest("gx-question,details");})[0];
-    if(h){h=h.cloneNode(true);Array.prototype.forEach.call(h.querySelectorAll("button"),function(b){b.remove();});}
+    if(h){h=h.cloneNode(true);Array.prototype.forEach.call(h.querySelectorAll("button,.gx-n"),function(b){b.remove();});}
     return h&&h.textContent.replace(/\s+/g," ").trim()||questionText(fold.qs[0]);
+  }
+  /* The number the folded card had on the page (kit/section_numbers.js). */
+  function numberOf(fold){
+    var h=fold.node!==fold.qs[0].el&&fold.node.querySelector(":scope [data-gx-n]:is(h2,h3,h4,h5)"),n=(h||fold.qs[0].el).getAttribute("data-gx-n");
+    return n&&!(h&&h.hasAttribute("data-gx-own"))?el("span","gx-n",n+" "):"";
   }
   function questionText(q){return q.el.querySelector(".gx-q-title").textContent.replace(/\s+/g," ").trim();}
   /* A fold of several questions says how the one furthest behind is doing. */
@@ -68,7 +73,7 @@ function sendOne(questions,host){
     var what=el("button","gx-one-what"),side=el("div","gx-one-side"),shown=el("span","gx-one-state gx-one-"+state,ONE_STATES[state]||ONE_STATES.sent);
     what.type="button";what.setAttribute("aria-expanded",fold.open?"true":"false");
     if(fold.open)what.append(el("span",null,"Hide the card"));
-    else{what.setAttribute("data-gx-tip","Show the card");what.append(el("b",null,titleOf(fold)),el("span",null,words(fold)));}
+    else{what.setAttribute("data-gx-tip","Show the card");var name=el("b",null,titleOf(fold));name.prepend(numberOf(fold));what.append(name,el("span",null,words(fold)));}
     what.addEventListener("click",function(){place.keep(function(){fold.open=!fold.open;draw();},{at:place.edge(fold.node,"top")});});
     side.append(shown);shown.setAttribute("role","status");
     if(state==="working"&&card.thread)side.append(link(card.thread.url,card.thread.title||"Open the thread"));

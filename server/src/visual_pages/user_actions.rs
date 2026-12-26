@@ -1638,7 +1638,7 @@ fn named_sections_line(dir: &std::path::Path, id: &str, note: &str) -> Option<St
     (!named.is_empty()).then(|| {
         format!(
             "\nOn this page: {}.\nPublish the new version with: ",
-            escape_attr(&named.join("; "))
+            named.join("; ").replace('<', "&lt;")
         )
     })
 }
