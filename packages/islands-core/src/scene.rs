@@ -7,6 +7,7 @@
 
 mod back;
 mod beside;
+mod coast;
 mod drag;
 mod edit;
 mod follow;
@@ -25,7 +26,8 @@ use crate::geom::*;
 use crate::layout::{LaneLayout, lane_layout};
 use crate::metrics::*;
 use crate::model::*;
-use crate::spring::{FADE, GEOM, Spring, TRAVEL};
+use crate::spring::{FADE, GEOM, Params, Spring, TRAVEL};
+use coast::Coast;
 use std::collections::HashMap;
 
 /// The strip never gets narrower than this.
@@ -243,6 +245,7 @@ pub struct Scene {
     /// The last click on a gap took the focus away.
     pub(crate) gap_blurred: bool,
     pub(crate) swipe: Swipe,
+    pub(crate) coast: Option<Coast>,
     /// What the user took to another lane (`take_moved`).
     pub(crate) moved: Vec<ContentId>,
     /// Where things stood in the lanes they were taken out of (`note_left`).
@@ -289,6 +292,7 @@ impl Scene {
             resized: false,
             gap_blurred: false,
             swipe: Swipe::default(),
+            coast: None,
             moved: Vec::new(),
             left: Vec::new(),
             started: false,
@@ -367,6 +371,9 @@ impl Scene {
         if self.unfocused || self.in_overview() {
             return None;
         }
+        if let Some(tile) = self.keeps_focus() {
+            return Some(tile);
+        }
         self.lanes.current()?.focused()
     }
 
@@ -444,6 +451,9 @@ impl Scene {
                 } else {
                     layout.cam_for(lane.focus.col, cam)
                 };
+                if to != strip.cam.target || self.coast.is_none() {
+                    strip.cam.params = GEOM;
+                }
                 // A lane out of sight has no reason to be on its way.
                 if sideways == Motion::Follow || (rank != current && self.overview.value == 0.0) {
                     strip.cam.follow(to)
@@ -498,9 +508,11 @@ impl Scene {
 
     /// Points the focus highlight at the focused island; in the overview the keys walk it.
     fn refocus(&mut self) {
-        let focused = (!self.unfocused || self.in_overview())
-            .then(|| self.lanes.current()?.focused().map(|t| t.id))
-            .flatten();
+        let focused = match self.in_overview() {
+            true => self.lanes.current().and_then(|lane| lane.focused()),
+            false => self.focused(),
+        };
+        let focused = focused.map(|tile| tile.id);
         for (id, anim) in &mut self.tiles {
             anim.focus.to((Some(*id) == focused) as u8 as f32);
         }
@@ -569,6 +581,9 @@ impl Scene {
                 moving |= strip.cam.step(dt);
             }
         }
+        // Fingers that stop fast ones let what is under them wake, which takes one more frame.
+        moving |= self.fingers_fly();
+        self.coast_arrives();
         for tile in self.lanes.list().iter().flat_map(|l| l.tiles()) {
             if let Some(anim) = self.tiles.get_mut(&tile.id) {
                 moving |= anim.step(dt);

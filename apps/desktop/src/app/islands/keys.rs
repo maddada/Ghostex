@@ -114,6 +114,7 @@ impl GhostexGpuiApp {
         }
         let stage = self.islands_stage(cx);
         if action == Action::Close {
+            stage.update(cx, |stage, _| stage.scene.take_over());
             // Named, so it is still this one after a question.
             let focused = stage.read(cx).scene.lanes.current();
             let focused = focused.and_then(|lane| lane.focused());
@@ -160,7 +161,10 @@ impl GhostexGpuiApp {
     pub(super) fn islands_go_to(&mut self, content: ContentId, cx: &mut Context<Self>) {
         self.islands_uncover();
         let stage = self.islands_stage(cx);
-        stage.update(cx, |stage, cx| stage.focus_content(content, cx));
+        stage.update(cx, |stage, cx| {
+            stage.scene.end_coast();
+            stage.focus_content(content, cx);
+        });
         self.islands_reconcile(cx);
         self.islands_hand_over_keyboard();
     }

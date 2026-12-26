@@ -10,6 +10,7 @@ impl Scene {
         if self.drag.is_some() {
             return false;
         }
+        self.take_over();
         if !matches!(action, ToggleOverview) {
             self.unblur();
         }

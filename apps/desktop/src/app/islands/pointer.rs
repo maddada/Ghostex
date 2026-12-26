@@ -241,6 +241,7 @@ impl IslandsStage {
     ) -> bool {
         self.catch_up();
         self.scene.finish_pinch();
+        self.scene.stop_coasting();
         let at = on_stage(event.position, self.origin);
         let hit = self.scene.hit(at);
         let left = event.button == MouseButton::Left;

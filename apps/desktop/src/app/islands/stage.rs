@@ -489,7 +489,12 @@ impl IslandsStage {
             .islands
             .iter()
             .filter(|island| !island.closing)
-            .filter_map(|island| Some(self.scene.lanes.tile(island.tile)?.content().id))
+            .filter_map(|island| {
+                let id = self.scene.lanes.tile(island.tile)?.content().id;
+                // What a swipe only flies past is not woken.
+                let wakes = self.on_screen.contains(&id) || !self.scene.comes_by(island.tile);
+                wakes.then_some(id)
+            })
             .collect::<BTreeSet<_>>();
         if self.driver.moving {
             let open = |id: &&ContentId| self.scene.lanes.place(**id).is_some();
@@ -507,8 +512,10 @@ impl IslandsStage {
             focused,
             zoomed: self.scene.away_from_lane(),
         });
-        // While a gap is dragged the strip shifts with every step; where it ends up counts.
-        if whereabouts != self.whereabouts && self.held.is_none() {
+        // While a gap is dragged the strip shifts with every step, and after a swipe it coasts;
+        // where it ends up counts.
+        let settled = self.held.is_none() && !self.scene.coasting();
+        if whereabouts != self.whereabouts && settled {
             self.whereabouts = whereabouts;
             self.changed = true;
         }
