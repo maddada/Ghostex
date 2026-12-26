@@ -12,9 +12,10 @@ use std::time::SystemTime;
 
 use serde_json::Value;
 
-/// How much of the transcript's end is read: an idle compaction writes about 140 KB of rows
-/// (the summary and the re-announced skills, tools and files).
-const TAIL_BYTES: u64 = 512 * 1024;
+/// How much of the transcript's end is read, a little first: while an agent works its newest row
+/// already answers. An idle compaction writes about 140 KB of rows (the summary and the
+/// re-announced skills, tools and files).
+const TAILS: [u64; 3] = [16 * 1024, 128 * 1024, 512 * 1024];
 
 type Stamp = (u64, Option<SystemTime>);
 
@@ -48,7 +49,7 @@ pub fn idle_compacted_after_turn_end(session: &Value) -> bool {
             return answer;
         }
     }
-    let answer = read_tail(&path, stamp.0).is_some_and(|tail| ends_with_idle_compaction(&tail));
+    let answer = reads_idle_compaction(&path, stamp.0);
     if let Ok(mut answers) = answers().lock() {
         if answers.len() > 512 {
             answers.clear();
@@ -63,13 +64,27 @@ pub fn idle_compacted_after_turn_end(session: &Value) -> bool {
 pub(crate) fn transcript_ends_with_idle_compaction(path: &Path) -> bool {
     std::fs::metadata(path)
         .ok()
-        .and_then(|metadata| read_tail(path, metadata.len()))
-        .is_some_and(|tail| ends_with_idle_compaction(&tail))
+        .is_some_and(|metadata| reads_idle_compaction(path, metadata.len()))
 }
 
-fn read_tail(path: &Path, length: u64) -> Option<String> {
+fn reads_idle_compaction(path: &Path, length: u64) -> bool {
+    for tail in TAILS {
+        let Some(text) = read_tail(path, length, tail) else {
+            return false;
+        };
+        if let Some(answer) = ends_with_idle_compaction(&text) {
+            return answer;
+        }
+        if tail >= length {
+            break;
+        }
+    }
+    false
+}
+
+fn read_tail(path: &Path, length: u64, tail: u64) -> Option<String> {
     let mut file = std::fs::File::open(path).ok()?;
-    file.seek(SeekFrom::Start(length.saturating_sub(TAIL_BYTES)))
+    file.seek(SeekFrom::Start(length.saturating_sub(tail)))
         .ok()?;
     let mut bytes = Vec::new();
     file.read_to_end(&mut bytes).ok()?;
@@ -78,8 +93,8 @@ fn read_tail(path: &Path, length: u64) -> Option<String> {
 
 /// Walks the rows from the newest: after the compaction only its own rows may follow (attachments,
 /// the compact summary, meta rows, Claude's notices), and the newest turn row before its
-/// `compact_boundary` must be the end of a turn.
-fn ends_with_idle_compaction(tail: &str) -> bool {
+/// `compact_boundary` must be the end of a turn. `None` when `tail` holds no row that decides.
+fn ends_with_idle_compaction(tail: &str) -> Option<bool> {
     let mut boundary_seen = false;
     for line in tail.lines().rev() {
         if ![
@@ -114,7 +129,7 @@ fn ends_with_idle_compaction(tail: &str) -> bool {
             "system"
                 if boundary_seen && matches!(subtype, "turn_duration" | "stop_hook_summary") =>
             {
-                return true;
+                return Some(true);
             }
             "system" => {}
             "assistant" if boundary_seen => {
@@ -122,23 +137,23 @@ fn ends_with_idle_compaction(tail: &str) -> bool {
                 let stop_reason = message
                     .and_then(|message| message.get("stop_reason"))
                     .and_then(Value::as_str);
-                return matches!(
+                return Some(matches!(
                     stop_reason,
                     Some("end_turn" | "stop_sequence" | "max_tokens")
-                );
+                ));
             }
-            "assistant" => return false,
+            "assistant" => return Some(false),
             "user" => {
                 let injected = row.get("isMeta") == Some(&Value::Bool(true))
                     || row.get("isVisibleInTranscriptOnly") == Some(&Value::Bool(true));
                 if !injected {
                     // A prompt or a tool's result: a turn after the compaction, or the one it
                     // compacted in the middle of.
-                    return false;
+                    return Some(false);
                 }
             }
             _ => {}
         }
     }
-    false
+    None
 }

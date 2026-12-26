@@ -19,6 +19,7 @@ use crate::{
         },
     },
     server::AppState,
+    session_chat_history_facts::{history_facts, Newest, Window},
 };
 use chrono::{DateTime, Utc};
 use serde_json::{json, Value};
@@ -97,40 +98,52 @@ struct TranscriptLogin {
     replied_at: Option<i64>,
 }
 
-fn read_transcript(text: &str) -> TranscriptLogin {
-    let mut found = TranscriptLogin::default();
-    for line in text.lines() {
-        let Ok(record) = serde_json::from_str::<Value>(line) else {
-            continue;
-        };
-        if record["isSidechain"] == true {
-            continue;
-        }
+/// The same two as the history file's rows give them (session_chat_history_facts.rs).
+#[derive(Clone, Default)]
+pub(crate) struct LoginFacts {
+    expired_at: Newest<i64>,
+    replied_at: Newest<i64>,
+}
+
+impl LoginFacts {
+    pub(crate) fn row(&mut self, at: u64, record: &Value) {
         let Some(timestamp) = crate::session_chat::parse_timestamp(record.get("timestamp")) else {
-            continue;
+            return;
         };
-        if transcript_record_login_expired(&record) {
-            found.expired_at = Some(timestamp);
-        } else {
-            let payload = &record["payload"];
-            let claude_reply = record["type"] == "assistant"
-                && record["isApiErrorMessage"] != true
-                && record["message"]["model"]
-                    .as_str()
-                    .is_some_and(|model| model != "<synthetic>");
-            let codex_reply = (record["type"] == "response_item"
-                && payload["type"] == "message"
-                && payload["role"] == "assistant")
-                || (record["type"] == "event_msg" && payload["type"] == "agent_message")
-                || (record["type"] == "event_msg"
-                    && payload["type"] == "item_completed"
-                    && payload["item"]["type"] == "AgentMessage");
-            if claude_reply || codex_reply {
-                found.replied_at = Some(timestamp);
-            }
+        if transcript_record_login_expired(record) {
+            self.expired_at.set(at, timestamp);
+            return;
+        }
+        let payload = &record["payload"];
+        let claude_reply = record["type"] == "assistant"
+            && record["isApiErrorMessage"] != true
+            && record["message"]["model"]
+                .as_str()
+                .is_some_and(|model| model != "<synthetic>");
+        let codex_reply = (record["type"] == "response_item"
+            && payload["type"] == "message"
+            && payload["role"] == "assistant")
+            || (record["type"] == "event_msg" && payload["type"] == "agent_message")
+            || (record["type"] == "event_msg"
+                && payload["type"] == "item_completed"
+                && payload["item"]["type"] == "AgentMessage");
+        if claude_reply || codex_reply {
+            self.replied_at.set(at, timestamp);
         }
     }
-    found
+
+    fn login(&self, window: Window) -> TranscriptLogin {
+        TranscriptLogin {
+            expired_at: self.expired_at.get(window).copied(),
+            replied_at: self.replied_at.get(window).copied(),
+        }
+    }
+}
+
+#[cfg(test)]
+fn read_transcript(text: &str) -> TranscriptLogin {
+    let (facts, window) = crate::session_chat_history_facts::HistoryFacts::of_text(text);
+    facts.login.login(window)
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -222,7 +235,8 @@ fn supports_login_expired(provider: Provider) -> bool {
     matches!(provider, Provider::Claude | Provider::Codex)
 }
 
-fn transcript_tail(session: &Value, provider: Provider) -> Option<String> {
+/// BLOCKING (`history_facts`).
+fn transcript_login(session: &Value, provider: Provider) -> Option<TranscriptLogin> {
     let agent_id = match provider {
         Provider::Claude => "claude",
         Provider::Codex => "codex",
@@ -237,7 +251,7 @@ fn transcript_tail(session: &Value, provider: Provider) -> Option<String> {
             .pointer("/runtimeSettings/agentSessionPath")
             .and_then(Value::as_str),
     )?;
-    crate::session_chat_options::transcript_tail_text(&path).ok()
+    history_facts(&path, |facts, window| facts.login.login(window))
 }
 
 /// Recovery-pass step for one running session: marks its account when the session shows the
@@ -290,7 +304,7 @@ fn observe(
     {
         return Ok(());
     }
-    let Some(text) = transcript_tail(old, provider) else {
+    let Some(transcript) = transcript_login(old, provider) else {
         return Ok(());
     };
     let since = millis(
@@ -299,13 +313,7 @@ fn observe(
     )
     .unwrap_or(i64::MIN);
     let confirmed_at = millis(pre_confirmed_raw.as_deref()).max(reading_at(&id));
-    let Some(change) = decide(
-        &read_transcript(&text),
-        since,
-        marked_at,
-        confirmed_at,
-        card,
-    ) else {
+    let Some(change) = decide(&transcript, since, marked_at, confirmed_at, card) else {
         return Ok(());
     };
     let _gate = state.accounts.mutation_gate();
@@ -519,7 +527,7 @@ fn unanswered_error(
     if disabled::written_by_other_login(state, registry, session, &account.id) {
         return None;
     }
-    let found = read_transcript(&transcript_tail(session, account.provider)?);
+    let found = transcript_login(session, account.provider)?;
     let since = millis(
         session
             .pointer("/runtimeSettings/accountSuppressedUsageNoticeAt")

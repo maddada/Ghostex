@@ -6,7 +6,9 @@ use std::{
 use serde_json::Value;
 
 use crate::{
-    domain::DomainRepository, lru_map::LruMap, session_chat_notice::SessionChatTerminalNotice,
+    domain::DomainRepository,
+    session_chat_history_facts::{history_facts, Newest, Window},
+    session_chat_notice::SessionChatTerminalNotice,
 };
 
 struct ClearedNotice {
@@ -119,9 +121,6 @@ pub(crate) fn refresh(
     ) else {
         return;
     };
-    let Some(stamp) = crate::session_chat_options::TranscriptStamp::read(&path) else {
-        return;
-    };
     let Some(observed_at) = chrono::DateTime::parse_from_rfc3339(&notice.detected_at)
         .ok()
         .map(|t| t.timestamp_millis())
@@ -129,16 +128,8 @@ pub(crate) fn refresh(
         return;
     };
     let detail = notice.detail.as_deref();
-    let scan = match cached_scan(&path, &stamp, detail) {
-        Some(scan) => scan,
-        None => {
-            let Ok(text) = crate::session_chat_options::transcript_tail_text(&path) else {
-                return;
-            };
-            let scan = scan_transcript(&text, detail);
-            remember_scan(path, stamp, detail, scan);
-            scan
-        }
+    let Some(scan) = history_facts(&path, |facts, window| facts.notice.scan(window, detail)) else {
+        return;
     };
     let TranscriptScan {
         response_at,
@@ -243,12 +234,8 @@ fn lift_switch_suppression_after(
     let _ = crate::accounts::endpoint::update_session(repository, row, runtime);
 }
 
-/// BLOCKING (a bounded transcript tail read, kept while the file is unchanged). When the agent last
-/// answered and when it last recorded a usage limit, in milliseconds.
+/// BLOCKING (`history_facts`). When the agent last answered and when it last recorded a usage limit, in milliseconds.
 fn answer_and_limit(session: &Value) -> Option<(Option<i64>, Option<i64>)> {
-    static MEMO: std::sync::LazyLock<
-        crate::file_memo::FileMemo<Option<(Option<i64>, Option<i64>)>>,
-    > = std::sync::LazyLock::new(crate::file_memo::FileMemo::new);
     let agent = crate::session_chat_follower::session_chat_agent_for_session(session);
     let path = crate::session_chat::resolve_session_chat_transcript_path(
         crate::session_chat::resolve_session_chat_transcript_agent(agent.as_deref())?,
@@ -259,10 +246,9 @@ fn answer_and_limit(session: &Value) -> Option<(Option<i64>, Option<i64>)> {
             .pointer("/runtimeSettings/agentSessionPath")
             .and_then(Value::as_str),
     )?;
-    MEMO.get_or_read(&path, || {
-        let text = crate::session_chat_options::transcript_tail_text(&path).ok()?;
-        let scan = scan_transcript(&text, None);
-        Some((scan.response_at, scan.usage_limit_error_at))
+    history_facts(&path, |facts, window| {
+        let scan = facts.notice.scan(window, None);
+        (scan.response_at, scan.usage_limit_error_at)
     })
 }
 
@@ -294,24 +280,45 @@ struct TranscriptScan {
     sign_in_error_at: Option<i64>,
 }
 
-/// `detail` is the notice's detail text, which an error record must quote to count as this error.
-fn scan_transcript(text: &str, detail: Option<&str>) -> TranscriptScan {
-    let mut response_at = None;
-    let mut error_at = None;
-    let mut usage_limit_error_at = None;
-    let mut account_disabled_error_at = None;
-    let mut sign_in_error_at = None;
-    for line in text.lines() {
-        let Ok(record) = serde_json::from_str::<Value>(line) else {
-            continue;
-        };
-        if record["isSidechain"] == true {
-            continue;
+/// What the history file's rows say about notices (session_chat_history_facts.rs).
+#[derive(Clone, Default)]
+pub(crate) struct NoticeFacts {
+    response_at: Newest<i64>,
+    /// When each error was last recorded, by its message, with the place of its row.
+    errors: HashMap<String, (u64, i64)>,
+    usage_limit_error_at: Newest<i64>,
+    account_disabled_error_at: Newest<i64>,
+    sign_in_error_at: Newest<i64>,
+}
+
+impl NoticeFacts {
+    /// `detail` is the notice's detail text, which an error record must quote to count as this error.
+    fn scan(&self, window: Window, detail: Option<&str>) -> TranscriptScan {
+        let error_at = detail.and_then(|detail| {
+            self.errors
+                .iter()
+                .filter(|(message, (at, _))| window.holds(*at) && detail.contains(message.as_str()))
+                .max_by_key(|(_, (at, _))| *at)
+                .map(|(_, (_, time))| *time)
+        });
+        TranscriptScan {
+            response_at: self.response_at.get(window).copied(),
+            error_at,
+            usage_limit_error_at: self.usage_limit_error_at.get(window).copied(),
+            account_disabled_error_at: self.account_disabled_error_at.get(window).copied(),
+            sign_in_error_at: self.sign_in_error_at.get(window).copied(),
         }
+    }
+
+    pub(crate) fn forget_before(&mut self, window: Window) {
+        self.errors.retain(|_, (at, _)| window.holds(*at));
+    }
+
+    pub(crate) fn row(&mut self, at: u64, record: &Value) {
         let Some(timestamp) = crate::session_chat::parse_timestamp(
             record.get("timestamp").or_else(|| record.get("createdAt")),
         ) else {
-            continue;
+            return;
         };
         let payload = &record["payload"];
         let error_message = if record["type"] == "event_msg"
@@ -333,22 +340,21 @@ fn scan_transcript(text: &str, detail: Option<&str>) -> TranscriptScan {
         } else {
             None
         };
-        if crate::accounts::disabled::transcript_record_disabled(&record) {
-            account_disabled_error_at = Some(timestamp);
-        } else if crate::accounts::login_expired::transcript_record_login_expired(&record) {
-            sign_in_error_at = Some(timestamp);
+        if crate::accounts::disabled::transcript_record_disabled(record) {
+            self.account_disabled_error_at.set(at, timestamp);
+        } else if crate::accounts::login_expired::transcript_record_login_expired(record) {
+            self.sign_in_error_at.set(at, timestamp);
         }
         if let Some(message) = error_message {
             if record["type"] == "event_msg" && codex_sign_in_error_message(&message) {
-                sign_in_error_at = Some(timestamp);
+                self.sign_in_error_at.set(at, timestamp);
             }
-            if detail.is_some_and(|detail| detail.contains(message.trim()))
-                && !message.trim().is_empty()
-            {
-                error_at = Some(timestamp);
+            if !message.trim().is_empty() {
+                self.errors
+                    .insert(message.trim().to_string(), (at, timestamp));
             }
             if usage_limit_error_message(&message) {
-                usage_limit_error_at = Some(timestamp);
+                self.usage_limit_error_at.set(at, timestamp);
             }
         }
         let codex_response = (record["type"] == "response_item"
@@ -365,15 +371,8 @@ fn scan_transcript(text: &str, detail: Option<&str>) -> TranscriptScan {
                 .is_some_and(|model| model != "<synthetic>");
         let antigravity_response = record["part"] == "assistant";
         if codex_response || claude_response || antigravity_response {
-            response_at = Some(timestamp);
+            self.response_at.set(at, timestamp);
         }
-    }
-    TranscriptScan {
-        response_at,
-        error_at,
-        usage_limit_error_at,
-        account_disabled_error_at,
-        sign_in_error_at,
     }
 }
 
@@ -383,50 +382,4 @@ fn codex_sign_in_error_message(message: &str) -> bool {
     let text = message.to_lowercase();
     text.contains("access token could not be refreshed")
         || (text.contains("login expired") && text.contains("/login"))
-}
-
-struct CachedScan {
-    stamp: crate::session_chat_options::TranscriptStamp,
-    detail: Option<String>,
-    scan: TranscriptScan,
-}
-
-/// Transcripts the scan is kept for; past it the one read longest ago goes. Above the 176 running
-/// and sleeping sessions measured on one machine (2026-12-08), since the old 64 emptied every pass.
-const SCAN_CACHE_LIMIT: usize = 512;
-
-/// CDXC:AgentScreenDetection 2026-10-23 WHY:
-/// Every detection that finds a retryable notice (a usage limit, an API error) re-read and re-parsed the last 6 MB of the session's transcript, on every probe for as long as the notice stayed on screen. The scan depends only on the file's bytes and the notice's detail text, so its result is kept per transcript until the file's stamp or the detail changes; what is done with it (lifting a switch suppression, clearing the notice) still runs on every call.
-fn scan_cache() -> &'static Mutex<LruMap<std::path::PathBuf, CachedScan>> {
-    static SCANS: OnceLock<Mutex<LruMap<std::path::PathBuf, CachedScan>>> = OnceLock::new();
-    SCANS.get_or_init(|| Mutex::new(LruMap::new(SCAN_CACHE_LIMIT)))
-}
-
-fn cached_scan(
-    path: &std::path::Path,
-    stamp: &crate::session_chat_options::TranscriptStamp,
-    detail: Option<&str>,
-) -> Option<TranscriptScan> {
-    let mut cache = scan_cache().lock().ok()?;
-    let entry = cache.get(path)?;
-    (&entry.stamp == stamp && entry.detail.as_deref() == detail).then_some(entry.scan)
-}
-
-fn remember_scan(
-    path: std::path::PathBuf,
-    stamp: crate::session_chat_options::TranscriptStamp,
-    detail: Option<&str>,
-    scan: TranscriptScan,
-) {
-    let Ok(mut cache) = scan_cache().lock() else {
-        return;
-    };
-    cache.insert(
-        path,
-        CachedScan {
-            stamp,
-            detail: detail.map(str::to_string),
-            scan,
-        },
-    );
 }
