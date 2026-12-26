@@ -2,7 +2,7 @@
 //! opens there as a click on its row opens it. What can't stand here says where it opens instead.
 //!
 //! CDXC:Islands 2026-12-26 DECISION:
-//! User: "in flow mode i can't drag directly from the sidebar onto the main area to place a sessino from sidebar". A strip has one project's sessions only (flow.rs), so a session of another project gets no place between them: letting go opens it in its own strip.
+//! User: "in flow mode i can't drag directly from the sidebar onto the main area to place a sessino from sidebar". A strip has one project's sessions only (flow.rs), so a session of another project gets no place between them: letting go opens it in its own strip. Over a message box the row is a link, whatever its project (user, 2026-11-12, gx_store/session_mentions.rs).
 //!
 //! SEE-ALSO: apps/desktop/src/app/session_pane_placement.rs, the same drag onto Classic's panes.
 
@@ -10,13 +10,14 @@ use ghostex_gx_core::SessionKey;
 use ghostex_i18n::{tr, tr_args};
 use ghostex_islands_core::{Content, ContentId, LaneId};
 use gpui::{
-    Context, DispatchPhase, DragMoveEvent, Entity, Hitbox, MouseButton, MouseMoveEvent,
-    MouseUpEvent, SharedString, Subscription, Window,
+    App, Bounds, Context, CursorStyle, DispatchPhase, DragMoveEvent, Entity, Hitbox, MouseButton,
+    MouseMoveEvent, MouseUpEvent, SharedString, Subscription, Window, point, px, size,
 };
 use serde_json::json;
 
 use super::stage::{IslandsStage, on_stage};
 use crate::GhostexGpuiApp;
+use crate::app::native_chat::state::NativeChatView;
 use crate::app::native_sidebar::drag::SidebarDrag;
 
 /// The row that is over the strip.
@@ -29,8 +30,26 @@ pub(super) struct Carried {
     elsewhere: SharedString,
     /// It has no place in any strip, and this says what it does instead.
     instead: Option<&'static str>,
+    /// The chat whose message box it is over, which takes the session's link.
+    into: Option<Entity<NativeChatView>>,
     /// Kept for as long as the row is over the strip.
     escape: Option<Subscription>,
+}
+
+impl Carried {
+    /// Rings the message box the row is over, and only that one. Returns whether it changed.
+    fn over_box(&mut self, chat: Option<Entity<NativeChatView>>, cx: &mut App) -> bool {
+        if self.into == chat {
+            return false;
+        }
+        let left = std::mem::replace(&mut self.into, chat.clone());
+        for (chat, over) in [(left, false), (chat, true)] {
+            if let Some(chat) = chat {
+                chat.update(cx, |chat, cx| chat.set_composer_drop_hover(over, cx));
+            }
+        }
+        true
+    }
 }
 
 /// The release of a row over the strip. `lid` is over the whole stage.
@@ -47,10 +66,11 @@ pub(super) fn listen(stage: &Entity<IslandsStage>, lid: Hitbox, window: &mut Win
         if phase != DispatchPhase::Bubble || event.button != MouseButton::Left {
             return;
         }
-        let carried = stage.update(cx, |stage, _| stage.carried.take());
         if !cx.has_active_drag() || !lid.is_hovered(window) {
+            stage.update(cx, |stage, cx| stage.row_left(window, cx));
             return;
         }
+        let carried = stage.update(cx, |stage, _| stage.carried.take());
         let Some(app) = stage.read(cx).app.upgrade() else {
             return;
         };
@@ -102,8 +122,42 @@ impl GhostexGpuiApp {
             }));
             stage.update(cx, |stage, _| stage.carried = Some(carried));
         }
-        let hint = stage.update(cx, |stage, cx| stage.row_over(position, window, cx));
+        let open = stage.read(cx).carried.as_ref().and_then(|row| row.open);
+        let into = self.message_box_at(&stage, open, position, cx);
+        let boxed = into.is_some();
+        let (changed, hint) = stage.update(cx, |stage, cx| {
+            let carried = stage.carried.as_mut();
+            let changed = carried.is_some_and(|carried| carried.over_box(into, cx));
+            (changed, stage.row_over(position, window, cx))
+        });
+        if changed {
+            let cursor = match boxed {
+                true => CursorStyle::DragCopy,
+                false => CursorStyle::Arrow,
+            };
+            cx.set_active_drag_cursor_style(cursor, window);
+        }
         *drag.hint.borrow_mut() = hint;
+    }
+
+    /// The chat whose message box is at `position`, with the panes where they rest.
+    fn message_box_at(
+        &self,
+        stage: &Entity<IslandsStage>,
+        open: Option<ContentId>,
+        position: gpui::Point<gpui::Pixels>,
+        cx: &App,
+    ) -> Option<Entity<NativeChatView>> {
+        let stage = stage.read(cx);
+        let at = on_stage(position, stage.origin);
+        let (content, rests) = stage.scene.front_at(open, at)?;
+        let chat = self.islands.chats.get(&content)?;
+        let pane = Bounds::new(
+            stage.origin + point(px(rests.x), px(rests.y)),
+            size(px(rests.w), px(rests.h)),
+        );
+        let over = chat.view().read(cx).composer_drop_target_in(pane, position);
+        (chat.shown() && over).then(|| chat.view().clone())
     }
 
     /// What the row is to the strip; `None` for one that is no session.
@@ -130,6 +184,7 @@ impl GhostexGpuiApp {
             lane: strip.lane,
             elsewhere: elsewhere.into(),
             instead,
+            into: None,
             escape: None,
         })
     }
@@ -155,10 +210,22 @@ impl GhostexGpuiApp {
             let (kind, row) = self.native_sidebar.dragging.clone()?;
             (kind == "session").then(|| self.carried(&row, cx))?
         });
-        let Some(carried) = carried else {
+        let Some(mut carried) = carried else {
             return false;
         };
         let row = carried.row.clone();
+        if let Some(chat) = self.message_box_at(&stage, carried.open, position, cx) {
+            stage.update(cx, |stage, cx| {
+                carried.over_box(None, cx);
+                stage.row_put_back(window, cx);
+            });
+            if let Some(link) = self.session_row_mentions(&row) {
+                chat.update(cx, |chat, cx| {
+                    chat.insert_composer_drop_text(&link, window, cx);
+                });
+            }
+            return true;
+        }
         let session = SessionKey::parse_sidebar_session_id(&row);
         let content = session.filter(|_| carried.instead.is_none());
         let content = content.and_then(|session| {
@@ -200,7 +267,8 @@ impl IslandsStage {
         self.catch_up();
         let at = on_stage(position, self.origin);
         let carried = self.carried.as_ref()?;
-        if let Some(instead) = carried.instead {
+        let boxed = carried.into.is_some();
+        if let Some(instead) = carried.instead.filter(|_| !boxed) {
             return Some(tr(instead).into());
         }
         // With nothing open the whole strip is its place (`takes_whole_strip`).
@@ -212,9 +280,9 @@ impl IslandsStage {
         let own = current == Some(carried.lane);
         let (open, lane) = (carried.open, carried.lane);
         let elsewhere = carried.elsewhere.clone();
-        let lands = (own || self.scene.in_overview()) && self.scene.carry(open, lane, at);
+        let lands = (own || self.scene.in_overview()) && self.scene.carry(open, lane, at, boxed);
         self.wake(window, cx);
-        (!lands && (!own || self.scene.in_overview())).then_some(elsewhere)
+        (!lands && !boxed && (!own || self.scene.in_overview())).then_some(elsewhere)
     }
 
     /// Whether a row let go of now has the empty strip to itself.
@@ -226,11 +294,12 @@ impl IslandsStage {
 
     /// The row is not over the strip any more. Returns whether it was.
     fn row_left(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let was = self.carried.take().is_some();
-        if was {
-            self.row_put_back(window, cx);
-        }
-        was
+        let Some(mut carried) = self.carried.take() else {
+            return false;
+        };
+        carried.over_box(None, cx);
+        self.row_put_back(window, cx);
+        true
     }
 
     fn row_put_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -243,12 +312,13 @@ impl IslandsStage {
 
     fn row_dropped(
         &mut self,
-        carried: Carried,
+        mut carried: Carried,
         content: Option<Content>,
         position: gpui::Point<gpui::Pixels>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        carried.over_box(None, cx);
         self.carried = Some(carried);
         self.row_over(position, window, cx);
         self.carried = None;

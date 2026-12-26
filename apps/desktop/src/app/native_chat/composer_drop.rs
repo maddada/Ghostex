@@ -2,7 +2,7 @@
 //! caret (the host finds the text, `gx_store/session_mentions.rs`; the chat only takes it).
 
 use super::state::NativeChatView;
-use gpui::{Context, Pixels, Point, Window};
+use gpui::{Bounds, Context, Pixels, Point, Window, point};
 
 impl NativeChatView {
     /// Whether a drop at `position` (window coordinates) lands on the chat box. A maximized chat
@@ -13,6 +13,21 @@ impl NativeChatView {
         }
         let bounds = self.composer_bounds.get();
         bounds.size.width > Pixels::ZERO && bounds.contains(&position)
+    }
+
+    /// The same for a chat whose pane rests at `pane`, wherever it is drawn at the moment: Ghostex
+    /// Flow's panes move while something is dragged over them.
+    pub(crate) fn composer_drop_target_in(
+        &self,
+        pane: Bounds<Pixels>,
+        position: Point<Pixels>,
+    ) -> bool {
+        let drawn = self.session_details_pane_bounds().get();
+        let moved = point(
+            pane.center().x - drawn.center().x,
+            pane.bottom() - drawn.bottom(),
+        );
+        self.composer_drop_target(position - moved)
     }
 
     /// Rings the chat box while something that would be typed into it is held over it. Returns

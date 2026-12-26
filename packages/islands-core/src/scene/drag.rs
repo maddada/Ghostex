@@ -16,6 +16,8 @@ pub(crate) struct Drag {
     source: Option<DragSource>,
     /// The one lane a row of the sidebar can land in. Who drags it draws its card.
     only: Option<LaneId>,
+    /// What is under the pointer takes the row itself, so it lands nowhere.
+    aside: bool,
     start: Point,
     pos: Point,
     /// The pointer moved far enough to mean it.
@@ -101,6 +103,7 @@ impl Scene {
         self.drag = Some(Drag {
             source,
             only,
+            aside: false,
             start: pos,
             pos,
             active: false,
@@ -110,8 +113,15 @@ impl Scene {
     }
 
     /// A session's row of the sidebar is over the stage: `open` is what it is here, if it is open.
-    /// It lands in `lane` only, which is its project's. Returns whether it would land here.
-    pub fn carry(&mut self, open: Option<ContentId>, lane: LaneId, pos: Point) -> bool {
+    /// It lands in `lane` only, which is its project's, and nowhere while it is `aside`. Returns
+    /// whether it would land here.
+    pub fn carry(
+        &mut self,
+        open: Option<ContentId>,
+        lane: LaneId,
+        pos: Point,
+        aside: bool,
+    ) -> bool {
         if !self.carrying() {
             self.drag_cancel();
             self.finish_pinch();
@@ -124,8 +134,30 @@ impl Scene {
                 d.lift.to(1.0);
             }
         }
+        if let Some(d) = &mut self.drag {
+            d.aside = aside;
+        }
         self.drag_move(pos);
         self.drag.as_ref().is_some_and(|d| d.drop.is_some())
+    }
+
+    /// What the island at `pos` shows, and where that island rests: without the opening for a row
+    /// of the sidebar, and without the island of `open`, which the row lifts out.
+    pub fn front_at(&self, open: Option<ContentId>, pos: Point) -> Option<(ContentId, Rect)> {
+        if self.in_overview() || !self.in_reach(pos) {
+            return None;
+        }
+        let lane = self.lanes.current()?;
+        let lifted = open.and_then(|id| self.lanes.place(id)).map(|p| p.tile);
+        let lifted = lifted.filter(|id| self.lanes.tile(*id).is_some_and(|t| t.tabs.len() == 1));
+        let rests = lane_layout(lane, self.view.size(), None, lifted);
+        let map = self.lane_map(lane.id);
+        let p = map.local(pos);
+        let mut tiles = lane.columns.iter().flat_map(|column| &column.tiles);
+        tiles.find_map(|tile| {
+            let rect = rests.rect(tile.id).filter(|rect| rect.contains(p))?;
+            Some((tile.tabs.get(tile.active)?.content.id, map.rect(rect)))
+        })
     }
 
     /// Whether what is being dragged is a row of the sidebar.
@@ -264,7 +296,7 @@ impl Scene {
     }
 
     fn drop_at(&self, pos: Point) -> Option<(LaneId, Drop)> {
-        if !self.in_reach(pos) {
+        if !self.in_reach(pos) || self.drag.as_ref().is_some_and(|d| d.aside) {
             return None;
         }
         let over = self.in_overview();
@@ -436,7 +468,12 @@ impl Scene {
 
     /// Near the strip's left and right edge a drag slides the strip along.
     pub(crate) fn autoscroll(&mut self, dt: f32) -> bool {
-        let Some(pos) = self.drag.as_ref().filter(|d| d.active).map(|d| d.pos) else {
+        let Some(pos) = self
+            .drag
+            .as_ref()
+            .filter(|d| d.active && !d.aside)
+            .map(|d| d.pos)
+        else {
             return false;
         };
         let view = self.view;
