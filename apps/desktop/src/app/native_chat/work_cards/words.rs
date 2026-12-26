@@ -129,7 +129,7 @@ pub(super) fn who_line(who: &Value, p: &ChatAppearance) -> AnyElement {
 }
 
 /// Who has a line of work, as an icon: the thread's agent logo, GitHub's mark, the user, the
-/// coordinator's hat, or a clock for something else outside.
+/// coordinator's crown, or a clock for something else outside.
 fn who_icon(who: &Value, p: &ChatAppearance) -> AnyElement {
     let agent = text(who, "agentIcon");
     let (path, color) = match text(who, "kind").as_str() {
@@ -143,7 +143,10 @@ fn who_icon(who: &Value, p: &ChatAppearance) -> AnyElement {
             "titlebar/user.svg".to_string(),
             gpui::rgb(crate::app::native_sidebar::status::QUESTION_COLOR).into(),
         ),
-        "coordinator" => ("titlebar/coordinator-crown-points.svg".to_string(), p.muted),
+        "coordinator" => (
+            ghostex_gx_core::protocol::coordinator_icon::COORDINATOR_ICON_PATH.to_string(),
+            p.muted,
+        ),
         _ => ("titlebar/clock.svg".to_string(), p.muted),
     };
     svg()
@@ -158,7 +161,7 @@ pub(super) fn chip_icon(kind: &str) -> &'static str {
     match kind {
         "thread" => "titlebar/robot.svg",
         // The coordinator's crown (native_sidebar/threads.rs `coordinator_icon`).
-        "coordinator" => "titlebar/coordinator-crown-points.svg",
+        "coordinator" => ghostex_gx_core::protocol::coordinator_icon::COORDINATOR_ICON_PATH,
         "steps" => "titlebar/checklist.svg",
         "item" => "titlebar/stack.svg",
         "question" => "titlebar/help-circle.svg",
