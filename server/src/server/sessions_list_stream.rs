@@ -213,39 +213,49 @@ async fn run(
             sent.is_none() || stamp != built_stamp || now.saturating_sub(built_at) >= REBUILD_MS;
         let may_push = request_id.is_some() || now.saturating_sub(pushed_at) >= MIN_PUSH_GAP_MS;
         let mut frame: Option<Value> = None;
-        if (due && may_push) || request_id.is_some() {
-            if let Some(boxes) = cloud_boxes(&state).await {
-                if sent_boxes.as_ref() != Some(&boxes) {
-                    let frame = json!({ "type": CLOUD_BOXES_FRAME, "result": boxes.clone() });
-                    if outbound.try_send(frame).is_err() {
-                        return;
-                    }
-                    sent_boxes = Some(boxes);
+        // Side by side, or a phone that just opened the app waits for the boxes before its list is even begun. The
+        // boxes still go first: a phone that gets a list without them asks for them.
+        let (boxes, built) = tokio::join!(
+            async {
+                match (due && may_push) || request_id.is_some() {
+                    true => cloud_boxes(&state).await,
+                    false => None,
                 }
+            },
+            async {
+                match due && may_push {
+                    true => shared_summary(&stamp, shape).await,
+                    false => None,
+                }
+            },
+        );
+        if let Some(boxes) = boxes.filter(|boxes| sent_boxes.as_ref() != Some(boxes)) {
+            let frame = json!({ "type": CLOUD_BOXES_FRAME, "result": boxes.clone() });
+            if outbound.try_send(frame).is_err() {
+                return;
             }
+            sent_boxes = Some(boxes);
         }
-        if due && may_push {
-            if let Some((next, at)) = shared_summary(&stamp, shape).await {
-                built_stamp = stamp;
-                built_at = at;
-                frame = match &sent {
-                    None => Some(summary_frame(seq + 1, &next)),
-                    Some(previous) if Arc::ptr_eq(previous, &next) => None,
-                    Some(previous) => match list_patch(previous, &next) {
-                        PatchOutcome::Unchanged => None,
-                        PatchOutcome::Patch(mut patch) => {
-                            patch.insert("type".into(), json!(PATCH_FRAME));
-                            patch.insert("seq".into(), json!(seq + 1));
-                            Some(Value::Object(patch))
-                        }
-                        PatchOutcome::Whole => Some(summary_frame(seq + 1, &next)),
-                    },
-                };
-                if frame.is_some() {
-                    seq += 1;
-                    pushed_at = now_ms();
-                    sent = Some(next);
-                }
+        if let Some((next, at)) = built {
+            built_stamp = stamp;
+            built_at = at;
+            frame = match &sent {
+                None => Some(summary_frame(seq + 1, &next)),
+                Some(previous) if Arc::ptr_eq(previous, &next) => None,
+                Some(previous) => match list_patch(previous, &next) {
+                    PatchOutcome::Unchanged => None,
+                    PatchOutcome::Patch(mut patch) => {
+                        patch.insert("type".into(), json!(PATCH_FRAME));
+                        patch.insert("seq".into(), json!(seq + 1));
+                        Some(Value::Object(patch))
+                    }
+                    PatchOutcome::Whole => Some(summary_frame(seq + 1, &next)),
+                },
+            };
+            if frame.is_some() {
+                seq += 1;
+                pushed_at = now_ms();
+                sent = Some(next);
             }
         }
         if sent.is_none() {
