@@ -3,7 +3,7 @@
 //! up) are built from this one list.
 //!
 //! CDXC:LivePages 2026-12-26 DECISION:
-//! User, of a done page in Recent whose menu had only Show in chat: "show all the options i get if i open that page and look on the top right of it or click the 3 dots there. and allow me to also unanswer a page which just takes it out of answered state (doesn't take agent anything) then i do my edits and send it againt othat agent". So a row has what the open page has, and Take back answer stands first on an answered one. Only the open page has the switch of its theme, Keep open, Hide and Close: they act on what is on screen.
+//! User, of a done page in Recent whose menu had only Show in chat: "show all the options i get if i open that page and look on the top right of it or click the 3 dots there. and allow me to also unanswer a page which just takes it out of answered state (doesn't take agent anything) then i do my edits and send it againt othat agent". So a row has what the open page has, and Take back answer stands first on an answered one. Only the open page has Reload, the switch of its theme, Keep open, Hide and Close: they act on what is on screen.
 //! SEE-ALSO: apps/desktop/src/app/window/visual_page_modal/more_menu_panel.rs (the open page's
 //! menu), inbox_menu.rs (the rows of the lists), server/src/visual_pages/take_back.rs (what taking
 //! an answer back does), apps/mobile/app/src/chat/native/cards/CardMoreMenu.tsx (the phone's page).
@@ -30,6 +30,7 @@ pub enum PageAction {
     Import,
     Light,
     Dark,
+    Reload,
 }
 
 impl PageAction {
@@ -49,6 +50,7 @@ impl PageAction {
             Self::Export => "exportPage",
             Self::Import => "importAnswers",
             Self::Light | Self::Dark => "pageTheme",
+            Self::Reload => "reload",
         }
     }
 
@@ -86,6 +88,7 @@ impl PageAction {
             Self::Import => "Import answers",
             Self::Light => "Light theme",
             Self::Dark => "Dark theme",
+            Self::Reload => "Reload",
         }
     }
 
@@ -105,6 +108,7 @@ impl PageAction {
             Self::Export => "titlebar/file-down.svg",
             Self::Import => "titlebar/file-up.svg",
             Self::Light => "modals/settings/sun.svg",
+            Self::Reload => "titlebar/reload.svg",
         }
     }
 
@@ -124,6 +128,7 @@ impl PageAction {
                 "Save this page as one file that anyone can open and answer in a browser."
             }
             Self::Import => "Send the agent the answers someone gave in an exported page.",
+            Self::Reload => "Load this page again. What you picked and wrote stays.",
             _ => "",
         }
     }
@@ -153,6 +158,8 @@ pub struct PageOffers {
     pub starred: Option<bool>,
     /// Whether the open page is light; `None` where its theme can't be switched.
     pub light: Option<bool>,
+    /// The page is on screen, so it can be loaded again.
+    pub reload: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -235,6 +242,9 @@ pub fn more(offers: &PageOffers) -> Vec<PageAction> {
     star.into_iter()
         .chain([PageAction::Export, PageAction::Import])
         .chain(theme)
+        // Here and not in the page's right-click menu (CDXC:ContextMenus 2026-12-26 DECISION in
+        // apps/desktop/src/cef/shell/browser_handlers.rs).
+        .chain(offers.reload.then_some(PageAction::Reload))
         .collect()
 }
 
