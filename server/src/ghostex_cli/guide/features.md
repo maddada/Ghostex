@@ -1037,6 +1037,9 @@ also under **Inbox** in the ☰ menu. Nothing shows when nothing waits.
   - The list shows what is done and what is left. Click any row to jump to it: Catch up goes on with
     the one below it, and never goes back up by itself. At the end of the list it says how many wait
     above, with **Start from the top**. **Skip** on a project leaves it for later. **Stop** (Escape) ends it; the rest stays in your Inbox.
+  - On the computer, what comes in while it is open joins the list at once, first of its kind in its
+    project and marked **New**. The item you are at stays. The new ones follow after the last item,
+    also when Catch up had already ended.
   - On the phone it fills the screen, and the list button at the top right opens the list.
 - **Dismiss all pings**: of one project, in its **⋯** (hold the project on the phone); of every project
   shown, in the **⋯** at the top of the list (on the phone, at the end of the projects menu). It does what
@@ -6596,7 +6599,8 @@ version of the Projects features in Cursor and Claude Code.
   phone) to open it. On a wide screen
   the list beside the card highlights the current item. Click another item to jump
   to it: Catch up then goes on with the one below it, and what is above stays in the
-  list. Expand **Done** to see what you handled. Each item is a card, and a Live
+  list. On the computer, what comes in meanwhile stands at the top of its section at once, marked
+  **New**, and follows after the last item. Expand **Done** to see what you handled. Each item is a card, and a Live
   page opens to read, scroll and answer right there, on the phone too. On the
   computer it has its full size at once, and grows out of its card when it comes
   after another kind of item. On a wide screen the page stands beside the list; **Fill the window** at the

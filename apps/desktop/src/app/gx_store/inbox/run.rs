@@ -283,7 +283,7 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) {
         let words = (self.inbox_run())
-            .and_then(|run| run.undoable())
+            .and_then(|run| run.undoable().cloned())
             .filter(|done| done.sent.as_ref() == Some(&sent))
             .map(|done| format!("{}: {}", done.what, done.title));
         if words.is_some() {
