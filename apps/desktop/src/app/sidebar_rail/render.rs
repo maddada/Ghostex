@@ -70,6 +70,12 @@ pub(super) fn rail_button_artwork(face: &RailButtonFace, color: Hsla) -> AnyElem
     }
 }
 
+/// Whether a lit `key` has something open to get back to, so it stays in sight when it is tucked
+/// away. Hey Ghostex listens all the time, and its pill shows that already.
+fn has_page(key: &str) -> bool {
+    key != "heyGhostex"
+}
+
 /// The face of rail item `key`.
 fn rail_item_face(key: &'static str) -> RailButtonFace {
     #[cfg(not(ghostex_web))]
@@ -337,7 +343,8 @@ impl GhostexGpuiApp {
                 }
                 (rail_item_face(item.key), state.showing, state.dot)
             };
-            let place = RailPlace::of(in_view, showing && !draw_tucked);
+            let out = showing && !draw_tucked && has_page(key);
+            let place = RailPlace::of(in_view, out);
             entries.push(RailEntry {
                 button: if place != RailPlace::Tucked || draw_tucked {
                     self.render_sidebar_rail_button(
@@ -582,10 +589,14 @@ impl GhostexGpuiApp {
         // views and the feed are no rail items (CDXC:Sidebar 2026-11-21 on gx-core's `RAIL_ITEMS`),
         // so an open view never shows here.
         let temporary = RAIL_ITEMS.iter().find(|item| {
-            !layout.contains(item.key) && !is_rail_foot_item(item.key) && on_rail(item.key) && {
-                let state = self.sidebar_rail_item_state(item.key, cx);
-                state.available && state.showing
-            }
+            !layout.contains(item.key)
+                && !is_rail_foot_item(item.key)
+                && on_rail(item.key)
+                && has_page(item.key)
+                && {
+                    let state = self.sidebar_rail_item_state(item.key, cx);
+                    state.available && state.showing
+                }
         });
         let temporary = temporary.map(|item| {
             self.render_sidebar_rail_button(
