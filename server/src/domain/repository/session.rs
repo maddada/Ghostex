@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
-use rusqlite::{params, OptionalExtension, Transaction, TransactionBehavior};
+use rusqlite::{params, Transaction, TransactionBehavior};
 use serde_json::{Map, Value};
 
 static SESSIONS_WRITE_GEN: AtomicU64 = AtomicU64::new(1);
@@ -1199,14 +1199,19 @@ impl<'a> DomainRepository<'a> {
     }
 
     pub fn get_session(&self, project_id: &str, session_id: &str) -> DomainResult<Option<Value>> {
-        let row = self
-            .db
-            .prepare_cached("SELECT * FROM sessions WHERE projectId = ?1 AND sessionId = ?2")
-            .map_err(sql_error)?
-            .query_row(params![project_id, session_id], session_row_from_sql)
-            .optional()
-            .map_err(sql_error)?;
-        row.map(|row| session_from_row(&self.server_id, row))
+        let session = self.get_shared_session(project_id, session_id)?;
+        Ok(session.map(std::sync::Arc::unwrap_or_clone))
+    }
+
+    /// `get_session` for a caller that only reads it: a chat read lately comes from memory
+    /// (`kept_session`), and is not copied.
+    pub(crate) fn get_shared_session(
+        &self,
+        project_id: &str,
+        session_id: &str,
+    ) -> DomainResult<Option<std::sync::Arc<Value>>> {
+        super::kept_session::read_stored_session(self.db, &self.server_id, project_id, session_id)?
+            .map(|stored| stored.session)
             .transpose()
     }
 

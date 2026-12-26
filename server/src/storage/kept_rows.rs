@@ -24,6 +24,9 @@
 //! there, on a connection without the hook, or for a database in memory, `kept` answers `None` and
 //! the caller runs its own query.
 //!
+//! For one row on its own (a chat, `domain::repository::kept_session`), a reader takes a `Mark` before
+//! it reads and asks `FollowedTable::unchanged` later, by the same rule.
+//!
 //! Only this process writes the file. `RECHECK_EVERY` still reads a table whole now and then, for a
 //! person who edits it by hand.
 
@@ -48,15 +51,17 @@ pub(crate) enum FollowedTable {
     CoordinatorThreads,
     CoordinatorWorkItems,
     Coordinators,
+    Sessions,
 }
 
-const TABLES: [(&str, FollowedTable); 3] = [
+const TABLES: [(&str, FollowedTable); 4] = [
     ("coordinator_threads", FollowedTable::CoordinatorThreads),
     (
         "coordinator_work_items",
         FollowedTable::CoordinatorWorkItems,
     ),
     ("coordinators", FollowedTable::Coordinators),
+    ("sessions", FollowedTable::Sessions),
 ];
 
 #[derive(Default)]
@@ -103,6 +108,27 @@ impl Changes {
             (*number > at && !self.open.contains_key(row)).then_some(*row)
         });
         Changed::Rows(finished.chain(self.open.keys().copied()).collect())
+    }
+}
+
+/// A moment in a table's writes: a read begun after it was taken sees every write finished by then.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct Mark(u64);
+
+impl FollowedTable {
+    /// Taken before a read; `None` while rows are being renumbered.
+    pub(crate) fn mark(self) -> Option<Mark> {
+        let changes = changes(self);
+        (!changes.renumbering).then_some(Mark(changes.at))
+    }
+
+    /// Whether nobody wrote `row` since `mark`, and nobody is writing it now.
+    pub(crate) fn unchanged(self, row: i64, mark: Mark) -> bool {
+        let changes = changes(self);
+        !changes.renumbering
+            && mark.0 >= changes.from
+            && !changes.open.contains_key(&row)
+            && changes.finished.get(&row).is_none_or(|at| *at <= mark.0)
     }
 }
 

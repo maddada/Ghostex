@@ -459,8 +459,8 @@ pub(crate) fn removed_ids(session: &Value) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// Load the question and page lists for one queue frame together, using
-/// the same read transaction and expiry instant for both snooze fields.
+/// The question and page lists of one queue frame, with the same expiry instant for both snooze
+/// fields.
 pub(crate) struct FrameLists {
     pub later: Vec<String>,
     pub until: Value,
@@ -470,22 +470,7 @@ pub(crate) struct FrameLists {
     pub opened: Vec<String>,
     pub pings: Vec<String>,
 }
-pub(crate) fn frame_lists(
-    db: &rusqlite::Connection,
-    project_id: &str,
-    session_id: &str,
-) -> FrameLists {
-    let runtime: Value = db
-        .prepare_cached(
-            "SELECT runtimeSettingsJson FROM sessions WHERE projectId=?1 AND sessionId=?2",
-        )
-        .ok()
-        .and_then(|mut q| {
-            q.query_row([project_id, session_id], |r| r.get::<_, String>(0))
-                .ok()
-        })
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default();
+pub(crate) fn frame_lists(runtime: &Value) -> FrameLists {
     let list =
         |key: &str| serde_json::from_value::<Vec<String>>(runtime[key].clone()).unwrap_or_default();
     let mut later = list(LATER_KEY);
@@ -2592,23 +2577,12 @@ fn linked_pages(
 /// When this session was forked from another, in epoch ms: the time Ghostex created it. The chat
 /// carries it as `forkedAt`, and questions asked before it belong to the parent
 /// (gx-chat-core's `mark_inherited`). `None` when the session is no fork.
-pub(crate) fn read_forked_at(
-    db: &rusqlite::Connection,
-    project_id: &str,
-    session_id: &str,
-) -> Option<i64> {
-    let created: Option<String> = db
-        .query_row(
-            r#"SELECT createdAt FROM sessions WHERE projectId = ?1 AND sessionId = ?2
-            AND (json_type(runtimeSettingsJson, '$.forkedFromSessionId') = 'text'
-              OR json_type(launchSettingsJson, '$.forkedFromSessionId') = 'text')"#,
-            rusqlite::params![project_id, session_id],
-            |row| row.get(0),
-        )
-        .optional()
-        .ok()
-        .flatten();
-    chrono::DateTime::parse_from_rfc3339(&created?)
+pub(crate) fn forked_at(session: &Value) -> Option<i64> {
+    let forked = ["runtimeSettings", "launchSettings"]
+        .iter()
+        .any(|settings| session[settings]["forkedFromSessionId"].is_string());
+    let created = session["createdAt"].as_str().filter(|_| forked)?;
+    chrono::DateTime::parse_from_rfc3339(created)
         .ok()
         .map(|at| at.timestamp_millis())
 }
@@ -3048,7 +3022,7 @@ fn read_open(
     };
     // Read before the ledger is taken: none of it needs the ledger.
     let queued = queued_answers(db, project_id, session_id);
-    let forked_at = read_forked_at(db, project_id, session_id);
+    let forked_at = forked_at(session);
     let mut cli_withdrawn_sorted: Vec<(String, i64)> =
         cli_withdrawn.iter().map(|(k, v)| (k.clone(), *v)).collect();
     cli_withdrawn_sorted.sort();
