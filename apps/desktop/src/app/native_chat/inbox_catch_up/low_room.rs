@@ -184,10 +184,17 @@ impl ReadOn {
     }
 }
 
-/// How wide an answer's words are on one line: its label, and what picking it means.
+/// How wide an answer's words are on one line: its label (or its mark, where that is wider), and
+/// what picking it means. `key` is what its key takes over a single character's cap.
 pub(crate) struct AnswerWords {
     pub(crate) label: f32,
     pub(crate) more: f32,
+    pub(crate) key: f32,
+}
+
+/// What a key's cap takes over the 18 of a single character, by how wide its words are.
+pub(crate) fn key_over(words: f32) -> f32 {
+    (words + 10.0 - 18.0).max(0.0)
 }
 
 /// How many answers share a line of a low window: all up to four, else two (an odd last one has its
@@ -195,10 +202,11 @@ pub(crate) struct AnswerWords {
 /// in the same unit.
 pub(crate) fn answers_per_line(answers: &[AnswerWords], room: f32, gap: f32, around: f32) -> usize {
     let fits = |count: usize| {
-        let words = (room - gap * (count - 1) as f32) / count as f32 - around;
-        answers
-            .iter()
-            .all(|answer| answer.label <= words && answer.more <= words * 2.7)
+        let part = (room - gap * (count - 1) as f32) / count as f32 - around;
+        answers.iter().all(|answer| {
+            let words = part - answer.key;
+            answer.label <= words && answer.more <= words * 2.7
+        })
     };
     let all = answers.len();
     [all, 2]

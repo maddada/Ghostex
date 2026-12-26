@@ -18,7 +18,7 @@ use super::parts::{Look, RunButton, key_cap, key_of, tick_box};
 use crate::app::native_chat::card_deck::{CARD_WIDTH, CardDeck as _, PageCard};
 use crate::app::native_chat::fonts::label_width;
 use crate::app::native_chat::low_room::{
-    ANSWERS_SHARE, AnswerWords, answer_lines, answers_per_line,
+    ANSWERS_SHARE, AnswerWords, answer_lines, answers_per_line, key_over,
 };
 use crate::app::native_chat::zoom::chat_scale;
 use crate::app::native_inbox::menus::item_menu;
@@ -464,7 +464,11 @@ impl InboxPage {
         };
         let per_line = match answers {
             Some(answers) if self.look().low => {
-                self.answers_per_line(answers.iter().map(words), several.is_some(), p, cx)
+                let words = answers.iter().map(|answer| {
+                    let (label, more) = words(answer);
+                    (label, more, answer["recommended"] == true)
+                });
+                self.answers_per_line(words, several.is_some(), cx)
             }
             _ => 1,
         };
@@ -474,11 +478,7 @@ impl InboxPage {
             .enumerate()
             .map(|(place, answer)| {
                 let (label, more) = words(answer);
-                let key = match ANSWER_KEYS.get(place) {
-                    Some(id) => key_of(id),
-                    None if place < 9 => (place + 1).to_string(),
-                    None => String::new(),
-                };
+                let key = answer_key(place);
                 let on = on.clone();
                 let row = row.clone();
                 self.run_answer_line(
@@ -569,20 +569,25 @@ impl InboxPage {
     /// How many of a low page's answers share a line, by how wide their words are.
     fn answers_per_line(
         &self,
-        answers: impl Iterator<Item = (String, String)>,
+        answers: impl Iterator<Item = (String, String, bool)>,
         ticks: bool,
-        p: &ModalPalette,
         cx: &gpui::App,
     ) -> usize {
-        let font = deck_colors(p).font;
         let wide = |words: &str, weight: FontWeight, size: f32| {
             let scale = chat_scale();
-            label_width(words, &font, weight, size * scale, cx) / scale
+            label_width(words, crate::ui_fonts::UI_FONT, weight, size * scale, cx) / scale
         };
+        let mark = wide("Recommended", FontWeight::NORMAL, PILL_TEXT);
         let answers: Vec<AnswerWords> = answers
-            .map(|(label, more)| AnswerWords {
-                label: wide(&label, FontWeight::MEDIUM, ANSWER_TEXT),
-                more: wide(&more, FontWeight::NORMAL, ANSWER_MORE),
+            .enumerate()
+            .map(|(place, (label, more, recommended))| {
+                let label = wide(&label, FontWeight::MEDIUM, ANSWER_TEXT);
+                let key = crate::hotkey_label::key_cap_label(&answer_key(place));
+                AnswerWords {
+                    label: if recommended { label.max(mark) } else { label },
+                    more: wide(&more, FontWeight::NORMAL, ANSWER_MORE),
+                    key: key_over(wide(&key, FontWeight::MEDIUM, 11.0)),
+                }
             })
             .collect();
         let list = if self.has_run_list() {
@@ -661,6 +666,15 @@ impl InboxPage {
                     .when(recommended && beside, |words| words.child(mark())),
             )
             .when(recommended && !beside, |line| line.child(mark()))
+    }
+}
+
+/// The key an answer's place has: one of the four hotkeys, then its number.
+fn answer_key(place: usize) -> String {
+    match ANSWER_KEYS.get(place) {
+        Some(id) => key_of(id),
+        None if place < 9 => (place + 1).to_string(),
+        None => String::new(),
     }
 }
 

@@ -623,6 +623,7 @@ impl NativeChatView {
             )
             .children(
                 low.then(|| self.catch_up_low_notice(&value["done"], p, cx))
+                    .into_iter()
                     .flatten(),
             )
             .child(self.catch_up_controls(close.clone(), p, cx));
@@ -1133,15 +1134,15 @@ fn done_column(title: &str, chips: &Value, p: &ChatAppearance) -> gpui::Div {
 
 impl NativeChatView {
     /// What the last step did and its Undo, on the header's line: a low window has no room for the
-    /// notice over the bar.
+    /// notice over the bar. Where the line gets narrow, only the words give way.
     fn catch_up_low_notice(
         &self,
         done: &Value,
         p: &ChatAppearance,
         cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
+    ) -> Vec<AnyElement> {
         if !done.is_object() {
-            return None;
+            return Vec::new();
         }
         let s = p.scale;
         let undo = done["undo"].is_object().then(|| {
@@ -1151,21 +1152,18 @@ impl NativeChatView {
                 .flex_shrink_0()
                 .children(key.map(|key| key_cap(&key, p)))
                 .on_click(cx.listener(move |this, _, _, cx| this.invoke(command.clone(), cx)))
+                .into_any_element()
         });
         let what = ghostex_i18n::tr_sent(&text(done, "what")).to_string();
         let what = crate::app::screenshot_mode::masked_string(what);
-        Some(
-            div()
-                .min_w_0()
-                .max_w(px(260.0 * s))
-                .flex()
-                .items_center()
-                .gap(px(2.0 * s))
-                .text_color(p.card_muted)
-                .child(div().min_w_0().truncate().child(what))
-                .children(undo)
-                .into_any_element(),
-        )
+        let what = div()
+            .min_w_0()
+            .max_w(px(190.0 * s))
+            .truncate()
+            .text_color(p.card_muted)
+            .child(what)
+            .into_any_element();
+        std::iter::once(what).chain(undo).collect()
     }
 }
 

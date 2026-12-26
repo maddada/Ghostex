@@ -5,13 +5,14 @@
 //! User, on the Catch up page, picked "Number keys" (1 to 4 answer; the number stands in front of
 //! each answer, not on the bar) and "Allow inside" (a thread's approval is answered here, its
 //! command shown, without opening the thread).
-use super::low_room::{ANSWERS_SHARE, AnswerWords, answer_lines, answers_per_line};
+use super::low_room::{ANSWERS_SHARE, AnswerWords, answer_lines, answers_per_line, key_over};
 use super::*;
 
 /// The answers' gap, and what of an answer is not its words: its number, its gaps and its edges.
 const GAP: f32 = 6.0;
 const AROUND_WORDS: f32 = 52.0;
 const MORE_SIZE: f32 = 12.5;
+const MARK_SIZE: f32 = 11.5;
 
 /// Which of the four number keys (Settings > Hotkeys) an answer's place has.
 const HOTKEYS: [&str; 4] = [
@@ -112,10 +113,22 @@ impl NativeChatView {
             let wide = |words: &str, weight: FontWeight, size: f32| {
                 super::super::fonts::label_width(words, &p.font, weight, size * s, cx)
             };
-            let answers: Vec<AnswerWords> = (answers.iter().map(&words))
-                .map(|(label, more)| AnswerWords {
-                    label: wide(&label, FontWeight::MEDIUM, PROSE_SIZE),
-                    more: wide(&more, FontWeight::NORMAL, MORE_SIZE),
+            let mark = wide("Recommended", FontWeight::NORMAL, MARK_SIZE);
+            let answers: Vec<AnswerWords> = (answers.iter().enumerate())
+                .map(|(index, answer)| {
+                    let (label, more) = words(answer);
+                    let label = wide(&label, FontWeight::MEDIUM, PROSE_SIZE);
+                    let key = HOTKEYS.get(index).map(|id| bound_key(id));
+                    let key = crate::hotkey_label::key_cap_label(&key.unwrap_or_default());
+                    AnswerWords {
+                        label: if answer["recommended"] == true {
+                            label.max(mark)
+                        } else {
+                            label
+                        },
+                        more: wide(&more, FontWeight::NORMAL, MORE_SIZE),
+                        key: key_over(wide(&key, FontWeight::MEDIUM, 11.0) / s) * s,
+                    }
                 })
                 .collect();
             let column = f32::from(room.width).min((COLUMN_WIDTH + 100.0) * s) - 48.0 * s;
@@ -139,7 +152,7 @@ impl NativeChatView {
                 let mark = || {
                     div()
                         .flex_shrink_0()
-                        .text_size(px(11.5 * s))
+                        .text_size(px(MARK_SIZE * s))
                         .text_color(p.card_muted)
                         .child("Recommended")
                 };
