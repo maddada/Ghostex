@@ -961,13 +961,15 @@ pub(crate) fn send_presentation_snapshot_for_subscription(
     else {
         return true;
     };
+    let mut event_sequence = None;
     if !hold.fits_after(cached.revision()) {
         // More changed during the build than the client's queue can take, and disconnecting it
         // would only repeat that. Nothing can change while the sequencer is held, so this list is
-        // the newest one.
-        let Ok(_event_sequence) = lock_presentation_event_sequence(state) else {
+        // the newest one, and stays so until it is queued below.
+        let Ok(sequence) = lock_presentation_event_sequence(state) else {
             return true;
         };
+        event_sequence = Some(sequence);
         let Ok(newest) = read_cached_full_presentation_snapshot_in_sequence(state, &db, server_id)
         else {
             return true;
@@ -978,6 +980,7 @@ pub(crate) fn send_presentation_snapshot_for_subscription(
         cached.ws_event(server_id, client_id, use_icon_refs),
         cached.revision(),
     );
+    drop(event_sequence);
     drop(db);
     if sent {
         spawn_post_subscribe_repair(state);
