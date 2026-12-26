@@ -1,5 +1,5 @@
 //! The page's menus, drawn by the sidebar's menu builder: an item's own, a question's Choices, a
-//! project's Mute, and which projects the Inbox shows. Their rows come back as `inboxMenu` commands
+//! project's Dismiss all pings and Mute, and which projects the Inbox shows. Their rows come back as `inboxMenu` commands
 //! (native_sidebar/actions.rs).
 
 use ghostex_gx_core::{InboxList, InboxMark, InboxProject, InboxStepId, MachineId, SessionKey};
@@ -13,7 +13,7 @@ use super::page::InboxPage;
 use super::parts::{icon_button, small_button};
 use super::rows::text;
 use crate::GhostexGpuiApp;
-use crate::app::gx_store::{InboxItemRef, InboxWrite};
+use crate::app::gx_store::{InboxItemRef, InboxWrite, can_dismiss_all};
 use crate::app::native_sidebar::menus::{
     MenuOwner, SidebarMenuAlign, SidebarMenuOpener, press_position, record_menu_owner,
 };
@@ -223,8 +223,35 @@ fn run_command(op: &str, key: &str, words: &str, command: &Value) -> Value {
     })
 }
 
+fn dismiss_all_row(of: Value) -> Value {
+    let mut command = json!({ "type": "inboxMenu", "op": "dismissAll" });
+    if let (Some(command), Some(of)) = (command.as_object_mut(), of.as_object()) {
+        command.extend(of.clone());
+    }
+    json!({
+        "label": "Dismiss all pings",
+        "icon": "x",
+        "tooltip": ghostex_gx_chat_core::extras::inbox_hints::PINGS_DISMISS,
+        "command": command,
+    })
+}
+
+/// The top bar's ⋯: what goes for every project shown.
+pub(super) fn all_menu(list: &InboxList) -> Vec<Value> {
+    (list.shown().any(can_dismiss_all))
+        .then(|| dismiss_all_row(json!({ "all": true })))
+        .into_iter()
+        .collect()
+}
+
 pub(super) fn project_menu(project: &InboxProject) -> Vec<Value> {
-    vec![json!({
+    let dismiss = can_dismiss_all(project).then(|| {
+        dismiss_all_row(json!({
+            "machineId": project.machine.remote_id(),
+            "projectId": project.project_id,
+        }))
+    });
+    let mute = json!({
         "label": "Mute project",
         "icon": "volume-off",
         "detail": "Not shown or counted",
@@ -234,7 +261,8 @@ pub(super) fn project_menu(project: &InboxProject) -> Vec<Value> {
             "machineId": project.machine.remote_id(),
             "projectId": project.project_id,
         },
-    })]
+    });
+    dismiss.into_iter().chain([mute]).collect()
 }
 
 /// The projects the Inbox can show, ticked when it does; the muted ones say so.
@@ -424,6 +452,10 @@ impl GhostexGpuiApp {
                 } else {
                     self.open_inbox_page(&session, text(command, "url"), cx);
                 }
+            }
+            "dismissAll" => {
+                let project = (command["all"] != true).then_some((machine, project_id));
+                self.gx_store_dismiss_all_inbox_pings(project, cx);
             }
             "mute" => self.gx_store_choose_inbox_project(
                 machine,

@@ -860,6 +860,8 @@ pub fn completed_work_render_items(
         if (section.is_none() && final_index.is_none() && !interrupted && !folds_without_reply)
             || (index >= active_start && !interacted_grouped_diff)
             || interacted_inline_diff
+            || (section.is_none()
+                && crate::transcript::api_error_tries::is_only_a_failure(turn_messages))
         {
             items.push(RenderItem::Message(message.clone()));
             for turn_message in turn_messages {

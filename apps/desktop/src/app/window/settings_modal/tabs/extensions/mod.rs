@@ -753,7 +753,7 @@ impl Render for ExtensionsTab {
         let tab_counts = self.page_tab_counts(cx);
         let bar = counts
             .any_section
-            .then(|| self.render_page_tabs(&p, &tab_counts, cx));
+            .then(|| self.render_page_tabs(&p, &tab_counts, window, cx));
         v_flex()
             .size_full()
             .children(bar)

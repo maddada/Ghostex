@@ -70,6 +70,8 @@ pub(crate) struct NoticeModalItem {
     /// ask, app/remote_screen_state.rs), or a notice's second answer in place of Close ("Pick
     /// another agent"); it sends [`NoticeModalCommand::Middle`].
     pub(crate) middle_label: Option<String>,
+    /// The third button is the lasting yes ("Keep from now on"), so the approve chord isn't its.
+    pub(crate) middle_lasts: bool,
     /// The raw error behind Copy details.
     pub(crate) copy_text: Option<String>,
     /// A small line under the rest: what Approve does next (the system prompt).
@@ -166,6 +168,7 @@ pub(crate) fn notice_key(
         "enter"
             if approval
                 && item.middle_label.is_some()
+                && !item.middle_lasts
                 && mods == NoticeKeyMods::ApproveChord
                 && !held =>
         {
@@ -566,16 +569,20 @@ impl GpuiNoticeModalWindow {
             .next()
             .unwrap_or("Approve")
             .to_lowercase();
+        // Windows and Linux keys take no cap around them.
+        let spaced = ghostex_settings_catalog::key_icons::keys_are_spaced(mac);
         let cap = h_flex()
             .flex_none()
             .items_center()
             .justify_center()
-            .gap(px(4.0))
             .h(px(20.0))
             .min_w(px(20.0))
-            .px(px(6.0))
-            .rounded(px(5.0))
-            .bg(hsla(p.foreground).opacity(0.1))
+            .when(!spaced, |cap| {
+                cap.gap(px(4.0))
+                    .px(px(6.0))
+                    .rounded(px(5.0))
+                    .bg(hsla(p.foreground).opacity(0.1))
+            })
             .text_size(px(12.0))
             .line_height(px(16.0))
             .font_weight(FontWeight::MEDIUM)
@@ -614,12 +621,13 @@ impl GpuiNoticeModalWindow {
                 .w_full()
                 .items_center()
                 .gap(px(8.0))
-                // A middle button takes the chord and the hint's room (`notice_key`).
-                .child(if item.middle_label.is_some() {
-                    h_flex().flex_1().min_w_0().into_any_element()
-                } else {
-                    self.approve_shortcut_hint(&approve_label, cx)
-                })
+                .justify_end()
+                // A middle button takes the hint's room (`notice_key`).
+                .children(
+                    item.middle_label
+                        .is_none()
+                        .then(|| self.approve_shortcut_hint(&approve_label, cx)),
+                )
                 .child(modal_focusable_action_button(
                     &p,
                     "notice-modal-deny",
@@ -756,9 +764,15 @@ impl Render for GpuiNoticeModalWindow {
         };
         div()
             .id("ghostex-gpui-notice-modal")
+            .relative()
             .size_full()
             .overflow_hidden()
             .bg(hsla(p.surface))
+            // Settings' frosted artwork (CDXC:AppModal 2026-12-26 on `ModalPalette::notice_on_glass`).
+            .children(crate::app::helpers::art_window_glass_backdrop(
+                gpui::Corners::default(),
+                p.light,
+            ))
             .font_family(MODAL_UI_FONT)
             .text_size(px(14.0))
             .line_height(px(20.0))
@@ -810,6 +824,7 @@ mod tests {
             copy_text: None,
             hint: None,
             middle_label: None,
+            middle_lasts: false,
             pairing: words.then(|| NoticeModalPairing {
                 name: String::new(),
                 kind_label: String::new(),
@@ -833,6 +848,7 @@ mod tests {
             copy_text: None,
             hint: None,
             middle_label: None,
+            middle_lasts: false,
             pairing: None,
         }
     }

@@ -232,6 +232,8 @@ impl GhostexGpuiApp {
     ) -> AnyElement {
         div()
             .id("ghostex-gpui-titlebar-prompt-editor")
+            .role(gpui::Role::Button)
+            .aria_label(ghostex_i18n::tr("Prompt Editor"))
             .relative()
             .flex()
             .h(px(TITLEBAR_CONTROL_HEIGHT))
@@ -276,6 +278,8 @@ impl GhostexGpuiApp {
         let clears_agents_focus_mode = signature.clears_agents_focus_mode;
         div()
             .id("ghostex-gpui-titlebar-exit-focus")
+            .role(gpui::Role::Button)
+            .aria_label(signature.label.clone())
             .relative()
             .flex()
             .h(px(TITLEBAR_MODE_TAB_HEIGHT))

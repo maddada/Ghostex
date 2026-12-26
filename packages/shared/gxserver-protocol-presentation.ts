@@ -15,7 +15,9 @@ import type { GxserverSwitchableSessionAgent } from './gxserver-protocol-session
  * CDXC:Drafts 2026-08-28:
  * `'draft'` is projection-only and never durable: gxserver publishes it for a
  * draft session whose synced composer content supplies the row's display title,
- * so a client can tell "the user's unsent text" apart from a real session title.
+ * and for a sent one that waits for its made title (CDXC:SessionTitles 2026-12-25
+ * in server/src/agents/drafts.rs), so a client can tell the user's own words apart
+ * from a real session title.
  */
 export type GxserverSessionTitleSource =
   | 'browser-auto'
@@ -221,7 +223,7 @@ export interface GxserverPresentationProject {
   This is NOT the icon a user attached to the project by hand — that one is
   host-owned and reaches the sidebar through the project overlay's `icon` /
   `iconDataUrl`. They stay SEPARATE wire fields so the client can rank them: a
-  user-uploaded image outranks this, and this outranks a typed Tabler glyph.
+  picture, glyph or letter the user chose outranks this.
   Merging them into one field would make that ordering impossible to express.
   */
   discoveredIconDataUrl?: string;
@@ -307,6 +309,8 @@ its cards exactly as it does for a session with no `gitStatus` at all.
 export interface GxserverPresentationCapabilities {
   /** The daemon publishes `awaitingAnswer` on its sessions; absent means it cannot say whether a question card waits. */
   awaitingAnswer?: boolean;
+  /** The daemon numbered its rows for Manual, so a Session order nobody saved is Manual on it. */
+  manualSessionOrder?: boolean;
   sessionGitStatus?: boolean;
   sessionSettlement: boolean;
   sessionSnooze: boolean;

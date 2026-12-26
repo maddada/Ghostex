@@ -304,6 +304,9 @@ pub(crate) struct NativeSidebarSpace {
     /// The uploaded logo the tile draws in place of `icon` (gx-core `SpaceView::logo`).
     #[serde(default)]
     pub(crate) logo: Option<String>,
+    /// That logo is the icon of the Space's first project (gx-core `SpaceView::first_project`).
+    #[serde(default)]
+    pub(crate) logo_is_project: bool,
 }
 
 impl NativeSidebarSpace {

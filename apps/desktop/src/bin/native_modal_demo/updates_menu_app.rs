@@ -816,7 +816,7 @@ pub(crate) mod render {
 }
 
 pub(crate) mod window {
-    pub(crate) use crate::native_modal_kit;
+    pub(crate) use crate::{native_modal_kit, space_editor_modal};
 
     /// app/window/popup_frame.rs without its open animation: a preview shows the settled pop-up.
     pub(crate) mod popup_frame {
@@ -994,14 +994,22 @@ pub(crate) mod gx_store {
 
 /// The sidebar items Settings reads (app/native_sidebar): the Ask Ghostex AI flower icon
 /// (Settings > Extensions) and the 4pt corner dot an account with an issue wears (Settings >
-/// Accounts). The demo already compiles the chief row's own file, so that one is the app's.
+/// Accounts). The demo already compiles the chief row's and the project icons' own files, so those
+/// are the app's.
 pub(crate) mod native_sidebar {
-    pub(crate) use crate::chief_row_view;
+    pub(crate) use crate::{chief_row_view, project_tile};
 
     /// The import card's note that an import ran (app/native_sidebar/import_card.rs), which the
     /// onboarding's Import step sends; the demo has no sidebar card to hide.
     pub(crate) mod import_card {
         pub(crate) fn note_imported() {}
+    }
+
+    /// The Connect dialog notes here who added a computer; the preview connects none.
+    pub(crate) mod device_checks {
+        pub(crate) mod mesh_saved {
+            pub(crate) fn connected_here(_machine: &str, _cx: &gpui::App) {}
+        }
     }
 
     pub(crate) mod status {

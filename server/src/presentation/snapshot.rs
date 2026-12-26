@@ -414,6 +414,7 @@ pub fn read_presentation_snapshot(
     insert_sidebar_spaces_presentation_payload(&mut snapshot, db)?;
     insert_sidebar_workspaces_presentation_payload(&mut snapshot, db)?;
     insert_sidebar_spaces_enabled_presentation_payload(&mut snapshot, sidebar_spaces_enabled);
+    insert_manual_session_order_presentation_payload(&mut snapshot, db)?;
     insert_custom_session_tags_presentation_payload(&mut snapshot, db)?;
     Ok(snapshot)
 }

@@ -19,7 +19,12 @@ pub(crate) fn menu_row_key(
     hotkey
         .filter(|hotkey| !hotkey.is_empty())
         .map(|hotkey| hotkey.to_owned().into())
-        .or_else(|| letter.map(|letter| letter.letter.to_ascii_uppercase().to_string().into()))
+        .or_else(|| letter.map(|letter| menu_letter_label(letter).into()))
+}
+
+/// A row's letter as a capital, drawn like its hotkey would be.
+fn menu_letter_label(letter: MenuLetter) -> String {
+    crate::hotkey_label::key_cap_label(&letter.letter.to_ascii_uppercase().to_string())
 }
 
 /// The size of the text in the key column, before the menu's scale.

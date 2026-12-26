@@ -1,33 +1,54 @@
-//! From the words to a chat: which one, the ten seconds to undo, and the message.
+//! From the words to a chat: which one, the time to undo it, and the message.
 
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use ghostex_gx_chat_core::composer::unsend;
 use ghostex_gx_core::{MachineId, SessionKey};
 use ghostex_hey_ghostex::words::{self, Ending, Target};
-use gpui::{Context, Task};
+use gpui::{Context, Task, WeakEntity};
 use image::RgbaImage;
 use serde_json::json;
 
 use super::back;
-use super::state::{Moved, Outgoing, Pick, Picked, Stage, Talk, Why};
+use super::state::{Outgoing, Pick, Picked, Stage, Talk, Why};
 use crate::GhostexGpuiApp;
 use crate::app::ghostex_capture::{save, send};
 use crate::app::gx_store::{gx_rpc, gx_rpc_with_timeout};
 use crate::app::model::GpuiRemoteGxserverRequestTarget;
+use crate::app::screenshot_mode::masked_string;
+use crate::app::window::toast::{
+    GpuiAppToast, GpuiAppToastAction, GpuiAppToastLevel, GpuiChatUndoToast,
+};
 
-/// CDXC:HeyGhostex 2026-12-24 DECISION: User approved the Live page (Q2472 "Build it"): it goes out by itself, and Undo works for 10 seconds. The message waits here that long, because a chat that got it has started on it. The card says "Going to" until then (it said "Sent to", which was not true yet).
-pub(super) const UNDO_FOR: Duration = Duration::from_secs(10);
+/// How long a message can be undone while Unsend is off.
+const WAIT_WITHOUT_UNSEND: Duration = Duration::from_secs(5);
+/// When the words or the chat took long: the chat's name stays on the card at least this long before
+/// the message goes there.
+const READ_WHERE: Duration = Duration::from_secs(2);
 /// A small model looks for a chat's name in the words. After this long the user picks.
 const PICK_TIMEOUT: Duration = Duration::from_secs(12);
 /// The most chats that model reads.
 const MOST_ASKED: usize = 80;
-/// The card of a message that arrived stays this long.
-const ARRIVED_FOR: Duration = Duration::from_secs(8);
+/// Long enough to read a name.
+const MOVING_FOR: Duration = Duration::from_millis(1500);
 /// After a start, a computer may need this long to be connected again.
 const LEFT_OVER_TRIES: u32 = 24;
 const LEFT_OVER_EVERY: Duration = Duration::from_secs(5);
+
+/// How long a message can be undone, counted from the last word.
+///
+/// CDXC:HeyGhostex 2026-12-26 DECISION: User: "I want to reduce the time it takes for Hey Ghost text thingy to send the message to 5 seconds or it should be the same time that I have for unsend basically". One value for both, Settings › Chat › Unsend for; 5 seconds while Unsend is off. The pause after "over" and writing the words down are part of it. Supersedes the 10 seconds of 2026-12-24 (Q2472), which began after those. The message waits here that long, because a chat that got it has started on it.
+/// SEE-ALSO: packages/gx-chat-core/src/composer/unsend.rs.
+pub(super) fn wait() -> Duration {
+    let settings = crate::shared_settings::shared_sidebar_settings_snapshot();
+    match unsend::wait_from_settings(settings.object()) {
+        0 => WAIT_WITHOUT_UNSEND,
+        ms => Duration::from_millis(ms),
+    }
+}
 
 type Remote = Option<GpuiRemoteGxserverRequestTarget>;
 
@@ -254,7 +275,13 @@ impl GhostexGpuiApp {
         }
     }
 
-    pub(super) fn choose_hey_ghostex_target(&mut self, target: Target, cx: &mut Context<Self>) {
+    /// `heard`: the user said which one, and may have been misheard.
+    pub(super) fn choose_hey_ghostex_target(
+        &mut self,
+        target: Target,
+        heard: bool,
+        cx: &mut Context<Self>,
+    ) {
         let Some(talk) = self.hey_ghostex.talk.as_mut() else {
             return;
         };
@@ -271,8 +298,16 @@ impl GhostexGpuiApp {
         }
         // At once: the wrong chat is at work on it.
         aim(&mut message, target);
-        self.show_hey_ghostex_sending(&message, Some(&from), cx);
-        self.hand_over_hey_ghostex(message, Some(from), cx);
+        if heard && let Some(talk) = self.hey_ghostex.talk.as_mut() {
+            talk.stage = Stage::Moving {
+                message: message.clone(),
+                until: Instant::now() + MOVING_FOR,
+            };
+            self.redraw_hey_ghostex(cx);
+        } else {
+            self.fade_hey_ghostex_card(cx);
+        }
+        self.hand_over_hey_ghostex(message, Some(from), false, cx);
     }
 
     fn send_hey_ghostex_to(
@@ -281,54 +316,64 @@ impl GhostexGpuiApp {
         mut message: Outgoing,
         cx: &mut Context<Self>,
     ) {
-        // The one before it, whose ten seconds the user talked through.
+        // The one before it, whose time to undo the user talked through.
         self.send_held_hey_ghostex(cx);
         aim(&mut message, target);
         self.hey_ghostex.saved.waiting = Some(message.clone());
         self.hey_ghostex.saved.save();
-        if let Some(talk) = self.hey_ghostex.talk.as_mut() {
-            talk.stage = Stage::Going {
-                message,
-                at: Instant::now() + UNDO_FOR,
-            };
-            // Another width: the window is opened anew at its place.
-            talk.window.close(cx);
+        let Some(talk) = self.hey_ghostex.talk.as_mut() else {
+            return;
+        };
+        if talk.at_once {
+            self.fade_hey_ghostex_card(cx);
+            return self.hand_over_hey_ghostex(message, None, true, cx);
         }
+        let now = Instant::now();
+        let at = match talk.due {
+            Some(due) => due.max(now + READ_WHERE.min(talk.wait)),
+            // Picked from the list.
+            None => now + talk.wait,
+        };
+        talk.stage = Stage::Going { message, at };
+        // Another width: the window is opened anew at its place.
+        talk.window.close(cx);
         self.show_hey_ghostex_tab(cx);
         self.show_hey_ghostex_card(cx);
     }
 
-    fn show_hey_ghostex_sending(
-        &mut self,
-        message: &Outgoing,
-        from: Option<&Outgoing>,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(talk) = self.hey_ghostex.talk.as_mut() {
-            talk.stage = Stage::Sending {
-                message: message.clone(),
-                from: from.cloned(),
-            };
+    /// A click on the countdown, wherever it is by now.
+    pub(super) fn skip_hey_ghostex_wait(&mut self, cx: &mut Context<Self>) {
+        let Some(talk) = self.hey_ghostex.talk.as_mut() else {
+            return;
+        };
+        match talk.stage {
+            Stage::Talking => {
+                talk.at_once = true;
+                self.finish_hey_ghostex_talk(Instant::now(), cx);
+            }
+            Stage::Finishing { .. } => talk.at_once = true,
+            _ => self.send_hey_ghostex_now(true, cx),
         }
-        self.redraw_hey_ghostex(cx);
     }
 
-    /// The ten seconds are over, or the user asked for it now.
-    pub(super) fn send_hey_ghostex_now(&mut self, cx: &mut Context<Self>) {
+    /// The time to undo it is over, or the user asked for it now (`early`).
+    pub(super) fn send_hey_ghostex_now(&mut self, early: bool, cx: &mut Context<Self>) {
         let (message, from) = match self.hey_ghostex.talk.as_ref().map(|talk| &talk.stage) {
             Some(Stage::Going { message, .. }) => (message.clone(), None),
             Some(Stage::Failed { message, from, .. }) => (message.clone(), from.clone()),
             _ => return,
         };
-        self.show_hey_ghostex_sending(&message, from.as_ref(), cx);
-        self.hand_over_hey_ghostex(message, from, cx);
+        self.fade_hey_ghostex_card(cx);
+        self.hand_over_hey_ghostex(message, from, early, cx);
     }
 
-    /// Hands `message` over, and takes it away from the chat that has it by mistake.
+    /// Hands `message` over, and takes it away from the chat that has it by mistake. Sent `early`,
+    /// Ghostex itself still offers the way back.
     pub(super) fn hand_over_hey_ghostex(
         &mut self,
         message: Outgoing,
         from: Option<Outgoing>,
+        early: bool,
         cx: &mut Context<Self>,
     ) {
         let sending = self.deliver_hey_ghostex(&message);
@@ -341,20 +386,25 @@ impl GhostexGpuiApp {
             }
             let telling = this.update(cx, |app, cx| {
                 app.hey_ghostex_sent(&message, cx);
+                if early {
+                    app.offer_to_move_hey_ghostex(message, cx);
+                }
                 from.as_ref().map(|from| app.tell_hey_ghostex_to_drop(from))
             });
-            let Ok(telling) = telling else {
+            let (Ok(Some(telling)), Some(from)) = (telling, from) else {
                 return;
             };
-            let told = match telling {
-                Some(telling) => telling.await.is_ok(),
-                None => true,
-            };
-            let moved = from.map(|from| Moved {
-                from: from.title,
-                told,
-            });
-            let _ = this.update(cx, |app, cx| app.hey_ghostex_arrived(message, moved, cx));
+            if telling.await.is_err() {
+                let title = format!("Couldn't tell {}", from.title);
+                let _ = this.update(cx, |app, cx| {
+                    app.dispatch_gpui_app_modal_toast(
+                        "warning",
+                        &title,
+                        "It still has the message you moved. Tell it to drop it.",
+                        cx,
+                    );
+                });
+            }
         })
         .detach();
     }
@@ -373,38 +423,33 @@ impl GhostexGpuiApp {
         self.note_hey_ghostex_sent(message, cx);
     }
 
-    /// The card says so, unless the user is at something else by now.
-    fn hey_ghostex_arrived(
-        &mut self,
-        message: Outgoing,
-        moved: Option<Moved>,
-        cx: &mut Context<Self>,
-    ) {
-        let waits = self.hey_ghostex_hands_over(&message);
-        if let Some(talk) = self.hey_ghostex.talk.as_mut().filter(|_| waits) {
-            talk.stage = Stage::Arrived {
-                message,
-                moved,
-                until: Instant::now() + ARRIVED_FOR,
-            };
-            self.show_hey_ghostex_card(cx);
-        } else if let Some(moved) = moved.filter(|moved| !moved.told) {
-            let title = format!("Couldn't tell {}", moved.from);
-            self.dispatch_gpui_app_modal_toast(
-                "warning",
-                &title,
-                "It still has the message you moved. Tell it to drop it.",
-                cx,
-            );
-        }
-    }
-
-    /// The card is about handing over `message`.
-    fn hey_ghostex_hands_over(&self, message: &Outgoing) -> bool {
-        matches!(
-            self.hey_ghostex.talk.as_ref().map(|talk| &talk.stage),
-            Some(Stage::Sending { message: shown, .. }) if shown.request_id == message.request_id
-        )
+    /// Sent before the time to undo it was over: that long, a toast in Ghostex can still move it.
+    fn offer_to_move_hey_ghostex(&mut self, message: Outgoing, cx: &mut Context<Self>) {
+        let app = cx.weak_entity();
+        self.upsert_gpui_app_toast(
+            GpuiAppToast {
+                id: "gpui-hey-ghostex-sent".to_string(),
+                copy_text: None,
+                level: GpuiAppToastLevel::Success,
+                title: format!("Sent to {}", masked_string(message.title.clone())),
+                description: None,
+                action: Some(GpuiAppToastAction::ChatUndo(Box::new(GpuiChatUndoToast {
+                    chat: WeakEntity::new_invalid(),
+                    command: json!({ "heyGhostexMove": message.request_id }),
+                    label: Some("Move".to_string()),
+                    run: Some(Rc::new(move |cx| {
+                        let _ = app.update(cx, |app, cx| {
+                            app.move_hey_ghostex(message.clone(), cx);
+                        });
+                    })),
+                }))),
+                loading: false,
+                persistent: false,
+                duration_ms: wait().as_millis() as u64,
+                epoch: 0,
+            },
+            cx,
+        );
     }
 
     fn hey_ghostex_failed(
@@ -424,22 +469,23 @@ impl GhostexGpuiApp {
             saved.waiting = None;
             saved.save();
         }
-        let failed = Stage::Failed {
-            from,
-            problem: problem.clone(),
-            message: message.clone(),
-        };
-        if self.hey_ghostex_hands_over(&message)
-            && let Some(talk) = self.hey_ghostex.talk.as_mut()
-        {
-            talk.stage = failed;
-        } else if self.hey_ghostex.talk.is_some() {
+        if matches!(
+            self.hey_ghostex.talk.as_ref().map(|talk| &talk.stage),
+            Some(Stage::Moving { .. } | Stage::Leaving { .. })
+        ) {
+            self.end_hey_ghostex_talk(cx);
+        }
+        if self.hey_ghostex.talk.is_some() {
             // The user is saying the next thing already: Ghostex itself tells.
             let title = format!("Couldn't send to {}", message.title);
             return self.dispatch_gpui_app_modal_toast("warning", &title, &problem, cx);
-        } else {
-            self.start_hey_ghostex_stage(failed, String::new(), cx);
         }
+        let failed = Stage::Failed {
+            message,
+            from,
+            problem,
+        };
+        self.start_hey_ghostex_stage(failed, String::new(), cx);
         self.show_hey_ghostex_card(cx);
     }
 
@@ -456,7 +502,7 @@ impl GhostexGpuiApp {
         }
     }
 
-    /// Ghostex quit within the ten seconds: the message goes out now. Not while Hey Ghostex is paused
+    /// Ghostex quit while it could still be undone: the message goes out now. Not while Hey Ghostex is paused
     /// or off: then it was stopped, not cut off by the quit (`sync_hey_ghostex`).
     pub(super) fn send_hey_ghostex_left_over(&mut self, cx: &mut Context<Self>) {
         let Some(message) = self.hey_ghostex.saved.waiting.clone() else {

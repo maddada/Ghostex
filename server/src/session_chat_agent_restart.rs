@@ -115,6 +115,12 @@ pub(crate) async fn restart(
         Some(crate::session_branch_change::ACTION_DISMISS) => {
             return crate::session_branch_change::answer_dismiss(state, params).await
         }
+        Some(crate::no_project::ACTION_MOVE) => {
+            return crate::no_project::answer_stayed(state, params, true).await
+        }
+        Some(crate::no_project::ACTION_STAY) => {
+            return crate::no_project::answer_stayed(state, params, false).await
+        }
         Some(crate::accounts::usage_warning::ACTION_DISMISS) => {
             return crate::accounts::usage_warning::answer_dismiss(state, params).await
         }

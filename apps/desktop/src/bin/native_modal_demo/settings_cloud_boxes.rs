@@ -17,6 +17,13 @@ pub(super) fn owns(state: &str) -> bool {
     state.starts_with("cloud-boxes")
 }
 
+/// The page is in the rail only while its extension is on, and that is off by default.
+pub(super) fn story_settings(state: &str, settings: &mut serde_json::Map<String, Value>) {
+    if owns(state) || state == "page-cloudboxes" {
+        settings.insert("cloudBoxesEnabled".into(), json!(true));
+    }
+}
+
 pub(super) fn open_message(state: &str) -> Option<Value> {
     owns(state).then(|| json!({ "initialTab": "cloudBoxes" }))
 }
@@ -27,12 +34,15 @@ pub(super) fn gxserver_rpc_available(state: &str) -> bool {
 
 fn status(state: &str) -> Value {
     match state {
-        "cloud-boxes-missing" => json!({ "supported": true, "installed": false, "providers": [] }),
+        "cloud-boxes-missing" => json!({
+            "supported": true, "installed": false, "providers": [],
+            "installCommand": "npm install -g @madarco/agentbox@0.38.0 && agentbox install"
+        }),
         "cloud-boxes-windows" => json!({ "supported": false, "installed": false, "providers": [] }),
         _ => json!({
             "supported": true,
             "installed": true,
-            "version": "0.33.0",
+            "version": "0.38.0",
             "dockerReady": true,
             "portlessInstalled": false,
             "agentSignIns": { "claude": false, "codex": true },
@@ -159,7 +169,7 @@ fn cloud_boxes(state: &str) -> Value {
 
 fn cloud_logins() -> Value {
     json!({ "logins": [
-        { "accountId": "claude-1", "agent": "claude", "name": "Work", "state": "ready", "allowedAt": "2026-11-02T08:10:00Z" },
+        { "accountId": "claude-1", "agent": "claude", "name": "Work", "state": "ready", "allowedAt": "2026-11-02T08:10:00Z", "endsAt": "2027-11-02T08:10:00Z" },
         { "accountId": "claude-2", "agent": "claude", "name": "Personal", "state": "notAllowed" },
         { "accountId": "codex-1", "agent": "codex", "name": "ChatGPT Pro", "state": "notAllowed" }
     ] })

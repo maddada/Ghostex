@@ -27,6 +27,7 @@ mod process_owner;
 #[cfg(target_os = "macos")]
 pub(crate) mod process_table_macos;
 mod prompt_line_clear;
+mod shell_prompt;
 pub(crate) use prompt_line_clear::session_line_clear_input;
 pub mod provider;
 mod read_text_suggestion;
@@ -54,7 +55,7 @@ pub(crate) use lost_folder_access::{
 pub(crate) use session_tree::linux_acp_host_pid;
 #[cfg(unix)]
 pub(crate) use session_tree::{all_process_ids, process_tree_rows_below, process_tree_rows_limit};
-pub(crate) use session_tree::{read_zmx_session_tree, SessionTree};
+pub(crate) use session_tree::{read_zmx_session_tree, SessionProcess, SessionTree};
 mod session_host;
 pub(crate) use session_host::{remove_unused_session_hosts, session_daemon_zmx};
 #[cfg(unix)]
@@ -68,6 +69,8 @@ mod zsh_startup;
 
 pub use endpoint::*;
 pub use env::*;
+#[cfg(unix)]
+pub(crate) use foreground_job::command_program;
 pub(crate) use foreground_job::{
     zmx_session_agent_front, zmx_session_runs_foreground_command, AgentFront,
 };
@@ -81,6 +84,9 @@ pub(crate) use screen_capture::*;
 pub use scripts::zmx_provider_prompt_editor_setup_shell_command;
 pub(crate) use scripts::*;
 pub(crate) use session_glue::*;
+pub(crate) use shell_prompt::{
+    zmx_session_is_at_prompt, zmx_session_takes_command, TERMINAL_BUSY_CODE,
+};
 #[cfg(unix)]
 pub(crate) use stranded_daemons::{end_stranded_zmx_session_daemons, on_present_volume};
 pub use types::*;

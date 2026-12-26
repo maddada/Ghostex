@@ -298,15 +298,18 @@ impl<'a> DomainRepository<'a> {
             Some(project_id) => Some(stashed_prompt_project_family(self.db, &project_id)?),
             None => None,
         };
+        // CDXC:SavedPrompts 2026-12-25 WHY: `json_valid(…) AND …json_extract(…)` does not guard the extract: SQLite reads it first to look up `main`, and one damaged worktree record failed the whole list. A CASE does.
         let mut statement = self
             .db
             .prepare(
                 r#"
                 SELECT s.promptId, s.content, s.projectId, s.sessionId, s.cwd,
                        s.createdAt, s.updatedAt, p.name, p.identityIconJson,
-                       p.path, p.worktreeJson, s.agentSessionId
+                       p.path, p.worktreeJson, s.agentSessionId, main.identityIconJson
                 FROM stashed_prompts s
                 LEFT JOIN projects p ON p.projectId = s.projectId
+                LEFT JOIN projects main ON main.projectId = CASE WHEN json_valid(p.worktreeJson)
+                  THEN json_extract(p.worktreeJson, '$.parentProjectId') END
                 ORDER BY s.updatedAt DESC, s.rowid DESC
                 "#,
             )
@@ -1152,9 +1155,13 @@ fn stashed_prompt_json_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Val
     discovered from the repository; the client ranks those fields and falls
     back to a folder glyph.
     */
-    let identity_icon = identity_icon_json
-        .as_deref()
-        .and_then(|value| serde_json::from_str::<Value>(value).ok());
+    // A worktree shows the icon chosen for its project (gx-core sidebar_view/projects.rs).
+    let main_identity_icon_json: Option<String> = row.get(12)?;
+    let identity_icon = [main_identity_icon_json, identity_icon_json]
+        .into_iter()
+        .flatten()
+        .filter_map(|value| serde_json::from_str::<Value>(&value).ok())
+        .find(|icon| !icon["icon"].is_null() || !icon["iconDataUrl"].is_null());
     let project_icon = identity_icon
         .as_ref()
         .and_then(|icon| icon.get("icon").cloned());
@@ -1196,9 +1203,11 @@ fn read_stashed_prompt_row(db: &Connection, prompt_id: &str) -> DomainResult<Opt
             r#"
         SELECT s.promptId, s.content, s.projectId, s.sessionId, s.cwd,
                s.createdAt, s.updatedAt, p.name, p.identityIconJson,
-               p.path, p.worktreeJson, s.agentSessionId
+               p.path, p.worktreeJson, s.agentSessionId, main.identityIconJson
         FROM stashed_prompts s
         LEFT JOIN projects p ON p.projectId = s.projectId
+        LEFT JOIN projects main ON main.projectId = CASE WHEN json_valid(p.worktreeJson)
+          THEN json_extract(p.worktreeJson, '$.parentProjectId') END
         WHERE s.promptId = ?1
         "#,
             [prompt_id],

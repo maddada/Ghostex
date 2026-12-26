@@ -5,10 +5,14 @@
 //! A computer's list is read when its stream goes live and whenever its daemon announces
 //! `inboxChanged`. A click on a row leaves the list at once; gxserver waits out the Undo and sends
 //! the answer, so closing the app never loses it.
+//! Dismiss all is the exception (`dismiss_all.rs`).
 
+mod approvals;
 mod asked;
+mod dismiss_all;
 mod machines;
 mod run;
+mod secret;
 
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -21,6 +25,7 @@ use serde_json::{Value, json};
 use web_time::{Duration, Instant};
 
 pub(crate) use asked::PageAsk;
+pub(crate) use dismiss_all::can_dismiss_all;
 pub(crate) use run::InboxWrite;
 
 use super::gx_rpc;
@@ -32,6 +37,12 @@ pub(crate) const UNDO: Duration = Duration::from_millis(5_000);
 /// How soon a list that could not be read is asked for again, and the longest it comes to wait.
 const RETRY_FIRST: Duration = Duration::from_secs(2);
 const RETRY_LONGEST: Duration = Duration::from_secs(60);
+
+/// Why nothing can go to a computer now.
+const OUT_OF_REACH: [&str; 2] = [
+    "This computer is offline.",
+    "This computer could not be reached.",
+];
 
 /// One item of the list, wherever it is.
 #[derive(Clone, Debug, PartialEq)]
@@ -76,6 +87,7 @@ pub(crate) struct InboxHost {
     leaving: Vec<InboxItemRef>,
     asked: Vec<asked::AskedPage>,
     held: Vec<HeldInboxAnswer>,
+    dismissing: Vec<dismiss_all::Waiting>,
     run: Option<run::OpenRun>,
     /// The computers and whether each was online, as the last join saw them.
     machines: Vec<(MachineId, bool)>,
@@ -104,8 +116,15 @@ impl InboxHost {
             return;
         }
         *applied = call;
+        // A secret request is never open again once it was answered.
+        self.leaving.retain(|leaving| {
+            leaving.session.machine != *machine
+                || !leaving.item.starts_with("secret:")
+                || list.as_ref().is_some_and(|list| holds(list, leaving))
+        });
         match list {
-            Some(list) => {
+            Some(mut list) => {
+                approvals::offer(&mut list);
                 self.lists.insert(machine.clone(), list);
             }
             None => {
@@ -301,6 +320,12 @@ impl GhostexGpuiApp {
         undo: Option<String>,
         cx: &mut gpui::Context<Self>,
     ) {
+        let (approvals, answers): (Vec<InboxAnswer>, Vec<InboxAnswer>) = answers
+            .into_iter()
+            .partition(|answer| approvals::is_approval(&answer.command));
+        for answer in approvals {
+            self.gx_store_answer_approval(answer, cx);
+        }
         let host = &mut self.gx_store.inbox;
         let wait = if undo.is_some() { UNDO.as_millis() } else { 0 };
         let mut held = Vec::new();
@@ -400,7 +425,8 @@ impl GhostexGpuiApp {
     fn gx_store_let_go_of_held(&mut self, item: &InboxItemRef, left: &[InboxItemRef]) {
         let host = &mut self.gx_store.inbox;
         let mut over = Vec::new();
-        for held in &mut host.held {
+        // A Dismiss all that still waits has sent none.
+        for held in (host.held.iter_mut()).filter(|held| !held.answers.is_empty()) {
             held.answers
                 .retain(|(_, own)| own != item && !left.contains(own));
             if held.answers.is_empty() {
@@ -431,6 +457,10 @@ impl GhostexGpuiApp {
             return;
         };
         let held = host.held.remove(held);
+        if host.forget_dismiss_all(id) {
+            self.gx_store_join_inbox(cx);
+            return;
+        }
         host.leaving
             .retain(|leaving| !held.answers.iter().any(|(_, item)| item == leaving));
         let mut undos: BTreeMap<MachineId, Vec<Value>> = BTreeMap::new();
@@ -523,6 +553,17 @@ impl GhostexGpuiApp {
     }
 }
 
+/// Whether `item` is among the pings of `list`.
+fn holds(list: &Value, item: &InboxItemRef) -> bool {
+    list["projects"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|project| project["projectId"] == item.session.project_id.as_str())
+        .flat_map(|project| project["pings"].as_array().into_iter().flatten())
+        .any(|row| row["id"] == item.item.as_str())
+}
+
 /// Sends one change, and gives the list from after it with its number. A list asked for while the
 /// change was on its way counts as the newer one and can still be from before it: then it is read
 /// once more, or an item just answered would be back for a moment.
@@ -559,13 +600,13 @@ async fn update_inbox(
     params: Value,
 ) -> Result<Value, String> {
     let Some(route) = route else {
-        return Err("This computer is offline.".to_string());
+        return Err(OUT_OF_REACH[0].to_string());
     };
     gx_rpc(route, INBOX_UPDATE_ENDPOINT, params)
         .await
         .map_err(|error| {
             if error.unanswered {
-                "This computer could not be reached.".to_string()
+                OUT_OF_REACH[1].to_string()
             } else {
                 error.message
             }

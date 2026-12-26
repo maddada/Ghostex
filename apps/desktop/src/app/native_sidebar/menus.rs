@@ -1,4 +1,5 @@
 mod panels;
+mod row_hint;
 
 use super::{
     actions::NativeSidebarAction,
@@ -565,20 +566,34 @@ impl GhostexGpuiApp {
                         .and_then(|item| item["menuOwner"].as_str())
                         .map(|owner| (owner.to_owned(), 0));
                     let on_open = items.first().and_then(|item| item.get("onOpen")).cloned();
+                    let mut panel = SidebarMenuPanel {
+                        placement,
+                        max_height,
+                        ..SidebarMenuPanel::new(items, position).with_requested_search()
+                    };
+                    if toggle
+                        .as_ref()
+                        .is_some_and(|(trigger, _)| trigger == SIDEBAR_MORE_TRIGGER)
+                    {
+                        panel.whole_rows_width = Some(panel.whole_rows_width(|text| {
+                            super::link_chips::ui_text_width(
+                                window.text_system(),
+                                &menu_text(text),
+                                13.0,
+                            )
+                        }));
+                    }
                     app.native_sidebar.menu = Some(SidebarMenuState {
                         window: source,
                         account_panel,
-                        panels: vec![SidebarMenuPanel {
-                            placement,
-                            max_height,
-                            ..SidebarMenuPanel::new(items, position).with_requested_search()
-                        }],
+                        panels: vec![panel],
                         focus,
                         previous_focus,
                         trigger: toggle.map(|(trigger, _)| trigger),
                         scale,
-                        // CDXC:Tooltips 2026-10-17 DECISION: User (2026-09-15): no tooltip may show while a context menu is open; the suppression is held for as long as the menu is. The one exception, the user's choice on 2026-10-17 ("real tooltip"): the (i) beside New Orchestrator… shows its benefits as a real tooltip while the menu is open, so the suppression is lifted only while the pointer is on that (i) (`set_native_sidebar_menu_info_hover` in agent_launcher_menu.rs). Every other tooltip stays hidden while a menu is open.
+                        // CDXC:Tooltips 2026-10-17 DECISION: User (2026-09-15): no tooltip may show while a context menu is open; the suppression is held for as long as the menu is. The one exception, the user's choice on 2026-10-17 ("real tooltip"): the (i) beside New Orchestrator… shows its benefits as a real tooltip while the menu is open, so the suppression is lifted only while the pointer is on that (i) (`set_native_sidebar_menu_info_hover` in agent_launcher_menu.rs). A row's own hint is the other (CDXC:Tooltips 2026-12-26 in menus/row_hint.rs). Every other tooltip stays hidden while a menu is open.
                         tooltips: Some(Root::suppress_tooltips(window, cx)),
+                        hinted: None,
                         region,
                         rail,
                         opened_at: web_time::Instant::now(),
@@ -646,6 +661,9 @@ impl GhostexGpuiApp {
         if let Some(menu) = self.native_sidebar.menu.take() {
             cx.defer(move |cx| {
                 let _ = menu.window.update(cx, |_, window, cx| {
+                    if menu.hinted.is_some() {
+                        Root::hide_tooltip(window, cx);
+                    }
                     if let Some(focus) = menu.previous_focus {
                         focus.focus(window, cx);
                     }
@@ -661,6 +679,9 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) {
         if let Some(menu) = self.native_sidebar.menu.take() {
+            if menu.hinted.is_some() {
+                Root::hide_tooltip(window, cx);
+            }
             if let Some(focus) = menu.previous_focus {
                 focus.focus(window, cx);
             }
@@ -973,7 +994,21 @@ impl GhostexGpuiApp {
                 if !toggle {
                     child.select_first_row();
                 }
+                let playbook_prefetch_sid = children
+                    .iter()
+                    .find(|row| {
+                        row["command"]["type"] == "coordinatorSessionAction"
+                            && matches!(
+                                row["command"]["action"].as_str(),
+                                Some("viewPlaybook" | "playbookOverrides")
+                            )
+                    })
+                    .and_then(|row| row["command"]["sessionId"].as_str())
+                    .map(str::to_owned);
                 menu.panels.push(child);
+                if let Some(sid) = playbook_prefetch_sid {
+                    self.gx_store_prefetch_coordinator_playbook_for_row(&sid, cx);
+                }
             }
         } else if let Some(command) = item.get("command") {
             if command["type"] == "sessionAccounts" && command["action"] == "load" {

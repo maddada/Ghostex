@@ -1545,13 +1545,12 @@ impl ModelPickerField {
             .as_ref()
             .and_then(|picker| rows(menu).get(picker.active))
             .is_some_and(|row| row["efforts"].as_array().is_some_and(|e| !e.is_empty()));
-        let mut hints = vec!["↑↓ Move".to_string()];
+        let mut hints = vec![("↑↓", "Move")];
         if levels {
-            hints.push("←→ Reasoning".to_string());
+            hints.push(("←→", "Reasoning"));
         }
-        let key = crate::hotkey_label::key_cap_label;
-        hints.push(format!("{} Pick", key("Enter")));
-        hints.push(format!("{} Close", key("Esc")));
+        hints.push(("Enter", "Pick"));
+        hints.push(("Esc", "Close"));
         div()
             .flex_shrink_0()
             .h(px(HINTS_HEIGHT))
@@ -1563,7 +1562,16 @@ impl ModelPickerField {
             .border_color(tones.ink(0.08))
             .text_size(px(11.0))
             .text_color(tones.muted)
-            .children(hints.into_iter().map(|hint| div().child(hint)))
+            .children(hints.into_iter().map(|(keys, what)| {
+                gpui_component::h_flex()
+                    .gap(px(4.0))
+                    .child(
+                        div()
+                            .text_size(px(11.0))
+                            .child(crate::hotkey_label::key_cap_label(keys)),
+                    )
+                    .child(what)
+            }))
             .into_any_element()
     }
 }

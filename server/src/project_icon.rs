@@ -77,11 +77,14 @@ favicons (`BROWSER_FAVICON_IMAGE_MAX_BYTES` in `apps/desktop/src/app/consts.rs`)
 a project icon. Base64 inflates 64 KiB to ~87 KB of data URL, which stays under
 the 96 KB data-URL ceiling that same code enforces.
 
-An oversized candidate is SKIPPED, not fatal: the scan continues to the next
-candidate, exactly as it does for a candidate that does not exist. A repository
-whose `assets/logo.png` is a 4 MB export still gets its 3 KB `favicon.svg`.
+A bigger picture is shrunk to a small PNG (project_icon/pictures.rs); a drawing or an
+`.ico` over the cap is SKIPPED, not fatal: the scan continues to the next candidate,
+exactly as it does for a candidate that does not exist.
 */
 pub const MAX_PROJECT_ICON_BYTES: u64 = 64 * 1024;
+
+/// The largest picture file read to be shrunk to an icon.
+const MAX_ICON_PICTURE_BYTES: u64 = 4 * 1024 * 1024;
 
 /// Cap on an icon-source file (an HTML entry point or a root route module) that
 /// is scanned for a `<link rel="icon">`. Generous enough for a real bundled
@@ -427,6 +430,22 @@ pub fn ensure_project_icon_probed(project: &Value) {
     }
 }
 
+/// Looks for a project's icon again now, whatever the cache holds. Returns the file it came from,
+/// and whether what gxserver publishes for the project changed.
+pub(crate) fn look_again(project: &Value) -> (Option<String>, bool) {
+    let Some(path) = project_icon_key(project) else {
+        return (None, false);
+    };
+    let icon = SystemProjectIconProber.probe(&path);
+    let source = icon.as_ref().map(|icon| icon.source_relative_path.clone());
+    let changed = project_icon_cache().lock().is_ok_and(|mut cache| {
+        let changed = cache.get(&path) != icon;
+        cache.set(&path, icon, monotonic_now_ms());
+        changed
+    });
+    (source, changed)
+}
+
 /*
 The warm every project DELTA runs. Gated on PUBLICATION for the same reason the
 `origin` warm is: a parked or hidden project is dropped from the refresh pass's
@@ -487,10 +506,14 @@ pub fn discover_project_icon(root: &Path) -> Option<ProjectIcon> {
         return Some(icon);
     }
     nested::discover_nested_icon(&canonical_root)
+        .or_else(|| app_icons::discover_app_icon(&canonical_root))
 }
 
+mod app_icons;
 mod builtin;
+pub(crate) mod chosen;
 mod nested;
+mod pictures;
 
 fn discover_icon_in_directory(canonical_root: &Path, directory: &str) -> Option<ProjectIcon> {
     let prefix = if directory.is_empty() {
@@ -540,15 +563,32 @@ precedence list safe to run over untrusted repository content.
 */
 fn load_project_icon_candidate(canonical_root: &Path, relative_path: &str) -> Option<ProjectIcon> {
     let absolute = resolve_within_root(canonical_root, relative_path)?;
-    let mime = icon_mime_type(&absolute)?;
+    let mime = icon_mime_type(&absolute);
+    let is_icns = absolute
+        .extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("icns"));
+    if mime.is_none() && !is_icns {
+        return None;
+    }
     let metadata = std::fs::metadata(&absolute).ok()?;
-    if !metadata.is_file() || metadata.len() > MAX_PROJECT_ICON_BYTES {
+    if !metadata.is_file() || metadata.len() > MAX_ICON_PICTURE_BYTES {
         return None;
     }
     let bytes = std::fs::read(&absolute).ok()?;
-    // Re-checked after the read: the size that matters is the size of what we
-    // are about to publish, and a file can grow between `metadata` and `read`.
-    if bytes.is_empty() || bytes.len() as u64 > MAX_PROJECT_ICON_BYTES {
+    let (mime, bytes) = match mime {
+        // The size that matters is the size of what is about to be published.
+        Some(mime) if bytes.len() as u64 <= MAX_PROJECT_ICON_BYTES => (mime, bytes),
+        Some("image/png" | "image/jpeg" | "image/webp" | "image/gif") => {
+            ("image/png", pictures::small_png(&bytes)?)
+        }
+        // A drawing or an `.ico` this big is not an icon.
+        Some(_) => return None,
+        None => (
+            "image/png",
+            pictures::small_png(pictures::icns_png(&bytes)?)?,
+        ),
+    };
+    if bytes.is_empty() {
         return None;
     }
 

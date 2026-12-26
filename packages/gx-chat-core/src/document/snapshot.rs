@@ -362,7 +362,7 @@ pub struct Document {
     pub side_chats_panel: Tri<Value>,
     /// A side chat's own bar (`{ parentSessionId, parentTitle }`), or `null`. Family f.
     pub side_chat_of: Tri<Value>,
-    /// The private secret request cards above the composer (`extras::secret_requests::project`),
+    /// The private secret request cards, on top of the Inbox's Pings (`extras::secret_requests::project`),
     /// an array, empty when none. Family f.
     pub secret_requests: Tri<Value>,
     pub can_attach_secret: Tri<bool>,

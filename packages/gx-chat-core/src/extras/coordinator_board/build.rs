@@ -137,7 +137,15 @@ pub fn coordinator_board_with_dock(
         // What the Inbox folded into another row as one of its sources (a page posted twice, an
         // ask a page also asks: `work_cards::group_duplicate_rows`) is neither a row nor a count
         // here, so the header, the pills and the Inbox say the same number.
-        let merged = dock_rows.map(merged_dock_keys).unwrap_or_default();
+        let mut merged = dock_rows.map(merged_dock_keys).unwrap_or_default();
+        // Nor is what Dismiss all just took out of the Inbox (`inbox_dismiss_all`).
+        if let Some(dock_rows) = dock_rows {
+            merged.extend(
+                crate::extras::inbox_dismiss_all::held_keys(state)
+                    .filter(|key| !dock_rows.iter().any(|row| text(row, "key") == *key))
+                    .map(str::to_string),
+            );
+        }
         let before = rows.len();
         rows.retain(|row| !merged.contains(&row.key));
         total = total.saturating_sub(before - rows.len());

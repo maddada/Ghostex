@@ -73,6 +73,10 @@ pub(super) fn append_command_line_switches(command_line: &mut cef::CommandLine) 
         Some(&cef::CefString::from("use-angle")),
         Some(&cef::CefString::from("gl-egl")),
     );
+    // gpu_loss.rs: Chromium's own answer to repeated crashes ends Ghostex here.
+    command_line.append_switch(Some(&cef::CefString::from(
+        "disable-gpu-process-crash-limit",
+    )));
 }
 
 /// Before CEF starts: an X server with DRI3 (Chromium's Ozone X11 is the only backend whose

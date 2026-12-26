@@ -94,8 +94,14 @@ impl GpuiAddProjectModalWindow {
     }
 
     fn on_enter(&mut self, action: &Enter, window: &mut Window, cx: &mut Context<Self>) {
+        let field = self.focused_field(window, cx);
+        // Shift+Enter starts a new line there, as in the chat.
+        if field == Some(Field::Ask) && action.shift {
+            return;
+        }
         cx.stop_propagation();
-        match self.focused_field(window, cx) {
+        match field {
+            Some(Field::Ask) => self.submit_ask(cx),
             Some(Field::FolderName) => self.submit_new_folder(window, cx),
             Some(Field::Repository) => {
                 if !self.press_repo_enter(window, cx) {
@@ -237,7 +243,7 @@ impl GpuiAddProjectModalWindow {
     /// A toolbar command (New folder, New project, Clone a repo): icon and label, a fill while its
     /// panel is open.
     #[allow(clippy::too_many_arguments)]
-    fn command_button(
+    pub(super) fn command_button(
         &self,
         skin: &AddProjectSkin,
         id: &'static str,
@@ -468,6 +474,7 @@ impl GpuiAddProjectModalWindow {
                 }),
                 cx,
             ))
+            .child(self.ask_button(skin, d.machine_id.is_none() || busy, cx))
             .into_any_element()
     }
 

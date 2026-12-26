@@ -163,6 +163,12 @@ pub(in crate::app::native_chat) fn row_mark(
             _ => (icon, color),
         };
     }
+    if kind == "secret" {
+        return (
+            "titlebar/lock.svg",
+            gpui::rgb(crate::app::native_sidebar::status::APPROVAL_COLOR).into(),
+        );
+    }
     if kind == "approval" {
         return (
             "titlebar/shield-alert.svg",
@@ -241,6 +247,8 @@ pub(in crate::app::native_chat) fn dock_row_mark(
         };
     let color = if row[RECENT_ROW_FLAG] == true {
         p.card_muted
+    } else if text(row, "kind") == "secret" {
+        crate::app::native_chat::secret_lock_color(p.light).unwrap_or(color)
     } else {
         color
     };

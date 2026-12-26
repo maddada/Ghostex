@@ -44,6 +44,7 @@ mod row_parts;
 mod sizes;
 mod words;
 
+pub(super) use dock::dock_limit;
 pub(super) use header::*;
 pub(super) use look::*;
 pub(super) use recent::*;

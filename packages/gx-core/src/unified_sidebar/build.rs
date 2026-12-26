@@ -383,6 +383,8 @@ pub struct UnifiedSidebarView {
     pub snoozed: Vec<UnifiedRow>,
     pub parked: Vec<UnifiedRow>,
     pub options: UnifiedFilterOptions,
+    /// The project group whose icon each repository's cards and chip draw, by repository key.
+    pub repo_icons: BTreeMap<String, (MachineId, String)>,
     /// Rows before the filter, so an empty list can tell "nothing here" from "nothing left"; inside
     /// the active Space while one scopes the list.
     pub total: usize,
@@ -632,6 +634,7 @@ pub fn build_unified_sidebar_folded(
         .collect();
     let mut borrowed_rows: Vec<(MachineId, SessionView)> = Vec::new();
     let mut own_copies: HashMap<SessionKey, usize> = HashMap::new();
+    let mut repo_icons = super::repo_icon::RepoIcons::default();
     for machine in machines {
         options.machines.push(UnifiedFilterOption {
             key: machine_key(&machine.machine).to_string(),
@@ -671,6 +674,7 @@ pub fn build_unified_sidebar_folded(
             });
         }
         let repos = merged_repos.next().unwrap_or_default();
+        repo_icons.add(&machine.machine, machine.view, &repos);
         let machine_label = (!machine.machine.is_local()).then(|| machine.label.clone());
         for group in &machine.view.groups {
             // A hidden collection's projects are still in `groups`; a hidden project is not.
@@ -852,6 +856,7 @@ pub fn build_unified_sidebar_folded(
     let total = rows.len();
     let mut view = UnifiedSidebarView {
         options,
+        repo_icons: repo_icons.picked(),
         total,
         deadline_ms: super::tree::tree_deadline_ms(&rows, now_ms),
         ..Default::default()

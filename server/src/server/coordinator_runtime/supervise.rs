@@ -433,8 +433,8 @@ pub(super) fn supervise(
                     if thread.reported_prompt_key.as_deref() == Some(prompt_key.as_str()) {
                         None
                     } else if coordinators::is_coordinator_v2(db, &coordinator_key) {
-                        // A worker thread's secret card is forwarded straight above the user's
-                        // chat box on the coordinator chat (CDXC:Secrets 2026-12-16): record a
+                        // A worker thread's secret card is forwarded straight into the
+                        // Pings of the coordinator chat (CDXC:Secrets 2026-12-16): record a
                         // passive digest line instead of waking the v2 coordinator.
                         let thread_title = coordinators::session_title_of(&session);
                         let _ = coordinators::record_thread_report(
@@ -455,7 +455,7 @@ pub(super) fn supervise(
                         None
                     } else {
                         summary = format!(
-                            "{summary}\n\nThis secret card is also open directly above the user's chat box here in your chat. Never ask for the secret in chat or tell the user to open the worker thread to type it."
+                            "{summary}\n\nThis secret card is also open at the top of the user's Pings here in your chat. Never ask for the secret in chat or tell the user to open the worker thread to type it."
                         );
                         Some(ReportKind::Waiting {
                             key: prompt_key,
@@ -489,18 +489,28 @@ pub(super) fn supervise(
                 idle_wait_report(db, memory, &thread, &session, turn_open, now).or_else(|| {
                     let (max_age_reached, idle_flush_due) = {
                         let held = memory.held_reports.get(&key)?;
-                        if held.is_empty() {
+                        // An answer to Ghostex's own reminder that said nothing new waits for the
+                        // thread's next report (`reminder_answer_has_nothing_new`).
+                        if held.is_empty()
+                            || memory
+                                .turns
+                                .get(&key)
+                                .is_some_and(|turn| turn.answered_reminder)
+                        {
                             return None;
                         }
+                        let job_runs = memory.idle_waits.get(&key).is_some_and(|watch| {
+                            watch.reason() == Some(coordinators::IdleWaitReason::JobRunning)
+                        });
                         let oldest_held_at =
                             held.first().map(|item| item.held_at_ms).unwrap_or(now);
                         let last_held_at = held.last().map(|item| item.held_at_ms).unwrap_or(now);
                         let max_age_reached =
                             now - oldest_held_at >= coordinators::held_report_max_age_ms();
-                        let idle_flush_due =
-                            crate::presentation::session_background_work_detected_at(&session)
+                        let idle_flush_due = !job_runs
+                            && crate::presentation::session_background_work_detected_at(&session)
                                 .is_none()
-                                && now - last_held_at >= coordinators::held_report_idle_flush_ms();
+                            && now - last_held_at >= coordinators::held_report_idle_flush_ms();
                         (max_age_reached, idle_flush_due)
                     };
                     if !(max_age_reached || idle_flush_due) {

@@ -57,6 +57,11 @@ pub(super) fn state_value(
         let id = account_id(found);
         let saved = registry.accounts.iter().find(|a| a.id == id);
         let mut row = json!({"id":id,"provider":found.provider,"selector":found.selector,"name":saved.map(|a|a.name.as_str()).unwrap_or(&found.name),"email":found.email,"indicator":saved.map(|a|a.indicator.as_str()).unwrap_or(""),"color":saved.map(|a|a.color.as_str()).unwrap_or("neutral"),"eligible":saved.is_some_and(|a|a.eligible),"rigid":saved.is_some_and(|a|a.rigid),"registered":saved.is_some(),"showInTitlebar":saved.is_some_and(|a|a.show_in_titlebar&&!a.user_disabled),"userDisabled":saved.is_some_and(|a|a.user_disabled),"signInIgnored":saved.is_some_and(|a|a.sign_in_ignored),"sharedHistory":saved.is_some_and(|a|a.shared_history)||found.shared_history,"disabledReason":saved.and_then(|a|a.disabled.as_ref()).map(|d|d.reason.as_str()),"status":found.status,"usage":found.usage,"resetCredits":found.reset_credits,"resetCreditDetails":found.reset_credit_details,"resetCreditsError":found.reset_credits_error,"usageUpdatedAt":found.usage_updated_at,"usageError":found.usage_error,"usageStale":found.usage_stale,"sessionCount":session_counts.get(&id).copied().unwrap_or(0)});
+        row["signInEndsAt"] = json!(found.login_ends_at);
+        row["signInEndsSoon"] = json!(super::sign_in_ends::soon(
+            found.login_ends_at.as_deref(),
+            chrono::Utc::now()
+        ));
         // The registry wins over a reading cached or started before Pause. Retain
         // identity and the saved sidebar preference, never its stale meters or warnings.
         if saved.is_some_and(|account| account.user_disabled) {
@@ -68,10 +73,12 @@ pub(super) fn state_value(
                 "resetCredits",
                 "resetCreditDetails",
                 "resetCreditsError",
+                "signInEndsAt",
             ] {
                 row[key] = Value::Null;
             }
             row["usageStale"] = json!(false);
+            row["signInEndsSoon"] = json!(false);
         }
         // A Codex login's ChatGPT account (workspace), which a hub account's twin check compares.
         if found.provider == Provider::Codex {
