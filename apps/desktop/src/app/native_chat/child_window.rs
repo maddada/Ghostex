@@ -115,6 +115,10 @@ impl NativeChatView {
     /// The floating sessions panel draws the chat in a window of its own and closes it when it goes away, and the chat's owned modals are restored when the pane is next shown, which comes before the chat is drawn in the window that shows it now. Opening them then read the closed panel window's frame, and GPUI's "window not found" landed in the chat's error banner and stayed there. A modal owed to a pane whose window is gone therefore waits for the pane's next draw, which names the window it belongs to, and opens once that draw has measured the pane there.
     pub(super) fn note_drawn_in(&mut self, window: &gpui::Window, cx: &mut Context<Self>) {
         self.drawn_native_view = window_native_view(window);
+        #[cfg(not(ghostex_web))]
+        {
+            self.drawn_page_parent = crate::app::helpers::cef_parent_native_view(window).ok();
+        }
         self.drawn_window_size = window.viewport_size();
         let window = window.window_handle();
         if self.main_window.replace(window) == Some(window) || self.pane_hidden {

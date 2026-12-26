@@ -458,8 +458,15 @@ async fn load_and_picture(
     let created = window.update(cx, |_, window, cx| {
         let parent = cef_parent_native_view(window).map_err(|error| error.to_string())?;
         // This hidden surface never gets a GPUI paint to resize its initial 1x1 frame.
+        // X11 shows a new child window until it is hidden, a white sheet over the app for a moment:
+        // there it is made just outside the window.
+        let left = if cfg!(target_os = "linux") {
+            -(viewport.0 + 40.0)
+        } else {
+            0.0
+        };
         let frame = gpui::Bounds::new(
-            gpui::point(px(0.0), px(0.0)),
+            gpui::point(px(left), px(0.0)),
             gpui::size(px(viewport.0), px(viewport.1)),
         );
         // Made without bringing the main window forward, which would hide the Live page window
