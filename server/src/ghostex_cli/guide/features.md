@@ -1117,7 +1117,8 @@ first row: a chat in No project, on the computer its chip shows.
 
 On the computer, both sidebars have a wide New session button in a row of its
 own under the top row: a plus and New session, with its shortcut (Cmd+N) shown
-while you point at it or it has the keyboard. The top row holds
+while you point at it or it has the keyboard. The arrow at its end opens a menu with everything else
+you can start: Terminal, Coordinator, Browser and, under a line, **AI Adds a Project** (below). The top row holds
 Add project, the bell (off by default) and the menu (☰); on a very narrow sidebar Add project
 leaves that row and becomes the menu's first row. The button is there with several computers, while bots are showing and
 in the sidebar that slides in while the sidebar is hidden. Click it (or press
@@ -1129,8 +1130,8 @@ branch or box (Option+B), or toggle **No project** and **Coordinator** in place
 while keeping what you typed; the model pill at the bottom left (Option+P, or
 Option+A) switches the agent and model. Once
 a message is sent the setup bar is gone and the chat stays in its project. To
-open a Terminal, Coordinator, or Browser directly, use the sidebar's main menu
-(☰) or a project header's chat menu.
+open a Terminal, Coordinator, or Browser directly, use the menu of the arrow at
+the end of New session or a project header's chat menu.
 
 **Settings > Sidebar** is where you choose how the sidebar looks and is laid out.
 On the left a made-up sidebar (projects, a group and sessions) shows every setting
@@ -1147,8 +1148,8 @@ repository, the Active projects star, Space tint, Card details, Session links, b
 coordinator titles, the New session button rows, the unanswered question highlight
 and the computer icon rows (with Hide sessions and projects from computers that
 aren't connected). **New session button** (on by default) shows the wide
-New session button; turn it off to start sessions from each project's header
-instead, and Cmd+N (Ctrl+N on Windows and Linux) still starts one. **Always show
+New session button with its menu; turn it off to start sessions from each project's header
+instead (the menu's rows then stand under New in the ☰ menu), and Cmd+N (Ctrl+N on Windows and Linux) still starts one. **Always show
 new session on headers** (off by default) keeps the new-session button on every
 project and group header instead of only while you point at it. Settings:
 `sidebarShowNewSessionButton`, `sidebarHeaderNewSessionAlwaysShown`,
@@ -1475,8 +1476,7 @@ use Cmd+Alt+] and Cmd+Alt+[ (Ctrl+Alt+] and Ctrl+Alt+[ on Windows and Linux).
 Shortcuts: `focusNextSession`, `focusPreviousSession`, `focusNextPaneTab`,
 `focusPreviousPaneTab`; setting: `sidebarSessionCycleSkipsSleeping`.
 The sidebar's menu (☰, the
-three-lines button at the top of the sidebar) has Sort & Filter and Collapse All;
-then, under a New heading, Terminal, Coordinator and Browser; then Connect a Phone,
+three-lines button at the top of the sidebar) has Sort & Filter and Collapse All; then Connect a Phone,
 Connect a Computer, Import Chats... (in the desktop app) and Keep Awake (on macOS, unless
 hidden in Power settings); then, between lines, Join Discord and Send Bug / Feedback with AI; then, in
 the desktop app, the Ghostex submenu (New Window, Check
@@ -1740,7 +1740,8 @@ makes macOS ask once to let "Ghostex Server" read it: that is Ghostex's own
 background service, and Add Project says so before macOS asks. Allow it, or
 your agents can't work in that folder (System Settings > Privacy & Security >
 Files and Folders changes it later).
-To get a project by asking for it, press Ask an agent at the top of Add Project,
+To get a project by asking for it, pick AI Adds a Project in the menu at the end
+of New session, or press Ask an agent at the top of Add Project,
 beside Clone a repo, and say which one you want, such as "Get the pricing site".
 The window closes and a chat with your default agent opens on the computer
 picked there. The agent looks at that computer first, then at your other
@@ -6184,7 +6185,7 @@ version of the Projects features in Cursor and Claude Code.
   toggle pill in the setup bar above the message box (hover it, or hold it on the
   phone, for what it does), or choose **Coordinator**
   in a project header's chat menu (hover the (i) beside it for why it is worth
-  it) or in the sidebar main menu (☰). The new coordinator opens straight in
+  it) or in the menu of the arrow at the end of New session. The new coordinator opens straight in
   Chat View as a draft with Coordinator mode on (no separate dialog): before
   sending your first request, the setup bar lets you change its project
   (Option+O), computer (Option+M), folder or worktree (Option+W), branch
@@ -7229,7 +7230,7 @@ drawn with its computer icon, this computer first.
   it, or use its ⋯ button, for **History**, **Open Folder**, **Sleep Inactive** and
   **Close Inactive**. It has no New chat, Terminal or
   Coordinator. A chat without a project starts from **New session** or No
-  project's **New Chat**, a coordinator from the sidebar's menu (New > Coordinator,
+  project's **New Chat**, a coordinator from the arrow at the end of New session (Coordinator,
   then No project in the draft's project choice), and a terminal in the home
   folder with `ghostex create-session --no-project` (`ghostex create-agent
   --no-project` starts a chat). It is at the top of Home, the first Space, or of every Space with
@@ -12501,10 +12502,11 @@ and swiping up or down goes from project to project from anywhere; just type, or
 island, to go on writing.
 
 Web pages: a link in a chat or a terminal opens its page beside it, and **Browser** in the
-sidebar's ☰ menu opens a new one beside the island you are using. The page's bar has back,
+menu of the arrow at the end of New session opens a new one beside the island you are using. The page's bar has back,
 forward, reload and the address: click it, or press Cmd+L, to type another one. Cmd+F finds
-something in the page, and Cmd and plus, minus or 0 change its size. The bar's three dots have
-**History** (Cmd+Y), **Copy address**, **Open in default browser** and **Open in Classic**. The
+something in the page, and Cmd and plus, minus or 0 change its size. The button right after the
+address is **Open in default browser**; on a narrow island it is in the bar's three dots instead.
+The three dots also have **History** (Cmd+Y). To copy the address, click it and press Cmd+C. The
 pages are the tabs of the project's Browser in Classic, with the same sign-ins and the same
 history, so closing one closes it there too. A page that has been out of view for its Browser
 sleeps after time sleeps, as in Classic, and loads again when you come back to it. A

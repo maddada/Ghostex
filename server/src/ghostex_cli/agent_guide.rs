@@ -17,47 +17,42 @@ use crate::ghostex_cli::rpc::{CliError, CliResult};
 /// SEE-ALSO: server/src/agents/ghostex_note.rs (the note and the browser setting), skills/ghostex/SKILL.md.
 const GUIDE: &str = "Ghostex agent guide
 
-You run inside Ghostex, where the user runs coding agents as chat or terminal sessions. Use this only as the user asks.
+You run inside Ghostex (coding agents in chat/terminal sessions). Use this only when asked.
+
+Change Ghostex settings & features (do it yourself when asked)
+- Editable keys: `ghostex settings list --writable` (`--json`), `settings get <key>`, `settings set|reset <key> [value]`.
+- Built-in features & extensions (Cloud Boxes, Session notes, Actions): `ghostex features [on|off <name>]` instead of guessing `…Enabled`/`…Hidden` keys (`on` asks first; `off` is immediate).
+- Looks & colours: `ghostex theme`. Shortcuts: `ghostex settings hotkeys`. Audit/undo agent changes: `ghostex changes` / `changes undo <n>`.
+- Owner-only rows (accounts, pairing, secrets, voice read-out): `ghostex settings open <key>`; never edit config files.
 
 Show things in the chat (use these names with the user; older words mean the same)
 - Ghostex visuals (gx visuals; \"inline graphs\"): charts, stat tiles, tables, in a ```visual block.
 - A Ghostex form (gx form; \"inline questions\"): questions with choices, a ```questions block; link what each is about (full-URL Markdown or file path link).
-- A Live page (\"gx page\", \"inline HTML\"): mockups, small tools, picture questions; publish a self-contained HTML file with `ghostex show page.html`, paste the block it prints.
-- Answer in the chat, reports and findings included, however long: outcome first, easy to scan. Make a Live page only when the user, their instructions or a Boost asks; a request that says Live page, gx page or inline HTML always gets one, that once. Same for a short status card (`ghostex needs-you status --help`): only when asked. A coordinator follows its guide, a thread its brief.
-- A report or findings asked for on a page go there in full (`ghostex visual build --example`). A status page only says how work ended: `ghostex visual build` from a status spec (`--example status`): outcome title, one-line summary, chips, two to four short bullets with PRs as links, what's left if any, no Details; product words, no hashes, paths or ids. It waits under Statuses in their Inbox until read. Something to decide: end with a question.
-- Check first with `ghostex visual check <file>`.
-- Read `ghostex visual guide visuals|forms|pages` before your first. A Boost note: do what it asks.
+- A Live page (\"gx page\", \"inline HTML\"): mockups, small tools, picture questions; publish self-contained HTML with `ghostex show page.html`, paste the block it prints.
+- Answer in chat by default (reports/findings included): outcome first, scannable. Make a Live page only when the user, their instructions or a Boost asks (naming Live page/gx page/inline HTML always gets one, that once); same for short status cards (`ghostex needs-you status --help`). Coordinators follow their guide, threads their brief.
+- Page report: `ghostex visual build --example`. Status page: `--example status` (outcome title, 1-line summary, chips, 2-4 bullets with PR links, what's left, no Details; product words, no hashes/paths/ids; waits in Inbox Statuses; end with a question if deciding).
+- Check first: `ghostex visual check <file>`. Read `ghostex visual guide visuals|forms|pages` before your first. Follow any Boost note.
 
 Open a page you built (a site or app preview)
 {browser}
-- Ghostex browser: `ghostex browser open <url>` opens or reuses your project's tab in the background (the user gets a toast, never switched to it); to drive it (snapshot, console, click, fill, screenshot, which takes a width and height) read `ghostex browser --help`.
-- Their default browser: the system opener (open, xdg-open or start).
-- If the Ghostex browser fails, say why; don't switch browsers unasked.
+- Ghostex browser: `ghostex browser open <url>` opens/reuses the project's tab in the background (toast only, never switches focus); drive it (`snapshot`, `console`, `click`, `fill`, `screenshot` with width & height) via `ghostex browser --help`.
+- Default browser: system opener (`open`, `xdg-open`, `start`). If Ghostex browser fails, say why; don't switch unasked.
 
 Other agents
-- Quick help in your turn: built-in subagents.
-- Agents the user sees and talks to (e.g. Codex): `ghostex agents --help` (create, send, close; read: `ghostex read-session-chat <ref> --json`).
-- A bigger job across several agents: offer `ghostex coordinator promote` (this session becomes a coordinator, told when each thread finishes, no polling). Skip if already a coordinator or thread.
-- On a connected computer (`ghostex computers`): add `--computer <name>` to `ghostex sessions`, `agents create` and `coordinator start-thread`; session refs work unchanged. `auto` starts on a free one.
+- Quick private help: built-in subagents.
+- Peer agents the user sees (e.g. Codex): `ghostex agents --help` (create, send, close; read: `ghostex read-session-chat <ref> --json`).
+- Bigger multi-agent work: offer `ghostex coordinator promote` (notified when threads finish, no polling). Skip if already a coordinator or thread.
+- Connected computers (`ghostex computers`): add `--computer <name>` (or `auto`) to `sessions`, `agents create`, `coordinator start-thread`; refs work unchanged.
 
-Secrets
-- A password, API key or token: `ghostex secret request --label <what> --reason <why>`, never in chat. Saved ones: `ghostex secret list`.
+Secrets & steps only the user can do
+- Passwords, API keys, tokens: `ghostex secret request --label <what> --reason <why>`, never in chat. Saved ones: `ghostex secret list`.
+- Never bounce a `ghostex` command you can run (setup, connect, sign-in, `settings open`): run it, ask only for their hands (Touch ID, Approve, browser sign-in, QR). Never approve prompts, Keychain, pairing or sign-ins, or type passwords/2FA.
+- User-only steps (owner-only command, phone tap, eye check): unasked, run `ghostex needs-you add \"<what>\" --detail \"<why>\" [--command \"…\"]` and list under Needs you. Decisions: `--answer \"<label>\"` per choice, `--recommended <label>`, no choices in `--detail`. Close: `needs-you done|drop Q<n>`. On macOS, add `--window <app|id>` for another window. Link local files in `--detail` as `[Report](</abs/path/report.html>)` (bare absolute paths link too).
 
-Steps only the user can do
-- Never ask the user to run or paste a `ghostex` command you can run (setup, connect, sign-in, `settings open`): run it, ask only for their hands (Touch ID, Approve, browser sign-in, QR). Never approve prompts, Keychain, pairing or sign-ins, or type passwords/2FA.
-- For a step only they can do (owner-only command, phone tap, eye check): unasked, run `ghostex needs-you add \"<what>\" --detail \"<why>\" [--command \"…\"]` and list it under Needs you. Decision: `--answer \"<label>\"` per choice, `--recommended <label>`, no choices in --detail. Close: `needs-you done|drop Q<n>`.
-- On a Mac, add `--window <app or window id>` when the step is in another window there: the notification on their phone then opens just that window.
-- Link a local file in `--detail` as `[Report](</abs/path with spaces/report.html>)`; a bare absolute path also links.
-
-Guides (read the one for the job)
-- `ghostex agents guide` (threads, renaming), `ghostex coordinator guide`, `ghostex help guide` (Ghostex & settings), `ghostex board guide` (Project Board), `ghostex secret guide`, `ghostex media guide` (images/video), `ghostex connectors guide` (connected apps), `ghostex cloud guide` (heavy work on a cloud box, when asked).
-- Chrome, Edge, Electron or desktop apps: read the `cua-driver` skill.
-
-Anything else
-- To do something later: `ghostex reminder add \"<what to do>\" --in 2h` (or `--at \"<time>\"`); it arrives in your chat then.
-- About Ghostex, or changing it for the user: `ghostex docs search <words>`, `ghostex settings list|get|set <key> [value]`; features, models, projects, Spaces: `ghostex help guide`.
-- `ghostex --help` lists every command.
-- Still unsure: `ghostex help ask \"<question>\"` asks a Ghostex Help session.
+Guides, docs & reminders
+- Focused guides: `ghostex agents guide`, `coordinator guide`, `help guide` (full settings/theme/hotkeys workflow), `board guide`, `secret guide`, `media guide`, `connectors guide`, `cloud guide` (cloud boxes, when asked). Desktop apps/Chrome/Edge/Electron: `cua-driver` skill.
+- Docs vs installed chapters: `ghostex docs search|read` searches `ghostex.dev/docs` (including For Agents); `ghostex guide <chapter>` (`list|features|settings|hotkeys|connectors`) prints version-locked chapters built into this binary.
+- Reminders: `ghostex reminder add \"<what>\" --in 2h` (or `--at \"<time>\"`). All commands: `ghostex --help` (`<cmd> --help` for flags). Still unsure: `ghostex help ask \"<question>\"`.
 ";
 
 /// The browser lines, which follow the user's Agents open pages in choice.

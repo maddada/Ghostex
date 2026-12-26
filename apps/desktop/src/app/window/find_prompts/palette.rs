@@ -10,8 +10,8 @@
 //! React greys and the lifted #2b2b2b this window first shipped with.
 use crate::app::window::native_modal_kit::MODAL_UI_FONT;
 use crate::app::window::native_modal_kit::{
-    LIFTED_DIALOG_GLASS_ALPHA, LIFTED_MENU_LIFT_DARK, LIFTED_MENU_LIFT_LIGHT, css_mix,
-    frosted_dialog_washes, modal_rgba, rgba_of,
+    DARK_MUTED_TEXT, LIFTED_DIALOG_GLASS_ALPHA, LIFTED_MENU_LIFT_DARK, LIFTED_MENU_LIFT_LIGHT,
+    css_mix, frosted_dialog_washes, modal_rgba, rgba_of,
 };
 use gpui::{Rgba, SharedString};
 
@@ -140,7 +140,7 @@ impl FindPalette {
             light,
             background: window,
             foreground: modal_rgba(0xc8cdd5, 1.0),
-            muted: modal_rgba(0x747b85, 1.0),
+            muted: modal_rgba(DARK_MUTED_TEXT, 1.0),
             border: modal_rgba(0xffffff, 0.11),
             hairline: modal_rgba(0xffffff, 0.066),
             accent: modal_rgba(0x262626, 1.0),

@@ -60,7 +60,7 @@ impl GpuiAddProjectModalWindow {
         )
     }
 
-    fn open_ask_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn open_ask_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.busy.is_some() {
             return;
         }

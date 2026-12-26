@@ -363,7 +363,7 @@ pub(super) fn strip_menu_left(
 ///
 /// CDXC:Coordinators 2026-12-26 DECISION:
 /// User, of the line "Coordinator · you talk to it, it hands the work to threads" with its (i) under the pills: "please remove this line, make hovering over the coordinator pill say what it does instead". Turning the pill on adds nothing to the chat box and moves nothing. Supersedes the 2026-12-08 line (Coordinator start card options, Q2 "A"); the first line Ghostex sends for the user still isn't shown. The phone's explanation is a long press on the pill.
-const DRAFT_COORDINATOR_SAYS: &str = "You talk to one agent. It hands the work to threads and reports back.\nNeeds a very good model, e.g. Opus 5.6 at high or xhigh.";
+const DRAFT_COORDINATOR_SAYS: &str = "You talk to one agent, it hands the work to threads.\nNeeds a very good model, e.g. Opus 5.6 at high or xhigh.";
 
 /// The Coordinator pill with its tooltip, which keyboard focus opens too (GPUI opens a tooltip only
 /// for the pointer).
