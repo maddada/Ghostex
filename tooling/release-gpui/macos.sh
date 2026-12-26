@@ -551,8 +551,8 @@ validate_assembled_app() {
 # User, on the first-run page (step 1, install): the DMG window shows a drag-to-Applications picture,
 # "a nice looking picture matching ghostex.dev". The picture is tooling/release-gpui/dmg/background.tiff
 # (1x and 2x in one TIFF, from the first-run art thread's dmg-with-instruction PNGs; to change it, replace
-# that file with `tiffutil -cathidpicheck new.png new@2x.png -out a.tiff && tiffutil -lzw a.tiff -out
-# tooling/release-gpui/dmg/background.tiff`, 660 by 400 points). Finder reads the window size, icon places
+# that file with `tiffutil -cathidpicheck new.png new@2x.png -out a.tiff && tiffcp -r 16 -c jpeg:r:92 a.tiff
+# tooling/release-gpui/dmg/background.tiff`, 660 by 400 points, RGB 4:4:4 JPEG-in-TIFF). Finder reads the window size, icon places
 # and background from a .DS_Store that points into the mounted volume, so it is written on the read-write
 # image, mounted out of sight (-nobrowse), by dmg/layout.py with the two packages dmgbuild uses, vendored
 # unchanged in dmg/vendor/ (no network during the release).
