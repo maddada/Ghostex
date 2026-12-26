@@ -40,6 +40,8 @@ impl GhostexGpuiApp {
             "label": mode.tab_label(),
             "command": { "type": TYPE, "do": "openView", "mode": mode.element_slug() },
             "disabled": !view.is_available,
+            // Why it is greyed out, as the picker says it.
+            "tooltip": view.disabled_reason,
         });
         let installed = &self.extensions_snapshot.installed;
         let extension = match mode {
