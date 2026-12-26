@@ -1330,6 +1330,14 @@ impl NativeChatView {
             return other_browser_row(page_url).into_iter().collect();
         };
         let mut rows = Vec::new();
+        // Over the headings: it belongs to none of them.
+        if dismissed && !waiting {
+            rows.push(json!({
+                "label": "Mark as unread",
+                "iconPath": "titlebar/arrow-back-up.svg",
+                "command": {"type": "markInboxUnread", "pageId": page_id},
+            }));
+        }
         let answer = match self.snapshot["pageAnswer"][page_id].as_str() {
             Some("sent") => Some((PageAction::TakeBack, "takeBackAnswer")),
             Some("takenBack") => Some((PageAction::PutBack, "putAnswerBack")),
@@ -1359,12 +1367,6 @@ impl NativeChatView {
                 "label": "Dismiss",
                 "iconPath": "titlebar/x.svg",
                 "command": {"type": "cancelQuestion", "id": page_id},
-            }));
-        } else if dismissed {
-            rows.push(json!({
-                "label": "Mark as unread",
-                "iconPath": "titlebar/arrow-back-up.svg",
-                "command": {"type": "markInboxUnread", "pageId": page_id},
             }));
         }
         rows.push(json!({"heading": true, "label": "Use elsewhere"}));
