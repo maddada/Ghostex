@@ -85,6 +85,8 @@ pub(super) struct PagesAhead {
     failed: Vec<(String, Instant)>,
     /// The size a page would have now, and since when.
     size: Option<(Size<Pixels>, Instant)>,
+    /// A notice stands over the page on screen, which has less room for that time.
+    noticed: bool,
     starts: Option<Task<()>>,
     /// Closes the pages while nobody is there, until Ghostex is in front again.
     idle: Option<Task<()>>,
@@ -185,6 +187,12 @@ impl PagesAhead {
             .any(|view| base_of(&view.load) == base_of(load))
     }
 
+    /// The size a page will have. None while it changes, as in a window that is being resized.
+    fn settled_size(&self) -> Option<Size<Pixels>> {
+        let (size, since) = self.size?;
+        (since.elapsed() >= AFTER).then_some(size)
+    }
+
     /// Whether a page is on its way that the next one should wait for.
     fn is_opening(&self) -> bool {
         (self.next.iter()).any(|page| !page.ready && page.since.elapsed() < SLOW)
@@ -206,7 +214,9 @@ impl InboxPage {
         if ahead.closed && window.is_window_active() {
             ahead.closed = false;
         }
-        if ahead.starts.is_none() && self.page_to_open(cx).is_some() {
+        // Pages of another size are closed once it is known which one they need.
+        let resized = !ahead.next.is_empty() && ahead.settled_size().is_none();
+        if ahead.starts.is_none() && (resized || self.page_to_open(cx).is_some()) {
             self.run_view.live.ahead.starts = Some(cx.spawn_in(window, async move |this, cx| {
                 cx.background_executor().timer(AFTER).await;
                 // An Inbox that was open when Ghostex closed is back before any browser can be made.
@@ -316,7 +326,7 @@ impl InboxPage {
                     .is_some_and(|(load, _)| load == view.load)
             })
         };
-        let place = self.page_place();
+        let size = self.run_view.live.ahead.settled_size();
         let plan = self.run_view.live.ahead.plan.as_ref();
         let here = plan.and_then(|plan| plan.here.as_ref());
         let next: Vec<bool> = (self.run_view.live.ahead.next.iter())
@@ -324,7 +334,7 @@ impl InboxPage {
                 let of = page.view.of.as_ref();
                 page.view.broadcast == broadcast
                     && (here == of || wanted.iter().any(|(wanted, _, _)| Some(wanted) == of))
-                    && place.is_none_or(|place| place.size == page.place.size)
+                    && size.is_none_or(|size| size == page.place.size)
                     && same_address(&page.view)
             })
             .collect();
@@ -359,8 +369,7 @@ impl InboxPage {
     fn open_next_page(&mut self, window: &Window, cx: &mut Context<Self>) {
         let ahead = &mut self.run_view.live.ahead;
         ahead.failed.retain(|(_, at)| at.elapsed() < LEFT_OUT);
-        // While the window is being resized no size is the one a page will have.
-        let settled = (ahead.size).is_some_and(|(_, since)| since.elapsed() >= AFTER);
+        let settled = ahead.settled_size().is_some();
         let (Some((of, load, shown)), Some(place), true) =
             (self.page_to_open(cx), self.page_place(), settled)
         else {
@@ -460,6 +469,7 @@ impl InboxPage {
         };
         let place = self.page_place();
         let live = &mut self.run_view.live;
+        live.ahead.noticed = !plain;
         if base_of(&live.view.load) == base_of(&load) {
             return;
         }
@@ -468,7 +478,9 @@ impl InboxPage {
         let mut came = None;
         if let Some(index) = (live.ahead.next.iter()).position(|page| is_it(&page.view)) {
             let page = live.ahead.next.remove(index);
-            let fits = plain && page.place.seen && place.is_some_and(|place| place.seen);
+            let fits = plain
+                && page.place.seen
+                && place.is_some_and(|place| place.seen && place.size == page.place.size);
             came = Some((page.view, page.still, page.ready && fits));
         } else if let Some(last) = live
             .ahead
@@ -588,11 +600,11 @@ impl InboxPage {
     }
 
     /// Remembers where the page on screen stands, and since when a page would have the size it has
-    /// now.
+    /// now. The next page has the usual room, also while a notice or a reply takes some of it.
     fn note_page_place(&mut self, cx: &gpui::App) {
         let live = &self.run_view.live;
         let size = self.look().page_size();
-        if !live.hidden
+        if !(live.hidden || live.ahead.noticed || self.run_view.reply.is_some())
             && self.run(cx).is_some()
             && size.width > px(0.0)
             && let (Some(at), Some(layout)) = (live.view.behind.place(), self.page_layout())
@@ -641,7 +653,7 @@ impl InboxPage {
         Some(Place {
             size: size(
                 (layout.inbox.width - list - at(20.0)).floor(),
-                (layout.inbox.height - at(200.0)).floor(),
+                (layout.inbox.height - at(223.0)).floor(),
             ),
             at: point(origin.x + list + at(8.0), (origin.y + at(97.0)).round()),
             seen: false,
