@@ -19,9 +19,10 @@
 //!   are exactly the table as that transaction sees it.
 //!
 //! Inside a caller's own write transaction (nobody else can commit then) its own rows are open, so
-//! it sees its uncommitted values; nothing of that is kept. Inside a read transaction, on a
-//! connection without the hook, or for a database in memory, `kept` answers `None` and the caller
-//! runs its own query.
+//! it sees its uncommitted values; nothing of that is kept. While a read is still going on (a read
+//! transaction, or a query whose rows are still being taken) the connection sees an older moment, so
+//! there, on a connection without the hook, or for a database in memory, `kept` answers `None` and
+//! the caller runs its own query.
 //!
 //! Only this process writes the file. `RECHECK_EVERY` still reads a table whole now and then, for a
 //! person who edits it by hand.
@@ -103,6 +104,37 @@ impl Changes {
         });
         Changed::Rows(finished.chain(self.open.keys().copied()).collect())
     }
+}
+
+/// What a connection sees of the rows other connections commit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum View {
+    /// Every read sees the latest commit.
+    Latest,
+    /// Inside its own write transaction: nobody else can commit, and its own rows are `open`.
+    Writing,
+    /// The database as it was when a read began that is still going on: a read transaction, or a
+    /// query whose rows are still being taken, which holds every other read on its connection to
+    /// that same moment.
+    Fixed,
+}
+
+/// `None` for a connection whose writes are not followed (no pooled one, or a database in memory).
+pub(crate) fn view(db: &Connection) -> Option<View> {
+    db.path().filter(|path| !path.is_empty())?;
+    if !followed_connections()
+        .as_ref()
+        .is_some_and(|followed| followed.contains(&handle(db)))
+    {
+        return None;
+    }
+    Some(
+        match (db.is_autocommit(), db.transaction_state(None::<&str>).ok()?) {
+            (true, TransactionState::None) => View::Latest,
+            (false, TransactionState::Write) => View::Writing,
+            _ => View::Fixed,
+        },
+    )
 }
 
 /// The rows one pooled connection has written since its marks were last released.
@@ -240,22 +272,12 @@ struct Kept<T: KeptTable> {
 /// The table as `db` sees it now; `None` when it cannot be kept for this connection, or when a row
 /// cannot be read (the caller's own query then answers, or fails, as it always did).
 pub(crate) fn kept<T: KeptTable>(db: &Connection) -> Option<Arc<T>> {
-    let database = db.path().filter(|path| !path.is_empty())?;
-    if !followed_connections()
-        .as_ref()
-        .is_some_and(|followed| followed.contains(&handle(db)))
-    {
-        return None;
-    }
-    let writing = !db.is_autocommit();
-    if writing
-        && !matches!(
-            db.transaction_state(None::<&str>),
-            Ok(TransactionState::Write)
-        )
-    {
-        return None;
-    }
+    let writing = match view(db)? {
+        View::Latest => false,
+        View::Writing => true,
+        View::Fixed => return None,
+    };
+    let database = db.path()?;
     let mut store = T::store()
         .0
         .lock()
@@ -494,6 +516,18 @@ mod tests {
                 });
             }
         });
+        // A query whose rows are still being taken holds its connection to an older moment: what
+        // it reads then must not be kept as the latest.
+        let reading = open();
+        {
+            let mut statement = reading.prepare("SELECT rowid FROM coordinators").unwrap();
+            let mut rows = statement.query([]).unwrap();
+            rows.next().unwrap();
+            write(&open(), 0);
+            assert!(kept::<Goals>(&reading).is_none());
+        }
+        assert_eq!(ask(&reading), stored(&reading));
+        drop(reading);
         let db = open();
         db.execute("DELETE FROM coordinators WHERE name LIKE '3/%'", [])
             .unwrap();

@@ -1,6 +1,9 @@
 //! The `coordinators` and `coordinator_threads` rows (migration 0041).
 
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::{
+    atomic::{AtomicU64, AtomicUsize, Ordering},
+    Arc,
+};
 
 use chrono::{SecondsFormat, Utc};
 use rusqlite::{params, Connection, OptionalExtension, Row};
@@ -8,7 +11,7 @@ use serde_json::{json, Value};
 
 use super::kept::{KeptCoordinators, KeptThreads};
 use crate::domain::DomainStateError;
-use crate::storage::kept_rows::kept;
+use crate::storage::kept_rows::{self, kept, KeptTable, View};
 
 static COORDINATOR_THREADS_WRITE_GEN: AtomicU64 = AtomicU64::new(1);
 
@@ -341,12 +344,20 @@ pub(super) const COORDINATOR_COLUMNS: &str =
     "projectId, sessionId, goal, instructions, memoryJson, createdAt, updatedAt";
 pub(super) const THREAD_COLUMNS: &str = "projectId, sessionId, coordinatorProjectId, coordinatorSessionId, task, resolvedAt, lastResolvedAt, observedWorking, reportedAt, reportedPromptKey, lastReport, lastNote, lastNoteAt, pendingMessage, pendingMessageAt, pendingMessageSendId, closedWithCoordinatorAt, createdAt, updatedAt";
 
+/// For one row by its key: inside a write transaction its own query costs less than putting the
+/// whole table in order again around the rows written so far.
+fn kept_outside_a_write<T: KeptTable>(db: &Connection) -> Option<Arc<T>> {
+    (kept_rows::view(db) == Some(View::Latest))
+        .then(|| kept::<T>(db))
+        .flatten()
+}
+
 pub fn read_coordinator(
     db: &Connection,
     project_id: &str,
     session_id: &str,
 ) -> Result<Option<CoordinatorRecord>, DomainStateError> {
-    if let Some(kept) = kept::<KeptCoordinators>(db) {
+    if let Some(kept) = kept_outside_a_write::<KeptCoordinators>(db) {
         return Ok(kept.get(project_id, session_id));
     }
     db.query_row(
@@ -455,7 +466,7 @@ pub fn read_thread(
     project_id: &str,
     session_id: &str,
 ) -> Result<Option<ThreadRecord>, DomainStateError> {
-    if let Some(kept) = kept::<KeptThreads>(db) {
+    if let Some(kept) = kept_outside_a_write::<KeptThreads>(db) {
         let key = (project_id.to_string(), session_id.to_string());
         return Ok(kept.by_key.get(&key).map(|thread| (**thread).clone()));
     }

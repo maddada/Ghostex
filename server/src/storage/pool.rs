@@ -30,12 +30,13 @@ const POOLED_CONNECTION_IDLE_TTL: Duration = Duration::from_secs(60);
 const POOLED_STATEMENT_CACHE_CAPACITY: usize = 64;
 
 struct PooledConnection {
+    /// Before `connection`, so a connection is unfollowed before its handle is free for another one.
+    row_writes: Arc<RowWrites>,
     connection: Connection,
     work_items_dirty: Arc<AtomicBool>,
     coordinator_threads_dirty: Arc<AtomicBool>,
     sessions_dirty: Arc<AtomicBool>,
     notification_feed_dirty: Arc<AtomicBool>,
-    row_writes: Arc<RowWrites>,
     last_used: Instant,
 }
 
