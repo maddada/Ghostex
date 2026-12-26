@@ -6,8 +6,8 @@ use std::collections::HashMap;
 use chrono::{DateTime, Utc};
 use rusqlite::Connection;
 
-use super::work::WorkAsk;
-use super::SessionKey;
+use super::{kept::KeptItems, work::WorkAsk, SessionKey};
+use crate::storage::kept_rows::kept;
 
 /// The asks of work item `item` that wait on the user: open, not snoozed and not marked as read in
 /// the Inbox (`read`, the session's `readPings`), the ones its pink number counts.
@@ -32,6 +32,14 @@ pub fn open_unsnoozed_ask_count(db: &Connection, key: &SessionKey) -> usize {
     if super::v2_rollout::is_v1_silenced(db, key) {
         return 0;
     }
+    let mut read = None;
+    if let Some(items) = super::work::kept_work_items(db, key) {
+        return items
+            .iter()
+            .filter(|item| item.dropped_at.is_none())
+            .map(|item| waiting_in(db, key, item.number, &item.asks, &mut read))
+            .sum();
+    }
     let Ok(mut statement) = db.prepare_cached(
         "SELECT itemNumber, asksJson FROM coordinator_work_items \
          WHERE coordinatorProjectId = ?1 AND coordinatorSessionId = ?2 \
@@ -43,9 +51,8 @@ pub fn open_unsnoozed_ask_count(db: &Connection, key: &SessionKey) -> usize {
     else {
         return 0;
     };
-    let mut read = None;
     rows.flatten()
-        .map(|(item, asks): (i64, String)| waiting_in(db, key, item, &asks, &mut read))
+        .map(|(item, asks): (i64, String)| waiting_in(db, key, item, &parse(&asks), &mut read))
         .sum()
 }
 
@@ -53,6 +60,20 @@ pub fn open_unsnoozed_ask_count(db: &Connection, key: &SessionKey) -> usize {
 /// A database without the table (minimal test fixture) reads as empty.
 pub fn open_unsnoozed_ask_counts(db: &Connection) -> HashMap<SessionKey, usize> {
     let mut counts: HashMap<SessionKey, usize> = HashMap::new();
+    if let Some(kept) = kept::<KeptItems>(db) {
+        for (key, items) in &kept.by_coordinator {
+            let mut read = None;
+            let waiting = items
+                .iter()
+                .filter(|item| item.dropped_at.is_none())
+                .map(|item| waiting_in(db, key, item.number, &item.asks, &mut read))
+                .sum();
+            if waiting > 0 && !super::v2_rollout::is_v1_silenced(db, key) {
+                counts.insert(key.clone(), waiting);
+            }
+        }
+        return counts;
+    }
     let Ok(mut statement) = db.prepare_cached(
         "SELECT coordinatorProjectId, coordinatorSessionId, itemNumber, asksJson \
          FROM coordinator_work_items \
@@ -69,7 +90,7 @@ pub fn open_unsnoozed_ask_counts(db: &Connection) -> HashMap<SessionKey, usize> 
     for (key, item, asks) in rows.flatten() {
         let (key, item, asks): (SessionKey, i64, String) = (key, item, asks);
         let read = read.entry(key.clone()).or_default();
-        let waiting = waiting_in(db, &key, item, &asks, read);
+        let waiting = waiting_in(db, &key, item, &parse(&asks), read);
         if waiting > 0 {
             if super::v2_rollout::is_v1_silenced(db, &key) {
                 continue;
@@ -107,21 +128,24 @@ pub(crate) fn inbox_waits_on_user(
             || crate::owner_asks::count_in(key) > 0)
 }
 
-/// How many of the stored `asks` of `item` wait; `read` holds the coordinator's read asks once an
+fn parse(asks: &str) -> Vec<WorkAsk> {
+    serde_json::from_str(asks).unwrap_or_default()
+}
+
+/// How many of the `asks` of `item` wait; `read` holds the coordinator's read asks once an
 /// open one needed them.
 fn waiting_in(
     db: &Connection,
     key: &SessionKey,
     item: i64,
-    asks: &str,
+    asks: &[WorkAsk],
     read: &mut Option<Vec<String>>,
 ) -> usize {
-    let asks = serde_json::from_str::<Vec<WorkAsk>>(asks).unwrap_or_default();
     if !asks.iter().any(WorkAsk::is_open) {
         return 0;
     }
     let read = read.get_or_insert_with(|| {
         crate::session_chat_open_questions::read_read_ping_keys(db, &key.0, &key.1)
     });
-    waiting_asks(item, &asks, read, Utc::now()).count()
+    waiting_asks(item, asks, read, Utc::now()).count()
 }

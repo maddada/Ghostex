@@ -65,6 +65,47 @@ pub(super) enum SavedTarget {
     },
 }
 
+/// A page a link still shows, for what may not be deleted while it does.
+pub(crate) struct SharedPage {
+    pub(crate) page_id: String,
+    /// The link's whole file: private, only to be searched for the recordings it plays.
+    pub(crate) file: Vec<u8>,
+}
+
+/// The pages of the links that are not over. Fails when one can't be read. BLOCKING.
+pub(crate) fn shared_pages(state_dir: &std::path::Path) -> std::io::Result<Vec<SharedPage>> {
+    let entries = match fs::read_dir(sharing_dir(state_dir).join("links")) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error),
+    };
+    let now_ms = chrono::Utc::now().timestamp_millis();
+    let mut pages = Vec::new();
+    for entry in entries {
+        let path = entry?.path();
+        if path.extension().and_then(|extension| extension.to_str()) != Some("json") {
+            continue;
+        }
+        let file = match fs::read(&path) {
+            Ok(file) => file,
+            // Ended since the folder was read.
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error),
+        };
+        // One nobody can read any more can't come back either (`load`).
+        let Ok(share) = serde_json::from_slice::<SavedShare>(&file) else {
+            continue;
+        };
+        if share.is_over(now_ms) {
+            continue;
+        }
+        if let SavedTarget::Page { page_id, .. } = share.target {
+            pages.push(SharedPage { page_id, file });
+        }
+    }
+    Ok(pages)
+}
+
 impl SavedShare {
     pub(super) fn url(&self) -> String {
         format!("https://{}.{}", self.route_name, self.hostname)

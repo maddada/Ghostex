@@ -18,7 +18,12 @@ pub(super) const WORKTREES: &str = "worktrees";
 pub(super) const BUILD_OUTPUT: &str = "buildOutput";
 pub(super) const TEST_COPIES: &str = "testCopies";
 pub(super) const AGENT_TEMP: &str = "agentTemp";
+/// The groups a clean-up may take.
 pub(super) const GROUPS: [&str; 4] = [WORKTREES, BUILD_OUTPUT, TEST_COPIES, AGENT_TEMP];
+/// Live pages and their recordings, which go only when the user picks them (visual_pages/space.rs).
+pub(super) const LIVE_PAGES: &str = "livePages";
+const LIVE_PAGES_PATH: &str = "live-pages:";
+const KEPT_LIVE_PAGES_PATH: &str = "live-pages-kept:";
 
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 /// Test copies and agent temp folders go once unused this long.
@@ -35,6 +40,8 @@ pub(super) enum Removal {
     Folder,
     /// A test server's folder and its /tmp home.
     TestServer { home: Option<PathBuf> },
+    /// The project's Live pages that are not needed any more, with their recordings.
+    LivePages { project_id: String },
 }
 
 #[derive(Clone, Debug)]
@@ -491,9 +498,117 @@ fn agent_temp_items(state: &AppState) -> Vec<Candidate> {
     items
 }
 
+// ---- Live pages ------------------------------------------------------------------------------
+
+/// Whether `path` names a project's Live pages.
+pub(super) fn is_live_pages(path: &str) -> bool {
+    path.starts_with(LIVE_PAGES_PATH) || path.starts_with(KEPT_LIVE_PAGES_PATH)
+}
+
+fn project_names(state: &AppState) -> HashMap<String, String> {
+    crate::storage::open_gxserver_database(&state.paths)
+        .ok()
+        .and_then(|db| {
+            crate::domain::DomainRepository::new(&db, state.metadata.server_id.as_str())
+                .list_projects_without_session_history()
+                .ok()
+        })
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|project| {
+            Some((
+                project["projectId"].as_str()?.to_string(),
+                project["name"].as_str()?.to_string(),
+            ))
+        })
+        .collect()
+}
+
+/// What an approval says of `path`: a folder as it is, a project's Live pages by its name.
+pub(super) fn path_in_words(state: &AppState, path: &str) -> String {
+    let Some(id) = path.strip_prefix(LIVE_PAGES_PATH) else {
+        return path.to_string();
+    };
+    match project_names(state).get(id) {
+        Some(name) => format!("the Live pages of {name}"),
+        None => "the Live pages of projects no longer here".to_string(),
+    }
+}
+
+fn count(count: usize, one: &str, many: &str) -> String {
+    format!("{count} {}", if count == 1 { one } else { many })
+}
+
+fn live_page_items(state: &AppState) -> Vec<Candidate> {
+    let names = project_names(state);
+    let mut items = Vec::new();
+    for project in crate::visual_pages::space::pages_by_project(state) {
+        let id = &project.project_id;
+        let title = names
+            .get(id)
+            .cloned()
+            .unwrap_or_else(|| "Projects no longer here".to_string());
+        let mut add = |path: &str,
+                       title: String,
+                       detail: String,
+                       group: &crate::visual_pages::space::PageGroup| {
+            items.push(Candidate {
+                group: LIVE_PAGES,
+                item: SpaceItem {
+                    path: format!("{path}{id}"),
+                    title,
+                    detail,
+                    kind: SpaceKind::LivePages,
+                    bytes: group.bytes,
+                    last_used_ms: group.newest_ms,
+                    removable: path == LIVE_PAGES_PATH,
+                },
+                removal: Removal::LivePages {
+                    project_id: id.clone(),
+                },
+            });
+        };
+        if project.removable.pages > 0 {
+            let newest = match days_ago(project.removable.newest_ms) {
+                0 => "newest from today".to_string(),
+                days => format!("newest {} old", days_text(days)),
+            };
+            add(
+                LIVE_PAGES_PATH,
+                title.clone(),
+                format!(
+                    "{} · {newest}",
+                    count(project.removable.pages, "page", "pages")
+                ),
+                &project.removable,
+            );
+        }
+        if project.kept.pages > 0 {
+            let why: Vec<String> = [
+                (project.kept_waiting, "waiting for you"),
+                (project.kept_sending, "being sent to the agent"),
+                (project.kept_starred, "starred"),
+                (project.kept_shared, "shared with a link"),
+                (project.kept_unreadable, "not readable"),
+            ]
+            .into_iter()
+            .filter(|(count, _)| *count > 0)
+            .map(|(count, why)| format!("{count} {why}"))
+            .collect();
+            add(
+                KEPT_LIVE_PAGES_PATH,
+                format!("{title}, kept"),
+                why.join(", "),
+                &project.kept,
+            );
+        }
+    }
+    items
+}
+
 // ---- The list --------------------------------------------------------------------------------
 
-/// Every item of `groups` (all four when empty), removable or not. Blocking.
+/// Every item of `groups` (the four a clean-up may take when empty), removable or not. Blocking.
 pub(super) fn collect(state: &AppState, groups: &[String]) -> Vec<Candidate> {
     let wants = |group: &str| groups.is_empty() || groups.iter().any(|wanted| wanted == group);
     let worktree_days = super::settings::days(state, super::settings::WORKTREE_IDLE_DAYS);
@@ -517,10 +632,15 @@ pub(super) fn collect(state: &AppState, groups: &[String]) -> Vec<Candidate> {
     if wants(AGENT_TEMP) {
         items.extend(agent_temp_items(state));
     }
+    // Never for an empty list, which a clean-up asks with.
+    if groups.iter().any(|wanted| wanted == LIVE_PAGES) {
+        items.extend(live_page_items(state));
+    }
     items
 }
 
-/// Fills in each item's size and last write from the scanner; false without it.
+/// Fills in each item's size and last write from the scanner; false without it. Live pages come
+/// with their sizes.
 pub(super) fn measure(state: &AppState, items: &mut [Candidate]) -> bool {
     // A test server's size is its record folder and its /tmp home together.
     let homes = |candidate: &Candidate| match &candidate.removal {
@@ -529,6 +649,7 @@ pub(super) fn measure(state: &AppState, items: &mut [Candidate]) -> bool {
     };
     let paths: Vec<String> = items
         .iter()
+        .filter(|item| item.group != LIVE_PAGES)
         .flat_map(|item| std::iter::once(item.item.path.clone()).chain(homes(item)))
         .collect();
     let Some(sizes) = super::helper::sizes(state, paths) else {
@@ -539,7 +660,7 @@ pub(super) fn measure(state: &AppState, items: &mut [Candidate]) -> bool {
         .iter()
         .map(|size| (size.path.as_str(), (size.bytes, size.modified_ms)))
         .collect();
-    for candidate in items.iter_mut() {
+    for candidate in (items.iter_mut()).filter(|item| item.group != LIVE_PAGES) {
         let home = homes(candidate);
         candidate.item.bytes = std::iter::once(candidate.item.path.as_str())
             .chain(home.as_deref())
@@ -554,6 +675,7 @@ fn group_title(id: &str) -> &'static str {
         WORKTREES => "Worktrees",
         BUILD_OUTPUT => "Build output",
         TEST_COPIES => "Test copies",
+        LIVE_PAGES => "Live pages and recordings",
         _ => "Agent temp files",
     }
 }
@@ -561,6 +683,7 @@ fn group_title(id: &str) -> &'static str {
 fn assemble(items: Vec<Candidate>, sized: bool) -> GhostexSpace {
     let groups = GROUPS
         .iter()
+        .chain(std::iter::once(&LIVE_PAGES))
         .map(|id| {
             let mut group_items: Vec<SpaceItem> = items
                 .iter()
@@ -599,8 +722,18 @@ pub(super) fn forget() {
     super::scan::files_changed();
 }
 
-/// `/api/storageGhostexSpace`: the last list, or a new one when asked or when there is none.
-pub(super) async fn read(state: &Arc<AppState>, refresh: bool) -> GhostexSpace {
+/// `/api/storageGhostexSpace`: the last list, or a new one when asked or when there is none. Live
+/// pages are in it only with `live_pages`: an app from before them can't read their kind, and would
+/// show no Ghostex space at all.
+pub(super) async fn read(state: &Arc<AppState>, refresh: bool, live_pages: bool) -> GhostexSpace {
+    let mut space = read_all(state, refresh).await;
+    if !live_pages {
+        space.groups.retain(|group| group.id != LIVE_PAGES);
+    }
+    space
+}
+
+async fn read_all(state: &Arc<AppState>, refresh: bool) -> GhostexSpace {
     if !refresh {
         if let Some(space) = cached()
             .lock()
@@ -612,7 +745,12 @@ pub(super) async fn read(state: &Arc<AppState>, refresh: bool) -> GhostexSpace {
     }
     let measure_state = state.clone();
     let space = tokio::task::spawn_blocking(move || {
-        let mut items = collect(&measure_state, &[]);
+        let groups: Vec<String> = GROUPS
+            .iter()
+            .chain(std::iter::once(&LIVE_PAGES))
+            .map(|group| group.to_string())
+            .collect();
+        let mut items = collect(&measure_state, &groups);
         let sized = measure(&measure_state, &mut items);
         assemble(items, sized)
     })

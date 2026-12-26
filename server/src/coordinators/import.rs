@@ -183,11 +183,11 @@ fn in_flight_summary_pages() -> &'static std::sync::Mutex<HashSet<String>> {
 }
 
 #[cfg(test)]
-pub(crate) fn in_flight_summary_reservation_count() -> usize {
+pub(crate) fn is_summary_reservation_in_flight(reservation: &str) -> bool {
     in_flight_summary_pages()
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .len()
+        .contains(reservation)
 }
 
 struct SummaryPageInFlightGuard {
@@ -295,10 +295,12 @@ impl ImportPostCommit {
                 &self.dest_key.1,
             );
         }
-        if let Some(ref pending) = self.summary_page {
-            self.summary_in_flight_guard = Some(SummaryPageInFlightGuard::acquire(
-                pending.reservation.clone(),
-            ));
+        if self.summary_in_flight_guard.is_none() {
+            if let Some(ref pending) = self.summary_page {
+                self.summary_in_flight_guard = Some(SummaryPageInFlightGuard::acquire(
+                    pending.reservation.clone(),
+                ));
+            }
         }
         let root_dir = &state.paths.root_dir;
         for entry in &self.page_file_moves {
