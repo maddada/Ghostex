@@ -57,7 +57,7 @@ use crate::composer::submission::SubmissionMode;
 use crate::effect::Effect;
 use crate::event::{Event, StorageKey};
 use crate::session::constants::PENDING_ID_PREFIX;
-use crate::session::persistence::KeptSend;
+use crate::session::persistence::{KeptSend, KEPT_SEND_MAX_AGE_MS};
 use crate::session::sends;
 use crate::state::{ChatContext, ChatState};
 use crate::wire::{ChatRpcMethod, RpcOutcome};
@@ -1340,7 +1340,10 @@ fn adopt_record(state: &mut ChatState, context: &ChatContext, value: Option<&str
                 .unsend
                 .recorded
                 .push((kept.id, kept.text, false));
-            take_over(state, moved);
+            // A chat first opened here much later has its message in the transcript.
+            if ((now - moved.sent_at_ms) as f64) < KEPT_SEND_MAX_AGE_MS {
+                take_over(state, moved);
+            }
             continue;
         }
         if known || kept.text.trim().is_empty() {

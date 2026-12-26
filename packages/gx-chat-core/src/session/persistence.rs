@@ -104,25 +104,27 @@ impl KeptSend {
 
 /// How long a kept echo is read back after its send. A message the agent has not recorded by then
 /// was not taken in, and a turn that long is rare.
-const KEPT_SEND_MAX_AGE_MS: f64 = 2.0 * 60.0 * 60.0 * 1_000.0;
+pub(crate) const KEPT_SEND_MAX_AGE_MS: f64 = 2.0 * 60.0 * 60.0 * 1_000.0;
 
 /// The echoes worth keeping with the chat: messages that left this chat and that no transcript row
 /// shows yet. Not a send still waiting for its pictures (it has not left), nor one rebuilt from
 /// gxserver's queue (`startup:`), which the queue brings back by itself, nor one the queue already
-/// said it has no record of.
+/// said it has no record of, nor the message a chat takes along into a worktree: only the move that
+/// runs knows how that one ends.
 pub fn kept_sends(state: &ChatState) -> Vec<KeptSend> {
     state
         .pending
         .sends
         .iter()
-        .filter(|send| keeps(send))
+        .filter(|send| keeps(state, send))
         .map(KeptSend::of)
         .collect()
 }
 
 /// Whether [`kept_sends`] keeps `send`.
-pub fn keeps(send: &PendingSend) -> bool {
-    !send.awaiting_attachments
+pub fn keeps(state: &ChatState, send: &PendingSend) -> bool {
+    state.menus.draft_worktree.moving_echo() != Some(send.id.as_str())
+        && !send.awaiting_attachments
         && !send.id.starts_with("startup:")
         && send.startup_delivery.as_ref().is_none_or(|delivery| {
             !matches!(

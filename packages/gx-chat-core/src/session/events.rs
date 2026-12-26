@@ -77,7 +77,7 @@ fn kept_sends_changed(state: &ChatState) -> bool {
         .pending
         .sends
         .iter()
-        .filter(|send| crate::session::persistence::keeps(send))
+        .filter(|send| crate::session::persistence::keeps(state, send))
         .map(|send| &send.id);
     let mut written = state.messages.persisted_send_ids.iter();
     loop {
