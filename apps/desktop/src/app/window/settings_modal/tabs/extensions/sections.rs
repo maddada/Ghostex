@@ -467,7 +467,11 @@ impl ExtensionsTab {
                     .or_else(|| (extension.placement == "view").then(|| view_place(&extension.id)))
             })
             .flatten();
-        let extra = place.as_ref().map(|(_, line)| place_row(p, line));
+        // The ⋯ menu's panels say in their description that they open from it.
+        let extra = place
+            .as_ref()
+            .filter(|_| extension.placement != "titlebar-button")
+            .map(|(_, line)| place_row(p, line));
         let open = place.map(|(message, _)| {
             open_button(p, format!("official-{}-open", extension.id), message, cx)
         });

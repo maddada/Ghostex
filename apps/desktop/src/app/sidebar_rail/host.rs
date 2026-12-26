@@ -343,12 +343,22 @@ impl GhostexGpuiApp {
             cx.notify();
             return;
         }
-        self.dispatch_gpui_app_modal_toast(
-            "info",
-            "Open a project first",
-            "This view shows one project. Open a project it is on for, then press Open again.",
-            cx,
-        );
+        let has_project = self.in_strip_project(|app| {
+            app.project_scoped_workarea_availability()
+                .titlebar_mode_available(crate::TitlebarMode::Changes)
+        });
+        let (title, text) = if has_project {
+            (
+                "Not set up for this project",
+                "Set it up on its card in Settings > Extensions, or open another project.",
+            )
+        } else {
+            (
+                "Open a project first",
+                "This view shows one project. Open a project, then press Open again.",
+            )
+        };
+        self.dispatch_gpui_app_modal_toast("info", title, text, cx);
     }
 
     /// A click on item `key`, on the rail or its ⋯ menu.
