@@ -59,8 +59,11 @@ impl SpaceRowTiles {
             if self.plus && self.more {
                 // The dots' menu has New Space.
                 self.plus = false;
-            } else if self.other && picked != Some("other") && (self.more || star_folds) {
-                // Alone it would only trade places with the dots.
+            } else if self.other
+                && picked != Some("other")
+                && (self.more || star_folds || self.create)
+            {
+                // Alone it would only trade places with the dots; Create space folds after it.
                 self.other = false;
                 self.more = true;
             } else if star_folds {
