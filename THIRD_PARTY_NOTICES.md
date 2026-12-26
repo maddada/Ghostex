@@ -4,7 +4,7 @@ Ghostex includes the third-party software below. Each part keeps its own licence
 
 ## Ghostty
 
-The terminal engine (on macOS through GhosttyKit) and its zsh shell integration, vendored in `.dependencies/ghostty/` from <https://github.com/ghostty-org/ghostty> at the commit in `.dependencies/ghostty-patches/UPSTREAM`, MIT:
+The terminal engine and its zsh shell integration, vendored in `.dependencies/ghostty/` from <https://github.com/ghostty-org/ghostty> at the commit in `.dependencies/ghostty-patches/UPSTREAM`, MIT:
 
 ```
 MIT License

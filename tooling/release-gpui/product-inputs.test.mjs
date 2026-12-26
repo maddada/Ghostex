@@ -306,8 +306,7 @@ describe('pinned toolchain values track the workflows', () => {
     expect(macos).toContain('"$ZIG_BIN" "$ZIG_BIN" >> "$GITHUB_ENV"');
     expect(workflow('release-gpui-linux.yml')).toContain(`mise" install zig@${TOOLCHAIN.zig}\n`);
     expect(workflow('release-gpui-linux.yml')).toContain('"$ZIG_BIN" "$ZIG_BIN" >> "$GITHUB_ENV"');
-    expect(readFileSync('tooling/release-gpui/macos.sh', 'utf8')).toContain(`== "${TOOLCHAIN.zig}"`);
-    expect(readFileSync('tooling/release-gpui/macos-prerequisite.sh', 'utf8')).toContain(`== "${TOOLCHAIN.zig}"`);
+    expect(macos).toContain(`[[ "$($ZIG_BIN version)" == "${TOOLCHAIN.zig}" ]]`);
     expect(windows).toContain(`dotnet-version: ${TOOLCHAIN.dotnet}`);
     expect(windows).toContain(`vpk --version ${TOOLCHAIN.vpk}`);
     expect(android).toContain(`node-version: ${TOOLCHAIN.node}`);

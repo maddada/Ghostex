@@ -578,8 +578,6 @@ fn terminal_section(
             cx,
         ));
     }
-    // Custom shaders is the Terminal shaders switch in Settings > Extensions > Experimental
-    // (CDXC:Extensions 2026-11-09 in the settings catalog).
     // No heading, here or in the Advanced fold: it would repeat the page title (CDXC:Settings
     // 2026-11-11 at fields/row.rs `settings_section`).
     settings_section(&p, "", None, None, rows)

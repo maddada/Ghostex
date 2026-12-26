@@ -1,8 +1,8 @@
 //! One-click crash reports for the desktop app.
 //!
 //! A crash is saved on disk as it happens (`capture`: a panic on the main thread, an uncaught
-//! Objective-C exception) or read back at the next open from the file Ghostty's crash handler
-//! wrote (`native`). The next time Ghostex opens it shows the crash window
+//! Objective-C exception) or read back at the next open from the file the Mac app's crash catcher
+//! wrote (`catcher`, `native`). The next time Ghostex opens it shows the crash window
 //! (app/window/crash_report_modal/), and Send report posts the issue through gxserver's
 //! `/api/sendFeedback` to the feedback service, which files it on GitHub.
 //!
@@ -21,6 +21,8 @@
 //! app/window/feedback_modal/offline_issue.rs (`scrub_personal_data`).
 
 mod capture;
+#[cfg(target_os = "macos")]
+mod catcher;
 mod context;
 mod native;
 mod record;
@@ -47,6 +49,13 @@ pub(crate) use context::{
 pub(crate) use record::{CrashRecord, SentCrash};
 pub(crate) use report::{CrashReport, build_report, summary_line};
 pub(crate) use system::{APP_VERSION, SystemFacts, os_description, read_system_facts};
+
+/// Before the app starts any other thread: a crash in native code from here on is offered at the
+/// next open. The panic hook and the exception handler catch the rest on every platform.
+#[cfg(target_os = "macos")]
+pub(crate) fn catch_native_crashes() {
+    native::start_catcher();
+}
 
 /// The feedback service gets 170 s from gxserver; a crash report has no images, so this is
 /// generous.

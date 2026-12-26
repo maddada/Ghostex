@@ -31,9 +31,6 @@ kache doctor
 #### A new Mac
 
 The Command Line Tools (`xcode-select --install`) are enough to build the app, gxserver and zmx.
-Full Xcode with its Metal Toolchain is needed only to build GhosttyKit, the terminal library the app
-links; the start never builds it. Copy `.dependencies/ghostty/macos/GhosttyKit.xcframework` from a
-checkout that has it (its folder is ignored by Git), or build it with the command the start prints.
 
 ```sh
 brew install oven-sh/bun/bun node cmake ninja rustup kunobi-ninja/kunobi/kache   # and Zig 0.17: brew install zig

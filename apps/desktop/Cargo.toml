@@ -180,7 +180,7 @@ plist = "1"
 # Windowless browser frames stay on the GPU: CEF's IOSurface is wrapped as a CVPixelBuffer that
 # GPUI's Metal renderer samples with no copy (cef/shell/offscreen/gpu_frames/macos.rs). All three
 # are already in the graph through gpui at these exact versions.
-objc2-core-foundation = { version = "=0.3.2", default-features = false, features = ["std"] }
+objc2-core-foundation = { version = "=0.3.2", default-features = false, features = ["std", "CFArray", "CFLocale", "CFString"] }
 objc2-core-video = { version = "=0.3.2", default-features = false, features = ["std", "CVBuffer", "CVImageBuffer", "CVPixelBuffer", "CVPixelBufferIOSurface", "CVReturn", "objc2-io-surface"] }
 objc2-io-surface = { version = "=0.3.2", default-features = false, features = ["std", "IOSurfaceRef", "objc2-core-foundation"] }
 
@@ -295,16 +295,7 @@ async-task = { git = "https://github.com/smol-rs/async-task.git", rev = "b4486cd
 # Matches .dependencies/zed's oo7 fork rev; keep in sync whenever bumping .dependencies/zed.
 oo7 = { git = "https://github.com/zed-industries/oo7", rev = "731c1215edb6905876c6137ab300428c7b8d7c13" }
 
-# Native regression probe: a real Metal window, no effect textures allocated.
-[[test]]
-name = "shader-canvas"
-path = "tests/shader_canvas.rs"
-harness = false
-test = false
-required-features = ["shader-canvas-probe"]
-
 [features]
-shader-canvas-probe = ["gpui/test-support"]
 # The native-modal-demo's offscreen PNG snapshot (GHOSTEX_NATIVE_MODAL_DEMO_SNAPSHOT): draws a
 # preview to an image without showing a window, for agents that can't use a virtual display.
 modal-demo-snapshot = ["gpui/test-support", "gpui_platform/test-support"]

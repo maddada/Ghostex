@@ -19,9 +19,9 @@ set -euo pipefail
 #
 # Phases, in order:
 #   prepare        pinned references, code-server archives, remote gxserver
-#                  packages, GhosttyKit; the same as prepare-sources followed
-#                  by prepare-runtime
-#   prepare-sources  pinned references and GhosttyKit only (no runtime archive)
+#                  packages; the same as prepare-sources followed by
+#                  prepare-runtime
+#   prepare-sources  pinned references only (no runtime archive)
 #   prepare-runtime  code-server archives and remote gxserver packages
 #   build-server   opt-in cargo pre-warm of server/ (never part of `all`)
 #   stage-runtime  apps/desktop/scripts/prepare-macos-runtime.sh (or the
@@ -94,8 +94,6 @@ CODE_SERVER_COMPONENT_VERSION=""
 CODE_SERVER_LINUX_X64_ARCHIVE=""
 CODE_SERVER_LINUX_ARM64_ARCHIVE=""
 CODE_SERVER_ARCHIVES_RESOLVED=0
-GHOSTTY_ROOT="$REPO_ROOT/.dependencies/ghostty"
-GHOSTTY_KIT="$GHOSTTY_ROOT/macos/GhosttyKit.xcframework"
 APP_PATH="$REPO_ROOT/apps/desktop/build/macos.noindex/Ghostex.app"
 INFO_PLIST="$APP_PATH/Contents/Info.plist"
 DMG="$OUTPUT/ghostex-$VERSION-arm64.dmg"
@@ -148,8 +146,8 @@ resolve_code_server_archives() {
 }
 
 # CDXC:Release 2026-10-07 WHY:
-# `prepare` is split into the part that reads only the checkout (references,
-# GhosttyKit) and the part that reads the runtime artifacts other jobs of the
+# `prepare` is split into the part that reads only the checkout (references)
+# and the part that reads the runtime artifacts other jobs of the
 # run produce (the Linux code-server archives, the remote gxserver packages,
 # which it would otherwise build locally). The release job runs
 # prepare-sources and the gxserver cargo build before it awaits those
@@ -171,57 +169,14 @@ prepare_runtime_inputs() {
 phase_prepare() {
 	prepare_references
 	prepare_runtime_inputs
-	prepare_ghosttykit
 }
 
 phase_prepare_sources() {
 	prepare_references
-	prepare_ghosttykit
 }
 
 phase_prepare_runtime() {
 	prepare_runtime_inputs
-}
-
-# CDXC:Release 2026-11-18 WHY: crash #653: `zig build` without `-Doptimize` is a Debug build, and
-# every release through 11.9.0 shipped a Debug GhosttyKit (unoptimized terminal code with Debug
-# safety checks). Every other Ghostty and zmx build path passes ReleaseSafe (build.rs,
-# build-libghostty-vt.sh, prepare-macos-runtime.sh, TERMINAL-SHADERS.md). The same flags are
-# duplicated in macos-prerequisite.sh and warm-rust-build-cache.yml, and the GhosttyKit cache key
-# names the mode (`-releasesafe-`) so a cached Debug kit is never restored. Change all of them
-# together.
-prepare_ghosttykit() {
-	if [[ "$USE_PREBUILT_RUST" != "1" && ! -d "$GHOSTTY_KIT" ]]; then
-		GHOSTTY_ZIG="${GHOSTEX_ZIG:-${ZIG:-}}"
-		[[ -x "$GHOSTTY_ZIG" ]] || {
-			echo "Zig 0.17.1 is required to build GhosttyKit" >&2
-			exit 1
-		}
-		[[ "$("$GHOSTTY_ZIG" version)" == "0.17.1" ]] || {
-			echo "GhosttyKit requires Zig 0.17.1" >&2
-			exit 1
-		}
-		GHOSTTY_DEVELOPER_DIR="$(xcode-select -p)"
-		GHOSTTY_SDKROOT="$(DEVELOPER_DIR="$GHOSTTY_DEVELOPER_DIR" xcrun --sdk macosx --show-sdk-path)"
-		(
-			cd "$GHOSTTY_ROOT"
-			env \
-				DEVELOPER_DIR="$GHOSTTY_DEVELOPER_DIR" \
-				SDKROOT="$GHOSTTY_SDKROOT" \
-				GHOSTTY_METAL_DEVELOPER_DIR="$GHOSTTY_DEVELOPER_DIR" \
-				"$GHOSTTY_ZIG" build \
-				-Demit-xcframework \
-				-Dxcframework-target=universal \
-				-Demit-macos-app=false \
-				-Doptimize=ReleaseSafe
-		)
-	fi
-	if [[ "$USE_PREBUILT_RUST" != "1" ]]; then
-		[[ -d "$GHOSTTY_KIT" ]] || {
-			echo "GhosttyKit build did not produce $GHOSTTY_KIT" >&2
-			exit 1
-		}
-	fi
 }
 
 # Opt-in pre-warm of the server crates. Mirrors build_gxserver_rust_if_needed
@@ -467,7 +422,7 @@ Build id (Mach-O UUID of Ghostex.app/Contents/MacOS/Ghostex): $build_id
 __TEXT vmaddr: $text_vmaddr
 
 ghostex-gpui.map is ld64's link map of this exact executable: every symbol it placed, with its
-address and size (# Symbols:), GhosttyKit's included. The shipped executable is stripped, so this
+address and size (# Symbols:), the C libraries' included. The shipped executable is stripped, so this
 is the only place its names live. A crash report frame "Ghostex +0xOFFSET" is at address
 (__TEXT vmaddr + OFFSET); its function is the last # Symbols: entry at or below that address.
 EOF

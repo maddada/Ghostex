@@ -39,6 +39,34 @@ pub fn default_color_palette() -> [ffi::GhosttyColorRgb; 256] {
     palette
 }
 
+/// A colour as Ghostty's config takes one: `#282c34`, `282c34`, `#abc`, `rgb:28/2c/34` or an X11 name.
+#[cfg(target_os = "macos")]
+pub fn parse_color(value: &str) -> Option<ffi::GhosttyColorRgb> {
+    let mut color = ffi::GhosttyColorRgb::default();
+    // SAFETY: the call reads `value.len()` bytes and writes one colour.
+    check(unsafe { ffi::ghostty_color_parse(value.as_ptr().cast(), value.len(), &mut color) })
+        .ok()?;
+    Some(color)
+}
+
+/// One `palette` line of Ghostty's config: `4=#7aa2f7`.
+#[cfg(target_os = "macos")]
+pub fn parse_palette_entry(value: &str) -> Option<(u8, ffi::GhosttyColorRgb)> {
+    let mut index = 0;
+    let mut color = ffi::GhosttyColorRgb::default();
+    // SAFETY: the call reads `value.len()` bytes and writes one index and one colour.
+    check(unsafe {
+        ffi::ghostty_color_parse_palette_entry(
+            value.as_ptr().cast(),
+            value.len(),
+            &mut index,
+            &mut color,
+        )
+    })
+    .ok()?;
+    Some((index, color))
+}
+
 /// Global render-state dirtiness after an update.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum VtDirty {

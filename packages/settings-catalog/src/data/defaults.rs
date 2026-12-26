@@ -1011,8 +1011,6 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     // precision/discrete mouse scrolling.
     ("terminalCursorStyle", J::Str("bar")),
     ("terminalCursorStyleBlink", J::Bool(true)),
-    // macOS Metal terminal effect; ordinary rendering remains the default.
-    ("terminalShadersEnabled", J::Bool(false)),
     // Ghostex Flow and its two rail buttons (macOS).
     ("islandsEnabled", J::Bool(false)),
     ("gxAirEnabled", J::Bool(false)),

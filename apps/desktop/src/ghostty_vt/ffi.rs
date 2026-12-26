@@ -1,6 +1,6 @@
 #![allow(non_camel_case_types)]
 
-use std::ffi::{c_int, c_void};
+use std::ffi::{c_char, c_int, c_void};
 
 pub type GhosttyResult = c_int;
 pub const GHOSTTY_SUCCESS: GhosttyResult = 0;
@@ -779,6 +779,17 @@ impl GhosttyRenderStateColors {
 
 unsafe extern "C" {
     pub fn ghostty_color_palette_default(out: *mut GhosttyColorRgb);
+    pub fn ghostty_color_parse(
+        value: *const c_char,
+        len: usize,
+        out: *mut GhosttyColorRgb,
+    ) -> GhosttyResult;
+    pub fn ghostty_color_parse_palette_entry(
+        value: *const c_char,
+        len: usize,
+        out_index: *mut u8,
+        out_rgb: *mut GhosttyColorRgb,
+    ) -> GhosttyResult;
     pub fn ghostty_terminal_new(
         allocator: *const c_void,
         terminal: *mut GhosttyTerminal,

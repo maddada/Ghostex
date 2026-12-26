@@ -15255,17 +15255,6 @@
       "agentWritable": false
     },
     {
-      "key": "terminalShaders",
-      "title": "Terminal shaders",
-      "subtitle": "Apply the shaders from Ghostex's terminal config in order. macOS with Metal only; tested on Apple Silicon. Turn off to restore ordinary rendering in the same sessions. Beta, off by default.",
-      "tab": "extensions",
-      "tabTitle": "Extensions",
-      "section": "official",
-      "sectionTitle": "Built-in",
-      "type": "ui",
-      "agentWritable": false
-    },
-    {
       "key": "islands",
       "title": "Ghostex Flow",
       "subtitle": "A new way to work: chats, terminals and web pages sit side by side, and you swipe through them. Every project in the sidebar has a strip of its own. Adds two buttons at the top of the sidebar's rail, Classic for the window you know and Flow for the new one. An early version. Beta, off by default.",
@@ -15621,19 +15610,6 @@
       "type": "boolean",
       "default": false,
       "agentWritable": true
-    },
-    {
-      "key": "terminalShadersEnabled",
-      "title": "Terminal shaders",
-      "subtitle": "Apply the shaders from Ghostex's terminal config in order. macOS with Metal only; tested on Apple Silicon. Turn off to restore ordinary rendering in the same sessions. Beta, off by default.",
-      "tab": "extensions",
-      "tabTitle": "Extensions",
-      "section": "official",
-      "sectionTitle": "Beta",
-      "type": "boolean",
-      "default": false,
-      "agentWritable": true,
-      "availability": "Only on macOS."
     },
     {
       "key": "islandsEnabled",

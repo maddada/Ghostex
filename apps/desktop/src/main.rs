@@ -25,7 +25,6 @@ mod data_url_image;
 mod fold_motion;
 #[cfg(all(feature = "freeze-detector", unix))]
 mod freeze_detector;
-mod ghostty_kit;
 mod ghostty_vt;
 mod go_back;
 mod heap_counter;
@@ -41,6 +40,8 @@ mod linux_updater;
 mod linux_x11_round_window;
 #[cfg(target_os = "linux")]
 mod linux_x11_scale;
+#[cfg(target_os = "macos")]
+mod mac_languages;
 mod navigation_history;
 mod notification_feed;
 mod plugins_modal;
@@ -53,13 +54,12 @@ mod support_logs;
 mod terminal_chat_claim;
 mod terminal_element;
 mod terminal_environment;
+#[cfg(target_os = "macos")]
 mod terminal_ghostty_surface;
 mod terminal_gpui_engine;
 mod terminal_model;
 mod terminal_osc_title;
 mod terminal_scrollbar_reveal;
-#[cfg(target_os = "macos")]
-mod terminal_shaders;
 mod terminal_wheel;
 mod ui_fonts;
 #[cfg(target_os = "windows")]
@@ -271,8 +271,8 @@ fn main() {
     #[cfg(target_os = "windows")]
     windows_updater::run_startup_hooks();
 
-    // Strip inherited color/session blockers before GPUI, gxserver,
-    // GhosttyKit, or the PTY engine can snapshot the process environment.
+    // Strip inherited color/session blockers before GPUI, gxserver, or the
+    // PTY engine can snapshot the process environment.
     //
     // SAFETY: called before GPUI starts background threads or framework-owned
     // environment readers.
@@ -480,6 +480,11 @@ fn main() {
     cef::prepare_application();
     #[cfg(target_os = "macos")]
     reconcile_gpui_managed_ghostty_config();
+    #[cfg(target_os = "macos")]
+    {
+        mac_languages::set_language_variables();
+        crash_report::catch_native_crashes();
+    }
     // Workspace chrome background follows the `background` color of
     // Ghostex's terminal config (macOS defaultWorkspaceBackgroundColor parity). Read once
     // before the window opens so first paint already uses the real color.

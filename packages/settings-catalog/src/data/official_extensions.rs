@@ -588,9 +588,11 @@ pub const GHOSTEX_OFFICIAL_EXTENSIONS: J = J::Arr(&[
     // and move toggling each of those individually here instead". Enable Experimental Features
     // (`showBetaFeatures`) is gone; everything it turned on is its own switch in the Experimental
     // tab, off by default. All Automations (projectless automations, a coming-soon overlay while
-    // off) and Terminal shaders (macOS) are new entries; Read aloud, Connectors and OS
-    // Integration lost their gate. Someone who had the old switch on keeps what it showed:
-    // `migrate_experimental_features_switch` in lib.rs.
+    // off) is a new entry; Read aloud, Connectors and OS Integration lost their gate. Someone who
+    // had the old switch on keeps what it showed: `migrate_experimental_features_switch` in lib.rs.
+    // Terminal shaders was an entry here until 2026-12-26 (CDXC:Terminal 2026-12-26 in
+    // apps/desktop/src/terminal_ghostty_surface/config_file.rs); a saved `terminalShadersEnabled`
+    // is ignored.
     // CDXC:KeepAwake 2026-12-08 DECISION: Keep Awake (Q829) left Experimental so every Mac user
     // sees Power in Settings > Power & Sleep and Keep Awake in the sidebar menu; `keepAwakeEnabled`
     // is retired and ignored, and its rows are macOS-only in `availability.rs`.
@@ -644,17 +646,6 @@ pub const GHOSTEX_OFFICIAL_EXTENSIONS: J = J::Arr(&[
         ("settingsKeyEnables", J::Bool(true)),
         ("appWide", J::Bool(true)),
         ("title", J::Str("Low memory and disk warnings")),
-    ]),
-    J::Obj(&[
-        ("description", J::Str("Apply the shaders from Ghostex's terminal config in order. Metal only; tested on Apple Silicon, not yet on Intel Macs. Turn off to restore ordinary rendering in the same sessions.")),
-        ("category", J::Str("experimental")),
-        ("id", J::Str("terminalShaders")),
-        ("placement", J::Str("feature")),
-        ("settingsKey", J::Str("terminalShadersEnabled")),
-        ("settingsKeyEnables", J::Bool(true)),
-        ("appWide", J::Bool(true)),
-        ("title", J::Str("Terminal shaders")),
-        ("platforms", J::Arr(&[J::Str("macos")])),
     ]),
     // CDXC:Islands 2026-12-23 DECISION: User: "i want you to go ahead and build the gpui islands into a button on the sidebar of ghostex but keep the current ui we have as another button in the sidebar so they live side by side for a bit while i work on the new beta infinite ui that you showed me". So this switch only adds two buttons at the top of the rail, today's window and Islands, and today's window stays as it is. macOS only for now.
     J::Obj(&[

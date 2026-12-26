@@ -38,8 +38,6 @@ pub(crate) fn terminal(platform: Platform) -> Section {
         row("commandsPanelAutoMinimizeDelaySeconds", "Minimize after (set with Auto-minimize Commands pane)", "How long the Commands pane stays open after focus and the pointer leave it.").num_options(COMMANDS_PANEL_AUTO_MINIMIZE_DELAY_OPTIONS),
         row("promptEditorBackend", format!("Editor for {} and $EDITOR prompts", hotkey_words("ctrl+g", platform)), format!("Choose which editor {} uses when a terminal prompt asks for $EDITOR.", hotkey_words("ctrl+g", platform))).options(PROMPT_EDITOR_BACKEND_OPTIONS),
     ]);
-    // Custom shaders (`terminalShadersEnabled`) is the Terminal shaders switch in Settings >
-    // Extensions > Experimental now (CDXC:Extensions 2026-11-09 in data/official_extensions.rs).
     section("terminal", "Terminal", settings)
 }
 

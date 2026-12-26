@@ -64,7 +64,7 @@ env:
 jobs:
   build:
     runs-on: macos-15
-    # CDXC:Release 2026-12-18 WHY: main's Linux and Windows CI fill the repository's Actions cache, so the macOS caches (kache, cargo registry, CEF, Zig, GhosttyKit) are often evicted between releases. 13.7.0's macOS job then built everything cold (kache hit 6% against 80% for 13.6.0) and was killed at 150 minutes before the desktop crate finished; a cold build needs about 170.
+    # CDXC:Release 2026-12-18 WHY: main's Linux and Windows CI fill the repository's Actions cache, so the macOS caches (kache, cargo registry, CEF, Zig) are often evicted between releases. 13.7.0's macOS job then built everything cold (kache hit 6% against 80% for 13.6.0) and was killed at 150 minutes before the desktop crate finished; a cold build needs about 170.
     timeout-minutes: 240
     env:
       CEF_PATH: ${{ github.workspace }}/apps/desktop/build/cef-cache
@@ -172,20 +172,6 @@ jobs:
             ~/.cache/zig
           key: zig-macos-arm64-${{ steps.cache_keys.outputs.zig }}
           restore-keys: zig-macos-arm64-
-      # CDXC:Release 2026-09-15 WHY:
-      # warm-rust-build-cache.yml has cached the GhosttyKit xcframework on the
-      # vendored ghostty revision since 2026-09-02, but this job never restored
-      # it and rebuilt the kit from source on every release (about 4 minutes of
-      # `macos.sh --phase prepare`, measured on 9.4.0 and 9.5.1). Same key as the
-      # warm job; macos.sh skips the Zig build when the kit directory exists.
-      # The key names the optimize mode (2026-11-18, crash #653): releases through 11.9.0 built a
-      # Debug kit (no -Doptimize), and the old key would keep restoring it.
-      - name: Restore GhosttyKit build cache
-        uses: actions/cache@v6
-        id: ghosttykit_cache
-        with:
-          path: .dependencies/ghostty/macos/GhosttyKit.xcframework
-          key: warm-ghosttykit-macos-arm64-zig0.17.1-releasesafe-${{ steps.cache_keys.outputs.zig }}
       - name: Install build tools
         run: tooling/release-gpui/retry.sh 3 5 -- brew install cmake ninja rsync xcodegen
       - name: Install pinned Zig toolchain
@@ -303,7 +289,7 @@ jobs:
           echo "GHOSTEX_CODE_GRAMMARS_SEAL=1" >> "$GITHUB_ENV"
           # Leave out and record the parts that download on first use (release-gpui-first-use-parts.yml, tooling/first-use-parts/parts.mjs).
           echo "GHOSTEX_FIRST_USE_PARTS_SEAL=1" >> "$GITHUB_ENV"
-      - name: Prepare references and GhosttyKit
+      - name: Prepare references
         env:
           GH_TOKEN: ${{ github.token }}
         run: tooling/release-gpui/macos.sh --phase prepare-sources "${{ inputs.version }}"
@@ -419,8 +405,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: tooling/release-gpui/macos.sh --phase sign-app "${{ inputs.version }}"
       # CDXC:CrashReports 2026-11-18 WHY: crash #653 had to be mapped by hand from a stripped
-      # binary. The link map of the shipped ghostex-gpui (every function's address, GhosttyKit's
-      # included) is kept as a run artifact named by its Mach-O UUID, the "build id" a crash report
+      # binary. The link map of the shipped ghostex-gpui (every function's address, the C
+      # libraries' included) is kept as a run artifact named by its Mach-O UUID, the "build id" a crash report
       # prints, so a future crash address can be named directly. It is never in the app, the DMG or
       # the GitHub release (the publish jobs skip `ghostex-symbols-*`, publish-provenance.mjs). The
       # phase only warns when there is no matching map, and then nothing is uploaded.
@@ -469,7 +455,6 @@ jobs:
             echo "- Cargo registry cache: ${{ steps.cargo_cache.outputs.cache-hit == 'true' && 'hit' || 'miss' }}"
             echo "- CEF distribution cache: ${{ steps.cef_cache.outputs.cache-hit == 'true' && 'hit' || 'miss' }}"
             echo "- Zig package cache: ${{ steps.zig_cache.outputs.cache-hit == 'true' && 'hit' || 'miss' }}"
-            echo "- GhosttyKit build cache: ${{ steps.ghosttykit_cache.outputs.cache-hit == 'true' && 'hit' || 'miss' }}"
           } >> "$GITHUB_STEP_SUMMARY"
       # `cargo build --timings` reports for both crates. The cache hit 100 % on a
       # warm release and the two cargo phases still take ~10 minutes; the report

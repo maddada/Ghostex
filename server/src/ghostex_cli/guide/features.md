@@ -133,16 +133,16 @@ Native chat interface for every supported agent: composer, prompt queue, Unsend,
 
 Embedded Ghostty terminal surfaces with independent config, Kitty inline images, prompt editor integration, dev-server detection, and Windows PowerShell/WSL backends.
 
-- **Open / enable**: Always built-in. Config lives at `~/.config/ghostex/ghostty/config.ghostty` (`%APPDATA%\Ghostex\ghostty\config.ghostty` on Windows). **Import from Ghostty** copies fonts/spacing/cursor only (never colors). **Terminal shaders** (macOS only) are off by default in **Settings > Extensions > Beta** (`terminalShadersEnabled`).
+- **Open / enable**: Always built-in. Config lives at `~/.config/ghostex/ghostty/config.ghostty` (`%APPDATA%\Ghostex\ghostty\config.ghostty` on Windows). **Import from Ghostty** copies fonts/spacing/cursor only (never colors).
 - **Key capabilities**:
   - **Windows environment** (**Settings > Terminal**): Native PowerShell (default; PowerShell 7 if installed, else 5.1) or WSL (requires restart).
   - **Editing & links**: `Cmd+Click` / `Ctrl+Click` opens links (non-web protocols prompt first); `Cmd+V` / `Ctrl+Shift+V` pastes text or clipboard images as links; `Ctrl+G` / `Ctrl+Shift+G` opens Prompt Editor; auto-detects localhost dev servers into **Dev servers**.
   - **Theming & font**: Independent Light/Dark/System override and palettes (default Everforest Light / Nord), background mode/opacity/image, and one **Monospace font** (default JetBrains Mono) shared across terminals, code, diffs, and chat.
-- **CLI & settings**: `ghostex send-text`, `ghostex read-text`, `ghostex wait-for-text`, `ghostex ports`. Settings: `windowsTerminalBackend`, `windowsWslDistribution`, `terminalFontFamily`, `terminalFontSize`, `terminalGhosttyTheme`, `terminalColorScheme`, `terminalGhosttyLightTheme`, `terminalBackgroundMode`, `terminalBackgroundOpacity`, `terminalScrollbackLimitMb`, `terminalCopyOnSelect`, `terminalDevServerDetectionEnabled`, `terminalShadersEnabled`, `terminalViewWidthMode`.
+- **CLI & settings**: `ghostex send-text`, `ghostex read-text`, `ghostex wait-for-text`, `ghostex ports`. Settings: `windowsTerminalBackend`, `windowsWslDistribution`, `terminalFontFamily`, `terminalFontSize`, `terminalGhosttyTheme`, `terminalColorScheme`, `terminalGhosttyLightTheme`, `terminalBackgroundMode`, `terminalBackgroundOpacity`, `terminalScrollbackLimitMb`, `terminalCopyOnSelect`, `terminalDevServerDetectionEnabled`, `terminalViewWidthMode`.
 - **Gotchas**:
   - Windows sessions always run with standard user rights (Codex refuses admin); use Windows `sudo` for elevation.
-  - Terminal shaders are macOS-only; Kitty graphics don't render in web terminals and don't survive session reattach.
   - On macOS and Windows the first `Ctrl+G` downloads the Prompt Editor (about 1 MB) and opens it when it is there; it needs internet that once.
+  - Kitty graphics don't render in web terminals and don't survive session reattach.
   - In Codex 0.157+ fullscreen TUI, use `Shift+drag` for normal terminal text selection.
 
 ---
@@ -592,7 +592,7 @@ Repo cloning, single- and multi-repo worktrees, branch switching, Issues Workflo
 Central hub for built-in feature toggles, third-party extensions, Usage meters, embedded AI web views, Open In, skills, Computer Use, Browser Use, developer tools, and Connectors.
 
 - **Open / enable**: **Settings > Extensions** (tabs: Staff picks, On, Built-in, Views, Panels & menus, Installed, Community, Beta) or `ghostex features [on|off <name>]`.
-  - **Key off-by-default built-ins**: **Actions**, **Cloud Boxes**, **Connectors**, **Workspaces**, **GBots**, **Freefall**, **Beads**, **Automate**, **VS Code**, **Gx Air**, **Ghostex Flow** (macOS), **Ghostex Apps**, **Floating Capture**, **Delayed Send**, **Close After Done**, **Session Tags**, **Session notes**, **Read aloud**, **Chat Status Line**, **Tool call lines**, **Catch Me Up**, **All Automations**, **Low memory & disk warnings**, **Terminal shaders** (macOS), **Default Apps**, **CLIProxyAPI**, **Claude**, **Codex Web**, **Hermes Web**, **Grok Bot Embed**, **Bots**.
+  - **Key off-by-default built-ins**: **Actions**, **Cloud Boxes**, **Connectors**, **Workspaces**, **GBots**, **Freefall**, **Beads**, **Automate**, **VS Code**, **Gx Air**, **Ghostex Flow** (macOS), **Ghostex Apps**, **Floating Capture**, **Delayed Send**, **Close After Done**, **Session Tags**, **Session notes**, **Read aloud**, **Chat Status Line**, **Tool call lines**, **Catch Me Up**, **All Automations**, **Low memory & disk warnings**, **Default Apps**, **CLIProxyAPI**, **Claude**, **Codex Web**, **Hermes Web**, **Grok Bot Embed**, **Bots**.
   - **On by default**: **Open In**, **Voice agent**, **Grok Bot Integration**, **Debugging**, **Quick Compact**.
 - **Key capabilities**:
   - **Extensions & scoping**: Explicit install permissions, **Install from folder…**, per-project/Space visibility rules, and four extension types: Sidebar (e.g., Workbench), Chat (Prompt Enhancer, Follow-ups), View (Canvas, Tower, Mobile Emulators), and Terminal-pane (Lazygit, btop; local only). **Work items** extension gives ordinary sessions a Work panel.
