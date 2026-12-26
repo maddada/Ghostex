@@ -192,6 +192,34 @@ pub(super) fn quiet_threads(state: &ChatState, threads: &Value, now_ms: i64) -> 
     Some(threads)
 }
 
+/// Whether the Work panel's `row` stands for a thread's wait or a blocked line of work that is
+/// snoozed. `snoozed` are the Inbox's Snoozed rows.
+pub(super) fn board_row_is_quiet(
+    state: &ChatState,
+    row: &Value,
+    snoozed: &[Value],
+    now_ms: i64,
+) -> bool {
+    let thread = &row["waitThread"];
+    let reference = text(row, "ref");
+    (thread.is_object()
+        && thread_is_snoozed(
+            state,
+            text(thread, "projectId"),
+            text(thread, "sessionId"),
+            now_ms,
+        ))
+        || snoozed.iter().any(|line| match text(line, "kind") {
+            "threadWait" | "blocked" => {
+                text(line, "key") == text(row, "key")
+                    || !reference.is_empty()
+                        && (text(line, "itemRef") == reference
+                            || text(&line["reply"], "item") == reference)
+            }
+            _ => false,
+        })
+}
+
 /// Whether all this thread waits on is snoozed.
 pub(super) fn thread_is_snoozed(
     state: &ChatState,
