@@ -44,18 +44,22 @@ pub const SWITCH_MODES_INFO: &str = "Native: Best for most people. Ghostex talks
 
 /// Whether this Native chat offers no way to Terminal-based: the computer hides agents in
 /// the terminal (`ComposerRowSettings::switch_to_terminal_based`, CDXC:Experience 2026-12-27 in
-/// packages/settings-catalog/src/agents_in_terminal.rs). On a Native chat every `switchToTerminal` (the
-/// chat box's terminal control and its ••• row, a card's Terminal view or Open terminal button)
-/// reopens the agent Terminal-based, so all of them go; a Terminal-based chat keeps them, since
-/// there they only show its terminal.
+/// packages/settings-catalog/src/agents_in_terminal.rs). It is about the user's own switch: the
+/// chat box's terminal control and its ••• row. A card's buttons go on every Native chat
+/// ([`strip_switch_to_terminal`]); a Terminal-based chat keeps both, since there they only show its
+/// terminal.
 pub fn switch_to_terminal_based_hidden(state: &ChatState) -> bool {
     state.session.is_native() && !state.core.composer_row.switch_to_terminal_based
 }
 
-/// Drops the `switchToTerminal` buttons of a card's `actions` while
-/// [`switch_to_terminal_based_hidden`].
+/// Drops the `switchToTerminal` buttons of a card's `actions` on a Native chat, whatever the user
+/// chose for agents in the terminal.
+///
+/// CDXC:Notices 2026-12-27 WHY: "Terminal view" on a Native chat's card does not show a terminal, it
+/// reopens the agent Terminal-based, which most people have hidden and which never fixes what the
+/// card is about. gxserver gives those cards an action that works in the chat (Try again).
 pub fn strip_switch_to_terminal(state: &ChatState, card: &mut serde_json::Value) {
-    if !switch_to_terminal_based_hidden(state) {
+    if !state.session.is_native() {
         return;
     }
     if let Some(actions) = card

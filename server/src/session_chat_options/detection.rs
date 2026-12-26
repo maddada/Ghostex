@@ -307,12 +307,10 @@ fn acp_terminal_notice(
                 "Approval change failed",
             )
             .with_detail(
-                "Could not reload the agent with the new approval level. Start a new chat or switch to Terminal.",
+                "The agent couldn't restart with the new approval level. Try again, or start a new chat.",
             )
             .with_details(Some(err.to_string()))
-            .with_actions(vec![SessionChatTerminalNoticeAction::switch_to_terminal(
-                "Switch to Terminal",
-            )])
+            .with_actions(vec![SessionChatTerminalNoticeAction::try_again()])
             .with_input_blocking(false),
         );
     }
@@ -337,9 +335,7 @@ fn acp_terminal_notice(
             )
             .with_detail(crate::acp::startup_error::signed_out_detail(agent_label))
             .with_details(Some(err.to_string()))
-            .with_actions(vec![SessionChatTerminalNoticeAction::switch_to_terminal(
-                "Terminal view",
-            )])
+            .with_actions(vec![SessionChatTerminalNoticeAction::try_again()])
             .with_input_blocking(false),
         );
     }
@@ -506,28 +502,22 @@ fn acp_terminal_notice(
     // Antigravity bills a conversation run by a custom agent (`--agent <name>`) at about 4 times
     // the usual quota (google-antigravity/antigravity-cli#1890, closed as intended). When Native
     // skipped `--agent` from an Antigravity command, the card does not offer Terminal, which would
-    // run it at that cost, and points to AGENTS.md, GEMINI.md or a skill instead. Other flags and
-    // agents keep the Switch to Terminal card. SEE-ALSO: the Command field's warning dot in
+    // run it at that cost, and points to AGENTS.md, GEMINI.md or a skill instead. SEE-ALSO: the
+    // Command field's warning dot in
     // apps/desktop/src/app/window/settings_modal/tabs/agents/panel.rs.
+    // CDXC:AgentProviders 2026-12-27 WHY: the card for other flags and agents offered Switch to
+    // Terminal, which no Native chat's card does any more (agents in the terminal are hidden for
+    // most people). It says where the flags are instead.
     let antigravity_agent_flag = crate::acp::canonical_native_family(&family)
         == Some("antigravity")
         && ignored
             .split_whitespace()
             .any(|token| token == "--agent" || token.starts_with("--agent="));
-    let (detail, mut actions) = if antigravity_agent_flag {
-        (
-            "Antigravity bills custom agents (--agent) at about 4x the usual quota, so Native mode left it out. Put your instructions in AGENTS.md, GEMINI.md or a skill instead.",
-            Vec::new(),
-        )
+    let detail = if antigravity_agent_flag {
+        "Antigravity bills custom agents (--agent) at about 4x the usual quota, so Native mode left it out. Put your instructions in AGENTS.md, GEMINI.md or a skill instead."
     } else {
-        (
-            "Native mode skipped extra flags or environment settings from this agent's command. Switch to Terminal if you need them.",
-            vec![SessionChatTerminalNoticeAction::switch_to_terminal(
-                "Switch to Terminal",
-            )],
-        )
+        "This chat runs without the extra flags or environment settings in this agent's command. You can change the command in Settings > Agents."
     };
-    actions.push(crate::acp::ignored_flags::never_show_action());
     let mut notice = SessionChatTerminalNotice::new(
         "nonCliIgnoredCommand",
         SessionChatTerminalNoticeSeverity::Info,
@@ -536,7 +526,7 @@ fn acp_terminal_notice(
     )
     .with_detail(detail)
     .with_details(Some(ignored))
-    .with_actions(actions)
+    .with_actions(vec![crate::acp::ignored_flags::never_show_action()])
     .with_input_blocking(false);
     if let Some(created_at) = session
         .and_then(|s| s.get("createdAt"))

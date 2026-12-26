@@ -182,6 +182,17 @@ impl SessionChatTerminalNoticeAction {
         }
     }
 
+    /// Try again on the card of an agent that could not start or stopped for good: starts it again
+    /// (`retryStart`, session_chat_agent_restart.rs).
+    pub fn try_again() -> Self {
+        Self {
+            id: super::SESSION_CHAT_NOTICE_ACTION_RETRY_START.to_string(),
+            label: "Try again".to_string(),
+            kind: SessionChatTerminalNoticeActionKind::RestartAgent,
+            send: None,
+        }
+    }
+
     pub fn send_keys(id: &str, label: &str, send: &str) -> Self {
         Self {
             id: id.to_string(),

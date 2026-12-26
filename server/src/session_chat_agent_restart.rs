@@ -191,7 +191,7 @@ pub(crate) async fn restart(
             &target.project_id,
             &target.session_id,
         )
-        .map_err(|_| invalid("Could not read the terminal. Nothing was restarted."))?;
+        .map_err(|_| invalid("Ghostex couldn't check on the agent, so it was not restarted."))?;
         let agent = crate::session_chat_composer::session_chat_composer_agent_id(&target.session);
         // Try again on the card of an agent that could not start on its account is the same
         // restart; the wake moves the session to a working account when it may (wake_account.rs).
@@ -211,10 +211,11 @@ pub(crate) async fn restart(
                     &target.session_id,
                     &target.session,
                     &screen.text,
-                );
+                )
+                || native_agent_failed(&target.project_id, &target.session_id, &target.session);
         if !exited {
             return Err(invalid(
-                "The agent is running in this terminal again, so it was not restarted.",
+                "The agent is running again, so it was not restarted.",
             ));
         }
         crate::acp::startup_error::clear(&target.project_id, &target.session_id);
@@ -241,6 +242,23 @@ pub(crate) async fn restart(
     })
     .await
     .map_err(|error| invalid(error.to_string()))?
+}
+
+/// Whether a Native chat's agent stands on an error only a restart gets it past: it could not come
+/// back after a change (`fatalError`), or its login failed (`authError`). Its cards offer Try again
+/// (`acp_terminal_notice` in session_chat_options/detection.rs). One at work is left alone.
+fn native_agent_failed(project_id: &str, session_id: &str, session: &Value) -> bool {
+    if !crate::acp::session_is_acp(session) {
+        return false;
+    }
+    crate::acp::channel::channel_state(project_id, session_id).is_some_and(|host| {
+        host["working"] != true
+            && ["fatalError", "authError"].iter().any(|key| {
+                host[*key]
+                    .as_str()
+                    .is_some_and(|error| !error.trim().is_empty())
+            })
+    })
 }
 
 /// Install OpenCode 2 on the card of an OpenCode chat that cannot connect (session_chat_opencode/mirror.rs):
@@ -300,7 +318,7 @@ async fn install_agent_cli(
     .ok()
     .flatten()
     .ok_or_else(|| {
-        invalid("The terminal no longer shows a missing agent command, so nothing was installed.")
+        invalid("The agent's command is no longer missing, so nothing was installed.")
     })?;
     let agent_id = crate::agent_cli::catalog::CATALOG
         .iter()
