@@ -402,6 +402,7 @@ fn catalog_entry(row: &SettingRow, location: &Location) -> CatalogEntry {
         platform_defaults: platform_defaults(row.key),
         availability: availability_note(row.key).or_else(|| {
             crate::built_in_extensions::feature_owning_page(location.tab.0)
+                .or_else(|| crate::built_in_extensions::feature_switched_on_page(location.tab.0))
                 .and_then(crate::built_in_extensions::availability_note)
         }),
         runtime_options: row.runtime_options,

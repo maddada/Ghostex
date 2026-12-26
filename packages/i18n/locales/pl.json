@@ -9273,5 +9273,10 @@
  "Phones and your other computers reach this one through {relay} first, then Tailscale's public relays. Phones paired earlier keep working.": "Tak telefony i Twoje pozostałe komputery łączą się z tym: najpierw {relay}, potem publiczne przekaźniki Tailscale. Telefony sparowane wcześniej nadal działają.",
  "Queue all": "Dodaj wszystko do kolejki",
  "Dismiss all": "Zignoruj wszystko",
- "Why not? The next agent that finds this reads it…": "Dlaczego nie? Przeczyta to następny agent, który to znajdzie…"
+ "Why not? The next agent that finds this reads it…": "Dlaczego nie? Przeczyta to następny agent, który to znajdzie…",
+ "Back and forward buttons": "Przyciski Wstecz i Dalej",
+ "Moving around": "Poruszanie się",
+ "Show Back and Forward in Flow, as in Classic. They go to the pane you were in before, in any project. They are at the top of the sidebar, or of the pane you are in while the sidebar is closed.": "Pokazuje Wstecz i Dalej we Flow, tak jak w Classic. Prowadzą do panelu, w którym byłeś wcześniej, w dowolnym projekcie. Są u góry paska bocznego, a gdy jest zamknięty, u góry panelu, w którym jesteś.",
+ "Turn on Ghostex Flow, with your chats, terminals and web pages side by side, and choose how you move around it.": "Włącz Ghostex Flow, z czatami, terminalami i stronami obok siebie, i wybierz, jak się po nim poruszać.",
+ "A new way to work: chats, terminals and web pages sit side by side, and you swipe through them. Every project in the sidebar has a strip of its own. Adds two buttons at the top of the sidebar's rail, Classic for the window you know and Flow for the new one. An early version.": "Nowy sposób pracy: czaty, terminale i strony są obok siebie, a ty przesuwasz się między nimi. Każdy projekt na pasku bocznym ma własny pas. Dodaje dwa przyciski u góry szyny: Classic dla znanego okna i Flow dla nowego. Wczesna wersja."
 }
