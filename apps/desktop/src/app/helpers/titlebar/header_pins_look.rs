@@ -2,7 +2,7 @@
 //! the ⋯ menu's row with its pin. Its own file so the native-modal-demo can draw the app's real
 //! rows and buttons; what pins them and what they do is render/workarea_header/header_pins.rs.
 use crate::app::helpers::menu_letters::{menu_key_cell, menu_row_key};
-use crate::app::native_sidebar::project_status::{commit_lines, compact_count};
+use crate::app::native_sidebar::commit_lines::{commit_lines, compact_count};
 use gpui::{
     InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px,

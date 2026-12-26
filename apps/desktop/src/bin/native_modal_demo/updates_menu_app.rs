@@ -1003,7 +1003,13 @@ pub(crate) mod gx_store {
 /// (Settings > Extensions) and the 4pt corner dot an account with an issue wears (Settings >
 /// Accounts). The demo already compiles the chief row's and the project icons' own files, so those
 /// are the app's.
+/// The ⋯ menu's Commit numbers, as the app draws them.
+#[allow(dead_code)]
+#[path = "../../app/native_sidebar/commit_lines.rs"]
+mod commit_lines;
+
 pub(crate) mod native_sidebar {
+    pub(crate) use super::commit_lines;
     pub(crate) use crate::{chief_row_view, project_tile};
 
     /// The import card's note that an import ran (app/native_sidebar/import_card.rs), which the
