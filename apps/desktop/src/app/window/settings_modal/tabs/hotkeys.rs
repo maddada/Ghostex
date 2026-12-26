@@ -17,6 +17,7 @@ use super::super::palette::SettingsPalette;
 use super::super::rail::hotkey_section_searches;
 use super::super::search::{should_show_section, should_show_setting};
 use super::super::store::SettingsStore;
+use super::swipe_keys::SwipeKeysPage;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, AnyView, App, AppContext as _, AvailableSpace, Context, Entity, IntoElement,
@@ -27,8 +28,6 @@ use serde_json::{Map, Value};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
-
-mod swipe;
 
 const HOTKEYS_MODULE: &str = super::super::catalog::module::HOTKEYS;
 /// The fold key and title of Dictate's warning card when macOS takes its hotkey.
@@ -240,7 +239,7 @@ pub(crate) struct HotkeysTab {
     sections_meta: HashMap<String, HotkeySectionMeta>,
     cached_normal_defaults: Vec<(String, String)>,
     section_row_heights: HashMap<String, Rc<RefCell<VirtualSectionHeights>>>,
-    refused_swipe_keys: Option<swipe::Refused>,
+    refused_swipe_keys: Option<super::swipe_keys::Refused>,
     /// The preview binary's `hotkeys-recording` state arms a recorder on the first frame.
     preview_recording: bool,
 }
@@ -396,6 +395,12 @@ impl SettingsPage for HotkeysTab {
 
     fn field_states(&mut self) -> &mut FieldStates {
         &mut self.fields
+    }
+}
+
+impl SwipeKeysPage for HotkeysTab {
+    fn refused_swipe_keys(&mut self) -> &mut Option<super::swipe_keys::Refused> {
+        &mut self.refused_swipe_keys
     }
 }
 
@@ -764,7 +769,10 @@ impl Render for HotkeysTab {
             }
             any_visible = true;
             if section_id == ghostex_settings_catalog::swipe_keys::SECTION_ID {
-                let rows = self.swipe_rows(&p, result, &hidden_flags, window, cx);
+                let group = ghostex_settings_catalog::swipe_keys::group(
+                    ghostex_settings_catalog::Platform::current(),
+                );
+                let rows = self.swipe_rows(&group, &p, result, &hidden_flags, window, cx);
                 blocks.extend(
                     settings_section(&p, title.clone(), None, None, rows)
                         .map(|section| PageBlock::section(section_id.clone(), section)),
@@ -909,7 +917,7 @@ impl Render for HotkeysTab {
                     page.save_hotkeys(defaults_for_reset.clone(), cx);
                     // Every Terminal focused row goes back to following its (now default) key.
                     page.save_terminal_hotkeys(Map::new(), cx);
-                    page.reset_swipe_keys(cx);
+                    page.reset_swipe_keys(ghostex_settings_catalog::swipe_keys::SPACES_KEY, cx);
                 },
                 cx,
             ),
