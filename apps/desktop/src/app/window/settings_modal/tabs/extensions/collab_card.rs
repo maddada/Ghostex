@@ -28,6 +28,7 @@ use super::super::super::fields::{
     SizedButtonSize, SizedButtonVariant, is_long_value, settings_sized_button, short_version,
     tooltip_text,
 };
+use super::super::super::model::SettingsTabId;
 use super::super::super::palette::SettingsPalette;
 use super::super::super::store::{refresh_collab_component, store_gxserver_rpc};
 use super::ExtensionsTab;
@@ -176,6 +177,26 @@ impl ExtensionsTab {
             ));
         }
         let busy = self.collab_card.busy || working;
+        // Collab's place is its Settings page.
+        let open = installed.then(|| {
+            settings_sized_button(
+                p,
+                "collab-open",
+                "Open",
+                None,
+                None,
+                SizedButtonVariant::Outline,
+                SizedButtonSize::Sm,
+                false,
+                None,
+                |tab: &mut Self, _window, cx| {
+                    tab.store.update(cx, |store, cx| {
+                        store.set_active_tab(SettingsTabId::Collab, cx)
+                    })
+                },
+                cx,
+            )
+        });
         let control = if installed {
             if update.is_some() {
                 actions.push(settings_sized_button(
@@ -251,7 +272,7 @@ impl ExtensionsTab {
                 badge: None,
                 id: SharedString::from("official-collab"),
                 icon: tabler_tile(p, "modals/settings/users.svg", false),
-                control: Some(control),
+                control: Some(super::sections::with_open(open, control)),
                 leading: None,
                 title: "Collab".into(),
                 description: "Share a chat through a link that opens it in any browser. Guests type the link's code; their messages wait for your approval.".into(),
