@@ -517,8 +517,7 @@ mkdir -p "$APP_DIR/dist"
 windows_robocopy "$GPUI_DIR/dist/sidebar" "$APP_DIR/dist/sidebar" /MIR
 # Completion and copy sounds, played from resources/sounds beside the executable.
 # Keep in step with build-windows-app.ps1, build-linux-app.sh and the macOS asset list in build-macos-app.sh.
-mkdir -p "$APP_DIR/resources/sounds"
-cp "$REPO_ROOT"/media/sounds/*.mp3 "$APP_DIR/resources/sounds/"
+node "$FIRST_USE_PARTS/sounds.mjs" app "windows-$RELEASE_ARCH" "$APP_DIR/resources/sounds"
 # The licence notices of the bundled third-party parts (the theme preset palettes among them).
 cp "$REPO_ROOT/THIRD_PARTY_NOTICES.md" "$APP_DIR/resources/"
 if [[ "$LOCAL_CODE_GRAMMARS" == "1" ]]; then

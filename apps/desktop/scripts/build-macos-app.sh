@@ -146,41 +146,10 @@ GHOSTEX_NOTARY_PROFILE="${GHOSTEX_NOTARY_PROFILE:-notarytool-profile}"
 # CDXC:Notifications 2026-06-24-12:10:
 # Packaged GPUI Settings must preview completion sounds and run test-agent-completion from the same trusted bundle path used by the runtime lookup. Keep the packaged asset set explicit and copy only repository-owned MP3s into Contents/Resources/sidebar/sounds so React-provided values cannot expand playback to arbitrary paths.
 # copy.mp3 is the Clipboard copy sound (gpui_play_copy_sound) and not-moving.mp3 the stuck-session sound (gpui_play_not_moving_sound), resolved through the same bundled-sound lookup.
-completion_sound_assets=(
-	arcade.mp3
-	copy.mp3
-	arcadeboost.mp3
-	coin-collect.mp3
-	confirmation-001.mp3
-	confirmation-002.mp3
-	confirmation-003.mp3
-	confirmation-004.mp3
-	flawless-victory.mp3
-	glass.mp3
-	glimmer.mp3
-	high-down.mp3
-	high-up.mp3
-	low-three-tone.mp3
-	not-moving.mp3
-	phaser-up-5.mp3
-	ping.mp3
-	pingdouble.mp3
-	power-up-5.mp3
-	power-up-6.mp3
-	power-up-8.mp3
-	shamisen.mp3
-	shamisenreverb.mp3
-	three-tone-1.mp3
-	three-tone-2.mp3
-	tone-1.mp3
-	two-tone-1.mp3
-	two-tone-2.mp3
-	voiceover-pack-female-congratulations.mp3
-	voiceover-pack-female-mission-completed.mp3
-	voiceover-pack-male-mission-completed.mp3
-	voiceover-pack-male-you-win.mp3
-	zap-two-tone.mp3
-)
+# A release leaves the ones nobody has picked out (tooling/first-use-parts/sounds.mjs); they download when one is picked.
+completion_sound_assets=()
+while IFS= read -r asset; do completion_sound_assets+=("$asset"); done \
+	< <(node "$REPO_ROOT/tooling/first-use-parts/sounds.mjs" names darwin-arm64)
 
 bundled_cli_skill_assets=(
 	# CDXC:AgentSkills 2026-11-20: Ghostex's own skills are retired for CLI help (Q4262); only `ghostex` ships.

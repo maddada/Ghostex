@@ -94,7 +94,8 @@ if ! node "$FIRST_USE_PARTS" left-out screen-helper "linux-$LINUX_ARCH"; then
 fi
 node "$FIRST_USE_PARTS" check "linux-$LINUX_ARCH" "$APP_DIR/resources/on-demand-resources.json" \
 	"screen-helper=$APP_DIR/gxserver/bin/ghostex-screen" \
-	"code-grammars-common=$APP_DIR/resources/code-grammars-common/libghostex_code_grammars_common.so"
+	"code-grammars-common=$APP_DIR/resources/code-grammars-common/libghostex_code_grammars_common.so" \
+	"sounds=$APP_DIR/resources/sounds/glass.mp3"
 # CDXC:RemotePairing 2026-12-03 DECISION:
 # User (Q5944, app-size page): "Linux packages: install the Easy Connect helper (tailcat) only when
 # used?": "Do it". This reverses the 2026-11-02 approval of shipping it (~20 MB installed, ~7 MB of

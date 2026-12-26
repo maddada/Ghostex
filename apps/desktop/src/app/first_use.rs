@@ -20,9 +20,11 @@ use crate::component_store;
 pub(crate) const COMMON_GRAMMARS: &str = "code-grammars-common";
 /// GhostexEditor, the window Ctrl+G opens (helpers/remote/editor_daemon.rs).
 pub(crate) const PROMPT_EDITOR: &str = "prompt-editor";
+/// The notification sounds nobody has picked (helpers/os_cli/native_event_queue.rs).
+pub(crate) const SOUNDS: &str = "sounds";
 
 /// Every part the desktop uses.
-const USED: &[&str] = &[COMMON_GRAMMARS, PROMPT_EDITOR];
+const USED: &[&str] = &[COMMON_GRAMMARS, PROMPT_EDITOR, SOUNDS];
 
 /// How long someone waits for a part before the window says it is downloading.
 const NOTICE_AFTER: Duration = Duration::from_millis(700);
@@ -66,7 +68,28 @@ pub(crate) fn keep_after_first_frame() {
         .name("first-use-parts".into())
         .spawn(|| {
             parts().keep(USED, RAN_BEFORE.load(Ordering::Relaxed));
+            want_picked_sounds();
         });
+}
+
+/// CDXC:FirstUseParts 2026-12-26 DECISION: the user's brief: "A sound the user has picked must
+/// always be present". A pick this computer doesn't have yet (settings synced from another one)
+/// downloads at the start, not when it should first play.
+fn want_picked_sounds() {
+    use crate::app::helpers::{
+        gpui_completion_sound_file_name, gpui_completion_sound_path,
+        gpui_normalize_completion_sound,
+    };
+    let settings = crate::shared_settings::shared_sidebar_settings_snapshot();
+    let missing = ["completionSound", "needsYouSound", "actionCompletionSound"]
+        .into_iter()
+        .filter_map(|key| settings.object().get(key)?.as_str())
+        .filter(|sound| !matches!(*sound, "off" | "same"))
+        .map(|sound| gpui_normalize_completion_sound(Some(sound)))
+        .any(|sound| gpui_completion_sound_path(gpui_completion_sound_file_name(sound)).is_none());
+    if missing {
+        parts().want(SOUNDS);
+    }
 }
 
 impl Host for Desktop {

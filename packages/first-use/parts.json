@@ -28,6 +28,14 @@
         "darwin": "GhostexEditor.app/Contents/MacOS/GhostexEditor",
         "windows": "GhostexEditor.exe"
       }
+    },
+    {
+      "name": "sounds",
+      "title": "the other sounds",
+      "contract": "1",
+      "holds": {
+        "any": "glass.mp3"
+      }
     }
   ]
 }

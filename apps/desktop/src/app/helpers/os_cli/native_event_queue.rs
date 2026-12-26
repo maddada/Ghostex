@@ -309,6 +309,14 @@ pub(crate) fn gpui_completion_sound_path(file_name: &str) -> Option<PathBuf> {
         }
     }
 
+    // The sounds a package leaves out (tooling/first-use-parts/sounds.mjs).
+    if let Some(folder) = crate::app::first_use::installed(crate::app::first_use::SOUNDS) {
+        let candidate = folder.join(file_name);
+        if gpui_is_file(&candidate) {
+            return Some(candidate);
+        }
+    }
+
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let repo_sound = manifest_dir
         .parent()?

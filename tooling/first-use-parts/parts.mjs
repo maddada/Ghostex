@@ -71,6 +71,10 @@ const BUILD = {
     bundle: 'apps/editor/web/editor.ts',
     contract: ['apps/desktop/src/app/consts.rs', /const GHOSTEX_EDITOR_PROTOCOL_VERSION: u\w+ = (\d+);/],
   },
+  sounds: {
+    revision: 1,
+    inputs: ['media/sounds', 'tooling/first-use-parts/recipes/sounds.sh', 'tooling/first-use-parts/sounds.mjs'],
+  },
 };
 
 const RUNNERS = {

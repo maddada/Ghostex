@@ -295,7 +295,7 @@ cp -R "$GPUI_DIR/dist/sidebar" "$APP_DIR/dist/sidebar"
 # executable. Keep in step with build-windows-app.ps1, build-windows-app-wsl.sh
 # and the macOS asset list in build-macos-app.sh.
 mkdir -p "$APP_DIR/resources/sounds"
-cp "$REPO_ROOT"/media/sounds/*.mp3 "$APP_DIR/resources/sounds/"
+node "$REPO_ROOT/tooling/first-use-parts/sounds.mjs" app "linux-$CEF_COMPONENT_ARCH" "$APP_DIR/resources/sounds"
 # The code-colouring languages the app used to build in: a release downloads them the first time one
 # is needed (packages/first-use/parts.json), any other build carries the library.
 rm -rf "$APP_DIR/resources/code-grammars-common"

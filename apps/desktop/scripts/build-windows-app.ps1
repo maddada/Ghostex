@@ -309,7 +309,8 @@ Copy-Item -Recurse (Join-Path $GpuiDir "dist/sidebar") (Join-Path $AppDir "dist/
 # Keep in step with build-windows-app-wsl.sh, build-linux-app.sh and the macOS asset list in build-macos-app.sh.
 $SoundResources = Join-Path $AppDir "resources/sounds"
 New-Item -ItemType Directory -Force -Path $SoundResources | Out-Null
-Copy-Item (Join-Path $RepoRoot "media/sounds/*.mp3") $SoundResources
+& node (Join-Path $RepoRoot "tooling/first-use-parts/sounds.mjs") app "windows-$ReleaseArch" $SoundResources
+if ($LASTEXITCODE -ne 0) { throw "Could not stage the sounds" }
 # The licence notices of the bundled third-party parts (the theme preset palettes among them).
 Copy-Item (Join-Path $RepoRoot "THIRD_PARTY_NOTICES.md") (Join-Path $AppDir "resources")
 

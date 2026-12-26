@@ -222,11 +222,20 @@ pub(crate) fn gpui_play_completion_sound_at(
     GPUI sound preview may play only validated bundled completion sound filenames from the app bundle/sidebar resources or the repository media directory used by local GPUI runs. The command never accepts a path from React and falls back to an explicit unsupported status when the sound asset or platform playback command is unavailable.
     */
     let file_name = gpui_completion_sound_file_name(sound);
-    let Some(sound_path) = gpui_completion_sound_path(file_name) else {
+    // A picked sound that isn't here yet (picked on another computer, or offline) downloads now;
+    // this once the default plays, because a sound that comes late says the wrong thing.
+    let sound_path = gpui_completion_sound_path(file_name).or_else(|| {
+        crate::app::first_use::parts().want(crate::app::first_use::SOUNDS);
+        gpui_completion_sound_path(GPUI_DEFAULT_SOUND_FILE_NAME)
+    });
+    let Some(sound_path) = sound_path else {
         return Err("Ghostex couldn't find a bundled completion sound asset.".to_string());
     };
     gpui_spawn_completion_sound_player(&sound_path, volume)
 }
+
+/// Always in the app (`ALWAYS` in tooling/first-use-parts/sounds.mjs).
+const GPUI_DEFAULT_SOUND_FILE_NAME: &str = "two-tone-1.mp3";
 
 pub(crate) const GPUI_COPY_SOUND_FILE_NAME: &str = "copy.mp3";
 
