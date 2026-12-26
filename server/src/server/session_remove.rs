@@ -29,7 +29,11 @@ pub(crate) fn remove_session_row(
     state
         .security
         .revoke_session_token(&project_id, &session_id);
-    crate::session_chat_queue::forget_session_chat_queue(db, &project_id, Some(&session_id))?;
+    crate::session_chat_queue_stranded::forget_queue_but_user_answers(
+        db,
+        &project_id,
+        &session_id,
+    )?;
     crate::chat_message_numbers::forget(db, &project_id, Some(&session_id));
     crate::chat_compactions::forget(db, &project_id, Some(&session_id));
     let _ = crate::agents::standing_role::clear_standing_role(db, &project_id, &session_id);

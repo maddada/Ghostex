@@ -186,7 +186,18 @@ pub(super) fn item_menu(
             _ => None,
         }
     });
-    headed(rows.chain(own_page).chain(for_agents).collect())
+    // Beside the item's own menu, as on the phone: a client from before it would draw a dead row.
+    let remove = (row["removable"] == true).then(|| {
+        let mut remove = command("removeAnswer");
+        remove["item"] = row["id"].clone();
+        json!({ "label": "Remove", "icon": "trash", "command": remove })
+    });
+    headed(
+        rows.chain(own_page)
+            .chain(for_agents)
+            .chain(remove)
+            .collect(),
+    )
 }
 
 /// The right-click menu of a done row in Catch up's list. `restore` names the item when it can be
@@ -496,6 +507,15 @@ impl GhostexGpuiApp {
                     InboxWrite::Change
                 };
                 self.write_in_inbox_run(text(command, "key"), write, cx);
+            }
+            "removeAnswer" => {
+                let session = SessionKey {
+                    machine,
+                    project_id,
+                    session_id: text(command, "sessionId").to_string(),
+                };
+                let row = json!({ "id": command["item"] });
+                self.gx_store_remove_inbox_answer(session, &row, cx);
             }
             "forAgents" => self.toggle_inbox_run_for_agents(text(command, "key"), cx),
             "restore" => self.inbox_run_restore(text(command, "key"), cx),

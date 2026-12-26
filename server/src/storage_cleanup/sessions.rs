@@ -24,13 +24,19 @@ pub(crate) fn expired_closed_sessions(
            AND COALESCE(isPinned, 0) = 0
            AND COALESCE(isFavorite, 0) = 0
            AND updatedAt < ?1
-         ORDER BY updatedAt ASC
-         LIMIT ?2",
+         ORDER BY updatedAt ASC",
     )?;
-    let rows = statement
-        .query_map(params![cutoff_iso, limit as i64], |row| {
-            Ok((row.get(0)?, row.get(1)?))
-        })?
-        .collect();
-    rows
+    let mut rows = statement.query(params![cutoff_iso])?;
+    let mut expired = Vec::new();
+    while let Some(row) = rows.next()? {
+        if expired.len() == limit {
+            break;
+        }
+        let (project_id, session_id): (String, String) = (row.get(0)?, row.get(1)?);
+        // An answer of the user's still waits in it: reopening the chat sends it.
+        if !crate::session_chat_queue_stranded::holds_user_answer(db, &project_id, &session_id)? {
+            expired.push((project_id, session_id));
+        }
+    }
+    Ok(expired)
 }
