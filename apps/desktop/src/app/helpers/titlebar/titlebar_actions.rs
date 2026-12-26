@@ -1,7 +1,12 @@
 use std::time::Duration;
 
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::consts::*;
+use crate::app::helpers::board_gxserver::projects_and_previous_sessions::*;
+use crate::app::helpers::board_gxserver::sidebar_state::*;
+use crate::app::helpers::browser::*;
+use crate::app::helpers::os_cli::native_event_queue::*;
+use crate::app::helpers::sidebar::command_id_helpers::*;
+use crate::app::helpers::sidebar::icons_and_indicators::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum GpuiTitlebarActionType {

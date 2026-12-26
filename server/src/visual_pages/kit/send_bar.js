@@ -3,7 +3,7 @@
    CDXC:SessionChat 2026-12-25 DECISION: User, of Submit at the window's bottom right: "yeah, I changed my mind. I want the Submit button to be more centered. I don't like how it's almost touching the bottom-right edge. I want it to be inside the container width that we have for the rest of the content. ... We just need to make sure that we have some height left at the bottom, some padding left at the bottom, specifically for this Send to Agent button to have some space and not cover the last bit of content in the whole page. The button is always shown in the same spot when we scroll to the very bottom. It has its own area to fit into, so it doesn't cover content." So its right edge is the right edge of the page's cards at every width (`column`), it never moves while the page scrolls, and the page keeps an empty strip at its end as tall as the button and its air (`--gx-float-room`). Supersedes the window's bottom right corner of 2026-12-24.
    Where it is drawn (`data-gx-bar` on <html>): `window`, the page's window draws it in its own row of round buttons (`__ghostexHostBar`, apps/desktop/src/app/window/visual_page_modal/send_bar.js); `top`, a thin row the page draws itself where there is no such row (a browser, the Files view, Catch up, and the page windows of older apps); `bottom`, flat on the bottom edge of a phone.
    The buttons in the page stay the real ones wherever they are drawn: the window shows a copy of the bar's children (`items`) and presses them through `barPress`, so a button added to the bar shows up in every place, the installed apps included. Give it `data-gx-item="<id>"`, and its words through `barText(el, long, short)`.
-   What gives way when the row is tight (`data-gx-fold`, one step at a time): the (i), Ask for changes into the ⋯ menu, nothing at step 3 (Skip all's until 2026-12-24; the windows of installed apps count it), the count's long words, the main button's long words.
+   What gives way when the row is tight (`data-gx-fold`, one step at a time): the (i), Ask for changes into the ⋯ menu (on a phone, after the count's long words; it floats beside Submit elsewhere since 2026-12-26, the DECISION in kit/setup.js), nothing at step 3 (Skip all's until 2026-12-24; the windows of installed apps count it), the count's long words, the main button's long words.
    SEE-ALSO: apps/desktop/src/app/window/visual_page_modal/send_bar.rs (the window's drawing and the same steps). */
 function barText(e,long,short){
   if(short==null)short=long;
@@ -13,8 +13,8 @@ function barText(e,long,short){
 function sendBar(root,bar,send,label,count,status,info,panels){
   var html=document.documentElement,host=typeof window.__ghostexHostBar==="function"?window.__ghostexHostBar:null;
   var phoneApp=!!window.ReactNativeWebView;
-  /* A phone app whose own ⋯ menu has Ask for changes says so on <html>, and the page leaves it there; phones that never say keep it in the page. */
-  function askInMenu(){return html.hasAttribute("data-gx-ask-menu");}
+  /* A phone app whose own ⋯ menu has Ask for changes says so on <html>, and the page leaves it there; phones that never say keep it in the page. One that says `data-gx-ask-bar` as well wants it left of Submit, and asks `askInBar` whether the page has it. */
+  function askInMenu(){return html.hasAttribute("data-gx-ask-menu")&&!html.hasAttribute("data-gx-ask-bar");}
   var fold=0,place="",closed=false,inside=false,told="",LAST=5,view=window.visualViewport,lift=0,zoomKept=false;
   bar.setAttribute("role","group");bar.setAttribute("aria-label","Send your answers");
   var more=el("button","gx-bar-more");more.type="button";more.setAttribute("aria-label","More");more.setAttribute("aria-haspopup","menu");more.innerHTML='<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></svg>';
@@ -22,6 +22,8 @@ function sendBar(root,bar,send,label,count,status,info,panels){
   menu.hidden=noteCard.hidden=float.hidden=true;menu.setAttribute("role","menu");noteCard.setAttribute("role","status");
   bar.insertBefore(more,send);panels.classList.add("gx-bar-panels");panels.append(menu,noteCard);
   document.body.append(float,bar,panels,line);
+  function askButton(){return bar.querySelector(".gx-ask-changes")||float.querySelector(".gx-ask-changes");}
+  /* On a phone; elsewhere it floats beside Submit and never folds. */
   function foldable(){var ask=bar.querySelector(".gx-ask-changes");return ask&&!askInMenu()?[ask]:[];}
   function away(b){return !b.offsetWidth;}
   /* The ⋯ of a row the page draws itself holds what the row had no room for. The window has its own ⋯ menu. */
@@ -54,7 +56,7 @@ function sendBar(root,bar,send,label,count,status,info,panels){
     return"top";
   }
   function set(name,value){if(value==null)html.removeAttribute(name);else if(html.getAttribute(name)!==value)html.setAttribute(name,value);}
-  function shorten(){[count,status].forEach(function(e){if(e.__gxLong==null)return;var t=fold>=4?e.__gxShort:e.__gxLong;if(e.textContent!==t)e.textContent=t;});var l=place==="bottom"&&fold>=5?label.__gxShort:label.__gxLong;if(l!=null&&label.textContent!==l)label.textContent=l;}
+  function shorten(){[count,status].forEach(function(e){if(e.__gxLong==null)return;var t=fold>=4||place==="bottom"&&fold===1?e.__gxShort:e.__gxLong;if(e.textContent!==t)e.textContent=t;});var l=place==="bottom"&&fold>=5?label.__gxShort:label.__gxLong;if(l!=null&&label.textContent!==l)label.textContent=l;}
   function setFold(n){
     fold=n;bar.setAttribute("data-gx-fold",String(n));shorten();
     var hidden=!host&&n>=2&&foldable().length>0;
@@ -121,11 +123,11 @@ function sendBar(root,bar,send,label,count,status,info,panels){
     var tall=float.offsetHeight+"px";if(html.style.getPropertyValue("--gx-float-tall")!==tall)html.style.setProperty("--gx-float-tall",tall);
   }
   if(window.ResizeObserver){var sized=new ResizeObserver(column);[html,document.body,root,float].forEach(function(e){sized.observe(e);});}
-  /* Submit floats in the page's column (`column`), or sits in a phone's bar. The rest of the row is in the order the reader sees it, so the Tab key follows it: the count is always furthest from the window's edge. Nothing is moved that is in its place already, which would take the focus from it. */
+  /* Submit floats in the page's column (`column`) with Ask for changes left of it, or both sit in a phone's bar. The rest of the row is in the order the reader sees it, so the Tab key follows it: the count is always furthest from the window's edge. Nothing is moved that is in its place already, which would take the focus from it. */
   function seat(){
-    var low=place==="bottom",order=[count,status,info,bar.querySelector(".gx-ask-changes"),more].filter(Boolean),held=document.activeElement;
+    var low=place==="bottom",ask=askButton(),order=[count,status,info,low?ask:null,more].filter(Boolean),held=document.activeElement;
     if(!low&&html.getAttribute("data-gx-controls")==="right")order.reverse();
-    if(low)order.push(send);else if(send.parentNode!==float)float.append(send);
+    if(low)order.push(send);else [ask,send].filter(Boolean).forEach(function(b,i){if(float.children[i]!==b)float.insertBefore(b,float.children[i]||null);});
     if(order.some(function(c,i){return bar.children[i]!==c;}))bar.append.apply(bar,order);
     if(held&&held!==document.activeElement&&(bar.contains(held)||float.contains(held)))held.focus({preventScroll:true});
     /* An answered page has nothing left to press; Send again brings the button back. */
@@ -138,7 +140,8 @@ function sendBar(root,bar,send,label,count,status,info,panels){
   function render(){
     watch.disconnect();
     var p=placeNow(),moved=p!==place;place=p;set("data-gx-bar",p);seat();liftBar();
-    if(!host){var from=p==="bottom"?2:0;for(var n=from;n<=LAST;n++){setFold(n);if(fits())break;}
+    if(!host){/* A phone keeps Ask for changes left of Submit while the count's few words leave it room. */
+      var from=p==="bottom"?(foldable().length?1:2):0;for(var n=from;n<=LAST;n++){setFold(n);if(fits())break;}
       if(!menu.hidden&&!bar.classList.contains("gx-has-more"))menu.hidden=true;}
     else shorten();
     if(p==="bottom")html.style.setProperty("--gx-bar-bottom",bar.offsetHeight+"px");else html.style.removeProperty("--gx-bar-bottom");
@@ -150,7 +153,7 @@ function sendBar(root,bar,send,label,count,status,info,panels){
   addEventListener("scroll",scrolled,{passive:true});addEventListener("load",function(){clearEdge();render();});
   if(document.fonts&&document.fonts.ready)document.fonts.ready.then(render);
   new MutationObserver(paint).observe(html,{attributes:true,attributeFilter:["data-gx-theme","data-gx-glass","style"]});
-  new MutationObserver(render).observe(html,{attributes:true,attributeFilter:["data-gx-ask-menu","data-gx-controls"]});
+  new MutationObserver(render).observe(html,{attributes:true,attributeFilter:["data-gx-ask-menu","data-gx-ask-bar","data-gx-controls"]});
   bar.addEventListener("focusin",tell);bar.addEventListener("focusout",function(){setTimeout(tell,0);});
   /* CDXC:SessionChat 2026-12-24 DECISION: User, of a phone: "When I type in that thing, then it hides the bottom bar for the submit. So I need to click outside that text box in order to get it back so I can click submit. So please fix this." The phone's bar never steps aside for typing: it sits right above the keyboard, and the box being typed in scrolls clear of it. Supersedes hiding it while a box has the focus (#2150).
      A web view that shrinks for its keyboard needs nothing here. One that only shows less of the page (iPhone, a phone's browser) leaves a bar on the bottom edge behind the keyboard, so it is lifted by what the visual viewport lost. The focus is never asked: a press on Submit takes it from the box, and a bar that moved then would lose the press. An iPhone also zooms into a small box and stays zoomed when the keyboard goes, so until it zooms out the bar takes the part of the page that shows; a zoom the reader makes on their own leaves the bar alone. */
@@ -204,7 +207,8 @@ function sendBar(root,bar,send,label,count,status,info,panels){
   addEventListener("resize",resized);
   document.addEventListener("focusin",function(){requestAnimationFrame(clearOfBar);});
   document.addEventListener("input",function(){requestAnimationFrame(clearOfBar);});
-  window.__ghostexKit.barPress=function(id){var b=Array.prototype.filter.call(bar.children,function(c){return c.getAttribute("data-gx-item")===id;})[0];if(!b||b.disabled)return false;if(window.ghostex&&ghostex.__press)ghostex.__press();b.click();return true;};
+  window.__ghostexKit.barPress=function(id){var b=Array.prototype.filter.call(bar.children,function(c){return c.getAttribute("data-gx-item")===id;})[0]||(id==="ask"?askButton():null);if(!b||b.disabled)return false;if(window.ghostex&&ghostex.__press)ghostex.__press();b.click();return true;};
+  window.__ghostexKit.askInBar=function(){return !!askButton()&&!askInMenu();};
   /* The window says how much it folded, so Tab skips what it does not show. */
   window.__ghostexKit.barFold=function(n){n=Math.max(0,Math.min(LAST,n|0));if(host&&n!==fold){watch.disconnect();setFold(n);look();}};
   if(windowKeys)document.body.append(windowKeys);

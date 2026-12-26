@@ -563,6 +563,26 @@ fn retire_stale_startup_sends(state: &AppState, project_id: &str, session_id: &s
     );
 }
 
+/// What waits in a chat being closed for its next stop is paused, so opening the chat again does
+/// not send it (`pause_waiting_messages`). The messages it holds are marked Not sent instead.
+fn pause_other_waiting(state: &AppState, project_id: &str, session_id: &str) {
+    let paused = open_gxserver_database(&state.paths).is_ok_and(|db| {
+        crate::session_chat_queue_stranded::pause_waiting_messages(&db, project_id, session_id)
+            .unwrap_or_else(|error| {
+                eprintln!(
+                    "Could not pause a closed chat's messages: {}",
+                    error.message
+                );
+                false
+            })
+    });
+    if paused {
+        crate::session_chat_queue_runtime::broadcast_session_chat_queue_state(
+            state, project_id, session_id,
+        );
+    }
+}
+
 /// Reason stamped on held startup sends retired because the session itself was closed.
 pub(crate) const CLOSED_SESSION_RETIRE_REASON: &str = "The session was closed before its agent took this message, so Ghostex stopped waking it. Send it again if it is still needed.";
 
@@ -600,6 +620,7 @@ pub(crate) fn retire_held_messages_of_closed_session_with_actor(
         .map(|prompt| (prompt.id, prompt.text))
         .collect();
     drop(db);
+    pause_other_waiting(state, project_id, session_id);
     let held: Vec<String> = held_prompts.iter().map(|(id, _)| id.clone()).collect();
     // When a coordinator resolves/closes a finished thread, drop retired held rows and any old
     // `failed` ("Not delivered") rows from its queue table instead of leaving zombie failed rows

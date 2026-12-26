@@ -6,3 +6,25 @@ incremental = true
 
 [profile.release.package.gxserver-core]
 incremental = true
+
+# The shared code people edit most: it keeps its full optimization and reuses the results of the last build.
+[profile.release.package.ghostex-gx-core]
+incremental = true
+
+[profile.release.package.ghostex-gx-chat-core]
+incremental = true
+
+[profile.release.package.ghostex-gx-protocol]
+incremental = true
+
+[profile.release.package.ghostex-settings-catalog]
+incremental = true
+
+[profile.release.package.ghostex-gx-cloud]
+incremental = true
+
+[profile.release.package.ghostex-gx-visual]
+incremental = true
+
+[profile.release.package.ghostex-find]
+incremental = true

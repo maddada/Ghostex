@@ -7,8 +7,20 @@
 
 use std::{collections::HashSet, time::Duration};
 
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::consts::*;
+use crate::app::helpers::agents_hub::status_indicator_fields::*;
+use crate::app::helpers::board_gxserver::git_actions_and_project_paths::*;
+use crate::app::helpers::board_gxserver::projects_and_previous_sessions::*;
+use crate::app::helpers::board_gxserver::typed_operations::*;
+use crate::app::helpers::os_cli::attention_and_menu_bar::*;
+use crate::app::helpers::remote::ide_open::*;
+use crate::app::helpers::remote::sidebar_bridge::request_allowlist::*;
+use crate::app::helpers::sidebar::native_action_types::*;
+use crate::app::model::runtime_state::*;
+use crate::app::model::sidebar_bridge_messages::*;
+use crate::app::model::sidebar_chrome::*;
+use crate::prelude::*;
+use crate::shared_settings;
 
 pub(crate) fn gpui_add_project_dialog_rpc_result(
     target: Option<&GpuiRemoteGxserverRequestTarget>,

@@ -2,10 +2,15 @@
 //! (Integrations & Permissions), a built-in theme applied from Customize how Ghostex looks, and
 //! Bring your chats to Ghostex's scan and import (Import Chats' own routes).
 //! SEE-ALSO: apps/desktop/src/app/window/onboarding/integrations.rs (CDXC:Onboarding 2026-12-10, the sheet), apps/desktop/src/app/window/onboarding/migrate.rs (the chats step), apps/desktop/src/app/window/settings_modal/tabs/theme/prompt_gallery.rs (`apply_gallery_theme`, which a theme tile runs).
-use crate::app::helpers::*;
+use crate::app::core::*;
+use crate::app::helpers::board_gxserver::gxserver_health_and_daemon::*;
+use crate::app::helpers::os_cli::notifications::*;
+use crate::app::helpers::os_cli::process_and_constants::*;
+use crate::app::helpers::titlebar::urls_and_sessions::*;
 use crate::app::window::onboarding::{MacPermission, MacPermissionState};
 use crate::app::window::settings_modal::tabs::theme::prompt_gallery::gallery_themes;
-use crate::*;
+use crate::prelude::*;
+use crate::shared_settings;
 use serde_json::json;
 use std::time::Duration;
 

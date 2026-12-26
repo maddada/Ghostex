@@ -2036,6 +2036,7 @@
  "Powershell": "Powershell",
  "Press Allow, so the microphone button can hear you.": "Drücken Sie Erlauben, damit die Mikrofon-Schaltfläche Sie hören kann.",
  "Press Approve on {name}. PIN: {pin}": "Drücken Sie auf {name} auf „Freigeben“. PIN: {pin}",
+ "Press Approve on {name} if it shows this PIN.": "Drücken Sie auf {name} auf „Freigeben“, wenn dort diese PIN steht.",
  "Press Enter. It answers in its chat and can take you to the right part of the docs.": "Drücken Sie Enter. Es antwortet in seinem Chat und kann Sie zur richtigen Stelle der Doku bringen.",
  "Press it again when you're done.": "Drücken Sie es erneut, wenn Sie fertig sind.",
  "Press the microphone in any chat, and talk.": "Drücken Sie in einem beliebigen Chat das Mikrofon und sprechen Sie.",
@@ -9252,5 +9253,8 @@
  "{name} (remove it there too)": "{name} (auch dort entfernen)",
  "{phone} can use {computer} now": "{phone} kann jetzt {computer} nutzen",
  "You approved it for all your computers": "Sie haben es für alle Ihre Computer genehmigt",
- "Remove it in Settings › Devices if you don't want that.": "Entfernen Sie es unter Einstellungen › Geräte, wenn Sie das nicht möchten."
+ "Remove it in Settings › Devices if you don't want that.": "Entfernen Sie es unter Einstellungen › Geräte, wenn Sie das nicht möchten.",
+ "One of the two has an older Ghostex, so both show words. Update it to get a PIN instead.": "Eines der beiden Geräte hat ein älteres Ghostex, daher zeigen beide Wörter. Aktualisieren Sie es, um stattdessen eine PIN zu bekommen.",
+ "{name} has an older Ghostex, so both show words. Update Ghostex there to get a PIN instead.": "{name} hat ein älteres Ghostex, daher zeigen beide Wörter. Aktualisieren Sie Ghostex dort, um stattdessen eine PIN zu bekommen.",
+ "PIN hidden in Broadcast mode": "PIN im Broadcast-Modus verborgen"
 }

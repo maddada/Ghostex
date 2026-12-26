@@ -301,10 +301,9 @@ pub(super) fn replace_page_html(
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let mut record = read_record(gxserver_state_dir, id).ok_or(StoreAnswersError::NotFound)?;
     let path = visual_pages_dir(gxserver_state_dir).join(format!("{id}.html"));
-    let html = &super::question_numbers::keep_question_numbers(
-        &fs::read_to_string(&path).unwrap_or_default(),
-        html,
-    );
+    let stored = fs::read_to_string(&path).unwrap_or_default();
+    let html = &super::question_numbers::keep_question_numbers(&stored, html);
+    let html = &super::section_numbers::keep_section_numbers(&stored, html);
     let temporary = path.with_extension("html.tmp");
     fs::write(&temporary, html)
         .and_then(|()| fs::rename(&temporary, &path))

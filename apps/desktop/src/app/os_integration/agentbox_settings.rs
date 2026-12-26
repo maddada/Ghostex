@@ -1,7 +1,8 @@
 //! What Settings > Cloud Boxes asks the app to do: open one agentbox setup step in a Main Hub
 //! terminal, and start the "Set it up for me" agent session.
 
-use crate::*;
+use crate::app::core::*;
+use crate::shared_settings;
 
 /// The arguments a `runAgentboxTerminalCommand` message may carry to gxserver. gxserver validates
 /// each one again; anything else in the message is dropped.

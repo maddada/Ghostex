@@ -4,7 +4,9 @@ use serde_json::Value;
 
 /// Marks each launcher row whose CLI is missing on this computer (`cliMissing: true`) and adds
 /// `defaultAgentId`: the user's default agent (Settings > Agents > Default agent, else `defaultPromptAgentId`) when it is offered and
-/// installed, else the first offered agent that is installed. Left out when none is.
+/// installed, else the first offered agent that is installed. Left out when none is. Claude (cloud)
+/// is the default only when the user made it that: it works in projects on GitHub alone, so clients
+/// decide per project (CDXC:ClaudeCloud 2026-12-26 in gx-core's sidebar_menu/agent_choice.rs).
 ///
 /// CDXC:AgentLauncher 2026-12-06 WHY: with no remembered pick, the new-chat launcher started the
 /// first agent in its list, which was Codex: 57 new installs in 14 days (a tenth of the new ones)
@@ -84,7 +86,11 @@ pub(crate) fn add_sidebar_hud_launch_defaults(
     let default_agent_id = configured
         .into_iter()
         .find(|id| installed.iter().any(|agent_id| agent_id == id))
-        .or_else(|| installed.into_iter().next());
+        .or_else(|| {
+            installed
+                .into_iter()
+                .find(|id| id != crate::claude_cloud::CLAUDE_CLOUD_AGENT_ID)
+        });
     if let (Some(default_agent_id), Some(hud)) = (default_agent_id, hud.as_object_mut()) {
         hud.insert(
             "defaultAgentId".to_string(),

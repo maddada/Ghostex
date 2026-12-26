@@ -2043,6 +2043,7 @@
  "Preset": "Preset",
  "Press Allow, so the microphone button can hear you.": "Tekan Izinkan, agar tombol mikrofon bisa mendengar Anda.",
  "Press Approve on {name}. PIN: {pin}": "Tekan Setujui di {name}. PIN: {pin}",
+ "Press Approve on {name} if it shows this PIN.": "Tekan Setujui di {name} jika PIN ini muncul di sana.",
  "Press Enter. It answers in its chat and can take you to the right part of the docs.": "Tekan Enter. Ghostex AI menjawab di chat-nya dan bisa membawa Anda ke bagian dokumentasi yang tepat.",
  "Press it again when you're done.": "Tekan lagi setelah selesai.",
  "Press the microphone in any chat, and talk.": "Tekan mikrofon di chat mana pun, lalu bicara.",
@@ -9253,5 +9254,8 @@
  "{name} (remove it there too)": "{name} (hapus juga di sana)",
  "{phone} can use {computer} now": "{phone} sekarang bisa memakai {computer}",
  "You approved it for all your computers": "Anda menyetujuinya untuk semua komputer Anda",
- "Remove it in Settings › Devices if you don't want that.": "Hapus di Pengaturan › Perangkat jika Anda tidak menginginkannya."
+ "Remove it in Settings › Devices if you don't want that.": "Hapus di Pengaturan › Perangkat jika Anda tidak menginginkannya.",
+ "One of the two has an older Ghostex, so both show words. Update it to get a PIN instead.": "Salah satunya memakai Ghostex versi lama, jadi keduanya menampilkan kata. Perbarui untuk mendapat PIN.",
+ "{name} has an older Ghostex, so both show words. Update Ghostex there to get a PIN instead.": "{name} memakai Ghostex versi lama, jadi keduanya menampilkan kata. Perbarui Ghostex di sana untuk mendapat PIN.",
+ "PIN hidden in Broadcast mode": "PIN disembunyikan dalam mode Broadcast"
 }

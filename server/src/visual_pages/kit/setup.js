@@ -102,22 +102,24 @@ function setup(root){
   /* The shortcuts show in the kit's tooltip as key caps, the keys this platform uses, not on the buttons. */
   button.setAttribute("data-gx-tip",seen?"Seen":"Submit");button.setAttribute("data-gx-tip-keys",mac?"⌘ Enter":"Ctrl Enter");
   var askChanges=el("button","gx-ask-changes","Ask for changes");askChanges.type="button";askChanges.setAttribute("data-gx-item","ask");
-  var changeDrawer=el("div","gx-change-drawer"),changeHead=el("div","gx-change-head"),changeTitle=el("b",null,"Ask for changes"),changeTarget=el("span",null,""),changeInput=el("textarea","gx-change-input"),changeFoot=el("div","gx-change-foot"),changeHint=el("span","gx-change-hint"),changeCancel=el("button","gx-change-cancel","Cancel"),changeSend=el("button","gx-change-send","Send to agent");
-  changeDrawer.hidden=true;changeDrawer.setAttribute("role","dialog");changeDrawer.setAttribute("aria-label","Ask for changes");
-  changeInput.placeholder="What should the agent change on this page?";
-  changeCancel.type="button";changeSend.type="button";
-  changeHead.append(changeTitle,changeTarget);changeFoot.append(changeHint,changeCancel,changeSend);changeDrawer.append(changeHead,changeInput,changeFoot);
+  /* CDXC:LivePages 2026-12-26 DECISION: User, on the page "Ask for changes: 8 ways it could look" (Q3014), picked "B. The chat box, floating" and wrote: "i want the button for ask for changes to be left of the submit button and i want when i click it then i get option B but with nice animatino please! for fade in and out. And hovering on "ask for cahnges" should show explanation about that we'll ask agent to modify this live page and send it again". So it stands beside Submit (`seat`, kit/send_bar.js), both step aside while the box is open (`data-gx-asking`), and the box has no title, line or Cancel: its x, or Escape, closes it and keeps the words. */
+  askChanges.setAttribute("data-gx-tip","We'll ask the agent to change this page and send it to you again.");
+  var changeDrawer=el("div","gx-change-drawer"),changeInput=el("textarea","gx-change-input"),changeFoot=el("div","gx-change-foot"),changeHint=el("span","gx-change-hint"),changeCancel=el("button","gx-change-cancel"),changeSend=el("button","gx-change-send");
+  changeDrawer.id="gx-change-drawer";changeDrawer.hidden=true;changeDrawer.setAttribute("role","dialog");changeDrawer.setAttribute("aria-label","Ask for changes");changeInput.setAttribute("aria-label","What should change?");changeHint.setAttribute("role","alert");
+  function changeIcon(button,words,path){button.type="button";button.setAttribute("aria-label",words);button.setAttribute("data-gx-tip",words);button.innerHTML='<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+path+'</svg>';}
+  changeIcon(changeCancel,"Close",'<path d="M18 6 6 18"/><path d="m6 6 12 12"/>');changeCancel.setAttribute("data-gx-tip-keys","Esc");
+  changeIcon(changeSend,"Send to agent",'<path d="m5 12 7-7 7 7"/><path d="M12 19V5"/>');changeSend.setAttribute("data-gx-tip-keys",mac?"\u2318 Enter":"Ctrl Enter");
+  changeFoot.append(changeCancel,changeHint,changeSend);changeDrawer.append(changeInput,changeFoot);
   function syncChangeDrawer(){
     var t=window.ghostex&&ghostex.target;
-    changeTarget.textContent=t&&t.hint?"\u00b7 "+t.hint:"";
-    var picked=questions.filter(function(q){return q.el.classList.contains("gx-has-answer");}).length;
-    if(!changeHint.classList.contains("gx-error")){
-      changeHint.textContent=picked>1?"Your "+picked+" picks are kept.":picked?"Your pick is kept.":"";
-    }
+    changeInput.placeholder="What should change?"+(t&&t.hint?" "+t.hint.charAt(0).toUpperCase()+t.hint.slice(1):"");
+    if(!changeHint.classList.contains("gx-error"))changeHint.textContent="";
     var closed=!!(t&&t.canAskForChanges===false);
     changeSend.disabled=closed||!changeInput.value.trim();
   }
-  function hideChangeDrawer(){if(changeDrawer)changeDrawer.hidden=true;}
+  /* While the box is open, the app's under the page or this one over it, it stands where Ask for changes and Submit float. */
+  function syncAsking(){var html=document.documentElement,on=!changeDrawer.hidden?"page":hostOpen?"app":"";if(on)html.setAttribute("data-gx-asking",on);else html.removeAttribute("data-gx-asking");}
+  function hideChangeDrawer(){if(changeDrawer){changeDrawer.hidden=true;syncAsking();}}
   /* CDXC:LivePages 2026-12-24 DECISION: User: "in the ask for changes box for live pages please allow me to use all the tags and paste images/files like we can in the actual chat box". An app that offers `__ghostexHostChangeBox` shows its own chat box under the page instead of this drawer (apps/desktop/src/app/page_change_box.rs, the phone's PageSheet), so the tags, pictures and files are the chat's own and the page never sees them. The page only says the box was asked for and brings the reader's answers so far, again on each change while it may be open, since Send closes the page without asking it anything. A browser tab and a shared page keep this drawer. */
   var hostOpen=false,hostOff=false,hostTimer=0;
   /* The web app shows the page in a frame, so the two talk by messages; it says in the address that it has a box (apps/gpui-web/www/src/catch-up-page.js). */
@@ -154,8 +156,7 @@ function setup(root){
     if(hostBox("askChanges",{toggle:!!pressed})){hideChangeDrawer();return false;}
     syncChangeDrawer();
     if(window.ghostex&&ghostex.__refresh)ghostex.__refresh();
-    changeDrawer.hidden=false;
-    if(!row&&changeDrawer.scrollIntoView)changeDrawer.scrollIntoView({block:"nearest"});
+    changeDrawer.hidden=false;syncAsking();
     changeInput.focus({preventScroll:true});
     return true;
   }
@@ -164,7 +165,7 @@ function setup(root){
   addEventListener("ghostexHostChangeBox",function(){if(!changeDrawer.hidden)openChangeBox(false);});
   /* What the app says of its box (`ChangeBoxState` in apps/desktop/src/app/page_change_box.rs). */
   window.__ghostexKit.changeBox=function(state){
-    hostOpen=state==="open";
+    hostOpen=state==="open";syncAsking();
     if(state==="asked"){showAsked();if(window.ghostex&&ghostex.__flush)ghostex.__flush();}
     else if(state==="cancelled"){if(window.ghostex&&ghostex.dropUnsentChange)ghostex.dropUnsentChange();}
     else if(state==="unavailable"){hostOff=true;openChangeBox(false);}
@@ -222,7 +223,7 @@ function setup(root){
   var canShowAskChanges=!seen&&!(window.ghostex&&(ghostex.exported||ghostex.shared))&&!window.__gxReadOnly;
   button.type="button";if(seen){var archiveText=root.getAttribute("submit")||"Seen";button.classList.add("gx-send-seen");button.setAttribute("data-gx-mode","archive");button.setAttribute("aria-label",archiveText);archiveState=el("span","gx-btn-state gx-btn-archive");archiveState.insertAdjacentHTML("afterbegin",'<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg>');archiveLabel=el("span",null,archiveText);archiveState.append(archiveLabel);sendState=el("span","gx-btn-state gx-btn-send");sendLabel=el("span",null,"Send to agent");sendState.append(sendLabel);sendState.setAttribute("aria-hidden","true");button.append(archiveState,sendState);status.append(info);bar.append(status,button);}else{button.append(label);bar.append(sendCount,status,info);if(canShowAskChanges)bar.append(askChanges);bar.append(button);}if(notesCard)root.append(notesCard);
   /* The seen footer stays at the page's end, in place; a question page's bar goes to its row (kit/send_bar.js). */
-  var row=null;if(seen)root.append(changeDrawer,bar);else{barText(label,"Submit");panels.append(changeDrawer);row=sendBar(root,bar,button,label,sendCount,status,info,panels);root.__gxRow=row;}
+  var row=null;document.body.append(changeDrawer);if(seen)root.append(bar);else{barText(label,"Submit");row=sendBar(root,bar,button,label,sendCount,status,info,panels);root.__gxRow=row;}
   /* `long` is what the bar says instead of the count, `short` its few words for a tight row, `full` the whole sentence, shown under the row. */
   function say(long,short,full,error){if(row){row.say(long,short,full,error);return;}if(!long&&!full)return;status.classList.toggle("gx-error",!!error);status.textContent=full||long;}
   var dictStop=null;

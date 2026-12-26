@@ -2002,6 +2002,7 @@
  "Powershell": "Powershell",
  "Press Allow, so the microphone button can hear you.": "Pulsa Permitir para que el botón del micrófono pueda oírte.",
  "Press Approve on {name}. PIN: {pin}": "Pulsa Aprobar en {name}. PIN: {pin}",
+ "Press Approve on {name} if it shows this PIN.": "Pulsa Aprobar en {name} si muestra este PIN.",
  "Press Enter. It answers in its chat and can take you to the right part of the docs.": "Pulsa Enter. Responde en su chat y puede llevarte a la parte adecuada de la documentación.",
  "Press it again when you're done.": "Púlsalo otra vez cuando termines.",
  "Press the microphone in any chat, and talk.": "Pulsa el micrófono en cualquier chat y habla.",
@@ -9255,5 +9256,8 @@
  "{name} (remove it there too)": "{name} (quítalo allí también)",
  "{phone} can use {computer} now": "{phone} ya puede usar {computer}",
  "You approved it for all your computers": "Lo aprobaste para todos tus equipos",
- "Remove it in Settings › Devices if you don't want that.": "Quítalo en Ajustes › Dispositivos si no lo quieres."
+ "Remove it in Settings › Devices if you don't want that.": "Quítalo en Ajustes › Dispositivos si no lo quieres.",
+ "One of the two has an older Ghostex, so both show words. Update it to get a PIN instead.": "Uno de los dos tiene un Ghostex más antiguo, por eso ambos muestran palabras. Actualízalo para tener un PIN.",
+ "{name} has an older Ghostex, so both show words. Update Ghostex there to get a PIN instead.": "{name} tiene un Ghostex más antiguo, por eso ambos muestran palabras. Actualiza Ghostex allí para tener un PIN.",
+ "PIN hidden in Broadcast mode": "PIN oculto en el modo Broadcast"
 }

@@ -1455,7 +1455,10 @@ fn prepare_change_request_sync(
     let picked_map = extract_picked_so_far(dir, id, &existing, incoming_picked);
     let picked_count = picked_map.len();
     let written = written_so_far(dir, id, &existing);
-    let message = format_change_request_message(id, &title, note, &picked_map, &written);
+    let mut message = format_change_request_message(id, &title, note, &picked_map, &written);
+    if let Some(named) = named_sections_line(dir, id, note) {
+        message = message.replacen("\nPublish the new version with: ", &named, 1);
+    }
     if existing.get("changeUnsent").is_some() {
         super::change_send::forget_unsent(state, id);
     }
@@ -1621,6 +1624,27 @@ fn escape_attr(value: &str) -> String {
         .replace('"', "&quot;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
+}
+
+/// How many section numbers of one change request are explained to the agent.
+const NAMED_SECTIONS_MAX: usize = 20;
+
+/// What the section numbers in the reader's words stand for on this page ("make 2.4 smaller"), as a
+/// line of the message, ahead of the one that says how to publish the new version.
+fn named_sections_line(dir: &std::path::Path, id: &str, note: &str) -> Option<String> {
+    let html = super::store::read_page(dir, id)?;
+    let numbers = super::section_numbers(&String::from_utf8_lossy(&html));
+    let named: Vec<String> = super::section_numbers::named_in(note, &numbers)
+        .into_iter()
+        .take(NAMED_SECTIONS_MAX)
+        .map(super::SectionNumber::line)
+        .collect();
+    (!named.is_empty()).then(|| {
+        format!(
+            "\nOn this page: {}.\nPublish the new version with: ",
+            named.join("; ").replace('<', "&lt;")
+        )
+    })
 }
 
 fn format_change_request_message(

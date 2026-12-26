@@ -11,9 +11,12 @@ use std::rc::Rc;
 use ghostex_gx_core::menu_letters::{MenuLabel, MenuLetter, menu_letters, pressed_letter};
 use gpui::{Action, AnyWindowHandle, App, DismissEvent, Subscription, WeakEntity, Window};
 
+use crate::app::actions::*;
+use crate::app::core::*;
 use crate::app::helpers::menu_letters::types_a_character;
+use crate::app::model::titlebar_panels::*;
 use crate::app::window::titlebar_panels::GpuiTitlebarPopupWindow;
-use crate::*;
+use crate::app::window::titlebar_panels::*;
 
 /// A row a letter picks.
 #[derive(Clone)]

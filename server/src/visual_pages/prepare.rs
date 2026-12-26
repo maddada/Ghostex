@@ -61,7 +61,12 @@ fn prepare_document(source: &str, base_dir: &Path, live: bool) -> Result<Prepare
     let scan = scan_document(source);
     // Rows' Markdown first, so the images it names are embedded with the rest.
     let rows = super::pick_markdown::render_pick_markdown(source);
-    let with_images = inline_local_images(&rows, base_dir)?;
+    let numbered = if live {
+        super::section_numbers::number_sections(&rows, None)
+    } else {
+        rows.into_owned()
+    };
+    let with_images = inline_local_images(&numbered, base_dir)?;
     // What `inject_head` adds, so the videos are fitted to the finished page's limit.
     let head_room = current_block().len() + 256;
     let (with_media, media) = super::videos::embed_media(
