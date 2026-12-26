@@ -484,7 +484,7 @@ pub fn asker_entries<'a>(
                 Asker {
                     id: id.to_string(),
                     kind: AskerKind::Page,
-                    message_id: message.id.clone(),
+                    message_id: crate::transcript::published_pages::drawn_row_id(&message.id),
                     tags,
                     answered: false,
                     obsolete: false,
