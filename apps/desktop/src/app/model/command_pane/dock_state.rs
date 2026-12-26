@@ -1,5 +1,12 @@
-use super::*;
-use crate::*;
+use crate::app::consts::*;
+use crate::app::model::browser_tabs::types::*;
+use crate::app::model::command_pane::state::*;
+use crate::app::model::command_pane_geometry::*;
+use crate::app::model::command_pane_ids::*;
+use crate::app::model::command_pane_tab_chrome::*;
+use crate::app::model::command_pane_tree::*;
+use crate::app::model::resize_drag_state::*;
+use crate::shared_settings;
 
 impl CommandPaneModel {
     fn find_split(&self, split_id: CommandPaneSplitId) -> Option<&CommandPaneSplit> {

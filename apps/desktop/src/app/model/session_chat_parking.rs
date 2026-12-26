@@ -1,7 +1,10 @@
 // Per-project parking bundle for the Agents session-chat views and the
 // companion state keyed by the same project-local shell session ids.
 
-use crate::*;
+use crate::app::helpers::project::terminal_state_types::*;
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
+use crate::app::model::sidebar_bridge_messages::*;
+use crate::prelude::*;
 
 /*
 CDXC:SessionChat 2026-08-26:

@@ -15,7 +15,7 @@ use gpui::{Bounds, Context, IntoElement, Pixels, Styled as _, Window};
 
 use super::{drawing_included_in_git, list_drawings};
 use crate::app::context_menu::GpuiContextMenu;
-use crate::*;
+use crate::app::core::*;
 
 thread_local! {
     /// Where the Canvas tab was drawn, so its menu opens below it.

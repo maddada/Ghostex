@@ -6,13 +6,21 @@
 //!
 //! SEE-ALSO: apps/desktop/src/app/notice_modal_host.rs (the queue), apps/desktop/src/app/window/notice_modal.rs
 //! (the dialog and its CDXC:AppModal 2026-11-08 DECISION), apps/gpui-web/src/app/web_host/toasts.rs (the page's twin).
-use crate::app::helpers::*;
+use crate::app::core::*;
+use crate::app::helpers::frozen_glass::*;
+use crate::app::helpers::window_glass::*;
+use crate::app::window::modal_window_frame::*;
+use crate::app::window::native_modal_kit::palette::*;
 use crate::app::window::notice_modal::{
     GpuiNoticeModalWindow, NOTICE_MODAL_INITIAL_HEIGHT, NOTICE_MODAL_WIDTH, NoticeModalHost,
     NoticeModalItem,
 };
-use crate::app::window::*;
-use crate::*;
+use crate::app::window::space_editor_modal::*;
+use crate::app::window::titlebar_popup_chrome::*;
+use crate::app::window::toast::*;
+use crate::gpui_platform_window_app_id;
+use crate::gpui_platform_window_icon;
+use crate::prelude::*;
 use gpui::{Entity, WindowHandle};
 use gpui_component::Root;
 use std::cell::RefCell;

@@ -13,7 +13,9 @@ pub(crate) mod sidebar_bridge_manifest;
 // back to windowed pages.
 mod start_guard;
 mod windowless_pages;
-pub(crate) use start_guard::{flow_pages_gave_up, note_finished_start, note_flow_page};
+pub(crate) use start_guard::{
+    flow_pages_gave_up, gx_air_gave_up, note_finished_start, note_flow_page, note_gx_air,
+};
 pub(crate) use windowless_pages::{
     WINDOWLESS_WEB_VIEWS_KEY, WindowedReason, arm_blank_page_watchdog, note_windowless_frame,
     start_windowless_pages, take_switched_back, windowed_reason, windowless_pages,

@@ -7,7 +7,7 @@ use gpui::{AnyElement, Context, IntoElement as _, ParentElement as _, Styled as 
 
 use super::state::DocsFileKind;
 use crate::GhostexGpuiApp;
-use crate::app::model::*;
+use crate::app::model::runtime_state::*;
 
 impl GhostexGpuiApp {
     /// The embed page's URL for the open HTML file or drawing, or `None` when another kind of

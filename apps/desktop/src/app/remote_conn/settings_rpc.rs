@@ -9,8 +9,13 @@ use std::time::Duration;
 
 use serde_json::{Map, Value};
 
-use crate::app::helpers::*;
+use crate::app::helpers::board_gxserver::typed_operations::*;
+use crate::app::helpers::os_cli::process_and_constants::*;
+use crate::app::helpers::project::status_indicator::*;
+use crate::app::helpers::remote::ide_open::*;
+use crate::app::helpers::remote::tunnel_and_auth::*;
 use crate::app::window::settings_modal::model::GxserverRpcReply;
+use crate::prelude::*;
 use crate::{GhostexGpuiApp, shared_settings};
 
 /// The keys each remote Settings path may carry, all text but the switches (`fresh`,

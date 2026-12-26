@@ -3,7 +3,18 @@
 // C1) into this descriptively named module per its FOLLOW-UPS.md note (pure
 // move, no logic changes).
 
-use crate::*;
+use crate::app::consts::*;
+use crate::app::element::cef_surface::*;
+use crate::app::helpers::project::terminal_state_types::*;
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
+use crate::app::model::browser_tabs::types::*;
+use crate::app::model::command_pane_ids::*;
+use crate::app::model::runtime_state::*;
+use crate::app::model::titlebar_mode::*;
+use crate::app::model::workspace_tree::*;
+use crate::ghostty_vt;
+use crate::prelude::*;
+use crate::terminal_element;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ShellFocusTarget {

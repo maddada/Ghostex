@@ -21,11 +21,14 @@ use gpui_component::tooltip::ManagedTooltipPlacement;
 use crate::app::actions::*;
 use crate::app::consts::*;
 use crate::app::context_menu::GpuiContextMenu;
-use crate::app::helpers::*;
-use crate::app::model::*;
+use crate::app::core::*;
+use crate::app::helpers::titlebar::chrome_colors::*;
+use crate::app::helpers::titlebar::tooltips_and_popup_geometry::*;
+use crate::app::model::titlebar_mode::*;
+use crate::app::model::view_tabs::*;
 use crate::app::render::view_tab_strip::ViewStripTabSlot;
 use crate::app::render::view_tab_strip::view_tab_strip_tooltip_text;
-use crate::*;
+use crate::prelude::*;
 
 const VIEW_STRIP_SIDE_CHAT_TAB_GROUP: &str = "ghostex-gpui-view-strip-side-chat-tab";
 

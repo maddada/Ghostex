@@ -23,8 +23,12 @@
 //! SEE-ALSO: apps/desktop/src/bin/native_modal_demo/notice_modal.rs (the `terminal-*` preview
 //! states, same words).
 
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::board_gxserver::command_terminal_sessions::*;
+use crate::app::helpers::board_gxserver::gxserver_health_and_daemon::*;
+use crate::app::helpers::board_gxserver::typed_operations::*;
+use crate::app::helpers::project::attach_terminal::*;
+use crate::app::model::local_workspace_attach::*;
 
 /// The title and line of a terminal-open failure that has no better place to send the user.
 #[derive(Debug, PartialEq, Eq)]

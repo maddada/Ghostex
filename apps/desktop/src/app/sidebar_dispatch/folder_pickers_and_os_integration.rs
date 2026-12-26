@@ -4,10 +4,14 @@ use std::path::PathBuf;
 
 use gpui::Window;
 
-use crate::app::helpers::*;
-use crate::app::model::*;
-use crate::app::window::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::board_gxserver::project_board_images::*;
+use crate::app::helpers::project::add_project_dialog::*;
+use crate::app::helpers::project::project_settings::*;
+use crate::app::model::titlebar_mode::*;
+use crate::app::window::toast::*;
+use crate::prelude::*;
+use crate::windows_terminal_backend;
 
 impl GhostexGpuiApp {
     pub(crate) fn handle_gpui_pick_workspace_folder_message(

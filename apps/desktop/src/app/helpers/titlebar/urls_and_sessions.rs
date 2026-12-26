@@ -3,8 +3,13 @@ use std::collections::HashMap;
 use anyhow::Result;
 use raw_window_handle::RawWindowHandle;
 
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::helpers::agents_hub::agent_hook_status::*;
+use crate::app::helpers::board_gxserver::projects_and_previous_sessions::*;
+use crate::app::helpers::browser::*;
+use crate::app::helpers::manage_docs::terminal_host_shims::*;
+use crate::app::helpers::os_cli::open_target::*;
+use crate::app::model::json_helpers::*;
+use crate::prelude::*;
 
 pub(crate) fn cef_parent_native_view(window: &Window) -> Result<*mut std::ffi::c_void> {
     /*

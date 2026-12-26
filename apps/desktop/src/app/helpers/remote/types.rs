@@ -9,8 +9,17 @@ use std::{fs, path::PathBuf, process::Child};
 use gpui::{AnyElement, FontWeight, div, px, rgb};
 use gpui_component::v_flex;
 
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::helpers::chrome_palette::*;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+use crate::app::helpers::remote::askpass_broker::*;
+use crate::app::helpers::remote::install::*;
+use crate::app::helpers::remote::ssh_connection_share::*;
+use crate::app::helpers::window_glass::*;
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
+use crate::app::model::runtime_state::*;
+use crate::app::model::workspace_tree::*;
+use crate::app::os_integration::app_update_remote_control::*;
+use crate::prelude::*;
 
 /// Status overlay drawn over the terminal body while a surfaced remote session's
 /// machine is not connected. Same normal-layout contract as the title overlay

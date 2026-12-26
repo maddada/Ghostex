@@ -9,8 +9,12 @@
 //!
 //! CDXC:Dictate 2026-11-16 DECISION: User, of a page's questions form: "also can we get mic to be able to dictate in these fields in the inline html also". Every note box, text answer and "Anything else?" box of a page shows a microphone that dictates into that box, as the in-chat form's boxes do (Reply got one in 11.8.0, #627): press to record, press again to transcribe, Escape cancels, and so does the page leaving the screen (the recording is kept, as the chat box keeps it). The words go in at the caret (over the selection) the box had when the recording started, while its text is unchanged, and at its end otherwise. No new speech engine: the page reaches the app's Dictate, so the engine picked in Settings > Dictation transcribes, and the microphone shows only where the app dictates (`DICTATION_ENABLED`). The floating page window, the Files view's page and the phone's page sheet (apps/mobile/app/src/chat/native/cards/pageDictation.ts) all do this. A page cannot prove a press was the reader's, so a start is taken only while that page is on screen in the app the reader is using (`PageShown`); what it records goes back only into that page.
 //! CDXC:Dictate 2026-11-16 SEE-ALSO: apps/desktop/src/app/native_chat/dictation.rs (the chat box's control and the switch), apps/desktop/src/app/voice_agent/dictation.rs (record first, transcribe second).
+use crate::app::element::cef_surface::*;
+use crate::app::helpers::window_art::*;
 use crate::app::voice_agent::{Dictate, DictateEvent, DictatePhase};
-use crate::*;
+use crate::app::window::agent_update_password_modal::*;
+use crate::app::window::visual_page_modal::*;
+use crate::prelude::*;
 use gpui::{App, AppContext as _, Entity, Subscription, Task};
 use serde_json::{Value, json};
 use std::rc::Rc;

@@ -14,8 +14,19 @@ use std::{
     time::Duration,
 };
 
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::helpers::agents_hub::open_targets::*;
+use crate::app::helpers::os_cli::open_target::*;
+use crate::app::helpers::os_cli::process_and_constants::*;
+#[cfg(any(target_os = "linux", target_os = "windows", test))]
+use crate::app::helpers::project::open_target_scan::*;
+use crate::app::helpers::remote::attach::*;
+use crate::app::helpers::remote::command_action::*;
+use crate::app::helpers::remote::ssh_process::*;
+use crate::app::helpers::remote::types::*;
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
+use crate::app::model::command_pane_ids::*;
+use crate::app::model::local_workspace_attach::*;
+use crate::prelude::*;
 
 /// Mirrors the macOS host's per-surface `GhostexGhosttySearchState`: created by
 /// START_SEARCH, updated by SEARCH_TOTAL/SEARCH_SELECTED, cleared by

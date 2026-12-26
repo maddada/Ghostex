@@ -1,4 +1,5 @@
-use super::*;
+use crate::app::consts::*;
+use crate::prelude::*;
 
 pub(crate) const COMMAND_PANE_CLOSE_AFTER_DONE_DELAY: Duration = Duration::from_secs(3 * 60);
 

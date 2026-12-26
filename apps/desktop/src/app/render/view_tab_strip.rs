@@ -19,11 +19,20 @@ use gpui_component::tooltip::ManagedTooltipExt as _;
 use gpui_component::tooltip::ManagedTooltipPlacement;
 
 use crate::app::consts::*;
-use crate::app::helpers::*;
-use crate::app::model::*;
+use crate::app::core::*;
+use crate::app::helpers::project::colors::*;
+use crate::app::helpers::titlebar::chrome_colors::*;
+use crate::app::helpers::titlebar::tooltips_and_popup_geometry::*;
+use crate::app::helpers::titlebar_split_button::*;
+use crate::app::helpers::window_glass::*;
+use crate::app::helpers::work_area_frame::*;
+use crate::app::hotkeys::*;
+use crate::app::model::browser_tabs::types::*;
+use crate::app::model::titlebar_mode::*;
+use crate::app::model::view_tabs::*;
 use crate::app::render::window_drag_region::window_drag_region;
 use crate::app::view_strip_order::ViewStripEntry;
-use crate::*;
+use crate::prelude::*;
 
 const VIEW_TAB_GROUP: &str = "ghostex-gpui-view-tab";
 

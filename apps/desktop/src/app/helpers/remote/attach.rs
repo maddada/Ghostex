@@ -6,8 +6,31 @@
 
 use std::{collections::HashMap, time::Duration};
 
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::consts::*;
+use crate::app::helpers::agents_hub::workspace_agent_actions::*;
+use crate::app::helpers::board_gxserver::projects_and_previous_sessions::*;
+use crate::app::helpers::board_gxserver::typed_operations::*;
+use crate::app::helpers::project::attach_terminal::*;
+use crate::app::helpers::remote::attach_terminal_process::*;
+use crate::app::helpers::remote::cloud_box_attach::*;
+use crate::app::helpers::remote::command_action::*;
+use crate::app::helpers::remote::connect::*;
+use crate::app::helpers::remote::ide_open::*;
+use crate::app::helpers::remote::sidebar_bridge::request_allowlist::*;
+use crate::app::helpers::remote::ssh_connection_share::*;
+use crate::app::helpers::remote::ssh_exec::*;
+use crate::app::helpers::remote::ssh_process::*;
+use crate::app::helpers::remote::tunnel_and_auth::*;
+use crate::app::helpers::remote::types::*;
+use crate::app::helpers::remote::websocket_presentation::*;
+#[cfg(windows)]
+use crate::app::helpers::remote::windows_client::*;
+#[cfg(windows)]
+use crate::app::helpers::remote::windows_terminal::*;
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
+use crate::app::model::runtime_state::*;
+use crate::app::window::hey_ghostex_setup_modal::*;
+use crate::prelude::*;
 
 pub(crate) fn gpui_remote_scoped_session_id(
     remote_machine_id: &str,

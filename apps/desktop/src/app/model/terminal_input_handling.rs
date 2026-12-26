@@ -3,7 +3,10 @@
 // C1) into this descriptively named module per its FOLLOW-UPS.md note (pure
 // move, no logic changes).
 
-use crate::*;
+use crate::app::model::focus_and_keyboard::*;
+use crate::app::model::terminal_mount_slots::*;
+use crate::app::model::titlebar_mode::*;
+use crate::prelude::*;
 
 /*
 CDXC:Terminal 2026-06-23-10:13:

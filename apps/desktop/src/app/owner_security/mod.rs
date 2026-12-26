@@ -2230,8 +2230,13 @@ pub(crate) fn answerer_for(transport: &Transport, request: &ApprovalRequest) -> 
         can_ask: !asked && flooded.is_none(),
         note: flooded.or_else(|| {
             words.filter(|_| asked).map(|words| {
-                let kind = if is_pin { "PIN" } else { "the key words" };
-                format!("Approve that ask only if it shows {kind} {words} and names {there}.")
+                if is_pin {
+                    format!("Approve that ask only if it shows PIN {words} and names {there}.")
+                } else {
+                    format!(
+                        "{there} has an older Ghostex, so that ask shows words instead of a PIN: approve it only if they are {words} and it names {there}. Update Ghostex there to get a PIN."
+                    )
+                }
             })
         }),
     }

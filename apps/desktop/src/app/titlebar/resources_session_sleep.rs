@@ -1,7 +1,8 @@
 //! Sleep for a Resources panel session row, whether or not a pane owns it.
 
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::actions::*;
+use crate::app::core::*;
+use crate::app::helpers::project::colors::*;
 
 impl GhostexGpuiApp {
     /// A session row's moon and the section's Sleep Project. A session with a

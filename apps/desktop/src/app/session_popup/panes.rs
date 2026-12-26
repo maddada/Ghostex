@@ -17,8 +17,10 @@ use gpui_component::{h_flex, v_flex};
 use super::{SessionPopupId, SessionPopupTabDrag};
 use crate::GhostexGpuiApp;
 use crate::app::consts::*;
-use crate::app::helpers::*;
-use crate::app::model::*;
+use crate::app::helpers::project::colors::*;
+use crate::app::model::drag_transfer::*;
+use crate::app::model::resize_drag_state::*;
+use crate::app::model::workspace_tree::*;
 use crate::app::render::resize_rail::{
     ResizeRailGrabSide, resize_rail_deferred_strip, resize_rail_grab_strip, resize_rail_hover_line,
 };

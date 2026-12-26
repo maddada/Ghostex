@@ -8,9 +8,24 @@
 //! spans both hosts. Every native modal's window root is a gpui-component `Root` because its text
 //! inputs read the window root as one while painting.
 //! SEE-ALSO: apps/desktop/src/app/window/native_modal_kit/ (chrome and controls), apps/desktop/src/app/modals/modal_window.rs (the React host launcher that closes a native modal when it opens).
-use crate::app::helpers::*;
-use crate::app::window::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::frozen_glass::*;
+use crate::app::helpers::theme_roles::*;
+use crate::app::helpers::titlebar::chrome_colors::*;
+use crate::app::helpers::titlebar::urls_and_sessions::*;
+use crate::app::helpers::window_glass::*;
+use crate::app::model::app_modal_kind::*;
+use crate::app::model::command_pane_focus_return::*;
+use crate::app::window::modal_window_frame::*;
+use crate::app::window::native_modal_kit::palette::*;
+use crate::app::window::native_modal_kit::shell::*;
+use crate::app::window::space_editor_modal::*;
+use crate::app::window::titlebar_popup_chrome::*;
+use crate::app::window::toast::*;
+use crate::gpui_platform_window_app_id;
+use crate::gpui_platform_window_icon;
+use crate::prelude::*;
+use crate::shared_settings;
 use gpui::{AnyEntity, WindowHandle};
 use gpui_component::Root;
 use std::cell::RefCell;

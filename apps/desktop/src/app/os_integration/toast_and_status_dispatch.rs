@@ -17,10 +17,14 @@ use std::collections::HashSet;
 // RefCell backs cross-platform runtime state (window frame persistence), not
 // just the macOS-only shims that first introduced the import.
 
-use crate::app::helpers::*;
+use crate::app::core::*;
+use crate::app::helpers::agents_hub::agent_hook_status::*;
+use crate::app::helpers::agents_hub::workspace_agent_actions::*;
+use crate::app::helpers::os_cli::cli_settings_actions::*;
+use crate::app::helpers::os_cli::cli_status::*;
+use crate::app::helpers::remote::types::*;
 use crate::app::model::GpuiAppModalKind;
-use crate::app::window::*;
-use crate::*;
+use crate::app::window::toast::*;
 
 /// The widest a notice beside a sidebar row gets while the window shows Ghostex Flow.
 const LANES_TOAST_WIDTH: f32 = 520.0;

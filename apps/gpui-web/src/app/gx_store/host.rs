@@ -535,6 +535,8 @@ impl GhostexGpuiApp {
             // Nor does it have the app's panels (Ask Ghostex, Resources, Dev
             // servers, Extensions): they are the desktop's own windows.
             menu_panels: false,
+            // Nor Gx Air, which is the desktop window's.
+            gx_air_offered: false,
             agentbox_locations: store.agentbox_locations.clone(),
             browser_view_tab_hidden: hud["settings"]["browserViewTabHidden"]
                 .as_bool()
