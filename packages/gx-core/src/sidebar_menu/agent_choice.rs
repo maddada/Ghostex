@@ -75,6 +75,8 @@ impl AgentChoiceScope {
 pub struct AgentChoicePlace {
     pub project: Option<String>,
     pub space: Option<String>,
+    /// The project is on GitHub, where Claude (cloud) gets its code. False while that isn't known.
+    pub on_github: bool,
 }
 
 impl AgentChoicePlace {
@@ -104,7 +106,14 @@ impl AgentChoicePlace {
             .then(|| view.spaces.iter().find(|space| space.selected))
             .flatten()
             .map(|space| format!("{machine}|{}", space.id));
-        Self { project, space }
+        let on_github = group.core.project_context.as_ref().is_some_and(|project| {
+            crate::claude_cloud::is_github_remote(project.git_remote_origin_url.as_deref())
+        });
+        Self {
+            project,
+            space,
+            on_github,
+        }
     }
 
     /// The place of the drawn group `group_id`; nothing when the list does not draw it.
@@ -138,7 +147,7 @@ impl AgentChoicePlace {
             Some(group) => Self::for_group(view, group),
             None => Self {
                 project: Some(format!("{machine}|{}", project.project_id)),
-                space: None,
+                ..Self::default()
             },
         }
     }
@@ -214,7 +223,8 @@ impl AgentChoices {
     /// The agents a launch at `place` tries, in order: the one remembered for its project or Space
     /// (as the setting says), then the Default agent, then the one picked last anywhere. With one
     /// choice for every project, a pick made since the default was set comes before it. A caller
-    /// takes the first that is still offered.
+    /// takes the first that is still offered. A remembered Claude (cloud) is left out where it can't
+    /// start ([`starts_by_itself`]).
     pub fn candidates(&self, place: &AgentChoicePlace) -> Vec<&str> {
         let remembered = match self.scope {
             AgentChoiceScope::Project => place
@@ -227,10 +237,15 @@ impl AgentChoices {
                 .as_ref()
                 .filter(|_| self.default.is_some() && self.picked_over == self.default),
         };
+        let can_start = |agent_id: &&String| starts_by_itself(agent_id, place);
         let mut candidates: Vec<&str> = Vec::new();
-        for agent_id in [remembered, self.default.as_ref(), self.last.as_ref()]
-            .into_iter()
-            .flatten()
+        for agent_id in [
+            remembered.filter(can_start),
+            self.default.as_ref(),
+            self.last.as_ref().filter(can_start),
+        ]
+        .into_iter()
+        .flatten()
         {
             if !candidates.contains(&agent_id.as_str()) {
                 candidates.push(agent_id);
@@ -296,6 +311,17 @@ impl AgentChoices {
     }
 }
 
+/// Whether a launch at `place` may start `agent_id` when the user didn't pick it for this launch.
+///
+/// CDXC:ClaudeCloud 2026-12-26 DECISION:
+/// User ("Do it", to "Coordinator and New session: don't pick Claude (cloud) for a project without GitHub"): in a project that isn't on GitHub, Claude (cloud) isn't started by itself, by New session, Coordinator or their hotkeys. An agent that can start there is taken, and with none the launch says what isn't installed. Picked for a launch, or as the Default agent, it still starts and says why it can't.
+///
+/// WHY: Claude (cloud) has no program of its own to look for, so it never counts as missing. On a computer where no other agent was found it was the first "installed" one, and every start failed. Each of those starts was remembered as the project's pick, so a remembered one doesn't count there either.
+/// SEE-ALSO: `server/src/sidebar_hud/launch_defaults.rs`, `apps/desktop/src/app/new_agent_session.rs`, `server/src/claude_cloud/create.rs` (the refusal), `apps/mobile/app/src/components/sessions/agentChoice.ts` (the phone's same rule).
+pub fn starts_by_itself(agent_id: &str, place: &AgentChoicePlace) -> bool {
+    place.on_github || !crate::claude_cloud::is_claude_cloud_agent(agent_id)
+}
+
 fn clean_agent_id(agent_id: &str) -> Option<String> {
     let agent_id = agent_id.trim();
     (!agent_id.is_empty() && agent_id.len() <= MAX_AGENT_ID_CHARS).then(|| agent_id.to_string())
@@ -330,6 +356,7 @@ mod tests {
         AgentChoicePlace {
             project: Some(project.to_string()),
             space: space.map(str::to_string),
+            on_github: false,
         }
     }
 

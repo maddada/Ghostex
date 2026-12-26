@@ -10123,7 +10123,9 @@ Claude account (the header's **Cloud** menu > **Account**, or the row's **Switch
 Account**); once it starts on claude.ai the account is final for that session:
 its usage, follow-ups and Bring to this computer all stay on it. The account
 menu highlights the account of the project's last cloud session first. The row always sits under the
-project of the repository's main folder, even when started from a worktree.
+project of the repository's main folder, even when started from a worktree. In
+a project that isn't on GitHub, **New session** and **Coordinator** never pick
+Claude (cloud) by themselves; they start another agent.
 
 - **The Cloud button**: while the work area shows a cloud session, the header
   has a **Cloud** button whose menu holds only cloud actions: **Show Terminal**
