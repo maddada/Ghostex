@@ -18,6 +18,8 @@ pub(crate) struct Drag {
     only: Option<LaneId>,
     /// What is under the pointer takes the row itself, so it lands nowhere.
     aside: bool,
+    /// How far the strip went along when it was lifted, for its way back.
+    shift: f32,
     start: Point,
     pos: Point,
     /// The pointer moved far enough to mean it.
@@ -104,6 +106,7 @@ impl Scene {
             source,
             only,
             aside: false,
+            shift: 0.0,
             start: pos,
             pos,
             active: false,
@@ -135,12 +138,53 @@ impl Scene {
                 d.active = true;
                 d.lift.to(1.0);
             }
+            let lifted = self.drag.as_ref().and_then(|d| d.lifted_tile());
+            let shift = self.gap_out_of_sight(lifted);
+            self.shift_strip(lane, shift);
+            if let Some(d) = &mut self.drag {
+                d.shift = shift;
+            }
         }
         if let Some(d) = &mut self.drag {
             d.aside = aside;
         }
         self.drag_move(pos);
         self.drag.as_ref().is_some_and(|d| d.drop.is_some())
+    }
+
+    /// How much further left the islands in view rest once `lifted` is out of the lane in view, when
+    /// it begins left of what is seen. Nobody sees that gap close, so nothing may move for it.
+    fn gap_out_of_sight(&self, lifted: Option<TileId>) -> f32 {
+        let gap = || {
+            let (id, lane) = (lifted?, self.lanes.current()?);
+            let strip = self.strips.get(&lane.id)?;
+            let col = lane.find(id)?.col;
+            if self.in_overview() || strip.layout.rect(id)?.x >= strip.cam.target - 1.0 {
+                return None;
+            }
+            let next = lane.columns[col + 1..]
+                .iter()
+                .find_map(|c| c.tiles.first())?;
+            let rests = lane_layout(lane, self.view.size(), None, lifted);
+            Some(rests.rect(next.id)?.x - strip.layout.rect(next.id)?.x)
+        };
+        gap().unwrap_or(0.0)
+    }
+
+    /// Moves a strip and all that is in it alike, so that nothing is seen to move.
+    fn shift_strip(&mut self, lane: LaneId, by: f32) {
+        let (Some(lane), Some(strip)) = (self.lanes.get_mut(lane), self.strips.get_mut(&lane))
+        else {
+            return;
+        };
+        strip.cam.value += by;
+        strip.cam.target += by;
+        lane.scroll = strip.cam.target;
+        for tile in lane.tiles() {
+            if let Some(anim) = self.tiles.get_mut(&tile.id) {
+                anim.x.value += by;
+            }
+        }
     }
 
     /// What the island at `pos` shows, and where that island rests: without the opening for a row
@@ -154,11 +198,17 @@ impl Scene {
         let lifted = lifted.filter(|id| self.lanes.tile(*id).is_some_and(|t| t.tabs.len() == 1));
         let rests = lane_layout(lane, self.view.size(), None, lifted);
         let map = self.lane_map(lane.id);
-        let p = map.local(pos);
+        let mut p = map.local(pos);
+        let mut shift = 0.0;
+        if !self.carrying() {
+            shift = self.gap_out_of_sight(lifted);
+            p.x += shift;
+        }
         let mut tiles = lane.columns.iter().flat_map(|column| &column.tiles);
         tiles.find_map(|tile| {
             let rect = rests.rect(tile.id).filter(|rect| rect.contains(p))?;
-            Some((tile.tabs.get(tile.active)?.content.id, map.rect(rect)))
+            let seen = Rect::new(rect.x - shift, rect.y, rect.w, rect.h);
+            Some((tile.tabs.get(tile.active)?.content.id, map.rect(seen)))
         })
     }
 
@@ -224,6 +274,9 @@ impl Scene {
 
     /// Let go where nothing lands: the island flies home from under the pointer.
     fn put_back(&mut self, d: &Drag) {
+        if let Some(lane) = d.only {
+            self.shift_strip(lane, -d.shift);
+        }
         if let Some(id) = d.lifted_tile()
             && let Some(rect) = self.lifted_rect(d)
             && let Some(lane) = self.lanes.lane_of(id).map(|l| l.id)
