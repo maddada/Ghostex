@@ -1314,6 +1314,28 @@ pub(crate) fn read_starred_page_ids(
     read_id_list(db, project_id, session_id, STARRED_KEY)
 }
 
+/// Every chat's starred pages, and every chat's pages (and forms) removed without an answer, in
+/// lower case.
+pub(crate) fn starred_and_removed_pages(
+    db: &rusqlite::Connection,
+) -> rusqlite::Result<(HashSet<String>, HashSet<String>)> {
+    let mut statement = db.prepare(&format!(
+        "SELECT json_extract(runtimeSettingsJson, '$.{STARRED_KEY}'), json_extract(runtimeSettingsJson, '$.{REMOVED_KEY}') FROM sessions"
+    ))?;
+    let mut rows = statement.query([])?;
+    let (mut starred, mut removed) = (HashSet::new(), HashSet::new());
+    while let Some(row) = rows.next()? {
+        for (column, ids) in [&mut starred, &mut removed].into_iter().enumerate() {
+            let list: Vec<String> = row
+                .get::<_, Option<String>>(column)?
+                .and_then(|text| serde_json::from_str(&text).ok())
+                .unwrap_or_default();
+            ids.extend(list.into_iter().map(|id| id.to_ascii_lowercase()));
+        }
+    }
+    Ok((starred, removed))
+}
+
 const STARRED_CACHE_LIMIT: usize = 512;
 
 fn starred_cache() -> &'static Mutex<HashMap<(std::path::PathBuf, String, String), Vec<String>>> {
