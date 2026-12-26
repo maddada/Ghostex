@@ -82,6 +82,7 @@
 - **Reply no longer pops in late.** A finished item you bring back with Undo has all its buttons at once, also from another computer.
 - **Live pages in the Inbox open at full size.** A page you click is there at once, with no small card first. It still grows out of its card when it comes after a question or another card.
 - On Linux, a Live page in a chat’s Catch up is the page itself again, to scroll and answer, not a picture of it.
+- **A tooltip waits until you move the mouse.** When a click changed what is under your mouse, the new button's tooltip opened by itself. In Catch up it covered Undo after a Dismiss.
 
 ## 14.2.0 - 2026-12-25
 
