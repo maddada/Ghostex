@@ -615,7 +615,8 @@ impl Card<'_> {
         };
         let numbers: Vec<String> = one.marks.iter().map(u32::to_string).collect();
         let remove = one.id.map(|picture| {
-            self.pressable(("hey-ghostex-remove", picture), move |app, cx| {
+            let hover = self.c.solid.opacity(1.0);
+            self.pressable_in(hover, ("hey-ghostex-remove", picture), move |app, cx| {
                 app.remove_hey_ghostex_picture(picture, cx)
             })
             .absolute()

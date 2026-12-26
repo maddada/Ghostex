@@ -827,7 +827,7 @@ mod x11 {
         let _ = connection.shape_rectangles(
             SO::SET,
             kind,
-            ClipOrdering::YX_BANDED,
+            ClipOrdering::UNSORTED,
             native as u32,
             0,
             0,
