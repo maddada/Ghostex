@@ -283,6 +283,13 @@ impl GhostexGpuiApp {
         // the list is there with the best guess picked.
         let picked = talk.pick.as_ref().and_then(|pick| pick.answer.clone());
         let picked = picked.unwrap_or(Picked::Ask(None));
+        if let Picked::One(target) = &picked
+            && talk.change
+        {
+            let mut message = message;
+            aim(&mut message, target.clone());
+            return self.ask_where_hey_ghostex_goes(message, Why::Back, cx);
+        }
         match picked {
             Picked::One(target) => self.send_hey_ghostex_to(target, message, cx),
             Picked::Ask(_) => self.ask_where_hey_ghostex_goes(message, Why::Unsure, cx),
@@ -362,6 +369,37 @@ impl GhostexGpuiApp {
         self.listen_for_hey_ghostex_choice();
         self.show_hey_ghostex_tab(cx);
         self.show_hey_ghostex_card(cx);
+    }
+
+    /// "Send it", Enter or a click on the chat that is picked: that was the look at where it goes, so
+    /// no countdown follows. The toast still offers to move it.
+    pub(super) fn confirm_hey_ghostex(&mut self, row: usize, cx: &mut Context<Self>) {
+        let Some(talk) = self.hey_ghostex.talk.as_mut() else {
+            return;
+        };
+        let Stage::Choosing {
+            targets, picked, ..
+        } = &talk.stage
+        else {
+            return;
+        };
+        let Some(target) = targets.get(row).cloned() else {
+            return;
+        };
+        talk.at_once = row == *picked;
+        self.choose_hey_ghostex_target(target, false, cx);
+    }
+
+    /// Change, while the words are still being written down.
+    pub(super) fn change_hey_ghostex_early(&mut self, cx: &mut Context<Self>) {
+        let Some(talk) = self.hey_ghostex.talk.as_mut() else {
+            return;
+        };
+        talk.change = true;
+        talk.window.keyboard = true;
+        if matches!(talk.stage, Stage::Talking) {
+            self.finish_hey_ghostex_talk(Instant::now(), cx);
+        }
     }
 
     /// A click on the countdown, wherever it is by now.

@@ -12,7 +12,7 @@ use gpui::{
 };
 
 use super::picture::INK;
-use super::state::{Outgoing, Picked, Stage, Talk};
+use super::state::{Picked, Stage, Talk};
 use crate::GhostexGpuiApp;
 use crate::app::ghostex_capture::app_icon_image;
 use crate::app::ghostex_capture::glass::SolidPalette;
@@ -260,7 +260,7 @@ impl Card<'_> {
         let over = matches!(words::ending(&talk.words), Ending::Over(_)) && talk.stroke.is_none();
         let foot = if over {
             let left = talk.wait.saturating_sub(talk.quiet(Instant::now()));
-            self.done(talk, left, "Keep talking to add more")
+            self.done(talk, left)
         } else {
             let hint = if talk.no_pen {
                 "Say \u{201c}over\u{201d} when you're done. Drawing doesn't work on this screen"
@@ -294,26 +294,38 @@ impl Card<'_> {
     }
 
     /// The user is done talking: which chat it goes to, and in how long.
-    fn done(&self, talk: &Talk, left: Duration, detail: &str) -> Div {
+    fn done(&self, talk: &Talk, left: Duration) -> Div {
         let picked = talk.pick.as_ref().and_then(|pick| pick.answer.as_ref());
-        let sending = match picked {
-            Some(Picked::One(target)) => {
-                self.title("Sending to", &masked_string(target.title.clone()))
-            }
-            // The list comes next.
-            Some(Picked::Ask(_)) => self.title("Then you pick a chat", ""),
-            None => self.title("Sending", ""),
-        };
+        let countdown = self.countdown(left, talk.wait);
+        if let Some(Picked::One(target)) = picked {
+            return self.going(
+                self.chat(talk, countdown, "Going to", &target.id, &target.title),
+                |app, cx| app.change_hey_ghostex_early(cx),
+            );
+        }
+        // The list comes next.
         self.foot()
-            .child(self.countdown(left, talk.wait))
+            .child(countdown)
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
-                    .child(sending)
-                    .child(self.detail(detail)),
+                    .child(self.title("Then you pick a chat", ""))
+                    .child(self.detail("Keep talking to add more")),
             )
             .child(self.cancel())
+    }
+
+    /// The row under the words while the countdown runs, the same from "over" to the last second.
+    fn going(&self, chat: Div, change: Act) -> Div {
+        self.foot()
+            .gap(px(8.0))
+            .child(chat.flex_1().min_w_0())
+            // CDXC:HeyGhostex 2026-12-26 DECISION: User: "the word is not undo. You need another word, not undo, when I'm at the stage of it's already at the stage of sending it." Nothing was sent yet, so this is Change; "undo" is for a message a chat has.
+            .child(self.button("hey-ghostex-change", "Change", false, change))
+            .child(self.button("hey-ghostex-now", "Send now", true, |app, cx| {
+                app.skip_hey_ghostex_wait(cx)
+            }))
     }
 
     /// The seconds until the message goes out, in a ring that empties. A click sends it now, as on
@@ -385,10 +397,17 @@ impl Card<'_> {
     }
 
     /// The chat a message goes to, behind `mark`.
-    fn chat(&self, talk: &Talk, mark: impl IntoElement, before: &str, message: &Outgoing) -> Div {
-        let look = talk.looks.get(&message.target);
+    fn chat(
+        &self,
+        talk: &Talk,
+        mark: impl IntoElement,
+        before: &str,
+        id: &str,
+        title: &str,
+    ) -> Div {
+        let look = talk.looks.get(id);
         let place = look.map(|look| look.place.clone());
-        let title = masked_string(message.title.clone());
+        let title = masked_string(title.to_string());
         self.row()
             .child(mark)
             .child(
@@ -411,11 +430,7 @@ impl Card<'_> {
             Stage::Finishing { .. } => {
                 let due = talk.due.unwrap_or_else(Instant::now);
                 let left = due.saturating_duration_since(Instant::now());
-                div().child(self.said(talk)).child(self.done(
-                    talk,
-                    left,
-                    "Click the number to send it now",
-                ))
+                div().child(self.said(talk)).child(self.done(talk, left))
             }
             Stage::Choosing {
                 targets,
@@ -427,30 +442,24 @@ impl Card<'_> {
                 let left = at.saturating_duration_since(Instant::now());
                 let countdown = self.countdown(left, talk.wait);
                 let words = talk.shown.as_ref();
-                // The words stay as they were: only the row below them changes.
+                // The words stay as they were.
                 div()
                     .children(words.map(|shown| self.said_so(&shown.text, &shown.pictures)))
-                    .child(
-                        self.foot()
-                            .gap(px(8.0))
-                            .child(
-                                self.chat(talk, countdown, "Going to", message)
-                                    .flex_1()
-                                    .min_w_0(),
-                            )
-                            // CDXC:HeyGhostex 2026-12-26 DECISION: User: "the word is not undo. You need another word, not undo, when I'm at the stage of it's already at the stage of sending it." Nothing was sent yet, so this is Change; "undo" is for a message a chat has.
-                            .child(
-                                self.button("hey-ghostex-change", "Change", false, |app, cx| {
-                                    app.undo_hey_ghostex(cx);
-                                    app.give_hey_ghostex_keyboard(cx)
-                                }),
-                            )
-                            .child(self.button("hey-ghostex-now", "Send now", true, |app, cx| {
-                                app.send_hey_ghostex_now(true, cx)
-                            })),
-                    )
+                    .child(self.going(
+                        self.chat(talk, countdown, "Going to", &message.target, &message.title),
+                        |app, cx| {
+                            app.undo_hey_ghostex(cx);
+                            app.give_hey_ghostex_keyboard(cx)
+                        },
+                    ))
             }
-            Stage::Moving { message, .. } => self.chat(talk, app_icon(30.0), "Moving to", message),
+            Stage::Moving { message, .. } => self.chat(
+                talk,
+                app_icon(30.0),
+                "Moving to",
+                &message.target,
+                &message.title,
+            ),
             Stage::Leaving { was, .. } => self.body(talk, was),
             Stage::Failed {
                 message, problem, ..

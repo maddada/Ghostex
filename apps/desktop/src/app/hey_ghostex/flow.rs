@@ -20,7 +20,7 @@ use super::listening::{Event, Listening};
 use super::said::{Before, Said};
 use super::saved::Saved;
 use super::send::Request;
-use super::state::{OVER_PAUSE, Outgoing, Stage, Talk};
+use super::state::{OVER_PAUSE, Outgoing, Picked, Stage, Talk};
 use super::{pen, screens, send};
 use crate::GhostexGpuiApp;
 use crate::app::ghostex_capture::platform;
@@ -371,6 +371,7 @@ impl GhostexGpuiApp {
             wait: send::wait(),
             due: None,
             at_once: false,
+            change: false,
             changed: now,
             written: now,
             loud: now,
@@ -490,6 +491,15 @@ impl GhostexGpuiApp {
                 let nothing =
                     talk.words.is_empty() && talk.circles.is_empty() && talk.stroke.is_none();
                 match talk.ending() {
+                    Ending::Over(_)
+                        if words::over_and_send(&talk.words)
+                            && matches!(
+                                talk.pick.as_ref().and_then(|pick| pick.answer.as_ref()),
+                                Some(Picked::One(_))
+                            ) =>
+                    {
+                        self.skip_hey_ghostex_wait(cx)
+                    }
                     // Drawing the last circle takes longer than saying it.
                     Ending::Over(_) if talk.stroke.is_some() => talk.changed = now,
                     // A voice that goes on is heard before its words are written.
@@ -547,9 +557,7 @@ impl GhostexGpuiApp {
                     self.cancel_hey_ghostex(cx);
                 } else if quiet < CHOICE_PAUSE {
                 } else if words::goes_ahead(&talk.words) {
-                    if let Some(target) = targets.get(*picked).cloned() {
-                        self.choose_hey_ghostex_target(target, false, cx);
-                    }
+                    self.confirm_hey_ghostex(*picked, cx);
                 } else if let Some(target) = words::chosen(&talk.words, targets)
                     .or_else(|| words::called(&talk.words, &talk.targets))
                     .or_else(|| words::named(&talk.words, &talk.targets))
@@ -572,7 +580,9 @@ impl GhostexGpuiApp {
                 return self.hey_ghostex_named_again(cx);
             }
             Stage::Going { message, .. } if quiet >= CHOICE_PAUSE && !talk.words.is_empty() => {
-                if words::wants_change(&talk.words) {
+                if words::ending(&talk.words) == Ending::Cancel {
+                    self.cancel_hey_ghostex(cx);
+                } else if words::wants_change(&talk.words) {
                     self.undo_hey_ghostex(cx);
                 } else if words::goes_ahead(&talk.words) {
                     self.send_hey_ghostex_now(true, cx);

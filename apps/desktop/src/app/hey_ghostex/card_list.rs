@@ -93,7 +93,6 @@ impl Card<'_> {
         look: Option<&Look>,
         picked: bool,
     ) -> AnyElement {
-        let to = target.clone();
         let place = look.map_or(target.project.as_str(), |look| look.place.as_str());
         let number = div()
             .flex()
@@ -112,7 +111,7 @@ impl Card<'_> {
             });
         let title = masked_string(target.title.clone());
         self.pressable(("hey-ghostex-chat", index), move |app, cx| {
-            app.choose_hey_ghostex_target(to.clone(), false, cx)
+            app.confirm_hey_ghostex(index, cx)
         })
         .aria_label(title.clone())
         .justify_start()

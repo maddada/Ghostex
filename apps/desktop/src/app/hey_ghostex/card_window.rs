@@ -147,13 +147,12 @@ impl GhostexGpuiApp {
                     "up" => picked.saturating_sub(1),
                     "escape" => return self.cancel_hey_ghostex(cx),
                     _ => {
-                        let row = match key {
-                            "enter" => Some(*picked),
-                            _ => key
-                                .parse::<usize>()
-                                .ok()
-                                .and_then(|number| number.checked_sub(1)),
-                        };
+                        if key == "enter" {
+                            let row = *picked;
+                            return self.confirm_hey_ghostex(row, cx);
+                        }
+                        let number = key.parse::<usize>().ok();
+                        let row = number.and_then(|number| number.checked_sub(1));
                         if let Some(target) = row.and_then(|row| targets.get(row)).cloned() {
                             self.choose_hey_ghostex_target(target, false, cx);
                         }

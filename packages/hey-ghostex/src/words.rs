@@ -179,7 +179,8 @@ pub fn ending(text: &str) -> Ending<'_> {
 /// [`ending`], where `alone` tells that the last word was said on its own, after a pause.
 pub fn ending_with(text: &str, alone: bool) -> Ending<'_> {
     let words = words(text);
-    let Some(last) = words.last() else {
+    let end = words.len() - after_over(&words);
+    let Some(last) = words[..end].last() else {
         return Ending::Open;
     };
     let before = text[..last.start].trim_end();
@@ -288,6 +289,32 @@ pub fn wants_change(text: &str) -> bool {
             let word = word.letters.as_str();
             NO.contains(&word) || WITH.contains(&word)
         })
+}
+
+/// How many words at the end say "send it" to what "over" ended: "…over. Send it."
+fn after_over(words: &[Word]) -> usize {
+    let over = words.iter().rposition(|word| word.letters == "over");
+    let Some(over) = over else {
+        return 0;
+    };
+    let said: Vec<&str> = words[over + 1..]
+        .iter()
+        .map(|word| word.letters.as_str())
+        .collect();
+    let yes = matches!(
+        said.as_slice(),
+        ["send"] | ["send", "it"] | ["send", "it", "now"] | ["yes", "send", "it"]
+    );
+    if yes {
+        said.len()
+    } else {
+        0
+    }
+}
+
+/// "Over", and then "send it": the user read where it goes and doesn't want to wait.
+pub fn over_and_send(text: &str) -> bool {
+    after_over(&words(text)) > 0
 }
 
 /// How many words `text` has: a circle remembers this many words had been said when it was drawn.
