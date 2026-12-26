@@ -339,7 +339,7 @@ impl NativeChatView {
             }
             ("ask", Some(answer)) if answer.starts_with("catchUpAnswer") => {
                 let Some(answer) = answers::by_hotkey(&ask["answers"], answer) else {
-                    return false;
+                    return true;
                 };
                 // Held down, the key would answer every ask that slides in.
                 if event.is_held {
@@ -356,7 +356,7 @@ impl NativeChatView {
                         self.catch_up_pop_out(cx);
                         return true;
                     }
-                    None => return false,
+                    None => return true,
                 }
             }
             ("status" | "ask", Some("catchUpReply")) => {
@@ -366,7 +366,7 @@ impl NativeChatView {
                     _ => row.cloned().unwrap_or_default(),
                 };
                 if !Self::row_reply_key_open(&row) {
-                    return false;
+                    return true;
                 }
                 if self.snapshot["inboxReplyInChat"] == true && row["reply"]["sendOnly"] != true {
                     self.invoke(value["close"].clone(), cx);
@@ -376,7 +376,7 @@ impl NativeChatView {
             ("status" | "ask", Some("catchUpDetails")) => {
                 let row = row.cloned().unwrap_or_default();
                 if text(&row, "detailsBody").is_empty() {
-                    return false;
+                    return true;
                 }
                 self.toggle_row_card_details(
                     super::dock_row_card::RowCardLook {
@@ -393,6 +393,11 @@ impl NativeChatView {
         };
         if !command.is_null() {
             self.invoke(command, cx);
+            return true;
+        }
+        // With nothing to do on this card (Z once everything went out), it is Catch up's all the
+        // same: typed into the chat box behind, it would leave Catch up without its keys.
+        if pressed.is_some() {
             return true;
         }
         if keys.modifiers.platform || keys.modifiers.control || keys.modifiers.alt {

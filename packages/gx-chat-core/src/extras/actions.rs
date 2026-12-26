@@ -644,8 +644,10 @@ pub fn handle_with_ids(
                 } else {
                     crate::extras::inbox_statuses::mark_note_seen(state, id, true, request_id)
                 };
-                if let Some(effect) = sent {
-                    effects.push(effect);
+                effects.extend(sent);
+                // One whose call before is still on its way sends its own after that.
+                let requests = &state.extras.panels.board_change_requests;
+                if requests.contains_key(&request_id) {
                     seen_statuses.push(id.clone());
                 }
             }

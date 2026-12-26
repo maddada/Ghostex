@@ -276,6 +276,23 @@ fn settle_note(
             .insert(id_lower.clone());
     }
     state.core.request_publish();
+    let waits = (state.extras.panels.board_change_requests.values()).any(|request| {
+        matches!(request, crate::state::PendingBoardChange::MarkNoteSeen { id_lower: other, .. } if *other == id_lower)
+    });
+    let params = json!({
+        "projectId": state.identity.project_id,
+        "sessionId": state.identity.session_id,
+        "op": if seen { "seen" } else { "restore" },
+        "item": id,
+        "approved": approved,
+    });
+    if waits {
+        (state.extras.panels.status_note_calls).push((
+            id_lower.clone(),
+            request_id,
+            params.clone(),
+        ));
+    }
     state.extras.panels.board_change_requests.insert(
         request_id,
         crate::state::PendingBoardChange::MarkNoteSeen {
@@ -287,17 +304,23 @@ fn settle_note(
             was_reopening,
         },
     );
-    Some(crate::effect::Effect::SendRpc {
+    (!waits).then(|| note_call(request_id, params))
+}
+
+fn note_call(request_id: u64, params: Value) -> crate::effect::Effect {
+    crate::effect::Effect::SendRpc {
         request_id,
         method: crate::wire::ChatRpcMethod::CoordinatorBoard,
-        params: Box::new(json!({
-            "projectId": state.identity.project_id,
-            "sessionId": state.identity.session_id,
-            "op": if seen { "seen" } else { "restore" },
-            "item": id,
-            "approved": approved,
-        })),
-    })
+        params: Box::new(params),
+    }
+}
+
+/// The next call for the status `id_lower`, now that the one before it was answered.
+pub fn next_note_call(state: &mut ChatState, id_lower: &str) -> Option<crate::effect::Effect> {
+    let waiting = &mut state.extras.panels.status_note_calls;
+    let at = waiting.iter().position(|(id, ..)| id == id_lower)?;
+    let (_, request_id, params) = waiting.remove(at);
+    Some(note_call(request_id, params))
 }
 
 /// The session's to-do style statuses as gxserver's frame carries them (`needsYou.statuses`).
