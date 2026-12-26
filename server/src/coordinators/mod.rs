@@ -100,6 +100,7 @@ mod v2_numbers_page;
 mod v2_rollout;
 mod version_upgrades;
 mod versions;
+mod waiting_asks;
 mod work;
 mod work_prune;
 mod work_reports;
@@ -223,6 +224,7 @@ pub(crate) use v2_rollout::rollout_write_generation;
 pub use v2_rollout::*;
 pub use version_upgrades::*;
 pub use versions::*;
+pub(crate) use waiting_asks::*;
 #[cfg(test)]
 pub(crate) use work::write_work_item;
 pub use work::*;

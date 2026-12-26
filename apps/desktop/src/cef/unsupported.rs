@@ -290,6 +290,13 @@ impl CefBrowser {
         None
     }
 
+    pub fn print_page_to_pdf(
+        &self,
+        _path: &std::path::Path,
+    ) -> Option<futures::channel::oneshot::Receiver<bool>> {
+        None
+    }
+
     pub fn capture_page_top(
         &self,
         _width: f64,

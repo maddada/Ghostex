@@ -202,12 +202,16 @@ impl HeaderMoreDemo {
             slot,
             status: status.map(str::to_string),
             live,
+            lines: None,
         };
+        let mut commit = row(HeaderSlot::Commit, None, false);
+        commit.lines = Some((1284, 184));
         let sections = vec![
             vec![
                 row(HeaderSlot::Share, None, false),
                 row(HeaderSlot::Popout, None, false),
             ],
+            vec![commit],
             vec![row(HeaderSlot::Voice, Some("In a call"), true)],
         ];
         let menu = build_menu(sections.clone(), window, cx);

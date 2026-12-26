@@ -40,6 +40,36 @@ pub fn remote_thread_wait(key: &RemoteThreadKey) -> Option<&'static str> {
     remote_waits().lock().ok()?.get(key).copied()
 }
 
+/// The threads on other computers that run a background process there, as the supervisor's last pass
+/// saw them. In memory, like [`remote_waits`].
+fn remote_background() -> &'static std::sync::Mutex<std::collections::HashSet<RemoteThreadKey>> {
+    static BACKGROUND: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashSet<RemoteThreadKey>>,
+    > = std::sync::OnceLock::new();
+    BACKGROUND.get_or_init(Default::default)
+}
+
+/// Records whether the thread `key` runs a background process there. Returns whether that changed.
+pub fn note_remote_thread_background(key: &RemoteThreadKey, runs: bool) -> bool {
+    let changed = remote_background().lock().is_ok_and(|mut threads| {
+        if runs {
+            threads.insert(key.clone())
+        } else {
+            threads.remove(key)
+        }
+    });
+    if changed {
+        super::live::note_live_changed();
+    }
+    changed
+}
+
+fn remote_thread_runs_background(key: &RemoteThreadKey) -> bool {
+    remote_background()
+        .lock()
+        .is_ok_and(|threads| threads.contains(key))
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RemoteThreadRecord {
     pub server_id: String,
@@ -369,7 +399,7 @@ pub fn insert_coordinator_remote_threads(
     let threads: Vec<Value> = threads
         .iter()
         .map(|thread| {
-            json!({
+            let mut row = json!({
                 "serverId": thread.server_id,
                 "projectId": thread.project_id,
                 "sessionId": thread.session_id,
@@ -379,7 +409,12 @@ pub fn insert_coordinator_remote_threads(
                     "unreachable" => "sleeping",
                     state => state,
                 },
-            })
+            });
+            // Nobody looks at a thread any more once it is done.
+            if thread.resolved_at.is_none() && remote_thread_runs_background(&thread.key()) {
+                row["backgroundWork"] = json!(true);
+            }
+            row
         })
         .collect();
     if threads.is_empty() {

@@ -62,6 +62,8 @@ pub(crate) const WORKER_ASK_NOTIFICATION_PREFIX: &str = "worker-ask:";
 /// A question only the user may answer for gxserver (owner_asks/): a worker's ask in every way but
 /// one, that it goes read by itself and not with the coordinator's last ask.
 pub(crate) const OWNER_ASK_NOTIFICATION_PREFIX: &str = "worker-ask:owner:";
+/// Ghostex's own question about a usage reset (accounts/reset_asks/), which goes read by itself too.
+pub(crate) const RESET_ASK_NOTIFICATION_PREFIX: &str = "worker-ask:reset:";
 /// An agent's turn ended on an error Ghostex positively identified (failure.rs); clients draw it red.
 pub(crate) const NOTIFICATION_FEED_KIND_FAILED: &str = "failed";
 /// A banked usage reset of a saved account expires soon; clients draw it red.
@@ -379,7 +381,8 @@ pub(crate) fn mark_session_notifications_read(
         "UPDATE notification_feed SET readAt = ?1, seenAt = COALESCE(seenAt, ?1), deferredAt = NULL WHERE sessionId = ?2 AND readAt IS NULL"
     } else {
         // Attention ending on its own says nothing about a message that was not sent, nor about a
-        // worker's question: that one is read once it is answered (`mark_worker_ask_notifications_read`).
+        // worker's question: that one is read once it is answered, snoozed or marked read
+        // (`mark_worker_ask_notifications_read`).
         "UPDATE notification_feed SET readAt = ?1, seenAt = COALESCE(seenAt, ?1) WHERE sessionId = ?2 AND readAt IS NULL AND deferredAt IS NULL AND kind <> 'sendFailed' AND COALESCE(attentionEventId, '') NOT LIKE 'worker-ask:%'"
     };
     db.execute(sql, params![now_iso(), session_id])
@@ -467,12 +470,13 @@ pub(crate) fn mark_worker_ask_notifications_read(
     session_id: &str,
 ) -> DomainResult<usize> {
     db.execute(
-        "UPDATE notification_feed SET readAt = ?1, seenAt = COALESCE(seenAt, ?1) WHERE sessionId = ?2 AND readAt IS NULL AND COALESCE(attentionEventId, '') LIKE ?3 AND COALESCE(attentionEventId, '') NOT LIKE ?4",
+        "UPDATE notification_feed SET readAt = ?1, seenAt = COALESCE(seenAt, ?1) WHERE sessionId = ?2 AND readAt IS NULL AND COALESCE(attentionEventId, '') LIKE ?3 AND COALESCE(attentionEventId, '') NOT LIKE ?4 AND COALESCE(attentionEventId, '') NOT LIKE ?5",
         params![
             now_iso(),
             session_id,
             format!("{WORKER_ASK_NOTIFICATION_PREFIX}%"),
-            format!("{OWNER_ASK_NOTIFICATION_PREFIX}%")
+            format!("{OWNER_ASK_NOTIFICATION_PREFIX}%"),
+            format!("{RESET_ASK_NOTIFICATION_PREFIX}%")
         ],
     )
     .map_err(sql_error)
