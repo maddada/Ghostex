@@ -27,7 +27,7 @@ QUIET_SECONDS = 6 * 3600
 # SEE-ALSO: .cargo/config.toml. The schedule and thresholds below are local maintenance policy.
 RUST_TARGETS = (
     "apps/desktop/target", "server/target", "apps/editor/desktop/target",
-    "apps/history-cli/target", "packages/find/target", "packages/paths/target",
+    "apps/history-cli/target", "apps/mac-installer/target", "packages/find/target", "packages/paths/target",
     ".dependencies/codex-swap/target",
 )
 NATIVE_CACHES = (

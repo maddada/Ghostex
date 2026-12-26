@@ -54,6 +54,7 @@ jobs:
           - apps/editor/desktop
           - apps/gpui-web
           - apps/history-cli
+          - apps/mac-installer
           - apps/screen-helper
           - apps/tray-helper
           - packages/agent-sync
