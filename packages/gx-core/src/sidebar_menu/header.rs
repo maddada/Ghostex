@@ -123,12 +123,7 @@ pub fn project_header_actions(
         return vec![MenuItem::row(
             "New Chat",
             "message",
-            MenuCommand::project_action(
-                group_id,
-                "agent",
-                host.primary_agent_at(&group.agent_place)
-                    .map(|agent| agent.agent_id.as_str()),
-            ),
+            MenuCommand::agent_run_primary(group_id, &group.agent_place, host),
         )
         .with_hotkey("createAgentSession")
         .starting_session()];
@@ -144,15 +139,14 @@ pub fn project_header_actions(
     // Merged project header button: one split button with an outlined chat bubble icon.
     // Primary click starts a new chat draft in this project; the chevron opens the menu with
     // New chat, Terminal, Coordinator, Browser, Run in a Box, the configured agents, and Configure.
-    let primary = host.primary_agent_at(&group.agent_place);
     vec![
         MenuItem {
             label: Some("New chat".to_string()),
             icon: Some("message".to_string()),
-            command: Some(MenuCommand::project_action(
+            command: Some(MenuCommand::agent_run_primary(
                 group_id,
-                "agent",
-                primary.map(|agent| agent.agent_id.as_str()),
+                &group.agent_place,
+                host,
             )),
             split: Some(MenuSplit::Start),
             hotkey: Some("createAgentSession".to_string()),
@@ -370,7 +364,7 @@ pub fn agent_launcher_items_with_accounts(
         MenuItem::row(
             "New chat",
             "message",
-            MenuCommand::project_action(group_id, "agent", primary_id),
+            MenuCommand::agent_run_primary(group_id, place, host),
         )
         .with_hotkey("createAgentSession"),
         MenuItem::row(

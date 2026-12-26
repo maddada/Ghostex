@@ -414,6 +414,9 @@ impl GhostexGpuiApp {
             "action": "agent",
         });
         if let Some(agent_id) = primary_id {
+            if menu_host.agent_choices.stands_in(&agent_id, &place) {
+                command["standsIn"] = json!(true);
+            }
             command["agentId"] = json!(agent_id);
         }
         self.dispatch_native_sidebar_ui(command, cx);

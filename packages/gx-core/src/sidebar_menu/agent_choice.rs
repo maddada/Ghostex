@@ -226,6 +226,27 @@ impl AgentChoices {
     /// takes the first that is still offered. A remembered Claude (cloud) is left out where it can't
     /// start ([`starts_by_itself`]).
     pub fn candidates(&self, place: &AgentChoicePlace) -> Vec<&str> {
+        self.wanted(place)
+            .into_iter()
+            .filter(|agent_id| {
+                self.default.as_deref() == Some(*agent_id) || starts_by_itself(agent_id, place)
+            })
+            .collect()
+    }
+
+    /// Whether `agent_id`, started at `place` by itself, only stands in for a Claude (cloud) that
+    /// can't start there. It is no pick then: remembering it would take Claude (cloud) away from
+    /// the projects it works in, also from one whose GitHub address isn't known yet.
+    pub fn stands_in(&self, agent_id: &str, place: &AgentChoicePlace) -> bool {
+        let candidates = self.candidates(place);
+        self.wanted(place)
+            .into_iter()
+            .take_while(|wanted| *wanted != agent_id)
+            .any(|wanted| !candidates.contains(&wanted))
+    }
+
+    /// [`Self::candidates`] before any is left out.
+    fn wanted(&self, place: &AgentChoicePlace) -> Vec<&str> {
         let remembered = match self.scope {
             AgentChoiceScope::Project => place
                 .project
@@ -237,15 +258,10 @@ impl AgentChoices {
                 .as_ref()
                 .filter(|_| self.default.is_some() && self.picked_over == self.default),
         };
-        let can_start = |agent_id: &&String| starts_by_itself(agent_id, place);
         let mut candidates: Vec<&str> = Vec::new();
-        for agent_id in [
-            remembered.filter(can_start),
-            self.default.as_ref(),
-            self.last.as_ref().filter(can_start),
-        ]
-        .into_iter()
-        .flatten()
+        for agent_id in [remembered, self.default.as_ref(), self.last.as_ref()]
+            .into_iter()
+            .flatten()
         {
             if !candidates.contains(&agent_id.as_str()) {
                 candidates.push(agent_id);

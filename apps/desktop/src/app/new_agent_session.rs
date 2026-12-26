@@ -311,7 +311,18 @@ impl GhostexGpuiApp {
         {
             return;
         }
-        self.launch_agent_in_group(agent.agent_id, target_group_id, None, run_location, cx);
+        let place = self.gx_store_agent_choice_place(target_group_id.as_deref());
+        let stands_in = self
+            .gx_store_agent_choices()
+            .stands_in(&agent.agent_id, &place);
+        self.launch_agent_in_group(
+            agent.agent_id,
+            target_group_id,
+            None,
+            run_location,
+            stands_in,
+            cx,
+        );
     }
 
     /// Every `runSidebarAgent` launch calls this as it stores the launcher keys
@@ -409,12 +420,17 @@ impl GhostexGpuiApp {
         group_id: Option<String>,
         account_id: Option<String>,
         run_location: Option<String>,
+        stands_in: bool,
         cx: &mut gpui::Context<Self>,
     ) {
         let mut message = json!({
             "agentId": agent_id,
             "type": "runSidebarAgent",
         });
+        // Not remembered as a pick (`AgentChoices::stands_in`).
+        if stands_in {
+            message["standsIn"] = json!(true);
+        }
         if let Some(account_id) = account_id {
             message["accountId"] = json!(account_id);
         }
