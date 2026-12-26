@@ -484,7 +484,15 @@ impl GhostexGpuiApp {
                 .core
                 .presentation()
                 .session(&focus.key)
-                .and_then(|session| session.agent_icon.clone());
+                .and_then(|session| {
+                    if session.coordinator_role.as_deref() == Some("coordinator")
+                        && !session.is_chief
+                    {
+                        Some(crate::app::helpers::COORDINATOR_AGENT_ICON.to_string())
+                    } else {
+                        session.agent_icon.clone()
+                    }
+                });
             focus
         });
         self.voice_agent.focus = focus;

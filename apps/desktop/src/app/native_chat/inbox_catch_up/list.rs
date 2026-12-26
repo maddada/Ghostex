@@ -1,4 +1,5 @@
 //! The narrow Inbox beside the current Catch up card.
+use super::super::inbox_pings::dock_header_all_button;
 use super::super::work_cards::{dock_group_label, dock_row_mark, status_look};
 use super::*;
 
@@ -32,6 +33,8 @@ impl NativeChatView {
                 gpui::rgb(crate::app::native_sidebar::status::QUESTION_COLOR).into()
             } else if section["id"] == "review" {
                 super::super::inbox_statuses::review_ink(p)
+            } else if section["id"] == "suggestions" {
+                p.foreground
             } else {
                 status_look("finished", p).1
             };
@@ -53,40 +56,15 @@ impl NativeChatView {
                     ))
                     .when(section["readAll"].is_object(), |header| {
                         let command = section["readAll"]["command"].clone();
-                        header.child(div().flex_1()).child(
-                            div()
-                                .id(gpui::SharedString::from(format!(
-                                    "inbox-catch-up-read-all:{}",
-                                    text(section, "id")
-                                )))
-                                .role(gpui::Role::Button)
-                                .aria_label(text(&section["readAll"], "label"))
-                                .flex_shrink_0()
-                                .size(px(20.0 * s))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .rounded(px(5.0 * s))
-                                .chat_cursor_pointer()
-                                .hover(|style| style.bg(p.foreground.opacity(0.08)))
-                                .managed_tooltip_at(
-                                    gpui_component::Placement::Bottom,
-                                    crate::app::native_chat::inbox_pings::section_button_tip(
-                                        &text(&section["readAll"], "label"),
-                                        &text(&section["readAll"], "hint"),
-                                    ),
-                                )
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    cx.stop_propagation();
-                                    this.invoke(command.clone(), cx);
-                                }))
-                                .child(
-                                    svg()
-                                        .path("titlebar/checks.svg")
-                                        .size(px(14.0 * s))
-                                        .text_color(p.card_muted),
-                                ),
-                        )
+                        let id = format!("inbox-catch-up-read-all:{}", text(section, "id"));
+                        header.child(div().flex_1()).child(dock_header_all_button(
+                            id,
+                            text(&section["readAll"], "label"),
+                            &text(&section["readAll"], "hint"),
+                            command,
+                            p,
+                            cx,
+                        ))
                     })
                     .into_any_element(),
             );
@@ -225,6 +203,7 @@ impl NativeChatView {
                     .hover(|style| style.bg(p.foreground.opacity(0.05)))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
+                        this.catch_up_picked(&text(&command, "id"));
                         this.invoke(command.clone(), cx);
                     }))
             })

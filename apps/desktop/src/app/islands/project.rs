@@ -84,7 +84,7 @@ impl GhostexGpuiApp {
         };
         let chat = lane.and_then(|lane| {
             let lane = stage.read(cx).scene.lanes.get(lane)?;
-            let last = self.islands.last_chats.get(&lane.id).copied();
+            let last = self.islands.last_chats.get(&lane.id).map(|(chat, _)| *chat);
             let open = lane.contents().filter(|content| of_project(content.id));
             open.min_by_key(|content| Some(content.id) != last)
         });
@@ -109,9 +109,11 @@ impl GhostexGpuiApp {
         let lane = stage.scene.lanes.current();
         if let Some(lane) = lane
             && let Some(focused) = lane.focused().map(|tile| tile.content().id)
-            && self.islands.contents.key(focused).is_some()
+            && let Some(session) = self.islands.contents.key(focused)
+            && self.islands_counts_for(session, lane)
         {
-            self.islands.last_chats.insert(lane.id, focused);
+            let project = session.project_key();
+            self.islands.last_chats.insert(lane.id, (focused, project));
         }
         let project = lane.and_then(|lane| self.islands_lane_project(lane));
         self.islands.chat_in_front = lane
@@ -129,6 +131,13 @@ impl GhostexGpuiApp {
         self.islands_lane_project(stage.scene.lanes.current()?)
     }
 
+    /// Whether a chat or terminal open in this strip says what the strip is about: one brought here
+    /// from another project's strip doesn't.
+    fn islands_counts_for(&self, session: &SessionKey, lane: &Lane) -> bool {
+        let strip = self.islands.lanes.flow(lane.id);
+        strip.is_none_or(|strip| self.gx_store_flow_works_for(session, strip))
+    }
+
     fn islands_own_project(&self, lane: &Lane) -> Option<ProjectKey> {
         let list = self.gx_store_flow_list()?;
         let lane = list.lane(self.islands.lanes.flow(lane.id)?)?;
@@ -136,27 +145,40 @@ impl GhostexGpuiApp {
     }
 
     /// The project of the chat or terminal the user is in or was in last in this strip, else of the
-    /// one its focused page or view was opened from, else of any other in it, else the strip's own.
+    /// one its focused page or view was opened from. Once those are closed, the one the user was in
+    /// last while another chat of it is open. Else the strip's own project, on the computer an open
+    /// chat of it is on, else on this one; and only then any other open in it, such as a worktree's,
+    /// which the user has not been in.
     ///
     /// CDXC:Islands 2026-12-25 WHY:
     /// A chat dragged here from another project's strip keeps working in its own project and does not count: Commit or Files beside it would be about another project than the strip's. The page the user approved for one strip per project (Q135) said of New chat, Files, VS Code and Commit "in this one". A worktree has its parent's strip, and a coordinator's threads in other projects have the coordinator's, so those chats do count (`gx_store_flow_works_for`).
     fn islands_lane_project(&self, lane: &Lane) -> Option<ProjectKey> {
         let contents = &self.islands.contents;
-        let strip = self.islands.lanes.flow(lane.id);
-        let works_here = |session: &&SessionKey| {
-            strip.is_none_or(|strip| self.gx_store_flow_works_for(session, strip))
-        };
         let here = |id: &ContentId| lane.place(*id).is_some();
         let from = lane
             .focused()
             .and_then(|tile| contents.goes_with(tile.content().id));
-        let last = self.islands.last_chats.get(&lane.id).copied();
-        let open = lane.contents().map(|content| content.id);
-        let chats = last.into_iter().chain(from).filter(here).chain(open);
-        let mut sessions = chats.chain(from).filter_map(|id| contents.key(id));
-        sessions
-            .find(works_here)
-            .map(SessionKey::project_key)
+        let last = self.islands.last_chats.get(&lane.id);
+        let of_counted = |id: ContentId| {
+            let session = contents.key(id)?;
+            let counts = self.islands_counts_for(session, lane);
+            counts.then(|| session.project_key())
+        };
+        let last_chat = last.map(|(chat, _)| *chat);
+        let mut near = last_chat.into_iter().chain(from).filter(here);
+        let open = || lane.contents().map(|content| content.id).chain(from);
+        near.find_map(of_counted)
+            .or_else(|| {
+                let (_, project) = last?;
+                open().filter_map(of_counted).find(|open| open == project)
+            })
+            .or_else(|| {
+                let own = self.gx_store_flow_projects_of(self.islands.lanes.flow(lane.id)?);
+                open()
+                    .filter_map(of_counted)
+                    .find(|project| own.contains(project))
+            })
             .or_else(|| self.islands_own_project(lane))
+            .or_else(|| open().find_map(of_counted))
     }
 }

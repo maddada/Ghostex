@@ -207,17 +207,23 @@ pub(crate) fn modal_icon(path: &'static str, icon_size: f32, color: Rgba) -> gpu
     svg().path(path).size(px(icon_size)).text_color(hsla(color))
 }
 
+/// The labels, subtitles and hints of dialogs in the default dark themes.
+///
+/// CDXC:Theming 2026-12-25 DECISION:
+/// User ("Do it", of small labels in dark dialogs that were hard to read): this text has a contrast of at least 4.5 to 1 on every dialog surface, up to a raised one that is hovered (#2a2a2a). It was #747b85, 3.4 to 1 there. The coloured themes and light mode already had it.
+pub(crate) const DARK_MUTED_TEXT: u32 = 0x8e959f;
+
 /// The `--app-foreground`, `--app-muted` and `--app-background` triple of each
 /// dark sidebar theme in packages/core-ui/styles/theme.css.
 pub(crate) fn dark_theme_text_colors(sidebar_theme: Option<&str>) -> (u32, u32, u32) {
     match sidebar_theme {
-        Some("dark-1") => (0xc8cdd5, 0x747b85, 0x191919),
+        Some("dark-1") => (0xc8cdd5, DARK_MUTED_TEXT, 0x191919),
         Some("dark-green") => (0xd8e3db, 0x8ea196, 0x0b120d),
         Some("dark-blue") => (0xdce6f8, 0x90a0b8, 0x0c1117),
         Some("dark-red") => (0xf1dde1, 0xb6939b, 0x140c0e),
         Some("dark-pink") => (0xf4deeb, 0xb99bad, 0x160d13),
         Some("dark-orange") => (0xf0dfcf, 0xbaa08c, 0x171008),
-        _ => (0xc8cdd5, 0x747b85, 0x0e0e0e),
+        _ => (0xc8cdd5, DARK_MUTED_TEXT, 0x0e0e0e),
     }
 }
 

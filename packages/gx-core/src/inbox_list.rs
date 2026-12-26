@@ -46,7 +46,11 @@ pub struct InboxProject {
     /// words between the pings and the rest of what is finished.
     pub review: Vec<Value>,
     pub finished: Vec<Value>,
+    /// What its agents suggest. A gxserver from before 2026-12-26 lists none.
+    pub suggestions: Vec<Value>,
     pub snoozed: Vec<Value>,
+    /// Whether its gxserver can mark its pings read.
+    pub marks_pings_read: bool,
 }
 
 /// Secret requests lead what is urgent, the oldest of them first, whichever project they are from
@@ -76,12 +80,15 @@ impl InboxProject {
     }
 
     pub fn open(&self) -> usize {
-        self.pings.len() + self.review.len() + self.finished.len()
+        self.pings.len() + self.review.len() + self.finished.len() + self.suggestions.len()
     }
 
     /// Everything open in it, in the order the list shows it.
     pub fn rows(&self) -> impl Iterator<Item = &Value> {
-        self.pings.iter().chain(&self.review).chain(&self.finished)
+        (self.pings.iter())
+            .chain(&self.review)
+            .chain(&self.finished)
+            .chain(&self.suggestions)
     }
 }
 
@@ -118,14 +125,22 @@ impl InboxList {
         rows
     }
 
+    /// What the agents of the projects shown suggest, with their project, for the group under them.
+    pub fn suggestions(&self) -> Vec<(&InboxProject, &Value)> {
+        self.shown()
+            .flat_map(|project| project.suggestions.iter().map(move |row| (project, row)))
+            .collect()
+    }
+
     /// The number on the sidebar's Inbox row.
     pub fn count(&self) -> usize {
         self.shown().map(|project| project.unread).sum()
     }
 
-    pub fn can_catch_up(&self) -> bool {
-        self.shown()
-            .any(|project| project.rows().any(|row| row["kind"] != "savedAnswer"))
+    /// How much the main Catch up goes through: everything but what is finished, which has one of
+    /// its own.
+    pub fn to_catch_up(&self) -> usize {
+        self.pings() + self.review() + self.suggestions().len()
     }
 
     pub fn pings(&self) -> usize {
@@ -156,9 +171,10 @@ impl InboxList {
             .flat_map(|project| project.snoozed.iter().map(move |row| (project, row)))
     }
 
-    /// "8 need you, 2 to review, 5 finished".
+    /// "8 need you, 2 to review, 1 suggestion, 5 finished".
     pub fn summary(&self) -> String {
         let (pings, review, finished) = (self.pings(), self.review(), self.finished());
+        let suggestions = self.suggestions().len();
         let mut parts = Vec::new();
         match pings {
             0 => {}
@@ -167,6 +183,11 @@ impl InboxList {
         }
         if review > 0 {
             parts.push(format!("{review} to review"));
+        }
+        match suggestions {
+            0 => {}
+            1 => parts.push("1 suggestion".to_string()),
+            _ => parts.push(format!("{suggestions} suggestions")),
         }
         if finished > 0 {
             parts.push(format!("{finished} finished"));
@@ -232,7 +253,9 @@ pub fn joined_inbox(machines: &[MachineInbox<'_>]) -> InboxList {
                     pings: rows(project, "pings"),
                     review,
                     finished,
+                    suggestions: rows(project, "suggestions"),
                     snoozed: rows(project, "snoozed"),
+                    marks_pings_read: project["marksPingsRead"] == true,
                 }
             })
             .collect();

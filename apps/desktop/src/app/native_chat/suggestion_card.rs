@@ -1,4 +1,4 @@
-//! A coordinator suggestion's floating card foot (dock_ask_modal.rs): Not now as plain text at the
+//! A suggestion's floating card foot (dock_ask_modal.rs): Dismiss and Later as plain text at the
 //! left, Reply and Do it at the right in the card's neutral button look. Reply is every ping's
 //! Reply button (work_actions.rs `reply_answer`): it opens the floating reply box
 //! (reply_popover.rs), which sends the words through the suggestion's own `send`. The buttons and
@@ -30,22 +30,32 @@ impl NativeChatView {
         cx: &mut Context<Self>,
     ) -> (Vec<AnyElement>, Vec<AnyElement>) {
         let s = p.scale;
-        let not_now = actions["notNow"]["command"].clone();
-        let not_now_button = div()
-            .id(gpui::SharedString::from(format!(
-                "suggestion-not-now:{key}"
-            )))
-            .role(gpui::Role::Button)
-            .px(px(4.0 * s))
-            .text_color(p.muted)
-            .chat_cursor_pointer()
-            .hover(|style| style.text_color(p.foreground))
-            .child(text(&actions["notNow"], "label"))
-            .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
-                cx.stop_propagation();
-                this.invoke(not_now.clone(), cx);
-            }))
-            .into_any_element();
+        // Both clear the card without telling the agent: Dismiss for good, Later until tomorrow. A
+        // snoozed suggestion's card has no Later.
+        let mut left = Vec::new();
+        for (name, id) in [
+            ("notNow", "suggestion-not-now"),
+            ("later", "suggestion-later"),
+        ] {
+            let command = actions[name]["command"].clone();
+            if !command.is_object() {
+                continue;
+            }
+            let button = div()
+                .id(gpui::SharedString::from(format!("{id}:{key}")))
+                .role(gpui::Role::Button)
+                .px(px(4.0 * s))
+                .text_color(p.muted)
+                .chat_cursor_pointer()
+                .hover(|style| style.text_color(p.foreground))
+                .child(ghostex_i18n::tr(&text(&actions[name], "label")).to_string())
+                .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
+                    cx.stop_propagation();
+                    this.invoke(command.clone(), cx);
+                }))
+                .into_any_element();
+            left.push(self.closes_panel(button, cx));
+        }
         // Reply stays out of `closes_panel`: its box opens over the card, which closes once the
         // reply is sent and the suggestion leaves the Inbox.
         let reply = Self::reply_answer(&actions["reply"], "", busy);
@@ -60,7 +70,7 @@ impl NativeChatView {
         let do_it_button = self
             .dock_tone_button(
                 gpui::SharedString::from(format!("suggestion-do-it:{key}")),
-                &text(&actions["doIt"], "label"),
+                ghostex_i18n::tr(&text(&actions["doIt"], "label")),
                 None,
                 ToneButton::Secondary,
                 None,
@@ -73,6 +83,6 @@ impl NativeChatView {
             }))
             .into_any_element();
         right.push(self.closes_panel(do_it_button, cx));
-        (vec![self.closes_panel(not_now_button, cx)], right)
+        (left, right)
     }
 }

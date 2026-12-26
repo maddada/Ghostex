@@ -130,6 +130,7 @@ fn said(action: &UserAction, how: &str) -> String {
         "snoozed" => "Snoozed".to_string(),
         "dismissed" => "Dismissed".to_string(),
         _ => match action.kind {
+            ActionKind::InboxStatuses if field("answer") == Some("do") => "Do it".to_string(),
             ActionKind::QuestionsReply
             | ActionKind::InlineAnswerText
             | ActionKind::InboxStatuses => "Replied".to_string(),
@@ -220,11 +221,13 @@ pub(super) fn hold(
     if !run.settled.iter().any(|(settled, _)| settled == item) {
         run.settled.push((item.to_string(), how.to_string()));
     }
+    run.stand_at(item);
     run.last = Some(Step {
         took: Took::Held,
         ids: vec![item.to_string()],
         label: format!("{} \u{b7} {title}", said(action, how)),
         approval: String::new(),
+        from: Some(item.to_string()),
     });
     run.held = Some(Held {
         item: item.to_string(),
@@ -503,6 +506,7 @@ pub(crate) fn settle(
         RpcOutcome::Err { .. } => {
             let sent = run.sent.remove(at);
             run.settled.retain(|(settled, _)| *settled != sent.item);
+            run.stand_at(&sent.item);
             state.core.request_publish();
             Vec::new()
         }

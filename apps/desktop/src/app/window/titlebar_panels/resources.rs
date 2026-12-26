@@ -1811,17 +1811,13 @@ impl GpuiTitlebarReadingPanel {
         if machine == ghostex_gx_core::LOCAL_MACHINE_ID
             && let Some(session_id) = row.session_id.clone()
         {
-            let closed = self
-                .main_app
-                .update_in(cx, |app, _window, cx| {
-                    app.close_gpui_titlebar_resource_session(&session_id, cx)
-                })
-                .unwrap_or(false);
-            if closed {
-                removed_ids.insert(row_id.clone());
-                expanded_keys.remove(&row_id);
-                cx.notify();
-            }
+            let panel = cx.weak_entity();
+            // Once this click is over: drawn inside the main window, the panel holds it.
+            defer_to_main_app(&self.main_app, cx, move |app, _window, cx| {
+                if app.close_gpui_titlebar_resource_session(&session_id, cx) {
+                    let _ = panel.update(cx, |panel, cx| panel.forget_closed_session(row_id, cx));
+                }
+            });
             return;
         }
         if let (Some(project_id), Some(session_id)) = (row.owner_project_id, row.owner_session_id) {
@@ -1830,6 +1826,20 @@ impl GpuiTitlebarReadingPanel {
             defer_to_main_app(&self.main_app, cx, move |app, _window, cx| {
                 app.close_resources_remote_session(&machine, &project_id, &session_id, cx);
             });
+            removed_ids.insert(row_id);
+            cx.notify();
+        }
+    }
+
+    /// The chat of `row_id` closed: its row goes.
+    fn forget_closed_session(&mut self, row_id: String, cx: &mut gpui::Context<Self>) {
+        if let GpuiTitlebarReadingPanelState::Resources {
+            removed_ids,
+            expanded_keys,
+            ..
+        } = &mut self.state
+        {
+            expanded_keys.remove(&row_id);
             removed_ids.insert(row_id);
             cx.notify();
         }

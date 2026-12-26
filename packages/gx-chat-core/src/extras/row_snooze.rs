@@ -86,6 +86,14 @@ pub fn choices(row: &Value) -> Value {
     super::work_cards::snooze_choices(json!({ "type": "snoozeQuestion", "id": id_of(row) }))
 }
 
+/// A suggestion card's Later: away until this time tomorrow, under Snoozed meanwhile.
+pub(super) fn later(row: &Value) -> Value {
+    json!({
+        "label": ghostex_gx_protocol::suggestion_types::LATER,
+        "command": { "type": "snoozeQuestion", "id": id_of(row), "hours": 24 },
+    })
+}
+
 /// Moves the rows put off here from `rows` to `snoozed` (when each comes back, the row), with
 /// their Unsnooze and the time left in the age's place.
 pub(super) fn split(

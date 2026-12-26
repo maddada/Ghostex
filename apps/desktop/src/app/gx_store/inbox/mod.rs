@@ -5,14 +5,15 @@
 //! A computer's list is read when its stream goes live and whenever its daemon announces
 //! `inboxChanged`. A click on a row leaves the list at once; gxserver waits out the Undo and sends
 //! the answer, so closing the app never loses it.
-//! Dismiss all is the exception (`dismiss_all.rs`).
+//! Several at once is the exception (`take_many.rs`).
 
 mod approvals;
 mod asked;
-mod dismiss_all;
+mod clear_all;
 mod machines;
 mod run;
 mod secret;
+mod take_many;
 
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -25,7 +26,7 @@ use serde_json::{Value, json};
 use web_time::{Duration, Instant};
 
 pub(crate) use asked::PageAsk;
-pub(crate) use dismiss_all::can_dismiss_all;
+pub(crate) use clear_all::{InboxSweep, can_read_pings, can_sweep, offered};
 pub(crate) use run::InboxWrite;
 
 use super::gx_rpc;
@@ -37,6 +38,9 @@ pub(crate) const UNDO: Duration = Duration::from_millis(5_000);
 /// How soon a list that could not be read is asked for again, and the longest it comes to wait.
 const RETRY_FIRST: Duration = Duration::from_secs(2);
 const RETRY_LONGEST: Duration = Duration::from_secs(60);
+
+/// Takes answers to deleted chats out of a computer's list, for good or until it is undone.
+const INBOX_REMOVE_ANSWERS: &str = "removeAnswers";
 
 /// Why nothing can go to a computer now.
 const OUT_OF_REACH: [&str; 2] = [
@@ -87,7 +91,7 @@ pub(crate) struct InboxHost {
     leaving: Vec<InboxItemRef>,
     asked: Vec<asked::AskedPage>,
     held: Vec<HeldInboxAnswer>,
-    dismissing: Vec<dismiss_all::Waiting>,
+    taking: Vec<take_many::Waiting>,
     run: Option<run::OpenRun>,
     /// The computers and whether each was online, as the last join saw them.
     machines: Vec<(MachineId, bool)>,
@@ -139,7 +143,7 @@ impl InboxHost {
         for project in list["projects"].as_array_mut().into_iter().flatten() {
             let project_id = project["projectId"].clone();
             let mut unread = 0;
-            for field in ["pings", "finished", "snoozed"] {
+            for field in ["pings", "finished", "snoozed", "suggestions"] {
                 let Some(rows) = project[field].as_array_mut() else {
                     continue;
                 };
@@ -425,7 +429,7 @@ impl GhostexGpuiApp {
     fn gx_store_let_go_of_held(&mut self, item: &InboxItemRef, left: &[InboxItemRef]) {
         let host = &mut self.gx_store.inbox;
         let mut over = Vec::new();
-        // A Dismiss all that still waits has sent none.
+        // Several at once that still wait have sent none.
         for held in (host.held.iter_mut()).filter(|held| !held.answers.is_empty()) {
             held.answers
                 .retain(|(_, own)| own != item && !left.contains(own));
@@ -457,7 +461,7 @@ impl GhostexGpuiApp {
             return;
         };
         let held = host.held.remove(held);
-        if host.forget_dismiss_all(id) {
+        if host.forget_many(id) {
             self.gx_store_join_inbox(cx);
             return;
         }
