@@ -175,12 +175,7 @@ pub(crate) fn hide_held_panel_window(window: &Window) {
 /// Reveals a held floating panel window once it has fitted itself: restores its window background
 /// (blur under glass, opaque without), its Windows DWM border, and its macOS shadow and full alpha.
 pub(crate) fn reveal_held_panel_window(window: &mut Window, border: gpui::Rgba) {
-    let background = if crate::app::helpers::window_glass_active() {
-        gpui::WindowBackgroundAppearance::Blurred
-    } else {
-        gpui::WindowBackgroundAppearance::Opaque
-    };
-    window.set_background_appearance(background);
+    window.set_background_appearance(crate::app::helpers::card_window_background());
     frame_app_modal_window(window, border);
     #[cfg(all(target_os = "macos", not(ghostex_web)))]
     {

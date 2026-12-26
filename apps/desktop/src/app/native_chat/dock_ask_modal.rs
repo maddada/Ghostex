@@ -29,11 +29,12 @@
 //! the same ask in a sheet (apps/mobile/app/src/chat/native/cards/WorkCards.tsx `DockRow`).
 //!
 //! CDXC:Coordinators 2026-11-16 DECISION:
-//! User, of the dock's question pop-up drawn as a near-opaque black panel: "make this more transparent like we did for other parts of the app pls it's not good now. the rename one is good example". Under window glass the panel takes the Rename dialog's material: its window blurs what is behind it and it paints only the app's frosted fill (`ChatAppearance::menu_surface`, the same `frosted_menu_fill` the form dialogs use) over that blur, in dark and light. It no longer paints the opaque page-top colour with the wallpaper and tint over it, which hid the blur. Glass off keeps the solid page colour.
+//! User, of the dock's question pop-up drawn as a near-opaque black panel: "make this more transparent like we did for other parts of the app pls it's not good now. the rename one is good example". Under window glass the panel takes the Rename dialog's material: its window blurs what is behind it and it paints only the app's frosted fill (`card_glass`, helpers/frozen_glass.rs, the same `frosted_menu_fill` coverage the form dialogs use) over that blur, in dark and light. On Linux and Windows the blur is a picture of the app taken as the panel opens (CDXC:AppModal 2026-12-26 there). It no longer paints the opaque page-top colour with the wallpaper and tint over it, which hid the blur. Glass off keeps the solid page colour.
 
 use super::chat_text_look::{PROSE_LINE_HEIGHT, PROSE_SIZE};
 use super::work_cards::OPENED_ROW_GAP;
 use super::{appearance::ChatAppearance, state::NativeChatView, transcript::text};
+use crate::app::helpers::CardGlass;
 use crate::app::native_chat::cursor::ChatCursor as _;
 use crate::app::window::page_band_geometry::{CONTROL_INSET, CONTROL_SIZE, TOP_BAND_HEIGHT};
 use crate::app::window::page_controls::{ControlGlass, control_button};
@@ -224,6 +225,8 @@ struct DockAskPanel {
     fit_attempts: Rc<Cell<u8>>,
     /// The Windows DWM border colour applied when the panel reveals.
     border: gpui::Rgba,
+    /// The app behind the panel, blurred as it opened; none where the system blurs behind it.
+    frozen: Option<crate::app::helpers::FrozenGlass>,
     /// The main window's height when the panel opened, which caps how tall it fits itself.
     main_height: f32,
     _chat: Subscription,
@@ -342,27 +345,53 @@ impl Render for DockAskPanel {
         let held = self.hold.get() == crate::app::window::popup_frame::PopupHold::Held;
         #[cfg(all(target_os = "macos", not(ghostex_web)))]
         if !held {
-            crate::app::helpers::apply_frosted_menu_blur(window);
+            let light = crate::app::helpers::chrome_uses_light_appearance();
+            crate::app::helpers::apply_card_blur(window, light);
         }
         let measured = self.measured.clone();
         let content = self.chat.update(cx, |chat, cx| {
             let glass = crate::app::helpers::window_glass_active_for(chat.main_window);
-            let p = ChatAppearance::current(&chat.snapshot).on_window_glass(glass);
+            let mut p = ChatAppearance::current(&chat.snapshot).on_window_glass(glass);
+            if glass {
+                p.muted = crate::app::window::native_modal_kit::card_grey_text(
+                    p.muted.into(),
+                    p.menu_opaque().into(),
+                    p.light,
+                )
+                .into();
+            }
             chat.dock_ask_panel(&p, measured, window, cx)
                 .map(|content| {
-                    // Under window glass the panel is the same frosted surface as the form dialogs
-                    // (the Rename dialog): the app's frosted fill over the window's own blur.
-                    let fill = glass.then(|| p.menu_surface());
-                    (content, p.light, p.font.clone(), fill)
+                    (
+                        content,
+                        p.light,
+                        p.font.clone(),
+                        glass.then(|| p.menu_opaque()),
+                    )
                 })
         });
-        let Some((content, light, font, glass_fill)) = content else {
+        let Some((content, light, font, color)) = content else {
             // Its row left the dock, or the panel is closing: nothing is left to show, so the
             // window goes with it. The backdrop is this window's own (its blur and picture), so a
             // panel with no ask removes itself here instead of waiting on the chat to close it;
             // an empty glass window must never stay over the chat.
             window.remove_window();
             return div().size_full().into_any_element();
+        };
+        // Under window glass the panel is the one card surface (helpers/frozen_glass.rs).
+        let glass = match color {
+            // The browser page keeps its solid menu colour.
+            Some(color) if cfg!(ghostex_web) => CardGlass::solid(color),
+            Some(color) => crate::app::helpers::card_glass(
+                self.frozen.as_ref(),
+                color,
+                px(0.0),
+                light,
+                crate::app::helpers::CardPlace::OwnWindow,
+            ),
+            None => CardGlass::solid(
+                gpui::rgb(if light { PAGE_TOP_LIGHT } else { PAGE_TOP_DARK }).into(),
+            ),
         };
         let chat = self.chat.clone();
         let press = self.chat.read(cx).board.dock_modal_press.clone();
@@ -408,13 +437,13 @@ impl Render for DockAskPanel {
             .flex_col()
             .overflow_hidden()
             .font_family(font)
+            .rounded(glass.radius)
             .bg(if held {
                 gpui::transparent_black()
             } else {
-                glass_fill.unwrap_or_else(|| {
-                    gpui::rgb(if light { PAGE_TOP_LIGHT } else { PAGE_TOP_DARK }).into()
-                })
+                glass.fill
             })
+            .children(glass.backdrop.filter(|_| !held))
             .when(held, |panel| panel.opacity(0.0))
             .on_key_down(move |event: &gpui::KeyDownEvent, _, cx| {
                 if event.keystroke.key == "escape" && !event.is_held {
@@ -423,6 +452,21 @@ impl Render for DockAskPanel {
                 }
             })
             .child(content)
+            .when(
+                cfg!(all(target_os = "linux", not(ghostex_web))) && !held,
+                |panel| {
+                    // The edge every dialog has there (CDXC:AppModal 2026-11-16 in
+                    // window/modal_window_frame.rs).
+                    panel.child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .rounded(glass.radius)
+                            .border_1()
+                            .border_color(self.border),
+                    )
+                },
+            )
             .child(self.fit_tracker())
             .into_any_element()
     }
@@ -601,26 +645,36 @@ impl NativeChatView {
         // The click arrives while the main window is mid-update: its frame is read in the deferred
         // pass (maximized.rs `sync_maximized_window`).
         cx.defer(move |cx| {
-            let Ok((bounds, popup_owner, main_height)) = main.update(cx, |_, window, cx| {
-                let content = super::child_window::content_bounds(window);
-                let area = if pane.size.width > px(0.0) {
-                    gpui::Bounds::new(content.origin + pane.origin, pane.size)
-                } else {
-                    content
-                };
-                let main_height = f32::from(content.size.height);
-                let width = px(PANEL_WIDTH * scale).min(area.size.width - px(32.0));
-                let open_height = initial_row
-                    .as_ref()
-                    .map(|row| estimated_panel_height(row, f32::from(width), scale, main_height))
-                    .unwrap_or(PANEL_OPEN_HEIGHT * scale);
-                let height = px(open_height).min(area.size.height - px(32.0));
-                (
-                    gpui::Bounds::centered_at(area.center(), gpui::size(width, height)),
-                    crate::app::window::popup_frame::PopupOwner::of(window, cx),
-                    main_height,
-                )
-            }) else {
+            let Ok((bounds, popup_owner, main_height, frozen)) =
+                main.update(cx, |_, window, cx| {
+                    let content = super::child_window::content_bounds(window);
+                    let area = if pane.size.width > px(0.0) {
+                        gpui::Bounds::new(content.origin + pane.origin, pane.size)
+                    } else {
+                        content
+                    };
+                    let main_height = f32::from(content.size.height);
+                    let width = px(PANEL_WIDTH * scale).min(area.size.width - px(32.0));
+                    let open_height = initial_row
+                        .as_ref()
+                        .map(|row| {
+                            estimated_panel_height(row, f32::from(width), scale, main_height)
+                        })
+                        .unwrap_or(PANEL_OPEN_HEIGHT * scale);
+                    let height = px(open_height).min(area.size.height - px(32.0));
+                    (
+                        gpui::Bounds::centered_at(area.center(), gpui::size(width, height)),
+                        crate::app::window::popup_frame::PopupOwner::of(window, cx),
+                        main_height,
+                        #[cfg(not(ghostex_web))]
+                        crate::app::ghostex_capture::own_window::freeze_behind_card_over(
+                            window, cx,
+                        ),
+                        #[cfg(ghostex_web)]
+                        None,
+                    )
+                })
+            else {
                 chat.update(cx, |this, _| this.board.dock_modal_opening = false);
                 return;
             };
@@ -713,6 +767,7 @@ impl NativeChatView {
                                 resizing_to: Rc::new(Cell::new(None)),
                                 fit_attempts: Rc::new(Cell::new(0)),
                                 border,
+                                frozen,
                                 main_height,
                                 _chat: observed,
                             }

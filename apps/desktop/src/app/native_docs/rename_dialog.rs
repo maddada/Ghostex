@@ -23,6 +23,8 @@ pub(crate) struct DocsRenameDialog {
     pub(crate) input: Entity<InputState>,
     pub(crate) error: Option<String>,
     pub(crate) renaming: bool,
+    /// The window behind the dialog, blurred as it opened (helpers/frozen_glass.rs).
+    frozen: Option<crate::app::helpers::FrozenGlass>,
     _subscription: Subscription,
 }
 
@@ -53,23 +55,36 @@ impl GhostexGpuiApp {
             },
         );
         super::actions::focus_and_select_all(&input, window);
+        let frozen = crate::app::ghostex_capture::own_window::freeze_shown_window(window);
         self.native_docs.rename_dialog = Some(DocsRenameDialog {
             path: path.to_string(),
             input,
             error: None,
             renaming: false,
+            frozen,
             _subscription: subscription,
         });
         self.native_docs_notify(cx);
     }
 
     pub(crate) fn native_docs_close_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.native_docs.rename_dialog.take().is_some() {
+        if self.native_docs_drop_rename_dialog(cx) {
             if let Some(focus) = self.native_docs.focus.clone() {
                 focus.focus(window, cx);
             }
             self.native_docs_notify(cx);
         }
+    }
+
+    /// Whether a dialog was open; its picture of the window goes with it.
+    fn native_docs_drop_rename_dialog(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(dialog) = self.native_docs.rename_dialog.take() else {
+            return false;
+        };
+        if let Some(frozen) = dialog.frozen {
+            frozen.forget(cx);
+        }
+        true
     }
 
     fn native_docs_rename_error(&mut self, error: &str, cx: &mut Context<Self>) {
@@ -181,7 +196,7 @@ impl GhostexGpuiApp {
                 this.native_docs_rename_error(&error, cx);
                 return;
             }
-            this.native_docs.rename_dialog = None;
+            this.native_docs_drop_rename_dialog(cx);
             this.native_docs_remap_paths(&path, &new_path, cx);
             this.native_docs_refresh(cx);
         });
@@ -194,8 +209,8 @@ impl GhostexGpuiApp {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let dialog = self.native_docs.rename_dialog.as_ref()?;
-        // The notice look: under glass Settings' frosted artwork (CDXC:AppModal 2026-12-26 on
-        // `ModalPalette::notice_on_glass`), glass off the solid palette.
+        // The notice look (CDXC:AppModal 2026-12-26 in helpers/frozen_glass.rs), glass off the solid
+        // palette.
         let p = self.gpui_native_notice_palette();
         let (input, error, renaming) =
             (dialog.input.clone(), dialog.error.clone(), dialog.renaming);
@@ -221,6 +236,21 @@ impl GhostexGpuiApp {
             |this: &mut Self, window, cx| this.native_docs_submit_rename(window, cx),
             cx,
         );
+        let glass = if p.glass {
+            crate::app::helpers::card_glass(
+                dialog.frozen.as_ref(),
+                hsla(p.solid_surface),
+                px(MODAL_RADIUS_SECTION),
+                p.light,
+                crate::app::helpers::CardPlace::InWindow,
+            )
+        } else {
+            crate::app::helpers::CardGlass {
+                fill: hsla(p.surface),
+                radius: px(MODAL_RADIUS_SECTION),
+                backdrop: None,
+            }
+        };
         let card = div()
             .id("docs-rename-dialog")
             .w(px(DIALOG_WIDTH))
@@ -231,11 +261,9 @@ impl GhostexGpuiApp {
             .p(px(MODAL_WINDOW_PADDING))
             .rounded(px(MODAL_RADIUS_SECTION))
             .relative()
-            .bg(hsla(p.surface))
-            .children(crate::app::helpers::art_window_glass_backdrop(
-                gpui::Corners::all(px(MODAL_RADIUS_SECTION)),
-                p.light,
-            ))
+            .rounded(glass.radius)
+            .bg(glass.fill)
+            .children(glass.backdrop)
             .border_1()
             .border_color(hsla(p.hairline))
             .shadow_xl()
