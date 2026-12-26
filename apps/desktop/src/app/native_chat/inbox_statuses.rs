@@ -304,7 +304,7 @@ impl NativeChatView {
             )
             // What clears or approves the section, folded or not (`dock_header_all`).
             .child(super::work_cards::dock_header_end(
-                if mark_all.is_object() {
+                if mark_all.is_object() || value["snoozeAll"].is_object() {
                     let button = super::inbox_pings::dock_header_all(
                         kind.mark,
                         match kind.ink {

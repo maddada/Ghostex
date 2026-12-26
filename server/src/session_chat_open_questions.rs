@@ -698,6 +698,8 @@ pub(crate) fn set_later(
     }
     write_until(&db, project_id, session_id, &until)?;
     crate::session_chat_queue::bump_inbox_version(project_id, session_id);
+    // The bell and the app icon count without what is snoozed.
+    crate::notification_feed::broadcast_notification_feed_changed(state);
     if let Some(at) = ends_at.filter(|at| !snooze::is_indefinite(*at)) {
         // Also after a restart, or when the computer slept through this timer.
         crate::session_snoozed_waits::wake_at(project_id, session_id, at);

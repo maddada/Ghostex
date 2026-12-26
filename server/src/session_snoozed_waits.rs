@@ -186,6 +186,7 @@ pub(crate) fn set(
 }
 
 fn show(state: &AppState, db: &Connection, project_id: &str, session_id: &str) {
+    crate::notification_feed::broadcast_notification_feed_changed(state);
     let repository = DomainRepository::new(db, state.metadata.server_id.as_str());
     let _ = crate::server::schedule_presentation_session_delta(
         state,

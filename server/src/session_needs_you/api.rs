@@ -1644,6 +1644,7 @@ pub(crate) fn route_board_answer(
             store::write(db, &project_id, &session_id, &record)?;
             crate::session_snoozed_waits::wake_at(&project_id, &session_id, back);
             changed(state, db, repository, &project_id, &session_id, &record);
+            crate::notification_feed::broadcast_notification_feed_changed(state);
             return Ok(Some(json!({ "item": tag, "snoozedUntil": until })));
         }
         "unsnooze" => {
@@ -1654,6 +1655,7 @@ pub(crate) fn route_board_answer(
             }
             store::write(db, &project_id, &session_id, &record)?;
             changed(state, db, repository, &project_id, &session_id, &record);
+            crate::notification_feed::broadcast_notification_feed_changed(state);
             return Ok(Some(json!({ "item": tag, "snoozedUntil": Value::Null })));
         }
         "restore" => {
