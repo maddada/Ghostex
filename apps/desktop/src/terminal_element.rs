@@ -4615,37 +4615,65 @@ fn undimmed_cell_colors(
     (fg, bg)
 }
 
-fn cell_text_run(cell: &SnapshotCell, fg: Rgb, len: usize, config: &TerminalFontConfig) -> TextRun {
-    let underline = match cell.underline {
-        CellUnderline::None => None,
-        // gpui underlines are plain or wavy; Double/Dotted/Dashed render as
-        // Single for now (P1e parity polish).
-        CellUnderline::Curly => Some(GpuiUnderlineStyle {
-            thickness: px(1.),
-            color: Some(rgb_to_hsla(cell.underline_color.unwrap_or(fg))),
-            wavy: true,
-        }),
-        CellUnderline::Single
-        | CellUnderline::Double
-        | CellUnderline::Dotted
-        | CellUnderline::Dashed => Some(GpuiUnderlineStyle {
-            thickness: px(1.),
-            color: Some(rgb_to_hsla(cell.underline_color.unwrap_or(fg))),
-            wavy: false,
-        }),
-    };
-    let strikethrough = cell.strikethrough.then(|| StrikethroughStyle {
-        thickness: px(1.),
-        color: Some(rgb_to_hsla(fg)),
-    });
-    TextRun {
-        len,
-        font: base_font(config, cell.bold, cell.italic),
-        color: rgb_to_hsla(fg),
-        // Backgrounds paint as merged quads, not text decorations.
-        background_color: None,
-        underline,
-        strikethrough,
+/// How a cell's text is drawn: cells that agree on it and touch become one text run.
+///
+/// CDXC:Terminal 2026-12-26 WHY:
+/// Small and `Copy` on purpose. A row used to build a whole `TextRun` for every cell just to compare it with the run before it, and a `TextRun` owns a `Font` (its name, features and fallbacks), so a full repaint cloned, compared and dropped one for each of its 10,000 cells. Now one is built per run.
+#[derive(Clone, Copy, PartialEq)]
+struct CellLook {
+    fg: Rgb,
+    weight: FontWeight,
+    italic: bool,
+    /// The colour, and whether it is wavy.
+    underline: Option<(Rgb, bool)>,
+    strikethrough: bool,
+}
+
+impl CellLook {
+    fn of(cell: &SnapshotCell, fg: Rgb, config: &TerminalFontConfig) -> Self {
+        let wavy = match cell.underline {
+            CellUnderline::None => None,
+            // gpui underlines are plain or wavy; Double/Dotted/Dashed render as
+            // Single for now (P1e parity polish).
+            CellUnderline::Curly => Some(true),
+            CellUnderline::Single
+            | CellUnderline::Double
+            | CellUnderline::Dotted
+            | CellUnderline::Dashed => Some(false),
+        };
+        Self {
+            fg,
+            weight: if cell.bold {
+                config.bold_weight
+            } else {
+                config.weight
+            },
+            italic: cell.italic,
+            underline: wavy.map(|wavy| (cell.underline_color.unwrap_or(fg), wavy)),
+            strikethrough: cell.strikethrough,
+        }
+    }
+
+    fn text_run(self, len: usize, config: &TerminalFontConfig) -> TextRun {
+        let color = rgb_to_hsla(self.fg);
+        let mut font = base_font(config, false, self.italic);
+        font.weight = self.weight;
+        TextRun {
+            len,
+            font,
+            color,
+            // Backgrounds paint as merged quads, not text decorations.
+            background_color: None,
+            underline: self.underline.map(|(color, wavy)| GpuiUnderlineStyle {
+                thickness: px(1.),
+                color: Some(rgb_to_hsla(color)),
+                wavy,
+            }),
+            strikethrough: self.strikethrough.then_some(StrikethroughStyle {
+                thickness: px(1.),
+                color: Some(color),
+            }),
+        }
     }
 }
 
@@ -4659,15 +4687,21 @@ fn cell_is_blank(cell: &SnapshotCell) -> bool {
             && !cell.strikethrough)
 }
 
-fn push_span(spans: &mut Vec<CellSpan>, col: u16, color: Hsla) {
-    if let Some(last) = spans.last_mut()
-        && last.color == color
-        && last.col + last.len == col
+/// `last` is the colour of the last span, so that only a new one is converted.
+fn push_span(spans: &mut Vec<CellSpan>, last: &mut Option<Rgb>, col: u16, color: Rgb) {
+    if *last == Some(color)
+        && let Some(span) = spans.last_mut()
+        && span.col + span.len == col
     {
-        last.len += 1;
+        span.len += 1;
         return;
     }
-    spans.push(CellSpan { col, len: 1, color });
+    *last = Some(color);
+    spans.push(CellSpan {
+        col,
+        len: 1,
+        color: rgb_to_hsla(color),
+    });
 }
 
 /// CDXC:Terminal 2026-09-28 WHY:
@@ -4675,10 +4709,15 @@ fn push_span(spans: &mut Vec<CellSpan>, col: u16, color: Hsla) {
 fn push_cell_graphics(
     ch: char,
     col: u16,
-    color: Hsla,
+    color: Rgb,
     metrics: CellMetrics,
     graphics: &mut Vec<(Bounds<Pixels>, Hsla)>,
 ) -> bool {
+    // Box drawing and block elements; everything else leaves here.
+    if !matches!(ch, '\u{2500}'..='\u{259f}') {
+        return false;
+    }
+    let color = rgb_to_hsla(color);
     let mut rect = |x: f32, y: f32, width: f32, height: f32| {
         graphics.push((
             Bounds::new(
@@ -4920,32 +4959,31 @@ fn build_row_layout(
     let mut overline_spans: Vec<CellSpan> = Vec::new();
     let mut runs: Vec<PositionedRun> = Vec::new();
     let mut graphics = Vec::new();
+    let (mut last_bg, mut last_overline) = (None, None);
 
     let mut batch_col: u16 = 0;
     let mut batch_cells: u16 = 0;
     let mut batch_text = String::new();
-    let mut batch_run: Option<TextRun> = None;
+    let mut batch_look: Option<CellLook> = None;
 
-    let flush = |batch_run: &mut Option<TextRun>,
-                 batch_text: &mut String,
-                 batch_col: u16,
+    // Shapes the batched cells, if any, and empties the batch.
+    let flush = |look: Option<CellLook>,
+                 text: &mut String,
+                 col: u16,
                  force_width: Option<Pixels>,
                  runs: &mut Vec<PositionedRun>,
                  window: &mut Window| {
-        let Some(mut run) = batch_run.take() else {
+        let Some(look) = look else {
             return;
         };
-        run.len = batch_text.len();
         let shaped = window.text_system().shape_line(
-            SharedString::from(std::mem::take(batch_text)),
+            SharedString::new(text.as_str()),
             config.size,
-            std::slice::from_ref(&run),
+            &[look.text_run(text.len(), config)],
             force_width,
         );
-        runs.push(PositionedRun {
-            col: batch_col,
-            shaped,
-        });
+        text.clear();
+        runs.push(PositionedRun { col, shaped });
     };
 
     for (col, cell) in row.cells.iter().enumerate() {
@@ -4961,10 +4999,10 @@ fn build_row_layout(
         // Spacer cells carry the wide char's style: include their background
         // so wide-cell backgrounds cover both columns, but never their text.
         if let Some(bg) = bg {
-            push_span(&mut bg_spans, col, rgb_to_hsla(bg));
+            push_span(&mut bg_spans, &mut last_bg, col, bg);
         }
         if cell.overline {
-            push_span(&mut overline_spans, col, rgb_to_hsla(fg));
+            push_span(&mut overline_spans, &mut last_overline, col, fg);
         }
         match cell.width {
             VtCellWide::SpacerTail | VtCellWide::SpacerHead => continue,
@@ -4973,83 +5011,27 @@ fn build_row_layout(
         if cell_is_blank(cell) {
             continue;
         }
+        let mut look = CellLook::of(cell, fg, config);
         // Broadcast mode: a masked cell draws one bullet per cell it covers (`broadcast_row_masks`).
-        if masked.is_some_and(|masked| masked.iter().any(|range| range.contains(&col))) {
-            let cells: u16 = if cell.width == VtCellWide::Wide { 2 } else { 1 };
-            let mut run = cell_text_run(cell, fg, 0, config);
-            run.underline = None;
-            run.strikethrough = None;
-            let appendable = batch_run.as_ref().is_some_and(|batch| {
-                batch.font == run.font
-                    && batch.color == run.color
-                    && batch.underline == run.underline
-                    && batch.strikethrough == run.strikethrough
-            }) && batch_col + batch_cells == col;
-            if !appendable {
-                flush(
-                    &mut batch_run,
-                    &mut batch_text,
-                    batch_col,
-                    Some(metrics.cell_width),
-                    &mut runs,
-                    window,
-                );
-                batch_col = col;
-                batch_cells = 0;
-                batch_run = Some(run);
-            }
-            for _ in 0..cells {
-                batch_text.push('•');
-            }
-            batch_cells += cells;
-            continue;
-        }
-        if cell.width == VtCellWide::Narrow
+        let masked = masked.is_some_and(|masked| masked.iter().any(|range| range.contains(&col)));
+        if masked {
+            look.underline = None;
+            look.strikethrough = false;
+        } else if cell.width == VtCellWide::Narrow
             && cell.combining.is_none()
-            && cell.underline == CellUnderline::None
-            && !cell.strikethrough
-            && push_cell_graphics(cell.base, col, rgb_to_hsla(fg), metrics, &mut graphics)
+            && look.underline.is_none()
+            && !look.strikethrough
+            && push_cell_graphics(cell.base, col, fg, metrics, &mut graphics)
         {
             continue;
         }
 
-        let mut cell_text = String::new();
-        cell_text.push(cell.base);
-        if let Some(combining) = &cell.combining {
-            cell_text.push_str(combining);
-        }
-        let run = cell_text_run(cell, fg, cell_text.len(), config);
-
-        if cell.width == VtCellWide::Wide {
-            // Wide glyphs take two columns; forced single-cell advance would
-            // misplace anything batched after them, so they run alone.
+        // Wide glyphs take two columns; forced single-cell advance would
+        // misplace anything batched after them, so they run alone.
+        let alone = cell.width == VtCellWide::Wide && !masked;
+        if alone || batch_look != Some(look) || batch_col + batch_cells != col {
             flush(
-                &mut batch_run,
-                &mut batch_text,
-                batch_col,
-                Some(metrics.cell_width),
-                &mut runs,
-                window,
-            );
-            let shaped = window.text_system().shape_line(
-                SharedString::from(cell_text),
-                config.size,
-                &[run],
-                None,
-            );
-            runs.push(PositionedRun { col, shaped });
-            continue;
-        }
-
-        let appendable = batch_run.as_ref().is_some_and(|batch| {
-            batch.font == run.font
-                && batch.color == run.color
-                && batch.underline == run.underline
-                && batch.strikethrough == run.strikethrough
-        }) && batch_col + batch_cells == col;
-        if !appendable {
-            flush(
-                &mut batch_run,
+                batch_look.take(),
                 &mut batch_text,
                 batch_col,
                 Some(metrics.cell_width),
@@ -5058,13 +5040,28 @@ fn build_row_layout(
             );
             batch_col = col;
             batch_cells = 0;
-            batch_run = Some(run);
         }
-        batch_text.push_str(&cell_text);
-        batch_cells += 1;
+        if masked {
+            let cells: u16 = if cell.width == VtCellWide::Wide { 2 } else { 1 };
+            for _ in 0..cells {
+                batch_text.push('•');
+            }
+            batch_cells += cells;
+        } else {
+            batch_text.push(cell.base);
+            if let Some(combining) = &cell.combining {
+                batch_text.push_str(combining);
+            }
+            batch_cells += 1;
+        }
+        if alone {
+            flush(Some(look), &mut batch_text, col, None, &mut runs, window);
+        } else {
+            batch_look = Some(look);
+        }
     }
     flush(
-        &mut batch_run,
+        batch_look,
         &mut batch_text,
         batch_col,
         Some(metrics.cell_width),
