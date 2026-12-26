@@ -48,7 +48,7 @@ Connect on (ghostex tailcat enable).
 
 Once this computer has an owner (the Ghostex app on one of your other computers, or a paired
 phone), the code prints at once, and each computer or phone that uses it shows here with its
-4-character PIN. Approve it in Ghostex on one of them, where it asks \"Let <it> connect to <this
+PIN. Approve it in Ghostex on one of them, where it asks \"Let <it> connect to <this
 computer>?\" with the same PIN; this terminal names them. You don't need this computer's screen.
 When this computer's only owner is its own Ghostex app, a computer that joins can be let in here
 instead (y). It gets the connection only, and signs in with your SSH login here; once it has, it

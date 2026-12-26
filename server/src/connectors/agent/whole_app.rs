@@ -238,6 +238,8 @@ pub(crate) fn asks_on_its_own(name: &str, description: &str, destructive: bool) 
     let has = |list: &[&str], word: &String| list.contains(&word.as_str());
     let lower = description.to_lowercase();
     destructive
+        // Sign-ins, identity checks and payments stay the user's (user, Q2992, 26 Dec).
+        || crate::server::names_person_step(&name.to_lowercase())
         || words(name).iter().any(|word| has(NAME_WORDS, word))
         || words(description)
             .iter()

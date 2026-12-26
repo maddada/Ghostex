@@ -1,5 +1,5 @@
 //! What agents ask gxserver itself for and only the user may allow (a higher daily limit of the
-//! cloud boxes): a blocked row at the top of the Inbox, with its answers on it, in the coordinator's
+//! cloud boxes), and the steps Autopilot held for them (server/src/autopilot/held.rs): a blocked row at the top of the Inbox, with its answers on it, in the coordinator's
 //! chat or the asking chat's own (server/src/owner_asks/, which holds the user's decision).
 //!
 //! The answer is the user's own click: the host gives it as this computer's owner or a paired phone
@@ -56,9 +56,12 @@ pub fn dock_rows(state: &ChatState) -> Vec<(i64, Value)> {
             let threads: Vec<&str> = (ask["threads"].as_array().into_iter().flatten())
                 .filter_map(Value::as_str)
                 .collect();
+            // The agent went on without a step Autopilot held, and the row asks nothing.
+            let held = ask["request"]["action"] == "autopilotHeldStep";
             let mut words = Vec::new();
             match threads.as_slice() {
                 [] => {}
+                _ if held => {}
                 [one] => words.push(format!("{one} waits for it.")),
                 [rest @ .., last] => {
                     words.push(format!("{} and {last} wait for it.", rest.join(", ")))
@@ -85,7 +88,11 @@ pub fn dock_rows(state: &ChatState) -> Vec<(i64, Value)> {
                 "key": format!("{ROW_KEY}{id}"),
                 "kind": KIND,
                 "status": "blocked",
-                "title": format!("{}?", text(ask, "title").trim_end_matches(['.', '?'])),
+                "title": if held {
+                    text(ask, "title").to_string()
+                } else {
+                    format!("{}?", text(ask, "title").trim_end_matches(['.', '?']))
+                },
                 "body": crate::questions::approval_text::markdown_plain(&words),
                 "preview": words,
                 "hasDetail": true,

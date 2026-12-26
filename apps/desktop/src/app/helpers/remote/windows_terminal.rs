@@ -2,6 +2,7 @@
 
 use crate::app::helpers::remote::ssh_process::*;
 use crate::app::helpers::remote::windows::*;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 use crate::prelude::*;
 
 fn windows_process_argument(argument: &str) -> String {

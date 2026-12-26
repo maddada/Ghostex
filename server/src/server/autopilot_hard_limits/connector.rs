@@ -11,12 +11,15 @@ use std::borrow::Cow;
 
 use serde_json::Value;
 
-use super::asked::{contains_any, NEVER};
+use super::asked::names_person_step;
 use crate::server::autopilot_command_phrases::{parts, PERSON_WORDS};
 
 /// The note `connectors/agent/calls.rs` (`card_input`) appends after a pretty-printed JSON block
 /// when long values were shortened.
 const SHORTENED_INPUT_NOTE: &str = "\n(Long values are shortened here; the call sends them whole.)";
+
+/// How the card of an Executor program starts (`connectors/agent/calls.rs`, `program_question`).
+const PROGRAM_CARD: &str = "Allow this agent to run a program through Executor? It can use ";
 
 /// Extra word phrases that mark an MCP/connector tool or slug as OAuth or connection setup.
 const CONNECTOR_NEVER_WORDS: [&[&str]; 10] = [
@@ -131,12 +134,16 @@ pub(super) fn is_connector_or_mcp(tool: &str) -> bool {
 /// so hard-limit checks (`POSTS`, `written_limits`, `word_limits`, `named_limits`) do not trigger
 /// on commands or service names quoted inside a Discord, Slack, email, issue or doc message body.
 /// Tool names, slugs, actions, URLs, non-prose values, argument keys, non-JSON blocks (such as
-/// Connectors card headers and Executor programs) and cut/invalid JSON stay intact.
+/// Connectors card headers) and cut/invalid JSON stay intact; an Executor program keeps what
+/// [`program_does`] gives.
 pub(super) fn strip_free_text<'a>(tool: &str, raw_text: &'a str) -> Cow<'a, str> {
     if !is_connector_or_mcp(tool) {
         return Cow::Borrowed(raw_text);
     }
     if tool == "connector" {
+        if let Some(does) = program_does(raw_text) {
+            return Cow::Owned(does);
+        }
         let mut changed = false;
         let blocks: Vec<Cow<'a, str>> = raw_text
             .split("\n\n")
@@ -263,9 +270,12 @@ pub(super) fn asks_never(tool: &str, raw_text: &str) -> bool {
 }
 
 /// Ghostex's Connectors approval card (`connectors/agent/calls.rs`): a header naming the tool(s)
-/// followed by zero or more `\n\n`-separated pretty-printed JSON inputs (or an Executor program's
-/// code, which is not JSON and is searched whole).
+/// followed by zero or more `\n\n`-separated pretty-printed JSON inputs, or an Executor program's
+/// code (see [`program_does`]).
 fn connector_card_asks_never(raw_text: &str) -> bool {
+    if let Some(does) = program_does(raw_text) {
+        return text_asks_never(&does);
+    }
     for block in raw_text.split("\n\n") {
         let candidate = block
             .trim()
@@ -282,6 +292,56 @@ fn connector_card_asks_never(raw_text: &str) -> bool {
         }
     }
     false
+}
+
+/// What the card of an Executor program says it does: its first line, which names every tool it
+/// can call, and the addresses its code holds. Where that line names an app's every tool, the names
+/// in the code too, since one of them may be the tool. `None` for any other card.
+///
+/// CDXC:Autopilot 2026-12-26 DECISION:
+/// User, after Autopilot refused a drawing twice because a made-up project in it said "Card payments are ready to try" ("i dont understand how copilot is blocking something.. usually it's there to allow stuff"), then "what u said above is good" to the Live page: what a step does counts, not the words in it. A program reaches nothing but the tools its card names (connectors/executor/paths.rs), so the texts and pictures its code carries are not searched for sign-in, payment, posting or git words.
+fn program_does(raw_text: &str) -> Option<String> {
+    let (header, code) = raw_text.split_once("\n\n")?;
+    let reach = header.strip_prefix(PROGRAM_CARD)?;
+    let mut does = header.to_string();
+    let mut add = |text: &str| {
+        does.push('\n');
+        does.push_str(text);
+    };
+    let any_tool = reach.starts_with("any tool in ") || reach.contains(", any tool in ");
+    let mut rest = code;
+    while let Some(at) = rest.find(['"', '\'', '`']) {
+        if any_tool {
+            add(&rest[..at]);
+        }
+        let quote = rest.as_bytes()[at] as char;
+        let inside = &rest[at + 1..];
+        let end = string_end(inside, quote);
+        let text = &inside[..end];
+        let address = text.starts_with("http://") || text.starts_with("https://");
+        if !text.contains(char::is_whitespace) && (address || (any_tool && !text.contains('<'))) {
+            add(text);
+        }
+        rest = inside.get(end + 1..).unwrap_or_default();
+    }
+    if any_tool {
+        add(rest);
+    }
+    Some(does)
+}
+
+/// Where the string ends that starts before `text`; its whole length when it is not closed.
+fn string_end(text: &str, quote: char) -> usize {
+    let mut escaped = false;
+    for (at, c) in text.char_indices() {
+        match c {
+            _ if escaped => escaped = false,
+            '\\' => escaped = true,
+            c if c == quote => return at,
+            _ => {}
+        }
+    }
+    text.len()
 }
 
 /// Walks a parsed JSON argument value, always checking every object key and every non-free-text
@@ -350,7 +410,7 @@ fn free_text_value_asks_never(value: &Value) -> bool {
 /// OAuth/connection setup, identity check or payment.
 fn text_asks_never(text: &str) -> bool {
     let lower = text.to_ascii_lowercase();
-    if contains_any(&lower, &NEVER) {
+    if names_person_step(&lower) {
         return true;
     }
     let words = parts(text);

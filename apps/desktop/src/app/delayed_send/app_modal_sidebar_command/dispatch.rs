@@ -5,9 +5,6 @@ use gpui::Window;
 use crate::app::core::*;
 use crate::app::helpers::agents_hub::open_targets::*;
 use crate::app::helpers::titlebar::urls_and_sessions::*;
-use crate::app::window::agent_update_password_modal::*;
-use crate::app::window::hey_ghostex_setup_modal::*;
-use crate::prelude::*;
 use crate::shared_settings;
 
 impl GhostexGpuiApp {

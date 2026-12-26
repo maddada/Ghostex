@@ -103,6 +103,7 @@ pub(crate) mod focus;
 pub(crate) mod focused_chat_hotkeys;
 pub(crate) mod freefall;
 pub(crate) mod ghostex_capture;
+pub(crate) mod gx_air;
 pub(crate) mod gx_chat;
 pub(crate) mod gx_store;
 pub(crate) mod hey_ghostex;

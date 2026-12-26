@@ -21,7 +21,6 @@ use crate::app::helpers::remote::windows::*;
 #[cfg(windows)]
 use crate::app::helpers::remote::windows_client::*;
 use crate::app::model::terminal_clipboard::*;
-use crate::app::window::agent_update_password_modal::*;
 use crate::prelude::*;
 
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]

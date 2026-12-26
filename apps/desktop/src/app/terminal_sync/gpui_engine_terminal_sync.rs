@@ -10,6 +10,7 @@ use gpui::AppContext as _;
 use crate::app::actions::*;
 use crate::app::consts::*;
 use crate::app::core::*;
+#[cfg(target_os = "macos")]
 use crate::app::helpers::os_cli::keyboard_router::*;
 use crate::app::helpers::os_cli::notifications::*;
 use crate::app::helpers::project::colors::*;
@@ -23,17 +24,15 @@ use crate::app::model::local_workspace_attach::*;
 use crate::app::model::runtime_state::*;
 use crate::app::model::terminal_session_state::*;
 use crate::app::model::terminal_surface_lifecycle::*;
-use crate::app::terminal_sync::gpui_engine_terminal_viewers::*;
-use crate::app::window::agent_update_password_modal::*;
-use crate::app::window::hey_ghostex_setup_modal::*;
 use crate::prelude::*;
 use crate::shared_settings;
 use crate::support_logs;
-use crate::support_logs::*;
 use crate::terminal_element;
+#[cfg(target_os = "macos")]
 use crate::terminal_ghostty_surface;
 use crate::terminal_gpui_engine;
 use crate::terminal_model;
+#[cfg(target_os = "windows")]
 use crate::windows_terminal_backend;
 
 /// The terminal engine's config file and the settings that shape every terminal: colours, font, scrollback. `None` when the file can't be read.

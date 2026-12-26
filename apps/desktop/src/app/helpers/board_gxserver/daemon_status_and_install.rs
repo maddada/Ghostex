@@ -17,7 +17,6 @@ use crate::app::helpers::source_server::*;
 use crate::component_store;
 use crate::prelude::*;
 use crate::support_logs;
-use crate::support_logs::*;
 
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub(crate) fn gpui_on_demand_gxserver_asset_key(

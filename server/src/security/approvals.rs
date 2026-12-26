@@ -16,6 +16,7 @@ pub use ghostex_gx_protocol::approval::{expired_message, GONE_MESSAGE};
 use ghostex_gx_protocol::approval::{
     ApprovalChoice, ApprovalRequest, ApprovalRequester, ApprovalStatus, MeshChange, SensitiveAction,
 };
+use ghostex_gx_protocol::pairing::short_pairing_pin;
 use rand::Rng;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -26,7 +27,7 @@ use super::{approver_keys::ApproverKeyError, Principal};
 /// How long a request waits for the owner.
 pub const PENDING_TTL_MS: u64 = 10 * 60 * 1000;
 /// How long a PIN-verified pairing or owner-key request waits (CDXC:Security 2026-12-17, Q1837:
-/// tightened from 10 minutes to 3 minutes alongside 4-character PINs).
+/// tightened from 10 minutes to 3 minutes alongside PINs).
 pub const PAIRING_PENDING_TTL_MS: u64 = 3 * 60 * 1000;
 /// How long an approval stays spendable once signed.
 pub const APPROVED_TTL_MS: u64 = 2 * 60 * 1000;
@@ -57,7 +58,7 @@ pub struct ActionRequest {
     pub replaces: Option<String>,
     /// The request's nonce when the asker made it ([`ActionRequest::nonce`]); random otherwise.
     pub nonce: Option<String>,
-    /// 4-character match PIN shown on both screens (CDXC:Security 2026-12-17, Q1837).
+    /// The match PIN as the device that asks shows it.
     pub pin: Option<String>,
     /// What a phone asks to change in the mesh, for the app's card.
     pub mesh_change: Option<MeshChange>,
@@ -124,10 +125,22 @@ impl ActionRequest {
         self
     }
 
-    /// Sets the 4-character match PIN shown on both screens.
+    /// Sets the match PIN, as the device that asks shows it.
     pub fn pin(mut self, pin: impl Into<String>) -> Self {
         self.pin = Some(pin.into());
         self
+    }
+
+    /// [`ApprovalRequest::pin`]: what an app that knows four characters shows.
+    pub fn short_pin(&self) -> Option<String> {
+        self.pin
+            .as_deref()
+            .map(|pin| short_pairing_pin(pin).to_string())
+    }
+
+    /// [`ApprovalRequest::full_pin`]: only when the device that asks shows all of it.
+    pub fn full_pin(&self) -> Option<String> {
+        self.pin.clone().filter(|pin| short_pairing_pin(pin) != pin)
     }
 
     /// The request gets `nonce` (random, made by the asker), which words on its card come from.
@@ -436,7 +449,8 @@ impl ApprovalStore {
             replaced_by: None,
             decided_by_kind: None,
             decided_understanding: Vec::new(),
-            pin: action.pin.clone(),
+            pin: action.short_pin(),
+            full_pin: action.full_pin(),
             mesh_change: action.mesh_change.clone(),
             phone_answers_until_ms: action.phone_answers_until_ms,
             choices: action.choices.clone(),

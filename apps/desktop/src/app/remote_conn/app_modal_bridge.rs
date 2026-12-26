@@ -19,9 +19,7 @@ use crate::app::model::focus_and_keyboard::*;
 use crate::app::model::terminal_mount_slots::*;
 use crate::app::model::titlebar_mode::*;
 use crate::app::model::workspace_tree::*;
-use crate::prelude::*;
 use crate::support_logs;
-use crate::support_logs::*;
 
 thread_local! {
     /// Dialogs asked for while another app was frontmost (`open_app_modal_from_bridge`).

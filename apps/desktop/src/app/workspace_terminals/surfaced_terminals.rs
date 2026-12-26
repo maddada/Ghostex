@@ -262,13 +262,19 @@ impl GhostexGpuiApp {
         time the user switched away from it.
         */
         let mut states = self.project_view_states_by_project.clone();
-        if let Some(project_id) = self.agents_workspace_project_id.clone() {
+        if let Some(project_id) = self.agents_workspace_project_id.clone()
+            && !self.gx_air_on()
+        {
             states.insert(project_id, self.current_project_view_state());
         }
         states
     }
 
+    /// CDXC:GxAir 2026-12-26 WHY: Gx Air opens no views, so while it shows, the views on screen say nothing about a project: each project's stay as Gx Max left them, and none is opened by a project switch.
     pub(crate) fn capture_outgoing_project_view_state(&mut self) {
+        if self.gx_air_on() {
+            return;
+        }
         self.capture_view_pane_layout();
         if let Some(project_id) = self.agents_workspace_project_id.clone() {
             let state = self.current_project_view_state();
@@ -287,6 +293,14 @@ impl GhostexGpuiApp {
         and how wide its sessions column is beside it.
         */
         self.pending_project_view_restore = None;
+        if self.gx_air_on() {
+            self.active_mode = TitlebarMode::Agents;
+            self.view_panel_picker_open = false;
+            self.view_panel_maximized = false;
+            self.focus_default_surface_for_active_mode(cx);
+            self.update_active_mode_cef_child_visibility(cx);
+            return;
+        }
         let Some(state) = self
             .agents_workspace_project_id
             .as_ref()

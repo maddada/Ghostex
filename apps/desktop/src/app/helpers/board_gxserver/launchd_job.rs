@@ -10,9 +10,11 @@ use std::{
 
 use crate::app::helpers::board_gxserver::gxserver_health_and_daemon::*;
 use crate::app::helpers::os_cli::command_exec::*;
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 use crate::app::window::agent_update_password_modal::*;
 use crate::prelude::*;
 use crate::support_logs;
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 use crate::support_logs::*;
 
 /// What `launchctl print gui/<uid>/<label>` reports for the gxserver job.

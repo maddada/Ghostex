@@ -9,7 +9,8 @@ use ghostex_gx_protocol::approval::{
 };
 use ghostex_gx_protocol::pairing::{
     device_token_renew_payload, pairing_match_pin, pairing_match_words, pairing_pin_input,
-    pairing_status_payload, pairing_words_input, DeviceKey, PairingStatus, DEVICE_KEY_ALGORITHM,
+    pairing_status_payload, pairing_words_input, pin_for_asker, DeviceKey, PairingStatus,
+    DEVICE_KEY_ALGORITHM,
 };
 use rusqlite::Connection;
 use serde::Deserialize;
@@ -172,10 +173,13 @@ pub struct PairDeviceParams {
     /// server id. Phones never send it, and a phone's is dropped.
     #[serde(default)]
     pub server_link: Option<ServerLinkAsk>,
-    /// True when the calling phone or computer displays 4-character match PINs (CDXC:Security
-    /// 2026-12-17, Q1837). Legacy 11.2.1+ phones omit this and continue using match words.
+    /// True when the calling phone or computer displays match PINs, of four characters at least.
+    /// Legacy 11.2.1+ phones omit this and continue using match words.
     #[serde(default)]
     pub supports_pin: bool,
+    /// It displays all six (CDXC:Security 2026-12-26 DECISION in packages/gx-protocol/src/pairing.rs).
+    #[serde(default)]
+    pub supports_full_pin: bool,
 }
 
 /// What a computer asking for a server link says about itself.
@@ -347,6 +351,7 @@ pub fn parse_pair_device_params(body: &Value) -> Result<PairDeviceParams, PairDe
             PairingDeviceKind::Computer => None,
         },
         supports_pin: params.supports_pin,
+        supports_full_pin: params.supports_full_pin,
     })
 }
 
@@ -403,10 +408,19 @@ pub fn match_words(nonce: &str, device_public_key: &str) -> Vec<String> {
         .collect()
 }
 
-/// The 4-character alphanumeric match PIN for a nonce and a device public key (Q1837).
+/// The match PIN for a nonce and a device public key.
 pub fn match_pin(nonce: &str, device_public_key: &str) -> String {
     let digest = Sha256::digest(pairing_pin_input(nonce, device_public_key));
     pairing_match_pin(&digest)
+}
+
+/// [`match_pin`], as long as the device that asks shows it (four where it shows only words, which
+/// is then never shown).
+fn asker_pin(params: &PairDeviceParams, nonce: &str, device_public_key: &str) -> String {
+    let pin = match_pin(nonce, device_public_key);
+    pin_for_asker(&pin, true, params.supports_full_pin)
+        .unwrap_or_default()
+        .to_string()
 }
 
 /// Checks a device key's ASN.1 DER P-256 signature (base64) over `payload`.
@@ -439,7 +453,7 @@ fn approval_action(
     approver_key_id: Option<&str>,
     over_ssh: bool,
 ) -> ActionRequest {
-    let use_pin = params.supports_pin;
+    let use_pin = params.supports_pin || params.supports_full_pin;
     let check_phrase = if use_pin {
         format!("PIN: {pin}")
     } else {
@@ -666,7 +680,7 @@ pub fn begin_pairing(
     }
 
     let pending_id = format!("pd_{}", uuid::Uuid::new_v4().simple());
-    let pin = match_pin(&params.secret, &device_key.public_key);
+    let pin = asker_pin(&params, &params.secret, &device_key.public_key);
     let words = match_words(&params.secret, &device_key.public_key);
     let key_id = approver_key_id(&device_key_bytes);
     let mut action = approval_action(
@@ -891,12 +905,17 @@ pub fn begin_ssh_pairing(
         if let Some(pending) = pairing_runtime
             .waiting_over_ssh(&device_key.public_key, now)
             // A request for Easy Connect too is another request than one without it, and so is one that
-            // shows a PIN where the waiting one shows words (its phone updated meanwhile): the card
-            // already on this computer keeps what it was made with.
+            // shows another PIN, or one where the waiting one shows words (its phone updated
+            // meanwhile): the card already on this computer keeps what it was made with.
             .filter(|pending| {
                 pending.tailcat_client_key == params.tailcat_client_key
                     && pending.ssh_public_key == params.ssh_public_key
-                    && pending.pin.is_some() == params.supports_pin
+                    && pending.pin.as_deref()
+                        == pin_for_asker(
+                            &match_pin(&pending.nonce, &pending.device_key.public_key),
+                            params.supports_pin,
+                            params.supports_full_pin,
+                        )
             })
         {
             let still_waiting = security
@@ -905,9 +924,9 @@ pub fn begin_ssh_pairing(
                 .is_some_and(|request| request.status == ApprovalStatus::Pending);
             if still_waiting && !pending.nonce.is_empty() {
                 let identity = read_remote_access_identity()?;
-                let pin = pending
-                    .pin
-                    .unwrap_or_else(|| match_pin(&pending.nonce, &pending.device_key.public_key));
+                let pin = pending.pin.unwrap_or_else(|| {
+                    asker_pin(&params, &pending.nonce, &pending.device_key.public_key)
+                });
                 return Ok(SshPairingStarted {
                     started: PairingStarted {
                         pending_id: pending.id,
@@ -982,7 +1001,7 @@ pub fn begin_ssh_pairing(
     rand::Rng::fill_bytes(&mut rand::rng(), &mut nonce_bytes);
     let nonce = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(nonce_bytes);
     let pending_id = format!("pd_{}", uuid::Uuid::new_v4().simple());
-    let pin = match_pin(&nonce, &device_key.public_key);
+    let pin = asker_pin(&params, &nonce, &device_key.public_key);
     let words = match_words(&nonce, &device_key.public_key);
     let key_id = approver_key_id(&device_key_bytes);
     let action = approval_action(

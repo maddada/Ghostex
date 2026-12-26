@@ -89,7 +89,7 @@ pub(crate) struct NoticeModalPairing {
     /// "iPhone", "Android", "phone" or "computer".
     pub(crate) kind_label: String,
     pub(crate) phone: bool,
-    /// 4-character verification PIN (replaces word codes); `None` only for older peers.
+    /// The match PIN (replaces word codes); `None` only for older peers.
     pub(crate) pin: Option<String>,
     pub(crate) words: Vec<String>,
     /// The one line under the PIN/words: "Approve only if m7-arch shows the same PIN."
@@ -823,7 +823,7 @@ mod tests {
                 name: String::new(),
                 kind_label: String::new(),
                 phone: false,
-                pin: Some("K7M4".to_string()),
+                pin: Some("K7M4QX".to_string()),
                 words: Vec::new(),
                 check: "Approve only if m7-arch shows the same PIN.".to_string(),
             }),

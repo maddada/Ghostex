@@ -66,6 +66,9 @@ open_string_enum! {
         AutopilotAnswerApprovals => "autopilotAnswerApprovals",
         /// Lift or raise Autopilot's hard limits.
         AutopilotLiftLimits => "autopilotLiftLimits",
+        /// Let an agent do one step Autopilot held, once (server/src/autopilot/held.rs). gxserver
+        /// makes the request itself, and lets the step through the moment it is approved.
+        AutopilotHeldStep => "autopilotHeldStep",
         // GBots
         /// Turn GBots on.
         GbotsEnable => "gbotsEnable",
@@ -405,6 +408,11 @@ pub struct ApprovalChoice {
 }
 
 impl ApprovalRequest {
+    /// The match PIN its card shows, as the device that asks shows it.
+    pub fn shown_pin(&self) -> Option<&str> {
+        self.full_pin.as_deref().or(self.pin.as_deref())
+    }
+
     /// The words of the yes it got (or is getting), where its card has more than one.
     pub fn decided_label(&self) -> Option<&str> {
         match &self.decided_choice {
@@ -482,10 +490,14 @@ pub struct ApprovalRequest {
     /// An app that sent nothing showed gxserver's older wording.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub decided_understanding: Vec<String>,
-    /// 4-character match PIN shown on both screens (CDXC:Security 2026-12-17, Q1837). Optional on
-    /// the wire so older phones (11.2.1+) ignore it cleanly and sign the same payload.
+    /// The match PIN's first four characters: all of it for an app from 13.7.0 until the PIN of
+    /// six, which takes no other length. Optional on the wire so older phones (11.2.1+) ignore it
+    /// cleanly and sign the same payload. Read [`ApprovalRequest::shown_pin`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pin: Option<String>,
+    /// The whole match PIN, when the device that asks shows six characters. Older apps ignore it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub full_pin: Option<String>,
     /// The change a phone asks for in the mesh ([`SensitiveAction::MeshChange`]). Older apps
     /// ignore it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -664,7 +676,10 @@ impl SensitiveAction {
     /// gxserver makes the change itself at the owner's click, so an approval of it is never handed
     /// to the asker to spend, and only the app or a paired phone gives it.
     pub fn is_made_on_approval(&self) -> bool {
-        matches!(self, Self::RaiseCloudLimit | Self::UseCloudBoxes)
+        matches!(
+            self,
+            Self::RaiseCloudLimit | Self::UseCloudBoxes | Self::AutopilotHeldStep
+        )
     }
 }
 
@@ -739,13 +754,13 @@ pub const OWNER_KEY_WORDS_DOMAIN: &str = "ghostex-owner-key-words-v1";
 /// First line of what [`owner_key_pin`] hashes (CDXC:Security 2026-12-17, Q1837).
 pub const OWNER_KEY_PIN_DOMAIN: &str = "ghostex-owner-key-pin-v1";
 
-/// What an "act as you" request's 4-character PIN comes from: the request's own `nonce` and the
+/// What an "act as you" request's PIN comes from: the request's own `nonce` and the
 /// key's `keyId`. Hash with SHA-256 and pass the digest to [`owner_key_pin`].
 pub fn owner_key_pin_input(request_nonce: &str, key_id: &str) -> Vec<u8> {
     format!("{OWNER_KEY_PIN_DOMAIN}\n{request_nonce}\n{key_id}").into_bytes()
 }
 
-/// The 4-character PIN of an "act as you" request, from the SHA-256 digest of
+/// The PIN of an "act as you" request, from the SHA-256 digest of
 /// [`owner_key_pin_input`].
 pub fn owner_key_pin(digest: &[u8]) -> String {
     crate::pairing::pairing_match_pin(digest)

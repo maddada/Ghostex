@@ -29,6 +29,7 @@ use crate::app::model::terminal_session_state::*;
 use crate::app::model::workspace_tree::*;
 use crate::cef;
 use crate::shared_settings;
+#[cfg(target_os = "macos")]
 use crate::terminal_ghostty_surface;
 
 static SHOW_ACTIVE_PANE_OUTLINE: std::sync::atomic::AtomicBool =

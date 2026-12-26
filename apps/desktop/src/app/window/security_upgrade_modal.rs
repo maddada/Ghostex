@@ -88,7 +88,7 @@ pub(crate) struct SecurityNoticeRow {
     /// "iPhone · used 2 hours ago", "Mac · connected today".
     pub(crate) detail: String,
     pub(crate) status: SecurityNoticeRowStatus,
-    /// A `Pending` phone's 4-character PIN (or legacy words), and its approval request.
+    /// A `Pending` phone's PIN (or legacy words), and its approval request.
     pub(crate) pin: Option<String>,
     pub(crate) words: Vec<String>,
     pub(crate) approval_id: Option<String>,
@@ -1038,7 +1038,7 @@ impl GpuiSecurityUpgradeModalWindow {
             NoticeDevice::SshPhone => self
                 .panel()
                 .child(self.centered(
-                    "Open Ghostex on the phone. It asks to pair with this computer and shows a 4-character PIN.",
+                    "Open Ghostex on the phone. It asks to pair with this computer and shows a PIN.",
                 ))
                 .child(self.note("Waiting for the phone\u{2026}"))
                 .child(self.note(

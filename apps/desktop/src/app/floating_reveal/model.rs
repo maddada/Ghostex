@@ -333,6 +333,10 @@ impl GhostexGpuiApp {
     /// collapsed the rail's glass reaches under them as a tab the work area's corner steps around
     /// (`work_area_card_notch`). Never in full screen, where the window shows no lights.
     pub(crate) fn window_lights_in_rail(&self) -> bool {
+        #[cfg(not(ghostex_web))]
+        if self.gx_air_on() {
+            return false;
+        }
         cfg!(all(target_os = "macos", not(ghostex_web))) && self.window_controls_reserved()
     }
 

@@ -97,6 +97,7 @@ impl GpuiVisualPageModalWindow {
             copy_reference: self.page_id.is_some(),
             starred: self.star_state(),
             light: self.page_theme.map(|theme| theme == "light"),
+            reload: true,
         }
     }
 
@@ -360,7 +361,8 @@ impl GpuiVisualPageModalWindow {
             | PageAction::Unstar
             | PageAction::CopyReference
             | PageAction::Light
-            | PageAction::Dark => self.dismiss_more_menu(cx),
+            | PageAction::Dark
+            | PageAction::Reload => self.dismiss_more_menu(cx),
             _ => self.close_more_menu(cx),
         }
         match action {
@@ -426,6 +428,7 @@ impl GpuiVisualPageModalWindow {
             PageAction::Dismiss => self.dismiss_page(cx),
             PageAction::Star | PageAction::Unstar => self.star_page(cx),
             PageAction::Light | PageAction::Dark => self.switch_page_theme(cx),
+            PageAction::Reload => self.reload_page(cx),
             PageAction::Snooze | PageAction::More => {}
         }
     }

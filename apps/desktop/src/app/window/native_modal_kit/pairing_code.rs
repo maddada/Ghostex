@@ -31,8 +31,8 @@ pub(crate) enum CodeSize {
 /// A box's width and height, its text's size and line, and the gap between two boxes.
 fn box_size(size: CodeSize, characters: usize) -> (f32, f32, f32, f32, f32) {
     match size {
-        // Two groups of four fit the same window as one.
-        CodeSize::Big if characters > 4 => (44.0, 56.0, 26.0, 32.0, 6.0),
+        // Two groups of three fit the same window as four characters.
+        CodeSize::Big if characters > 4 => (50.0, 58.0, 27.0, 33.0, 7.0),
         CodeSize::Big => (64.0, 64.0, 28.0, 34.0, 10.0),
         CodeSize::Row => (36.0, 42.0, 20.0, 24.0, 6.0),
         CodeSize::Small => (22.0, 26.0, 14.0, 18.0, 4.0),
@@ -70,11 +70,12 @@ pub(crate) fn own_ask_is_pin(shown: &str) -> bool {
     shown.split_whitespace().count() == 1
 }
 
-/// One box for each character of `pin`, in groups of four. Broadcast mode shows dots.
+/// One box for each character of `pin`, six of them in two groups. Broadcast mode shows dots.
 pub(crate) fn pairing_pin(p: &ModalPalette, pin: &str, size: CodeSize) -> AnyElement {
     let hidden = crate::app::screenshot_mode::screenshot_mode_on();
     let characters: Vec<char> = pin.trim().chars().collect();
     let (width, height, text, line, gap) = box_size(size, characters.len());
+    let group = if characters.len() > 4 { 3 } else { 4 };
     let label = if hidden {
         "PIN hidden in Broadcast mode".to_string()
     } else {
@@ -98,7 +99,9 @@ pub(crate) fn pairing_pin(p: &ModalPalette, pin: &str, size: CodeSize) -> AnyEle
                         .flex_shrink(1.)
                         .min_w_0()
                         .h(px(height))
-                        .when(index > 0 && index % 4 == 0, |tile| tile.ml(px(gap * 2.0)))
+                        .when(index > 0 && index % group == 0, |tile| {
+                            tile.ml(px(gap * 2.0))
+                        })
                         .flex()
                         .items_center()
                         .justify_center()

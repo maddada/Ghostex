@@ -4,8 +4,8 @@
 // move, no logic changes).
 
 use crate::app::helpers::board_gxserver::project_board_images::*;
-use crate::app::window::agent_update_password_modal::*;
 use crate::prelude::*;
+#[cfg(target_os = "windows")]
 use crate::windows_terminal_backend;
 
 /*

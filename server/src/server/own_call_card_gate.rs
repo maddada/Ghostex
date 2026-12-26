@@ -34,12 +34,12 @@ pub(super) fn refusal(
         }),
         _ => false,
     };
-    // Its buttons are Approve, Always allow and Deny, answered by position.
+    // Its buttons are answered by position, and only Deny is an agent's to press.
     let approves = params
         .get("selections")
         .and_then(|selections| selections.pointer("/0/indices/0"))
         .and_then(Value::as_u64)
-        .is_some_and(|picked| picked < 2);
+        .is_some_and(|picked| crate::connectors::card_button_allows(project, session, picked));
     (own && approves && crate::connectors::has_waiting_card(project, session))
         .then_some(NOT_YOUR_OWN)
 }

@@ -340,6 +340,7 @@ impl GhostexGpuiApp {
         the incoming model, so it can never normalize away another project's
         split branches or delete its shell sessions.
         */
+        self.gx_air_show_whole_split();
         let outgoing_state = agents_workspace_project_state_to_shell_state_json(
             &self.agents_workspace,
             self.agents_workspace_project_id.as_deref(),

@@ -10,6 +10,7 @@ use gpui::Window;
 
 use crate::app::core::*;
 use crate::app::helpers::agents_hub::agent_hook_status::*;
+#[cfg(target_os = "macos")]
 use crate::app::helpers::os_cli::keyboard_router::*;
 use crate::app::helpers::project::terminal_state_types::*;
 use crate::app::helpers::titlebar::urls_and_sessions::*;

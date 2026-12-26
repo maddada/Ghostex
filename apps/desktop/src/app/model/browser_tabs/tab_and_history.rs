@@ -1,7 +1,6 @@
 use crate::app::consts::*;
 use crate::app::model::browser_tabs::runtime_policy::*;
 use crate::app::model::browser_tabs::types::*;
-use crate::prelude::*;
 
 impl BrowserNavigationHistory {
     pub(crate) fn empty() -> Self {

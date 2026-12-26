@@ -8,7 +8,7 @@ use crate::app::helpers::os_cli::source_code_server_port_holder::*;
 use crate::app::helpers::remote::source_code_server::*;
 use crate::app::helpers::source_server::*;
 use crate::app::model::runtime_state::*;
-use crate::prelude::*;
+#[cfg(target_os = "windows")]
 use crate::windows_terminal_backend;
 
 /// CDXC:CodeEditor 2026-10-16 WHY:
