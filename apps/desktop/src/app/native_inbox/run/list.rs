@@ -599,35 +599,45 @@ impl InboxPage {
                 }
             })),
         })
-        .child(if hovered && restores.is_ok() {
-            // The key works on the row that is open.
-            let keys = match run.looking() && run.current() == Some(&InboxStepId(key.clone())) {
-                true => key_of("catchUpRead"),
-                false => String::new(),
-            };
-            h_flex()
-                .flex_shrink_0()
-                .min_w(at(28.0))
-                .justify_end()
-                .child(
-                    icon_button_saying(
-                        format!("inbox-run-restore-{key}"),
-                        "titlebar/arrow-back-up.svg",
-                        label,
-                        (tip, keys),
-                        gpui_component::Placement::Bottom,
-                        p,
-                    )
-                    .size(at(24.0))
-                    .mr(at(-4.0))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        cx.stop_propagation();
-                        this.restore_run_item(key.clone(), cx);
-                    })),
+        // The age keeps its room under Restore, so the title does not move.
+        .child({
+            let restores = hovered && restores.is_ok();
+            let button = restores.then(|| {
+                // The key works on the row that is open.
+                let keys = match run.looking() && run.current() == Some(&InboxStepId(key.clone())) {
+                    true => key_of("catchUpRead"),
+                    false => String::new(),
+                };
+                let button = icon_button_saying(
+                    format!("inbox-run-restore-{key}"),
+                    "titlebar/arrow-back-up.svg",
+                    label,
+                    (tip, keys),
+                    gpui_component::Placement::Bottom,
+                    p,
                 )
-                .into_any_element()
-        } else {
-            row_age(entry.row["at"].as_i64(), p)
+                .size(at(24.0))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.restore_run_item(key.clone(), cx);
+                }));
+                h_flex()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .right(at(-4.0))
+                    .child(button)
+            });
+            h_flex()
+                .relative()
+                .flex_shrink_0()
+                .h(at(24.0))
+                .child(
+                    div()
+                        .when(restores, |age| age.invisible())
+                        .child(row_age(entry.row["at"].as_i64(), p)),
+                )
+                .children(button)
         })
     }
 }

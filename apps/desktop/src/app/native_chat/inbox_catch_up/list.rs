@@ -276,18 +276,22 @@ impl NativeChatView {
                         .child("New"),
                 )
             })
-            .when(hovered && restore.is_object(), |line| {
+            // The age keeps its room under Restore, so the title does not move.
+            .when(!stamp.is_empty() || restore.is_object(), |line| {
                 let command = restore["command"].clone();
-                line.child(
+                let restores = hovered && restore.is_object();
+                let button = restores.then(|| {
                     div()
                         .id(gpui::SharedString::from(format!(
                             "inbox-catch-up-restore:{id}"
                         )))
                         .role(gpui::Role::Button)
                         .aria_label(text(&restore, "label"))
-                        .flex_shrink_0()
+                        .absolute()
+                        .right(px(-4.0 * s))
+                        .top(gpui::relative(0.5))
+                        .mt(px(-11.0 * s))
                         .size(px(22.0 * s))
-                        .mr(px(-4.0 * s))
                         .flex()
                         .items_center()
                         .justify_center()
@@ -307,21 +311,27 @@ impl NativeChatView {
                         .on_click(cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
                             this.invoke(command.clone(), cx);
-                        })),
+                        }))
+                });
+                line.child(
+                    div()
+                        .relative()
+                        .flex_shrink_0()
+                        .when(restore.is_object(), |end| end.min_w(px(18.0 * s)))
+                        .h(px(18.0 * s))
+                        .flex()
+                        .items_center()
+                        .justify_end()
+                        .child(
+                            div()
+                                .text_size(px(11.5 * s))
+                                .text_color(p.muted)
+                                .when(restores, |stamp| stamp.invisible())
+                                .child(stamp),
+                        )
+                        .children(button),
                 )
-            })
-            .when(
-                !stamp.is_empty() && !(hovered && restore.is_object()),
-                |line| {
-                    line.child(
-                        div()
-                            .flex_shrink_0()
-                            .text_size(px(11.5 * s))
-                            .text_color(p.muted)
-                            .child(stamp),
-                    )
-                },
-            );
+            });
         // Around the row: its tip listens for the pointer on the row itself.
         let row = div()
             .id(gpui::SharedString::from(format!("{name}:over")))
