@@ -602,18 +602,24 @@ export function createHost(app: App, deps: HostDeps) {
 					post!({ t: 'clipRefused' });
 					return replyClip(id, false, 'clipboardOff');
 				}
-				if (app.inputPaused) return replyClip(id, false, 'inputPaused');
+				if (app.inputPaused && !clipboardWithHost)
+					return replyClip(id, false, 'inputPaused');
 				if (c.t === 'clipboardPicture') {
 					const png = fromBase64(c.png);
 					if (!png) return replyClip(id, false, 'failed');
 					clipboard.noteLocalImage();
-					app.sendBin(Bin.ClipImageUp, png);
+					const picture = new Uint8Array(png.length + 1);
+					picture[0] = Bin.ClipImageUp;
+					picture.set(png, 1);
+					app.post({ t: 'sendCopy', d: picture.buffer }, [picture.buffer]);
 					replyClip(id, true);
 					break;
 				}
 				if (typeof c.text !== 'string') return replyClip(id, false, 'failed');
 				clipboard.noteLocal(c.text);
-				app.send(cmd.clipboard(c.text));
+				if (clipboardWithHost)
+					app.post({ t: 'sendCopy', d: cmd.clipboard(c.text) });
+				else app.send(cmd.clipboard(c.text));
 				replyClip(id, true);
 				break;
 			}

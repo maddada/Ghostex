@@ -310,6 +310,8 @@ export type ToWorker =
 	| { t: 'init'; canvas: OffscreenCanvas; url: string; presentToMain: boolean }
 	| { t: 'send'; d: string }
 	| { t: 'sendBin'; d: ArrayBuffer }
+	/** Ghostex: a copy for the desktop's clipboard, also while input is paused. */
+	| { t: 'sendCopy'; d: string | ArrayBuffer }
 	| { t: 'directPacket'; d: ArrayBuffer }
 	| { t: 'video'; on: boolean }
 	| { t: 'audio'; mode: AudioMode }
