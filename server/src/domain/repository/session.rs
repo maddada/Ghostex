@@ -76,9 +76,9 @@ use crate::domain::{
     normalize_session_order_ids, normalize_settled_override, normalize_zmx_provider_state, now_iso,
     path_basename, project_path_state, read_optional_text, read_project_id, read_string_field,
     read_unvalidated_project_lookup_id, read_unvalidated_session_lookup_id,
-    reject_stopped_session_revive, session_from_row, session_insert_params, session_row_from_sql,
-    sql_error, DomainRepository, DomainResult, DomainStateError, ProjectPathState,
-    SessionLifecycleFields,
+    reject_stopped_session_revive, session_column_values, session_from_row, session_insert_params,
+    session_row_from_sql, sql_error, DomainRepository, DomainResult, DomainStateError,
+    ProjectPathState, SessionLifecycleFields,
 };
 use crate::ids::{create_session_id, create_zmx_session_name, is_gxserver_project_id};
 
@@ -425,43 +425,7 @@ impl<'a> DomainRepository<'a> {
                 object.insert("sidebarOrder".to_string(), Value::from(order));
             }
         }
-        self.db
-            .execute(
-                r#"
-                UPDATE sessions SET
-                  kind = ?3,
-                  title = ?4,
-                  lifecycleState = ?5,
-                  providerStateJson = ?6,
-                  zmxName = ?7,
-                  cwd = ?8,
-                  agentId = ?9,
-                  commandId = ?10,
-                  isPinned = ?11,
-                  isFavorite = ?12,
-                  sessionTag = ?13,
-                  restoredFromSessionId = ?14,
-                  restoredFromHistoryId = ?15,
-                  launchSettingsJson = ?16,
-                  runtimeSettingsJson = ?17,
-                  completionRulesJson = ?18,
-                  attentionRulesJson = ?19,
-                  notificationRulesJson = ?20,
-                  worktreeJson = ?21,
-                  createdAt = ?22,
-                  updatedAt = ?23,
-                  lastActiveAt = ?24,
-                  sidebarOrder = ?25,
-                  settledAt = ?26,
-                  settledOverride = ?27,
-                  settledOverrideAt = ?28,
-                  snoozedAt = ?29,
-                  snoozedUntil = ?30,
-                  isParked = ?31
-                WHERE projectId = ?1 AND sessionId = ?2
-                "#,
-                session_insert_params(&session)?,
-            )
+        super::session_columns::write_changed_columns(self.db, &session_column_values(&session)?)
             .map_err(sql_error)?;
         note_sessions_written();
         crate::joined_chat::registry::note_session(&session);
