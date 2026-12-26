@@ -169,6 +169,7 @@ fn model_menu_catalogs(
                         value: choice.value.clone(),
                         label: choice.label.clone(),
                         description: choice.description.clone(),
+                        context_window: choice.context_window,
                         legacy: choice.group.as_deref()
                             == Some(crate::menus::catalog::LEGACY_GROUP_ID),
                         side_list: crate::menus::picker::model_menu::side_list_of(

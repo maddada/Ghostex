@@ -86,6 +86,8 @@ fn initializes_sqlite_with_current_migrations_and_schema_layout() {
             "idx_session_secret_lines_session".to_string(),
             "idx_sessions_lifecycle_updated".to_string(),
             "idx_sessions_presentation_kept".to_string(),
+            "idx_sessions_project_agent_session_id".to_string(),
+            "idx_sessions_project_agent_session_path".to_string(),
             "idx_sessions_project_sidebar_order".to_string(),
             "idx_sessions_project_updated".to_string(),
             "idx_sessions_session_id".to_string(),

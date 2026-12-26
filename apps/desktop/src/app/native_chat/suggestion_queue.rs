@@ -10,11 +10,9 @@
 
 use super::work_cards::{
     DOCK_GAP, DOCK_HEADER_PAD_R, DOCK_LIST_PAD, DOCK_ROW_PAD_X, dock_group_label, dock_header_end,
-    dock_rows_width, dock_text_cut, dock_text_width,
+    dock_rows_width, dock_text_cut, dock_text_width, dock_trail_button,
 };
-use super::{
-    appearance::ChatAppearance, state::NativeChatView, tone_card::ToneButton, transcript::text,
-};
+use super::{appearance::ChatAppearance, state::NativeChatView, transcript::text};
 use crate::app::native_chat::cursor::ChatCursor as _;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -27,7 +25,10 @@ use serde_json::{Value, json};
 const QUEUED_MOTION: &str = "work-dock:queued";
 /// Its name among the folds that answer a press at once (coordinator_board/optimistic.rs).
 const QUEUED_SECTION: &str = "queued";
-/// A quiet button's padding, and the least room its title keeps beside Queue it on a row.
+/// Queue it and Dismiss, wherever a suggestion has them as icons.
+pub(crate) const QUEUE_ICON: &str = "titlebar/playlist-add.svg";
+pub(crate) const DISMISS_ICON: &str = "titlebar/x.svg";
+/// A quiet button's padding, and the least room its title keeps beside a row's two buttons.
 const QUIET_PAD: f32 = 6.0;
 const LEAST_TITLE: f32 = 160.0;
 /// The most a card keeps free for longer suggestions after it: about four lines.
@@ -244,43 +245,97 @@ impl NativeChatView {
             .into_any_element()
     }
 
-    /// Queue it on a suggestion's row, and the room it takes there. `None` where gxserver has no
-    /// queue, or where the row is too narrow for it: the row's card has it.
-    pub(super) fn row_queue_it(
+    /// Queue it and Dismiss (`dismiss`) at the end of a suggestion's row, and the room they take
+    /// there. `None` where gxserver has no queue, or where the row is too narrow for them: the
+    /// row's card has both.
+    ///
+    /// CDXC:Coordinators 2026-12-26 DECISION:
+    /// User, shown Queue it as a word on a row: "i dont want queue it as a word button it should be icon button always pls and dismiss also should be there". Queue it is an icon with its name in the tooltip wherever a suggestion has it (rows here and in the Inbox of all projects, the card, both Catch ups), and every row has Dismiss beside it, without hovering. The phone does the same (apps/mobile/app/src/chat/native/cards/InboxStatuses.tsx, src/screens/InboxScreen.tsx).
+    pub(super) fn row_suggestion_buttons(
         &self,
         row: &Value,
+        dismiss: &Value,
         whole: f32,
         p: &ChatAppearance,
         cx: &mut Context<Self>,
-    ) -> Option<(f32, gpui::Stateful<gpui::Div>)> {
+    ) -> Option<(f32, gpui::Div)> {
         let queue_it = &row["suggestion"]["doIt"];
-        if queue_it["queues"] != true {
+        let room = 2.0 * dock_trail_button();
+        if queue_it["queues"] != true || whole - room < LEAST_TITLE {
             return None;
         }
-        let label = ghostex_i18n::tr(&text(queue_it, "label")).to_string();
-        // Its words, the button's padding and its hairlines.
-        let room = dock_text_width(&label, 14.0, p, cx) + 24.0;
-        if whole - room < LEAST_TITLE {
-            return None;
-        }
-        let command = queue_it["command"].clone();
-        let button = self
-            .dock_tone_button(
-                SharedString::from(format!("dock-status-queue:{}", text(row, "key"))),
-                &label,
-                None,
-                ToneButton::Secondary,
-                None,
-                false,
-                p,
+        let words = &row["suggestion"]["notNow"]["label"];
+        let buttons = [
+            (
+                "queue",
+                QUEUE_ICON,
+                &queue_it["label"],
+                &queue_it["command"],
+            ),
+            ("dismiss", DISMISS_ICON, words, dismiss),
+        ];
+        let buttons = (buttons.into_iter())
+            .filter(|(_, _, _, command)| command.is_object())
+            .map(|(name, icon, label, command)| {
+                let label = ghostex_i18n::tr(label.as_str().unwrap_or_default()).to_string();
+                let command = command.clone();
+                self.row_icon_button(
+                    format!("dock-status-{name}:{}", text(row, "key")),
+                    icon,
+                    &label,
+                    &text(row, "title"),
+                    p,
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.keep_inbox_height();
+                    this.invoke(command.clone(), cx);
+                }))
+            });
+        let buttons = div()
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .children(buttons);
+        Some((room, buttons))
+    }
+
+    /// A quiet icon button at a row's end, its name in the tooltip; `of` is what a screen reader
+    /// hears it is about.
+    fn row_icon_button(
+        &self,
+        id: String,
+        icon: &'static str,
+        label: &str,
+        of: &str,
+        p: &ChatAppearance,
+    ) -> gpui::Stateful<gpui::Div> {
+        let s = p.scale;
+        let tip = label.to_string();
+        let group = SharedString::from(format!("{id}:hover"));
+        div()
+            .id(SharedString::from(id))
+            .group(group.clone())
+            .role(gpui::Role::Button)
+            .aria_label(format!("{label}: {of}"))
+            .size(px(dock_trail_button() * s))
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(6.0 * s))
+            .chat_cursor_pointer()
+            .hover(|style| style.bg(p.foreground.opacity(0.08)))
+            .tooltip(move |window, cx| {
+                crate::app::screenshot_mode::tooltip(tip.clone()).build(window, cx)
+            })
+            .child(
+                svg()
+                    .path(icon)
+                    .size(px(15.0 * s))
+                    .text_color(p.card_muted)
+                    .group_hover(group, |style| style.text_color(p.foreground)),
             )
-            .aria_label(format!("{label}: {}", text(row, "title")))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                cx.stop_propagation();
-                this.keep_inbox_height();
-                this.invoke(command.clone(), cx);
-            }));
-        Some((room, button))
     }
 
     /// The room the open suggestion's card keeps for the longer ones Queue it moves on to, so the

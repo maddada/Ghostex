@@ -6,6 +6,7 @@
 //! opens shows the command or path it allows, and says when some of it is cut.
 
 use ghostex_gx_core::{InboxProject, InboxStepId};
+use ghostex_gx_protocol::suggestion_types;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement as _, ParentElement as _,
@@ -21,6 +22,7 @@ use super::parts::{
     COMMAND_TEXT, PILL_TEXT, ROW_TEXT, age, at, icon_at, icon_button, small_button,
 };
 use crate::app::native_chat::fonts::label_width;
+use crate::app::native_chat::{DISMISS_ICON, QUEUE_ICON};
 use crate::app::native_sidebar::status::{APPROVAL_COLOR, QUESTION_COLOR};
 use crate::app::screenshot_mode::{masked_command, masked_string};
 use crate::app::window::native_modal_kit::{ModalPalette, hsla, ui_hover_wash};
@@ -530,18 +532,45 @@ impl InboxPage {
             .as_array()
             .filter(|_| row["multiple"] != true);
         let queue_it = (answers.into_iter().flatten()).find(|answer| answer["queues"] == true);
-        // Dismiss is in its menu; Reply and the rest of it are on its card.
+        // Icons, as on its row in the chat's Inbox (CDXC:Coordinators 2026-12-26 DECISION,
+        // native_chat/suggestion_queue.rs). Reply and the rest of it are on its card.
         if let Some(queue_it) = queue_it {
-            let row = row.clone();
-            let command = queue_it["command"].clone();
-            let label = text(queue_it, "label").to_string();
-            buttons.push(
-                small_button(id("queue"), None, label, false, p)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.queue(session.clone(), &row, command.clone(), cx)
-                    }))
-                    .into_any_element(),
-            );
+            let dismiss = super::run::run_dismiss(row).unwrap_or_default();
+            let words = format!("{}: {title}", suggestion_types::DISMISS);
+            for (name, icon, label, command, words) in [
+                (
+                    "queue",
+                    QUEUE_ICON,
+                    suggestion_types::QUEUE_IT,
+                    &queue_it["command"],
+                    None,
+                ),
+                (
+                    "dismiss",
+                    DISMISS_ICON,
+                    suggestion_types::DISMISS,
+                    &dismiss,
+                    Some(words),
+                ),
+            ] {
+                if !command.is_object() {
+                    continue;
+                }
+                let (session, row, command) = (session.clone(), row.clone(), command.clone());
+                buttons.push(
+                    icon_button(id(name), icon, label, p)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.answer_on(
+                                session.clone(),
+                                &row,
+                                command.clone(),
+                                words.clone(),
+                                cx,
+                            )
+                        }))
+                        .into_any_element(),
+                );
+            }
             return buttons;
         }
         match answers.map(Vec::as_slice) {

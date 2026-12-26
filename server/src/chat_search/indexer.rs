@@ -19,6 +19,7 @@ use rusqlite::{params, Connection};
 use serde_json::Value;
 
 use super::rebuild;
+use super::session_rows::{ListedSessions, SessionRow};
 use super::store::{self, IndexedWords, NewMessage, TranscriptRow};
 use crate::domain::DomainRepository;
 use crate::presentation::DbFileStamp;
@@ -143,6 +144,8 @@ pub(super) struct Indexer {
     rows_stamp: Option<SessionRowsStamp>,
     rows_checked_at: Option<Instant>,
     cached_rows: Vec<SessionRow>,
+    /// Reads `cached_rows` from `state.db` without going through every closed chat's settings.
+    listed: ListedSessions,
     /// Indices into `cached_rows` whose `live` flag is true (running or sleeping/Native chats).
     live_indices: Vec<usize>,
     /// Whether `cached_rows` changed since the last full sweep pruned deleted sessions.
@@ -283,6 +286,7 @@ impl Indexer {
             rows_stamp: None,
             rows_checked_at: None,
             cached_rows: Vec::new(),
+            listed: ListedSessions::default(),
             live_indices: Vec::new(),
             rows_dirty_for_full: true,
             missing_transcripts: HashMap::new(),
@@ -449,7 +453,7 @@ impl Indexer {
             let Ok(domain) = open_gxserver_database(&self.state.paths) else {
                 return outcome;
             };
-            let Some(rows) = self.session_rows(&domain, stamp.outside_chats) else {
+            let Some(rows) = self.listed.read(&domain, stamp.outside_chats) else {
                 return outcome;
             };
             let rows_differ = self.cached_rows != rows;
@@ -560,35 +564,6 @@ impl Indexer {
             }
         }
         indexed_any
-    }
-
-    /// Every agent session row, newest first, with only the columns the sweep compares. While Read
-    /// chats from outside Ghostex is off, conversations imported from outside Ghostex are left out
-    /// (CDXC:AgentDataAccess 2026-11-29 in agent_data_access.rs). Returns `None` if any row fails
-    /// to read so a partial scan is never cached or used to prune deletions.
-    fn session_rows(&self, db: &Connection, outside_chats: bool) -> Option<Vec<SessionRow>> {
-        let mut statement = db
-            .prepare_cached(
-                "SELECT projectId, sessionId, updatedAt, lifecycleState FROM sessions
-                 WHERE kind = 'agent'
-                   AND (?1 OR json_type(runtimeSettingsJson, '$.externalSession') IS NOT 'true')
-                 ORDER BY updatedAt DESC",
-            )
-            .ok()?;
-        let rows = statement
-            .query_map([outside_chats], |row| {
-                let lifecycle: String = row.get(3)?;
-                Ok(SessionRow {
-                    project_id: row.get(0)?,
-                    session_id: row.get(1)?,
-                    updated_at: row.get(2)?,
-                    live: matches!(lifecycle.as_str(), "running" | "sleeping"),
-                })
-            })
-            .ok()?
-            .collect::<rusqlite::Result<Vec<_>>>()
-            .ok()?;
-        Some(rows)
     }
 
     /// Resolves every row in `self.cached_rows` that is new or changed since the last sweep and
@@ -974,14 +949,6 @@ impl Indexer {
         self.readers.insert(id, (reader, Instant::now()));
         true
     }
-}
-
-#[derive(PartialEq, Eq)]
-struct SessionRow {
-    project_id: String,
-    session_id: String,
-    updated_at: String,
-    live: bool,
 }
 
 /// The transcript a session's chat reads, as the open-questions ledger finds it.

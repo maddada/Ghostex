@@ -361,10 +361,7 @@ impl GhostexGpuiApp {
                 cx.listener(move |this, _event: &MouseUpEvent, window, cx| {
                     window.prevent_default();
                     cx.stop_propagation();
-                    // A pinned tab closes from its menu only, never by a stray middle click.
-                    if !pinned {
-                        this.close_view_tab(mode, window, cx);
-                    }
+                    this.close_view_tab(mode, window, cx);
                 }),
             )
             .on_drag(drag_payload, move |_dragged, _offset, _window, cx| {

@@ -37,6 +37,7 @@
 - **A chat keeps the record of its earlier agents** whenever its settings change.
 - **Chats stay where you put them in the browser too.** Session order is Manual from the first start, as Settings says, also on a computer where the Ghostex app never ran. Drag a chat and it stays there. If you picked another order, it stays.
 - **New session, New pane and Inbox line up in Ghostex Flow's sidebar.** Their icons and text have one size and stand under each other.
+- **A middle click closes any tab.** In Ghostex Flow it did nothing on the tabs of a pane, and elsewhere it skipped pinned tabs. Now it closes the tab you click, as its own close button or menu does, also when the tab is too narrow to show one.
 - **New pane has a menu in Ghostex Flow.** The arrow at its end opens Files, Changes, VS Code or another view of your project in one click. A click on New pane itself still opens an empty pane.
 - **Ghostex Flow has Classic's sidebar, and every project its own strip.** The lanes are gone. The sidebar is the same in both windows, with your projects, groups, menus and dragging. Click a chat to open it in its project's strip, and click a project to go back to what you had open there. Every chat is still there, with its project. Closing an island never closes its chat.
 - **Every pane in Ghostex Flow has three dots.** They also show a web page's History. To move a pane or join it as a tab, drag it by its bar. A right-click on its bar opens the same menu. The chat's own menu is still in the chat box.
@@ -123,7 +124,11 @@
 - **A tooltip waits until you move the mouse.** When a click changed what is under your mouse, the new button's tooltip opened by itself. In Catch up it covered Undo after a Dismiss.
 - **Dismiss on a suggestion can be taken back** as long as Catch up is open, with Undo or with Restore in the list, as Dismiss in the three dots could.
 - **The other ways to send open on a right-click only.** Pointing at Send no longer opens the list over your text. It shows a tooltip, Right click for more options, while there are any. The list stays open until you pick, press Escape or click elsewhere, and the arrow keys work in it.
+- **The phone chat's ••• starts with two rows of tiles:** Rename, Files & Links, Side Chat and Attach, then Files, Changes, New Terminal and Find. Files, Changes and New Terminal are no longer under More. Beads is there while the computer has Beads turned on, and Branches moved next to Fork.
 - **Bold text next to Chinese and Japanese punctuation shows as bold.** Text like `**注意：**请先保存` kept its asterisks in chats and Live pages.
+- **Large files from the iPhone survive a dropped connection.** A file over 10 MB to a Mac or Linux computer arrives whole or not at all. If the connection is back within about a minute, sending goes on where it stopped, and it also goes on when you come back from another app within about two hours. Slow lines no longer end it after ten minutes. Smaller files go as before.
+- **A new session no longer gets the same short ID as a session in another project on that computer.** When two shared one, closing a session on your phone could end the wrong one.
+- **Ghostex stays light with thousands of closed chats.** While agents worked, it kept reading the history of every closed chat again from disk: gigabytes a minute with a few thousand of them. Now it reads only what changed.
 
 ## 14.2.0 - 2026-12-25
 

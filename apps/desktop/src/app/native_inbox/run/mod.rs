@@ -42,6 +42,8 @@ use gpui_component::{h_flex, v_flex};
 use serde_json::{Value, json};
 use web_time::{Duration, Instant};
 
+pub(super) use bar::run_dismiss;
+
 use super::motion::{Side, SplitFrame, finished_name, row_name};
 use super::page::InboxPage;
 use super::parts::{LOOK_AT_FINISHED, at};

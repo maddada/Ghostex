@@ -18,4 +18,4 @@ CREATE TABLE IF NOT EXISTS suggestion_lines (
 );
 CREATE INDEX IF NOT EXISTS suggestion_lines_by_project ON suggestion_lines (projectId, at);
 
-PRAGMA user_version = 113;
+PRAGMA user_version = 114;

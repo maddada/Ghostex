@@ -603,13 +603,11 @@ impl Render for NativeChatView {
             .text_size(px(14.0 * s))
             .line_height(px(22.75 * s))
             // Under window glass the transcript sits on the frosted column like the terminals do.
-            .bg(
-                if self.in_gx_air || crate::app::helpers::window_glass_active_in(window) {
-                    gpui::transparent_black()
-                } else {
-                    p.background
-                },
-            )
+            .bg(if crate::app::helpers::window_glass_active_in(window) {
+                gpui::transparent_black()
+            } else {
+                p.background
+            })
             .text_color(p.primary)
             .capture_any_mouse_down(|_, window, _| super::focus::reclaim_keyboard_focus(window))
             .capture_action(cx.listener(Self::scroll_bottom_action))

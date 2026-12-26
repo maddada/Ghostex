@@ -9,6 +9,9 @@
 //!
 //! SEE-ALSO: render/workarea_header/header_pins.rs (the controls, their pins and what a row does).
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use ghostex_gx_core::ProjectKey;
 use ghostex_islands_core::{Action, ContentId, Tile, TileId};
 use gpui::{AnyElement, App, Bounds, Context, Pixels, SharedString, Window};
@@ -55,6 +58,8 @@ pub(super) struct DrawnBar {
     pub(super) slots: Vec<HeaderSlot>,
     /// Its three dots.
     pub(super) more: MenuOwner,
+    /// Where each of its tabs is.
+    pub(super) tabs: Rc<RefCell<Vec<(usize, Bounds<Pixels>)>>>,
 }
 
 /// A row that waits for its pane to stand still, for what it opens hangs from the pane's bar.

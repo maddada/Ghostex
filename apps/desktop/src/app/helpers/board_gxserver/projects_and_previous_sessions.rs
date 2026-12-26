@@ -299,13 +299,12 @@ pub(crate) fn gpui_chat_match_fields(found: &serde_json::Value) -> Option<serde_
 pub(crate) fn gpui_gxserver_search_result_to_previous_session_item(
     result: &serde_json::Value,
 ) -> Option<serde_json::Value> {
-    gpui_gxserver_search_result_to_previous_session_item_with_options(result, "gxserver", None)
+    gpui_gxserver_search_result_to_previous_session_item_with_options(result, "gxserver")
 }
 
 pub(crate) fn gpui_gxserver_search_result_to_previous_session_item_with_options(
     result: &serde_json::Value,
     history_id_prefix: &str,
-    project_name_prefix: Option<&str>,
 ) -> Option<serde_json::Value> {
     /*
     CDXC:Sessions 2026-06-24-11:53:
@@ -474,13 +473,7 @@ pub(crate) fn gpui_gxserver_search_result_to_previous_session_item_with_options(
     );
     item.insert(
         "projectName".to_string(),
-        serde_json::Value::String(
-            project_name_prefix
-                .map(str::trim)
-                .filter(|prefix| !prefix.is_empty())
-                .map(|prefix| format!("{prefix} / {project_title}"))
-                .unwrap_or_else(|| project_title.to_string()),
-        ),
+        serde_json::Value::String(project_title.to_string()),
     );
     item.insert("row".to_string(), serde_json::Value::Number(0.into()));
     item.insert(

@@ -44,7 +44,7 @@ pub(crate) struct InboxPage {
     /// The rows as last drawn, and when they last moved.
     drawn: Vec<String>,
     moved: Instant,
-    /// Queue it was pressed, so the next move of the rows is the reader's own.
+    /// Queue it or Dismiss was pressed on a row, so the next move of the rows is the reader's own.
     own_move: bool,
     /// Where the Projects button and each project's ⋯ were last painted.
     pub(super) projects_button: crate::app::native_sidebar::menus::MenuOwner,
@@ -56,8 +56,6 @@ pub(crate) struct InboxPage {
     pub(super) deck: crate::app::native_chat::card_deck::CatchUpLook,
     /// In Flow, which draws the page's ground itself (islands/inbox.rs).
     pub(crate) in_flow: Option<InFlow>,
-    /// In Gx Air, whose ground shows through the page (gx_air/ground.rs).
-    pub(crate) in_gx_air: bool,
 }
 
 /// The top row in Flow, where it is at the window's top as a chat's bar is.
@@ -117,7 +115,6 @@ impl InboxPage {
             split: Default::default(),
             deck: Default::default(),
             in_flow: None,
-            in_gx_air: false,
         }
     }
 
@@ -211,20 +208,22 @@ impl InboxPage {
         });
     }
 
-    /// Queue it on a row: the next one takes its place under the pointer and answers at once, so
-    /// many can be pressed in a row. No Undo beside it: Take back is on the Queued line.
-    pub(super) fn queue(
+    /// Queue it or Dismiss on a suggestion's row: the next one takes its place under the pointer
+    /// and answers at once, so many can be pressed in a row. Queue it has no Undo (`words`): Take
+    /// back is on the Queued line.
+    pub(super) fn answer_on(
         &mut self,
         session: SessionKey,
         row: &Value,
         command: Value,
+        words: Option<String>,
         cx: &mut Context<Self>,
     ) {
         if self.moved.elapsed() < SETTLE {
             return;
         }
         self.own_move = true;
-        self.answer(session, row, command, None, cx);
+        self.answer(session, row, command, words, cx);
     }
 
     pub(super) fn with_app(

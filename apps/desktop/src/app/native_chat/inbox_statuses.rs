@@ -394,7 +394,7 @@ impl NativeChatView {
 
     /// One status: the gray mark, its title, the thread that sent it and when. A click opens the
     /// page (which moves it to Recent), or a to-do style status's floating card; under the pointer
-    /// the time gives way to the Seen check.
+    /// the time gives way to the Seen check. A suggestion has Queue it and Dismiss instead.
     fn dock_status_row(
         &self,
         row: &Value,
@@ -435,13 +435,14 @@ impl NativeChatView {
         };
         let whole =
             dock_rows_width(self) - 2.0 * DOCK_ROW_PAD_X - 13.0 - DOCK_GAP - end_room - word_room;
-        // Queue it beside the Seen check, with its room kept free so nothing moves or is covered
-        // when it shows (suggestion_queue.rs).
-        let (queue_room, queue_it) = match self.row_queue_it(row, whole, p, cx) {
-            Some((room, button)) => (room + DOCK_GAP, Some(button)),
+        // A suggestion's Queue it and Dismiss stand after its time, which then has no Seen check to
+        // give way to (suggestion_queue.rs).
+        let (buttons_room, buttons) = match self.row_suggestion_buttons(row, &seen, whole, p, cx) {
+            Some((room, buttons)) => (room + DOCK_GAP, Some(buttons)),
             None => (0.0, None),
         };
-        let whole = whole - queue_room;
+        let seen = if buttons.is_some() { Value::Null } else { seen };
+        let whole = whole - buttons_room;
         let thread_room = thread_room(
             whole,
             dock_text_width(&title, 14.0, p, cx),
@@ -511,7 +512,11 @@ impl NativeChatView {
                         })
                         .child(
                             svg()
-                                .path("titlebar/check.svg")
+                                .path(if suggestion {
+                                    super::suggestion_queue::DISMISS_ICON
+                                } else {
+                                    "titlebar/check.svg"
+                                })
                                 .size(px(14.0 * s))
                                 .text_color(p.card_muted),
                         )
@@ -587,12 +592,8 @@ impl NativeChatView {
             })
             .child(label)
             .children(thread)
-            .children(queue_it.map(|button| {
-                button
-                    .opacity(0.0)
-                    .group_hover(hover.clone(), |style| style.opacity(1.0))
-            }))
             .child(end)
+            .children(buttons)
             .on_click(cx.listener(move |this, _, window, cx| {
                 if note {
                     this.open_dock_ask_modal(&modal_key, window, cx);

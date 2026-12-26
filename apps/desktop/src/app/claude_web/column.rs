@@ -161,7 +161,7 @@ impl GhostexGpuiApp {
             .pt(px(self.workarea_header_column_top_inset(false)))
             .min_h_0()
             .overflow_hidden()
-            .bg(self.pane_fill(workspace_nested_background()));
+            .bg(workspace_nested_background());
         let column = match layout {
             AgentsWorkspaceLayout::FullWidth | AgentsWorkspaceLayout::Floating => {
                 column.flex_1().min_w_0()
@@ -231,7 +231,7 @@ impl GhostexGpuiApp {
             .pt(px(self.workarea_header_column_top_inset(false)))
             .min_h_0()
             .overflow_hidden()
-            .bg(self.pane_fill(workspace_nested_background()));
+            .bg(workspace_nested_background());
         let column = match layout {
             AgentsWorkspaceLayout::FullWidth | AgentsWorkspaceLayout::Floating => {
                 column.flex_1().min_w_0()

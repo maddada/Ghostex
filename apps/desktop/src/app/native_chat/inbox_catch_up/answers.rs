@@ -159,6 +159,7 @@ impl NativeChatView {
                     .unwrap_or_default();
                 let recommended = answer["recommended"] == true;
                 let busy = answer["busy"] == true;
+                let queues = answer["queues"] == true;
                 let command = answer["command"].clone();
                 let mark = || {
                     div()
@@ -191,22 +192,40 @@ impl NativeChatView {
                     .chat_cursor_pointer()
                     .when(busy, |row| row.opacity(0.5))
                     .when(!key.is_empty(), |row| row.child(key_cap(&key, p)))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(div().font_weight(FontWeight::MEDIUM).child(label))
-                            .when(!description.is_empty(), |words| {
-                                words.child(
-                                    div()
-                                        .text_size(px(MORE_SIZE * s))
-                                        .line_height(px(18.0 * s))
-                                        .text_color(p.card_muted)
-                                        .child(description),
-                                )
+                    // Queue it is always an icon (CDXC:Coordinators 2026-12-26 DECISION,
+                    // suggestion_queue.rs).
+                    .when(queues, |row| {
+                        let tip = label.clone();
+                        row.justify_center()
+                            .tooltip(move |window, cx| {
+                                crate::app::screenshot_mode::tooltip(tip.clone()).build(window, cx)
                             })
-                            .when(recommended && beside, |words| words.child(mark())),
-                    )
+                            .child(
+                                gpui::svg()
+                                    .path(super::super::suggestion_queue::QUEUE_ICON)
+                                    .size(px(18.0 * s))
+                                    .my(px(1.5 * s))
+                                    .text_color(p.foreground),
+                            )
+                    })
+                    .when(!queues, |row| {
+                        row.child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(div().font_weight(FontWeight::MEDIUM).child(label))
+                                .when(!description.is_empty(), |words| {
+                                    words.child(
+                                        div()
+                                            .text_size(px(MORE_SIZE * s))
+                                            .line_height(px(18.0 * s))
+                                            .text_color(p.card_muted)
+                                            .child(description),
+                                    )
+                                })
+                                .when(recommended && beside, |words| words.child(mark())),
+                        )
+                    })
                     .when(recommended && !beside, |row| row.child(mark()))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();

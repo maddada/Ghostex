@@ -1260,8 +1260,17 @@ fn approve_statuses(
     (effects, approval)
 }
 
-/// `inboxCatchUp {op}`: `start`, `read` (Approve on an item of Review), `readAll {section}` (every
-/// item of that section left), `later`, `undo`,
+/// Whether a Seen, Approve or Later was pressed on another card than the one the run is at now. A
+/// second quick press would otherwise approve the next item unread. One that names no card
+/// (a renderer of before 2026-12-26) is for the card on screen.
+fn names_another(state: &ChatState, context: &ChatContext, key: &str) -> bool {
+    let (rows, statuses) = inbox(state, context);
+    let run = &state.extras.panels.inbox_catch_up;
+    !key.is_empty() && now(run, &rows, &statuses, &retired_ids(state)).current != Some(key)
+}
+
+/// `inboxCatchUp {op}`: `start`, `read {key}` (Approve on an item of Review), `readAll {section}` (every
+/// item of that section left), `later {key}`, `undo`,
 /// `top` (Start from the top), `askLater {key}`, `opened {key}` (a renderer opened that ask), `settle
 /// {key, how, command}` (Snooze or Dismiss), `pass {key, how}` (Next on an item that left the Inbox
 /// while it was open here), `hearsPages` (this renderer tells when a page is sent) and `sent` (the
@@ -1350,6 +1359,10 @@ pub fn handle(
         return effects;
     }
     if !state.extras.panels.inbox_catch_up.open {
+        return Vec::new();
+    }
+    if matches!(op.as_str(), "read" | "later") && names_another(state, context, &field("key")) {
+        state.core.request_publish();
         return Vec::new();
     }
     // An answer still waiting goes out before the next step, in the order they were given.

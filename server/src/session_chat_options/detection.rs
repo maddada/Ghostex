@@ -1011,6 +1011,17 @@ pub fn detect_session_chat_terminal_state(
             let status = pi_sel.as_ref().and_then(|s| s.pi_status.clone());
             let ctx = pi_sel.and_then(|s| s.context_usage);
             (catalog, status, ctx)
+        } else if family == "grok" {
+            (
+                acp_state
+                    .get("availableModels")
+                    .and_then(Value::as_array)
+                    .and_then(|models| {
+                        crate::acp::driver_grok::grok_catalog_with_context_windows(models)
+                    }),
+                None,
+                None,
+            )
         } else {
             (
                 acp_state

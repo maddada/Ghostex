@@ -257,5 +257,6 @@ pub const GXSERVER_MIGRATION_IDS: &[&str] = &[
     "0110_finished_workers",
     "0111_gbots_follow_level",
     "0112_cloud_runs",
-    "0113_suggestion_lines",
+    "0113_session_identity_index",
+    "0114_suggestion_lines",
 ];
