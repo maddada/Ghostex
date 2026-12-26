@@ -223,7 +223,7 @@ export interface GxserverPresentationProject {
   This is NOT the icon a user attached to the project by hand — that one is
   host-owned and reaches the sidebar through the project overlay's `icon` /
   `iconDataUrl`. They stay SEPARATE wire fields so the client can rank them: a
-  user-uploaded image outranks this, and this outranks a typed Tabler glyph.
+  picture, glyph or letter the user chose outranks this.
   Merging them into one field would make that ordering impossible to express.
   */
   discoveredIconDataUrl?: string;
@@ -309,6 +309,8 @@ its cards exactly as it does for a session with no `gitStatus` at all.
 export interface GxserverPresentationCapabilities {
   /** The daemon publishes `awaitingAnswer` on its sessions; absent means it cannot say whether a question card waits. */
   awaitingAnswer?: boolean;
+  /** The daemon numbered its rows for Manual, so a Session order nobody saved is Manual on it. */
+  manualSessionOrder?: boolean;
   sessionGitStatus?: boolean;
   sessionSettlement: boolean;
   sessionSnooze: boolean;

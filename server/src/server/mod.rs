@@ -159,6 +159,7 @@ mod coordinator_work_menu;
 mod machine_settings;
 mod sent_agent_messages;
 mod title_agent_menu;
+pub(crate) use coordinator_compaction::v2_compaction_thresholds;
 pub(crate) use coordinator_remote_runtime::{
     deliver_remote_page_answers, remote_rpc, send_to_moved_chat, sync_moved_remote_thread_peer,
 };

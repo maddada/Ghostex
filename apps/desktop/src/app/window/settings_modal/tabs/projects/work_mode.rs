@@ -310,6 +310,7 @@ impl ProjectsTab {
         let save_project = project_id.clone();
         let remove_project = project_id.clone();
         let control = h_flex()
+            .flex_wrap()
             .gap(px(8.0))
             .child(settings_text_input(
                 p,

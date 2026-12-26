@@ -2,17 +2,27 @@
 
 ## Unreleased
 
+- **Hey Ghostex sends in 5 seconds and gets out of your way.** It waits as long as your Unsend setting, counted from your last word. It took about 15 seconds before. Click the countdown to send at once. The card is gone as soon as the message is sent, and comes back only if it couldn't be. The button that picks another chat before it is sent is now called Change. To get a sent message back, say "Hey Ghostex, undo".
+- **Hey Ghostex never sends to a worker.** Its list shows only the chats you started and your coordinators. What you say to a worker goes to its coordinator.
+- **Ask an agent for a project.** In Add Project, press **Ask an agent** and say which one you want, such as "Get the pricing site". It looks on your computers, then on GitHub, clones it if needed, adds it to the sidebar and goes on with you in it. It asks when it isn't sure and never overwrites a folder.
+- **Pick your main computer, and all your computers can use each other.** Ghostex asks once, with one button for all of them. A computer you connect after that comes in by itself, whichever of yours you connect it to. One that had its own group comes over after you say so. Settings > Devices > Your computers has Change main computer.
 - **Menus in the browser no longer let the words behind them through.** On themes with a picture they show it blurred, as in the app. On the others they are solid.
+- **Coordinators compact in under a second too.** Quick Compact now writes a coordinator's summary before Ghostex compacts it, so you no longer wait for it.
 - **A chat keeps the record of its earlier agents** whenever its settings change.
+- **Chats stay where you put them in the browser too.** Session order is Manual from the first start, as Settings says, also on a computer where the Ghostex app never ran. Drag a chat and it stays there. If you picked another order, it stays.
 - **Ghostex Flow has Classic's sidebar, and every project its own strip.** The lanes are gone. The sidebar is the same in both windows, with your projects, groups, menus and dragging. Click a chat to open it in its project's strip, and click a project to go back to what you had open there. Every chat is still there, with its project. Closing an island never closes its chat.
+- **The three dots on a pane in Ghostex Flow hold only what belongs to the pane.** Move left, Move right, Join as a tab, Popout, and for a web page its History and address. Every pane has them now, and a right-click on its bar opens the same menu. The chat's own menu is still in the chat box.
 - **Files, Changes, the Board and Automate in Ghostex Flow stay with the strip's project.** In a worktree's chat they show the worktree, and what you commit in Changes goes there. Commit, Push and Create PR no longer take you out of Flow.
-- **Your Actions run in Ghostex Flow.** One you start with its hotkey opens as a terminal beside your chat, and starting it again restarts it there.
+- **Start, Open and Commit are in the bar of the pane you are in** in Ghostex Flow, with the menus they have in Classic, so the panes keep their full height.
+- **Your Actions run in Ghostex Flow.** One you start opens as a terminal beside your chat, and starting it again restarts it there.
+- **Run in terminal in Ghostex Flow uses a terminal you have open.** The command goes to one of the project's terminals that waits at its prompt, and opens a new one only when none does. Text you left at that prompt is not run: it stays on the screen above the command, where you can copy it but no longer edit it.
 - **VS Code and your extensions work in Ghostex Flow.** New pane offers everything Classic does for the project: VS Code, Canvas, Linear, Jira, GitHub and your other extensions, each beside your chats. They keep running while you swipe past them, with what you typed in them. VS Code is open once for a project, so going from Classic to Flow takes it along.
 - **Nothing in Ghostex Flow sends you to Classic any more.** Agents Hub, All Automations, Usage, Storage and Media Gen open in its window, and Claude, Grok, Codex, Hermes, your pinned links and Claude cloud chats open beside your chats.
 - **A chat you move to another project stays open in Ghostex Flow** and goes to that project's strip.
 - **A commit message you typed stays with its project** when Changes turns to another one.
 - **Ghostex Flow's pill names the project.** Above the chat box it shows the computer and the project the chat works in, or its worktree.
 - **Hiding a project or a group closes nothing in Ghostex Flow.** What you have open of it keeps its strip.
+- **Project icons look nicer, and you can pick your own.** A project without a logo shows its first letter on clear glass. Ghostex now also finds the icons of Mac, iPhone, Tauri, Electron and Expo apps. **Edit Project** in a project's menu takes the place of Rename Project: change the name, and pick a letter, one of 59 icons or your own picture. It shows on every computer and the phone.
 - **Delayed Send works in Ghostex Flow.** Saving it from a chat there closed the window and set nothing. Close After Done from the same window works there too, and the chat box shows the countdown.
 - **Saved Prompts works in Ghostex Flow.** It opened empty from a chat there. It lists that chat's prompts now, and the one you pick goes into the chat box.
 - **Dictation in Ghostex Flow stops when you let go of its shortcut,** and files dropped on a chat in the sidebar land in its chat box.
@@ -23,6 +33,7 @@
 - **The sidebar gets its width back.** After the window was small with a view open, the sidebar stayed narrow when the window grew again. It returns to the width you chose.
 - **An open VS Code follows Ghostex's light or dark theme.** It stayed dark when you switched. It changes right away now and keeps your open files and unsaved text. A theme you picked in VS Code before stays.
 - **Ghostex in the browser fits a narrow window.** The sidebar closes by itself there, and the sidebar button opens it over the chat until you pick one. The side panel takes only the room beside the chat. If there isn't enough for both, it covers the chat until you open one.
+- **A saved prompt no longer goes off line by line.** Put into a terminal that had just been opened again, each line was sent on its own. It is copied now, so you can paste it yourself.
 - **Submit on a Live page sits with the content.** On the computer it floats in line with the right edge of the cards instead of in the window's corner. It keeps the same spot while you scroll, and the page leaves room for it at the end.
 - **Tips on a Live page's top bar can be read.** The page hid most of them, such as the one on the (i) beside Ask for changes. In the Inbox and Catch up, tips no longer cover the button beside them.
 - **A chat's model no longer changes by accident.** Enter could pick the model the mouse was resting on. Now it picks only one you reached with the arrow keys or by typing. The effort, permission and other lists in the message box work the same way.
@@ -32,8 +43,10 @@
 - **The pink dot goes when you answer from the Inbox or Catch up.** On a chat you had open before, it stayed until you opened that chat again.
 - **Inbox cards say what they ask.** When a finished worker closes, its last lines no longer become cards; its coordinator reads them and asks you only what is still open, in plain words with choices. Cards already made that way leave the Inbox. A question you haven't answered for a day comes back itself, with its choices or its page, and one that is answered or gone never does. Agents that write an unclear card are told how to write it better.
 - **"After your approval" work starts only on a clear yes.** After No, Skip, "Not yet" or a yes with a condition, a coordinator's work now waits on one quiet Inbox card, **Work waits for your yes**. Press **Start** there when you want it. Other answers, like picking a colour or pressing Done, start nothing.
+- **Hotkeys work in the browser.** The sidebar, Search, Commands, Settings, Rename and most others run there at the keys you set in Settings > Hotkeys. Keys a browser keeps for itself, like Ctrl+N, Ctrl+T and Ctrl+W, no longer show in its menus.
 - **When Claude is busy, Ghostex tries again within seconds.** Native chats often waited 5 or 10 minutes and showed no countdown. The card now always says when the next try comes.
 - **Automations, reminders and Spaces on the phone.** Create, edit and delete automations and Spaces there, and cancel the reminders agents set. Red and grey texts have their colors again, and the Codex logo shows on light themes.
+- **All tries of a busy agent are one line.** "Claude was busy. Ghostex tried again 5 times." stands where every try left two lines of its own. A click shows when each try failed and the agent's own words.
 - **Windows: text files stay as they were.** Files keeps a file's line ends and encoding when it saves, opens files made by PowerShell, and shows the marks beside changed lines. Text you type in PowerShell is readable on light themes, and chats use Ghostex's own font.
 - **Changes: files with a space in their name can be left out of a commit.** They had no tick box. If Git isn't installed, Changes now says so.
 - **Change Agent access from your phone.** Under Agent access, flip a computer's switch, or add or remove a computer. The change waits until you press Approve in Ghostex on one of your computers. Switches on the phone also show clearly in light and dark themes.
@@ -43,6 +56,7 @@
 - **A new session in a hidden project brings back only that project.** Every project and group you had hidden came back with it and stayed until you restarted Ghostex. Opening a chat of a hidden project, such as from a notification, did the same.
 - **Ghostex in a browser opens Changes and Beads from the side panel button,** as the app does, with a tab for each. The Beads and shield icons at the top are gone. Beads shows when it is on, and the analytics switch is in Settings > About.
 - **A forked chat opens with everything said so far.** It was empty until you wrote the first message. Now the copied messages and the line "Forked from" are there at once, and **Fork from here** copies up to the message you picked, with every agent.
+- **Computer icons are back to a normal size.** They had grown far too large next to everything else. Now they are as large as the icons beside them, and the two letters on them stay readable. The Mac's icon is as tall as the Windows and Linux ones.
 - **Ghostex in the browser shows Chinese, Japanese, Korean and Hebrew.** They were empty boxes. The browser now draws them with the letters your computer has.
 - **A chat keeps your words as its name until the made title comes.** Right after you sent the first message, its name went back to “Claude Session” for a moment.
 - **An answer's number shows only when it works.** While the message box has the keyboard, a question's answers show no numbers, so a number you type never answers by accident. Click the question and they come back.

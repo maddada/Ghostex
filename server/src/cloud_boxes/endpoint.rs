@@ -21,9 +21,11 @@ use super::{
 use crate::domain::DomainStateError;
 use crate::server::AppState;
 
+/// `starter`: who starts the box a `create` or `resume` is about.
 pub(crate) async fn dispatch(
     state: Arc<AppState>,
     params: &Map<String, Value>,
+    starter: runs::Starter,
 ) -> Result<Value, DomainStateError> {
     let action = params
         .get("action")
@@ -86,7 +88,11 @@ pub(crate) async fn dispatch(
                 .iter()
                 .flat_map(ghostex_gx_cloud::prices::sizes)
                 .collect();
-            to_value(&SizesResult { sizes })
+            let prices = providers
+                .iter()
+                .filter_map(ghostex_gx_cloud::prices::price_list)
+                .collect();
+            to_value(&SizesResult { sizes, prices })
         }
         CloudBoxesAction::List => {
             let request: ListParams = typed(params)?;
@@ -127,12 +133,12 @@ pub(crate) async fn dispatch(
         }
         CloudBoxesAction::Create => {
             let request: CreateParams = typed(params)?;
-            to_value(&create::create(state, request).await?)
+            to_value(&create::create(state, request, starter).await?)
         }
         CloudBoxesAction::Resume => {
             let request: BoxParams = typed(params)?;
             to_value(&BoxResult {
-                cloud_box: create::resume(state, request.box_id).await?,
+                cloud_box: create::resume(state, request.box_id, starter).await?,
             })
         }
         CloudBoxesAction::Stop => {
@@ -211,6 +217,10 @@ pub(crate) async fn dispatch(
             })
             .await?;
             to_value(&spend)
+        }
+        CloudBoxesAction::Costs => {
+            let task_state = state.clone();
+            blocking(move || super::costs::read(&task_state)).await
         }
         CloudBoxesAction::ProjectSettings => {
             let request: ProjectSettingsParams = typed(params)?;

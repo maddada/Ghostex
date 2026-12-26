@@ -2,8 +2,8 @@
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    Div, ElementId, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
-    Rgba, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Svg, div, px,
+    Div, ElementId, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Rgba,
+    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Svg, div, px,
 };
 use gpui_component::tooltip::ManagedTooltipExt as _;
 use gpui_component::{Placement, h_flex};
@@ -130,29 +130,6 @@ pub(super) fn urgent_tile() -> impl IntoElement {
         .rounded(at(3.0))
         .bg(hsla(pink).opacity(0.16))
         .child(icon_at("titlebar/flame-filled.svg", 12.0, pink))
-}
-
-/// A project's first letter, as the sidebar tiles it.
-pub(super) fn letter_tile(name: &str, p: &ModalPalette) -> impl IntoElement {
-    div()
-        .flex_shrink_0()
-        .size(at(16.0))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(at(3.0))
-        .bg(hsla(p.raised_hover))
-        .text_color(hsla(p.muted))
-        .text_size(at(11.0))
-        .line_height(at(16.0))
-        .font_weight(FontWeight::SEMIBOLD)
-        .child(
-            name.trim()
-                .chars()
-                .next()
-                .map(|letter| letter.to_uppercase().to_string())
-                .unwrap_or_else(|| "?".to_string()),
-        )
 }
 
 /// How long ago `at` was, in the chat's own words.

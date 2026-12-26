@@ -64,6 +64,8 @@ pub(crate) struct ProjectItem {
     pub(crate) worktree_parent_project_id: Option<String>,
     /// The icon its sidebar row draws, as a data URL (picker.rs).
     pub(crate) icon_data_url: Option<String>,
+    /// The letter or icon chosen for it, drawn in place of that picture.
+    pub(crate) icon_tile: Option<ghostex_gx_protocol::ProjectIconTile>,
 }
 
 fn text(value: &Value, key: &str) -> String {
@@ -99,6 +101,9 @@ fn projects_from_hud(hud: Option<&Value>) -> Vec<ProjectItem> {
                             .and_then(Value::as_str)
                             .filter(|url| !url.is_empty())
                             .map(str::to_string),
+                        icon_tile: project
+                            .get("iconTile")
+                            .and_then(ghostex_gx_protocol::ProjectIconTile::from_icon),
                     })
                 })
                 .collect()
@@ -242,12 +247,21 @@ pub(super) fn plain_row(
     } else {
         row.items_center()
             .justify_between()
-            .gap(px(ROW_GAP))
-            .child(div().flex_1().min_w_0().child(label_line))
+            .flex_wrap()
+            .gap_x(px(ROW_GAP))
+            .gap_y(px(8.0))
+            .child(
+                div()
+                    .flex_1()
+                    .flex_basis(px(120.0))
+                    .min_w_0()
+                    .child(label_line),
+            )
             .child(
                 div()
                     .flex_shrink_0()
-                    .max_w(gpui::relative(0.6))
+                    .max_w_full()
+                    .ml_auto()
                     .flex()
                     .items_center()
                     .justify_end()
@@ -835,7 +849,7 @@ impl ProjectsTab {
                 .w_full()
                 .gap(px(12.0))
                 .child(settings_textarea(p, &command_state, 96.0, false, false, window, cx))
-                .child(h_flex().w_full().justify_end().gap(px(8.0)).children(command_actions))
+                .child(h_flex().w_full().flex_wrap().justify_end().gap(px(8.0)).children(command_actions))
                 .into_any_element(),
             cx,
         ));
@@ -964,7 +978,7 @@ impl ProjectsTab {
                     .w_full()
                     .gap(px(12.0))
                     .child(beads_input)
-                    .child(h_flex().w_full().justify_end().gap(px(8.0)).children(beads_actions))
+                    .child(h_flex().w_full().flex_wrap().justify_end().gap(px(8.0)).children(beads_actions))
                     .into_any_element(),
                 cx,
             ));
@@ -1030,7 +1044,7 @@ impl ProjectsTab {
                 .w_full()
                 .gap(px(12.0))
                 .child(docs_input)
-                .child(h_flex().w_full().justify_end().gap(px(8.0)).children(docs_actions))
+                .child(h_flex().w_full().flex_wrap().justify_end().gap(px(8.0)).children(docs_actions))
                 .into_any_element(),
             cx,
         ));
@@ -1114,6 +1128,7 @@ mod tests {
             docs_directory: String::new(),
             worktree_parent_project_id: None,
             icon_data_url: icon.map(str::to_string),
+            icon_tile: None,
         }
     }
 

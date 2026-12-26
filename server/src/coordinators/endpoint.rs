@@ -78,6 +78,30 @@ pub fn handle_coordinator_endpoint(
         "/api/readCoordinator" => {
             let key = required_ids(params, "projectId", "sessionId")?;
             let coordinator = resolve_coordinator(db, &key)?;
+            // Fast path for the Goal & Instructions and Memory editors, which only need the
+            // coordinator's own record and title and never consume the full thread list,
+            // customization resolution, or compaction/idle scans. Older clients omit
+            // `detailsOnly` and keep receiving the full view unchanged.
+            if params.get("detailsOnly").and_then(Value::as_bool) == Some(true) {
+                let session =
+                    repository.get_session(&coordinator.project_id, &coordinator.session_id)?;
+                return Ok(CoordinatorEndpointOutput {
+                    result: json!({
+                        "coordinator": {
+                            "globalRef": create_global_session_ref(repository.server_id.as_str(), &coordinator.project_id, &coordinator.session_id),
+                            "projectId": coordinator.project_id,
+                            "sessionId": coordinator.session_id,
+                            "title": session.as_ref().map(session_title_of).unwrap_or_default(),
+                            "goal": coordinator.goal,
+                            "instructions": coordinator.instructions,
+                            "memory": coordinator.memory_value(),
+                            "createdAt": coordinator.created_at,
+                        },
+                        "generatedAt": Utc::now().to_rfc3339(),
+                    }),
+                    changed_sessions: Vec::new(),
+                });
+            }
             let mut result = coordinator_view(db, repository, &coordinator)?;
             result["compactionPolicy"] =
                 super::compaction_policy::compaction_handoff_status(db, repository, &key);

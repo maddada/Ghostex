@@ -235,7 +235,9 @@ pub(crate) fn font_picker_field<V: SettingsPage>(
         None
     };
     let control = h_flex()
-        .flex_shrink_0()
+        .max_w_full()
+        .flex_wrap()
+        .justify_end()
         .gap(px(8.0))
         .items_center()
         .child(div().flex_shrink_0().child(trigger).children(popup))

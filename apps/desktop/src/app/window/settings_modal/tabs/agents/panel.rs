@@ -798,26 +798,26 @@ impl AgentsTab {
             )));
         }
         let duplicate_agent = agent.clone();
-        let mut actions =
-            h_flex()
-                .flex_wrap()
-                .justify_end()
-                .gap(px(8.0))
-                .child(settings_button_sized(
-                    p,
-                    SharedString::from(format!("agent-duplicate-{agent_id}")),
-                    "Duplicate as custom agent",
-                    Some(icons::COPY),
-                    ButtonVariant::Outline,
-                    ButtonSize::Sm,
-                    false,
-                    None,
-                    move |page: &mut Self, window, cx| {
-                        page.open_editor_from(&duplicate_agent, window, cx);
-                        cx.notify();
-                    },
-                    cx,
-                ));
+        let mut actions = h_flex()
+            .max_w_full()
+            .flex_wrap()
+            .justify_end()
+            .gap(px(8.0))
+            .child(settings_button_sized(
+                p,
+                SharedString::from(format!("agent-duplicate-{agent_id}")),
+                "Duplicate as custom agent",
+                Some(icons::COPY),
+                ButtonVariant::Outline,
+                ButtonSize::Sm,
+                false,
+                None,
+                move |page: &mut Self, window, cx| {
+                    page.open_editor_from(&duplicate_agent, window, cx);
+                    cx.notify();
+                },
+                cx,
+            ));
         let customized = agent
             .default_name
             .as_ref()

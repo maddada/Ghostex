@@ -55,6 +55,8 @@ pub(crate) struct ModalPalette {
     pub(crate) solid_surface: Rgba,
     /// The modal's window blurs what is behind it (`frosted`).
     pub(crate) glass: bool,
+    /// The main button is a step brighter ([`Self::notice_on_glass`]).
+    pub(crate) brighter_main_button: bool,
     pub(crate) light: bool,
 }
 
@@ -332,6 +334,7 @@ impl ModalPalette {
                 menu_border: modal_rgba(0x000000, 0.16),
                 solid_surface: rgb(0xffffff),
                 glass: false,
+                brighter_main_button: false,
                 light: true,
             }
         } else {
@@ -356,6 +359,7 @@ impl ModalPalette {
                 menu_border: modal_rgba(0xffffff, 0.08),
                 solid_surface: rgb(0x0e0e0e),
                 glass: false,
+                brighter_main_button: false,
                 light: false,
             }
         }
@@ -386,7 +390,13 @@ impl ModalPalette {
     /// one step brighter/stronger than [`neutral_button_fills`] (Cancel) with normal foreground
     /// text, never the theme accent or a harsh white/black slab.
     pub(crate) fn primary_button_fills(&self) -> ButtonFills {
-        primary_button_fills_for(self.light)
+        let mut fills = primary_button_fills_for(self.light);
+        if self.brighter_main_button {
+            for fill in [&mut fills.rest, &mut fills.hover, &mut fills.pressed] {
+                fill.a += BRIGHTER_MAIN_BUTTON_STEP;
+            }
+        }
+        fills
     }
 
     /// The label, icon and spinner colour on [`Self::primary_button_fills`].
@@ -403,8 +413,7 @@ impl ModalPalette {
     /// The lifted dialog fill: the theme's own colour (`solid_surface`) lifted toward white
     /// ([`LIFTED_DIALOG_LIFT_DARK`], [`LIFTED_DIALOG_LIFT_LIGHT`]), covering
     /// [`LIFTED_DIALOG_GLASS_ALPHA`] of what is behind it when `glass`. Every dialog inside
-    /// Settings draws on it (`SettingsPalette::dialog_surface`, CDXC:Settings 2026-11-11), and so
-    /// the notice window under glass lifts the same way a step further ([`Self::lifted_notice`]).
+    /// Settings draws on it (`SettingsPalette::dialog_surface`, CDXC:Settings 2026-11-11).
     pub(crate) fn lifted_dialog_fill(&self, glass: bool) -> Rgba {
         let base = rgba_of(self.solid_surface, 1.0);
         let lift = if self.light {
@@ -441,38 +450,30 @@ impl ModalPalette {
         )
     }
 
-    /// The notice window's palette under window glass: the dialogs' frost and washes over the
-    /// lifted dialog fill rather than the thin theme tint, so a notice reads as a raised pane of
-    /// the theme and never as a black box over a dark chat.
+    /// The palette of a notice, and of the Docs and Canvas dialogs, under window glass: the
+    /// dialogs' washes over the theme's own opaque colour. Over an artwork the surface draws the
+    /// Settings window's frosted artwork above that colour
+    /// (`crate::app::helpers::art_window_glass_backdrop`); without one, or while it loads, the
+    /// colour itself shows.
     ///
-    /// CDXC:AppModal 2026-11-20 DECISION:
-    /// User, of the "This terminal's folder is missing" notice drawn near-black (the theme colour
-    /// covering 60% of a blur, `#100e0e` over their dark chat), answered Q4234 "Lift it": only the
-    /// notices lift, to the fill of the dialogs inside Settings (the theme lifted 7.5% toward white
-    /// in dark mode, 55% in light, at 96%). The other frosted dialogs, menus and tooltips keep
-    /// `frosted_dialog_fill`; glass off, the notice keeps the solid dialog palette.
+    /// CDXC:AppModal 2026-12-26 DECISION:
+    /// User, of an approval card drawn mid-grey over their dark window: "why is the color of this bg bad?", then, shown live pictures of several looks, picked "Like Settings" (Q2920, and again in Q2921 over a step lighter, more of the picture and a theme tint). A notice looks like the Settings window: the frosted artwork, or the theme's opaque colour without one. Supersedes 2026-11-20's fill lifted toward white ("Lift it", then "Too dark"), which read as a flat grey slab once Settings and its dialogs had moved to the artwork (CDXC:Settings 2026-12-08).
     ///
-    /// CDXC:AppModal 2026-11-20 DECISION:
-    /// User, after rebuilding: the lifted fills were "Too dark". A notice lifts further than the
-    /// dialogs inside Settings ([`LIFTED_NOTICE_LIFT_DARK`], 15%: #323232 over #0e0e0e instead of
-    /// #202020), which keep the 7.5% they were approved at; light mode keeps the dialogs' lift.
-    pub(crate) fn lifted_notice(self) -> Self {
-        let lift = if self.light {
-            LIFTED_DIALOG_LIFT_LIGHT
-        } else {
-            LIFTED_NOTICE_LIFT_DARK
-        };
-        let solid = css_mix(rgb(0xffffff), lift, rgba_of(self.solid_surface, 1.0));
-        self.frosted_dialog(rgba_of(solid, LIFTED_DIALOG_GLASS_ALPHA))
+    /// CDXC:AppModal 2026-12-26 WHY:
+    /// In dark mode the main button is a step brighter here than in the other dialogs (26% white, not 20%), as in the pictures the user picked from: over the near-black artwork it sat too close to the button beside it.
+    pub(crate) fn notice_on_glass(self) -> Self {
+        let mut palette = self.frosted_dialog(rgba_of(self.solid_surface, 1.0));
+        palette.brighter_main_button = !palette.light;
+        palette
     }
 }
+
+/// How much more white a notice's main button takes ([`ModalPalette::notice_on_glass`]).
+const BRIGHTER_MAIN_BUTTON_STEP: f32 = 0.06;
 
 /// How far the lifted dialog fill moves the theme colour toward white, dark and light
 /// ([`ModalPalette::lifted_dialog_fill`]).
 pub(crate) const LIFTED_DIALOG_LIFT_DARK: f32 = 0.075;
-/// How far a notice's fill moves the theme colour toward white in dark mode
-/// ([`ModalPalette::lifted_notice`]).
-pub(crate) const LIFTED_NOTICE_LIFT_DARK: f32 = 0.15;
 pub(crate) const LIFTED_DIALOG_LIFT_LIGHT: f32 = 0.55;
 
 /// How far a menu inside a dialog or panel window lifts the theme colour toward white under glass
@@ -511,18 +512,19 @@ mod tests {
         }
     }
 
-    /// A notice under glass is the theme lifted toward white at 96%: lighter than the theme in dark
-    /// mode (never the near-black tint), and keeps the dialogs' washes and solid dropdown surface.
+    /// A notice under glass keeps the theme's own colour, opaque, with the dialogs' washes; only its
+    /// dark main button is brighter. The dialogs inside Settings lift 7.5% toward white.
     #[test]
-    fn lifted_notice_raises_the_theme_toward_white() {
+    fn notice_on_glass_keeps_the_theme_colour() {
         for light in [false, true] {
             let solid = ModalPalette::resolve(light, None).tinted(rgb(0x0e0e0e));
-            let notice = solid.lifted_notice();
+            let notice = solid.notice_on_glass();
             assert!(notice.glass);
-            assert_eq!(notice.surface.a, LIFTED_DIALOG_GLASS_ALPHA);
-            assert_eq!(notice.solid_surface, solid.solid_surface);
-            assert!(notice.surface.r > solid.solid_surface.r);
+            assert_eq!(notice.surface, rgba_of(solid.solid_surface, 1.0));
             assert_eq!(notice.raised, frosted_dialog_washes(light).raised);
+            let (notice, dialog) = (notice.primary_button_fills(), solid.primary_button_fills());
+            assert_eq!(notice.rest.a > dialog.rest.a, !light);
+            assert!(notice.pressed.a > notice.hover.a);
         }
         let dark = ModalPalette::resolve(false, None).tinted(rgb(0x0e0e0e));
         let fill = dark.lifted_dialog_fill(false);
@@ -546,13 +548,5 @@ mod tests {
         let menu = dark.lifted_menu_fill();
         // 18% white over #0e0e0e: about #393939.
         assert!((menu.r * 255.0 - 57.4).abs() < 1.5, "{menu:?}");
-        // A notice: 15% white over #0e0e0e, about #323232, above the Settings dialogs' #202020.
-        let notice = dark.lifted_notice();
-        assert!(
-            (notice.surface.r * 255.0 - 50.2).abs() < 1.5,
-            "{:?}",
-            notice.surface
-        );
-        assert!(notice.surface.r > dark.lifted_dialog_fill(true).r);
     }
 }

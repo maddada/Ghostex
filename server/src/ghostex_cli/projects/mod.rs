@@ -1,9 +1,13 @@
 //! `ghostex projects [--all] [--json] [--computer name]`: this computer's projects (or a connected
 //! computer's) with the ids `create-session`, `create-agent` and the other `--project-id` verbs
-//! take.
+//! take. `projects find` ([`find`]) looks for one everywhere the user has projects, and `projects
+//! open` ([`open`]) opens it in the chat that asks.
 //!
 //! CDXC:Cli 2026-11-11 WHY:
 //! No command listed project ids, so an agent creating a session dug them out of gxserver's state JSON (GitHub #557). This reads `/api/listProjects` and nothing else, so it is read-only, and `--computer` works as for `ghostex sessions` because that endpoint is one a connected computer may answer. Hidden system projects are not the user's and are never listed; parked projects (Recent Projects) only with `--all`.
+
+mod find;
+mod open;
 
 use serde_json::{json, Value};
 
@@ -14,6 +18,11 @@ use super::rpc::{call_gxserver_rpc, CliResult};
 pub(crate) fn run(args: &[String]) -> CliResult<()> {
     if let Some(verb @ ("close" | "reopen")) = args.first().map(String::as_str) {
         return super::agent_controls::projects(verb, &args[1..]);
+    }
+    match args.first().map(String::as_str) {
+        Some("find") => return find::run(&parse_args(&args[1..])),
+        Some("open") => return open::run(&parse_args(&args[1..])),
+        _ => {}
     }
     let parsed = parse_args(args);
     let flags = &parsed.flags;

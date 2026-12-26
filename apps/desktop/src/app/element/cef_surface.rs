@@ -1488,6 +1488,10 @@ impl CefElement {
                 move || view.frames().drew_page(),
                 crate::app::windowless_switch_back::web_pages_stayed_blank,
             );
+            crate::cef::shell::watch_for_repeated_losses(
+                cx,
+                crate::app::windowless_switch_back::web_pages_stayed_blank,
+            );
         }
         // CDXC:AppModal 2026-09-15 WHY: App-modal windows have their own corners; the work area card's would round Settings a second time.
         // Elsewhere the page takes the work area card's inner corners where it meets them
@@ -1610,24 +1614,12 @@ impl Element for CefElement {
             // Sized first, so the frame Chromium paints when the page comes back on screen is
             // already the element's size (a frame of another size is not drawn).
             self.browser.set_screen_origin(window.bounds().origin);
-            if let Some(display) = window.display(cx) {
-                let rect = |b: gpui::Bounds<Pixels>| {
-                    (
-                        b.origin.x.as_f32().round() as i32,
-                        b.origin.y.as_f32().round() as i32,
-                        b.size.width.as_f32().round() as i32,
-                        b.size.height.as_f32().round() as i32,
-                    )
-                };
-                self.browser
-                    .set_host_display(crate::cef::shell::HostDisplay {
-                        window: rect(window.bounds()),
-                        screen: rect(display.bounds()),
-                        work_area: rect(display.visible_bounds()),
-                    });
+            if let Some(display) = super::page_frame::host_display(window, cx) {
+                self.browser.set_host_display(display);
             }
             self.browser.set_bounds(bounds, window.scale_factor());
             self.browser.set_visible(true);
+            super::page_tooltip::prepaint_page_tooltip(&self.frame, window, cx);
             return Some(window.insert_hitbox(bounds, gpui::HitboxBehavior::Normal));
         }
         let parent = self.parent.read(cx);

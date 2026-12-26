@@ -76,13 +76,26 @@ pub(crate) async fn within<F: Future>(
     }
 }
 
+/// [`within`] for work that runs on this thread from start to end.
+pub(crate) fn within_sync<T>(
+    scope: Option<(Caller, Option<super::ApprovalRef>)>,
+    work: impl FnOnce() -> T,
+) -> T {
+    match scope {
+        Some((caller, approval)) => CALLER.sync_scope(caller, || {
+            APPROVAL.sync_scope(std::cell::RefCell::new(approval), work)
+        }),
+        None => work(),
+    }
+}
+
 /// The approvals gate spent `approval` on the request being served (security_gates.rs).
 pub(crate) fn note_approval(approval: super::ApprovalRef) {
     let _ = APPROVAL.try_with(|slot| *slot.borrow_mut() = Some(approval));
 }
 
 /// The approval spent on the request being served, if any.
-pub(super) fn request_approval() -> Option<super::ApprovalRef> {
+pub(crate) fn request_approval() -> Option<super::ApprovalRef> {
     APPROVAL
         .try_with(|slot| slot.borrow().clone())
         .ok()

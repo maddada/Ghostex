@@ -10,7 +10,7 @@
 //! with its three words (server/src/security_upgrade.rs, `phone_statuses_with_pending`); Approve
 //! there runs the system prompt and signs (`owner_security::approve_local_request_id`).
 use crate::app::gx_store::security_notice::{SECURITY_NOTICE_ENDPOINT, notice_rows, ssh_rows};
-use crate::app::gx_store::{gx_rpc, remote_last_connected_ms};
+use crate::app::gx_store::{gx_rpc, remote_last_connected_ms, remote_last_contact_ms};
 use crate::app::window::*;
 use crate::*;
 use serde_json::{Value, json};
@@ -58,7 +58,7 @@ fn security_notice_state(
 ) -> SecurityUpgradeModalState {
     let (phones, computers) = notice_rows(
         view,
-        &remote_last_connected_ms,
+        &|id| remote_last_contact_ms(id).or_else(|| remote_last_connected_ms(id)),
         chrono::Utc::now().timestamp_millis(),
     );
     let (ssh_phones, ssh_computers) = ssh_rows(view);

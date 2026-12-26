@@ -38,7 +38,7 @@ struct Open {
     /// What the user opened a page from, which it goes along with to another lane: a chat, a
     /// terminal or another page.
     from: Option<ContentId>,
-    /// The Action that the top row's Start runs in this terminal.
+    /// The Action that Start runs in this terminal.
     starts: Option<String>,
 }
 
@@ -107,6 +107,11 @@ impl Contents {
             let starts = open.starts.as_deref() == Some(action);
             (starts && session.project_key() == *project).then_some(*id)
         })
+    }
+
+    /// Whether Start runs an Action in this terminal.
+    pub(super) fn is_of_start(&self, id: ContentId) -> bool {
+        self.open.get(&id).is_some_and(|open| open.starts.is_some())
     }
 
     pub(super) fn set_starts(&mut self, id: ContentId, action: String) {

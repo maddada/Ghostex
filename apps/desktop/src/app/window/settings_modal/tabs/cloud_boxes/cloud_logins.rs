@@ -15,11 +15,14 @@ use std::time::Duration;
 const ICON_KEY: &str = "modals/settings/key.svg";
 const ICON_EXTERNAL: &str = "modals/settings/external-link.svg";
 const ICON_ROBOT: &str = "modals/settings/robot.svg";
+/// Where Claude lists the tokens made with `claude setup-token`, each with a trash icon.
+const CLAUDE_TOKENS_URL: &str = "https://claude.ai/settings/claude-code";
 const SET_TIMEOUT: Duration = Duration::from_secs(30);
 
 impl CloudBoxesTab {
     fn set_agent_login(&mut self, account_id: String, allowed: bool, cx: &mut Context<Self>) {
         self.cloud.busy.insert(account_id.clone());
+        self.cloud.removing_login = None;
         cx.notify();
         self.cloud_rpc(
             "setAgentLogin",
@@ -123,8 +126,33 @@ impl CloudBoxesTab {
         } else {
             "Claude"
         };
+        // CDXC:CloudBoxes 2026-12-25 DECISION: User picked option A on the page "Claude setup token:
+        // what it can do for your accounts" (Q2916): "Cloud Boxes shows the token's end date, and
+        // Remove tells you how to end it at Claude too." Removing here only forgets Ghostex's copy;
+        // Claude Code has no command that ends a token.
+        let removing = login.state == CloudAgentLoginState::Ready
+            && self.cloud.removing_login.as_deref() == Some(login.account_id.as_str());
+        let ends = login
+            .ends_at
+            .as_deref()
+            .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
+            .map(|at| {
+                at.with_timezone(&chrono::Local)
+                    .format("%-d %b %Y")
+                    .to_string()
+            });
         let (dot, state) = match &login.state {
-            CloudAgentLoginState::Ready => (ListItemStatus::Success, "On cloud boxes".to_string()),
+            CloudAgentLoginState::Ready if removing => (
+                ListItemStatus::Warning,
+                "The token still works at Claude until you delete it there.".to_string(),
+            ),
+            CloudAgentLoginState::Ready => (
+                ListItemStatus::Success,
+                match ends {
+                    Some(ends) => format!("On cloud boxes · token ends {ends}"),
+                    None => "On cloud boxes".to_string(),
+                },
+            ),
             CloudAgentLoginState::Waiting => (
                 ListItemStatus::Neutral,
                 "Approve in your browser to make the box token…".to_string(),
@@ -159,6 +187,37 @@ impl CloudBoxesTab {
                         cx,
                     ));
                 }
+                if removing {
+                    controls.push(settings_button(
+                        p,
+                        SharedString::from(format!("cloud-login-end-{account_id}")),
+                        "Open Claude",
+                        Some(ICON_EXTERNAL),
+                        ButtonVariant::Ghost,
+                        false,
+                        None,
+                        move |page: &mut Self, _window, cx| page.open_url(CLAUDE_TOKENS_URL, cx),
+                        cx,
+                    ));
+                    controls.push(settings_button(
+                        p,
+                        SharedString::from(format!("cloud-login-keep-{account_id}")),
+                        "Cancel",
+                        None,
+                        ButtonVariant::Ghost,
+                        false,
+                        None,
+                        move |page: &mut Self, _window, cx| {
+                            page.cloud.removing_login = None;
+                            cx.notify();
+                        },
+                        cx,
+                    ));
+                }
+                // A Claude token outlives Remove, so it asks once more and says so.
+                let ask = login.state == CloudAgentLoginState::Ready
+                    && login.agent == "claude"
+                    && !removing;
                 let id = account_id.clone();
                 controls.push(settings_button(
                     p,
@@ -169,10 +228,21 @@ impl CloudBoxesTab {
                         "Remove"
                     },
                     None,
-                    ButtonVariant::Ghost,
+                    if removing {
+                        ButtonVariant::Outline
+                    } else {
+                        ButtonVariant::Ghost
+                    },
                     busy,
                     None,
-                    move |page: &mut Self, _window, cx| page.set_agent_login(id.clone(), false, cx),
+                    move |page: &mut Self, _window, cx| {
+                        if ask {
+                            page.cloud.removing_login = Some(id.clone());
+                            cx.notify();
+                        } else {
+                            page.set_agent_login(id.clone(), false, cx);
+                        }
+                    },
                     cx,
                 ));
             }
@@ -195,7 +265,10 @@ impl CloudBoxesTab {
                 ));
             }
         }
-        let tooltip = login.detail.clone().unwrap_or_else(|| {
+        let removing_tip = removing.then(|| {
+            "Remove makes boxes stop using this account. The token itself stays valid: Open Claude lists it under Claude Code, with a trash icon that ends it.".to_string()
+        });
+        let tooltip = removing_tip.or_else(|| login.detail.clone()).unwrap_or_else(|| {
             if login.agent == "codex" {
                 "Each box gets a fresh copy of this login at boot and sends refreshed sign-ins back to this computer.".to_string()
             } else {

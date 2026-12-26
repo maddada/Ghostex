@@ -13,7 +13,7 @@ mod saved;
 mod store;
 
 pub(crate) use api::{
-    handle_secret_request_http, insert_secret_requests, secret_requests_identity,
+    frame_for_guest, handle_secret_request_http, insert_secret_requests, secret_requests_identity,
     sweep_saved_files, SECRET_REQUEST_ENDPOINTS,
 };
 pub(crate) use lines::{

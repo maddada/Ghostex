@@ -53,6 +53,9 @@ pub(crate) enum AlertKind {
     /// on this computer (server/src/accounts/usage_warning.rs): the phone's Error switch, as
     /// `failed`, so phones of every version show it.
     UsageLow,
+    /// A Claude sign-in or cloud box token ends within a week (server/src/accounts/sign_in_ends.rs):
+    /// the phone's Error switch, as `failed`, so phones of every version show it.
+    SignInEnds,
     /// The computer's home disk is under 20 GB free (server/src/storage_extension/notices.rs): the
     /// phone's Error switch, as `failed`, so phones of every version show it; its tap carries
     /// `ghostex://storage`, a link phones ignore, so it opens no session.
@@ -78,6 +81,7 @@ impl AlertKind {
             | Self::Blocked
             | Self::OutOfMemory
             | Self::UsageLow
+            | Self::SignInEnds
             | Self::LowDisk => "failed",
             Self::ComputerLoad => "failed",
             Self::Security | Self::ApprovalWaiting => "security",
@@ -117,6 +121,7 @@ impl AlertKind {
             Self::ThreadReport => "Reported to its coordinator",
             Self::OutOfMemory => "Stopped to free memory",
             Self::UsageLow => "Running low: sign in to another account on your computer",
+            Self::SignInEnds => "Renew it before then, or chats using it stop.",
             Self::LowDisk => "Under 20 GB free. Storage on your computer shows what fills it.",
             Self::ComputerLoad => "Tap to have an agent free up room",
         }
@@ -138,6 +143,7 @@ impl AlertKind {
             | Self::Blocked
             | Self::OutOfMemory
             | Self::UsageLow
+            | Self::SignInEnds
             | Self::LowDisk => kinds.error,
             Self::ComputerLoad => kinds.error,
             // CDXC:Security 2026-11-08 WHY: the point of the notice is that the owner sees every sensitive action at once, so no per-kind switch turns it off.
@@ -172,6 +178,7 @@ impl AlertKind {
             | Self::Blocked
             | Self::OutOfMemory
             | Self::UsageLow
+            | Self::SignInEnds
             | Self::LowDisk => alerts.errors,
             Self::ComputerLoad => alerts.errors,
             Self::ThreadReport => alerts.thread_reports,

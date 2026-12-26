@@ -67,6 +67,7 @@ mod create_linear_ticket_modal_lifecycle;
 /// Whether Session notes is on for the computer serving the page (the desktop's `app/session_notes.rs` twin).
 /// Whether the Delayed Send and Close After Done Staff picks are on (CDXC:DelayedSend 2026-11-28).
 pub(crate) mod delayed_actions;
+mod edit_project_modal_lifecycle;
 mod export_transcript_modal_lifecycle;
 mod new_bot_modal_lifecycle;
 mod new_coordinator_modal_lifecycle;

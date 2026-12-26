@@ -1,4 +1,4 @@
-//! A remote machine removed from Settings loses its stored last-seen copy.
+//! A remote machine removed from Settings loses its stored last-seen copy and its last contact.
 //!
 //! The old runtime's writer did this on every remote publish (`captureRemoteLastSeenPresentations`
 //! queued a removal for every stored machine Settings no longer lists). That writer is gone, so the
@@ -16,7 +16,7 @@ use crate::app::helpers::gpui_remote_machine_id_from_value;
 use crate::shared_settings;
 
 impl GhostexGpuiApp {
-    pub(crate) fn gx_store_prune_remote_last_seen(&mut self) {
+    pub(crate) fn gx_store_prune_remote_last_seen(&mut self, cx: &mut gpui::Context<Self>) {
         let settings = shared_settings::shared_sidebar_settings_snapshot();
         // `if (this.runtimeSettings?.settings === undefined) return`: no Settings read yet is not
         // "no machines saved".
@@ -31,6 +31,11 @@ impl GhostexGpuiApp {
             .iter()
             .filter_map(gpui_remote_machine_id_from_value)
             .collect();
+        // The approved links are read later than this first runs, so theirs are left alone.
+        self.keep_remote_contacts(
+            |id| saved.contains(id) || super::linked::server(id).is_some(),
+            cx,
+        );
         let now_ms = super::host::now_ms() as i64;
         let Ok(rows) = scan_record_raw(STORE, MACHINE_KEY_PREFIX, now_ms) else {
             return;

@@ -156,7 +156,12 @@ WHAT A COORDINATOR IS
   sound); any other agent session gets that after 8 minutes. A thread that ended
   its turn waiting on a background job (job notifications it never took, or a job
   that no longer runs) is nudged and reported the same way after 10 minutes
-  without a new turn. `coordinator status`
+  without a new turn. A script that still runs is not a finished job, however
+  long it runs: in the agent's background tool, as a Monitor, in a Quick terminal
+  or detached (setsid, nohup). A thread that answered that nudge with nothing new
+  is not nudged again until a job ends or a message arrives, and its answer
+  reaches the coordinator in the summary under its next message instead of waking
+  it. `coordinator status`
   shows when each working thread started and last showed output. The coordinator
   never has to poll. Its role is the coordinator playbook: its first message
   always starts with "Read and adhere to this skill: run `ghostex coordinator

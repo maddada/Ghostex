@@ -48,6 +48,9 @@ pub struct CloudAgentLogin {
     /// ISO-8601: when the box token was saved (Claude) or the account was allowed (Codex).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub allowed_at: Option<String>,
+    /// RFC3339: when a Claude account's box token ends, a year after it was made.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ends_at: Option<String>,
 }
 
 /// `agentLogins` / `setAgentLogin` result.

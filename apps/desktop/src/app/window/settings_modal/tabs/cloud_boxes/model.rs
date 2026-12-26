@@ -192,6 +192,10 @@ pub(super) struct StatusSummary {
     pub(super) supported: bool,
     pub(super) installed: Option<bool>,
     pub(super) version: Option<String>,
+    /// What Install types into a terminal.
+    pub(super) install_command: Option<String>,
+    /// Why Ghostex can't make boxes with the version that is installed.
+    pub(super) too_old: Option<String>,
     pub(super) docker_ready: Option<bool>,
     pub(super) portless_installed: Option<bool>,
     pub(super) claude_signed_in: Option<bool>,
@@ -206,6 +210,8 @@ pub(super) fn status_summary(status: Option<&Value>) -> StatusSummary {
             supported: true,
             installed: None,
             version: None,
+            install_command: None,
+            too_old: None,
             docker_ready: None,
             portless_installed: None,
             claude_signed_in: None,
@@ -218,6 +224,8 @@ pub(super) fn status_summary(status: Option<&Value>) -> StatusSummary {
         supported: flag(status, "supported") != Some(false),
         installed: flag(status, "installed"),
         version: text(status, "version"),
+        install_command: text(status, "installCommand"),
+        too_old: text(status, "tooOld"),
         docker_ready: flag(status, "dockerReady"),
         portless_installed: flag(status, "portlessInstalled"),
         claude_signed_in: flag(sign_ins, "claude"),
