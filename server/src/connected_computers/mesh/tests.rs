@@ -586,3 +586,50 @@ fn removing_the_saved_connection_here_shuts_the_mesh_link_until_allowed() {
     // It isn't the mesh saying no, so a connection saved again works on its own.
     assert!(!off("S2"));
 }
+
+#[test]
+fn easy_connect_stays_off_until_the_owner_turns_it_on_again() {
+    use ghostex_pair_route::easy::{Doors, Rule, Rules};
+    let _serial = crate::connected_computers::tests::serial();
+    crate::connected_computers::tests::reset();
+    let mut f = fixture([ON, ON, ON]);
+    let paths = f.state.paths.clone();
+    let rule = |f: &Fixture, on: bool| {
+        let rule = f.state.easy.rules().set(f.mesh(), &f.ids[0], on, 0);
+        let body = rule.unwrap().body().unwrap();
+        let payload = Rule::signing_payload(&body);
+        let signature = f.owner.0.sign(&SystemRandom::new(), &payload).unwrap();
+        Rules::one(Signed {
+            body,
+            signature: STANDARD.encode(signature),
+        })
+    };
+    let take = |f: &mut Fixture, rules: &Rules, app: bool| {
+        let merge =
+            |easy: &mut easy::Easy, mesh: &Mesh| easy.merge(rules, &Doors::default(), mesh, app);
+        f.state.with_easy(merge).unwrap()
+    };
+    assert!(f.state.easy_on() && !f.state.easy.has_to_hear(&f.ids[1]));
+    let off = rule(&f, false);
+    assert!(take(&mut f, &off, false) && !f.state.easy_on());
+    // S2 may still have its door open until it says it knows.
+    assert!(f.state.easy.has_to_hear(&f.ids[1]));
+    let (s2, mesh_now) = (f.ids[1].clone(), f.mesh().clone());
+    let theirs = f.state.easy.part(&mesh_now, false);
+    assert!(f.state.easy.same(&s2, &theirs, &mesh_now));
+    f.state = State::load(&paths, "S1").unwrap();
+    assert!(!f.state.easy_on() && !f.state.easy.has_to_hear(&s2));
+    assert!(f.state.easy.has_to_hear(&f.ids[2]));
+    let on = rule(&f, true);
+    assert!(take(&mut f, &on, false) && f.state.easy_on());
+
+    // A file that can't be read may have said off: only the app here says otherwise.
+    std::fs::write(paths.root_dir.join("pairing/computer-doors.json"), "{").unwrap();
+    f.state = State::load(&paths, "S1").unwrap();
+    assert!(!f.state.easy_on());
+    take(&mut f, &on, false);
+    assert!(!f.state.easy_on());
+    let on = rule(&f, true);
+    take(&mut f, &on, true);
+    assert!(f.state.easy_on());
+}
