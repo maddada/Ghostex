@@ -238,21 +238,22 @@ impl IslandsStage {
         let spare = free - name;
         let outside = page.is_some_and(|page| page.web) && spare >= OUTSIDE;
         let outside_room = if outside { OUTSIDE } else { 0.0 };
-        let slots = self.bar_slots_in(tile, spare - outside_room, free - marks, window, cx);
+        let (slots, named) =
+            self.bar_slots_in(tile, width, spare - outside_room, free - marks, window, cx);
         let more_owner = {
             // Its menu has what is not in it.
             let mut bars = self.bars.borrow_mut();
             let drawn = bars.entry(id).or_default();
             drawn.outside = outside;
-            drawn.slots = slots.iter().map(|(slot, _)| *slot).collect();
+            drawn.slots = slots.iter().map(|(slot, ..)| *slot).collect();
             drawn.more.clone()
         };
         let details_too = !slots
             .iter()
-            .any(|(slot, _)| *slot == HeaderSlot::SessionDetails);
+            .any(|(slot, ..)| *slot == HeaderSlot::SessionDetails);
         let cards = current.then(|| self.cards_hang_from_dots(details_too, cx));
-        let buttons = BUTTON + bar_buttons::width(&slots, window);
-        let slots = self.render_bar_slots(tile, &slots, window, cx);
+        let buttons = BUTTON + bar_buttons::width(&slots, named, window);
+        let slots = self.render_bar_slots(tile, &slots, named, window, cx);
         let controls = page_controls_least(true) + outside_room;
         let beside = room - add_tab_room - buttons - 2.0 * GAP - controls;
         let annotate = beside >= if alone { marks } else { NAME_LEAST };

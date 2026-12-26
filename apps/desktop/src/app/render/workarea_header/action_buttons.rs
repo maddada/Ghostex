@@ -344,6 +344,21 @@ impl GhostexGpuiApp {
             .into_any_element()
     }
 
+    /// What Start, Open and Commit say beside their icon, or something as wide.
+    pub(crate) fn project_button_words(&self, slot: HeaderSlot) -> Option<SharedString> {
+        match slot {
+            HeaderSlot::Start => Some(workarea_header_quick_action_label(
+                self.active_gpui_titlebar_action().as_ref(),
+            )),
+            HeaderSlot::Open => Some(ghostex_i18n::tr("Open").into()),
+            HeaderSlot::Commit if self.workarea_header_git_summary().is_empty() => {
+                Some(ghostex_i18n::tr("Commit").into())
+            }
+            HeaderSlot::Commit => Some("\u{2195}  +99.9k  -99.9k".into()),
+            _ => None,
+        }
+    }
+
     /// Start, Open and Commit, for the header and for a pane's bar in Ghostex Flow
     /// (islands/bar_buttons.rs). `drawn` leaves out those it is not true for.
     pub(crate) fn render_project_buttons(
@@ -390,8 +405,8 @@ impl GhostexGpuiApp {
                 "gitActions",
             )
             && drawn(HeaderSlot::Commit);
-        // A pane's bar in Flow never has room for their names.
-        let named = |name: SharedString| self.islands_on().then_some(name);
+        // In a pane's bar in Flow an icon alone says its name.
+        let named = |name: SharedString| (compact && self.islands_on()).then_some(name);
         let mut segments: Vec<AnyElement> = Vec::new();
         if show_start {
             segments.push(self.render_workarea_header_split_button(

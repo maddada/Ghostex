@@ -18,7 +18,7 @@ use super::bar::{GAP, text_width};
 use super::chats::shell_id;
 use super::stage::IslandsStage;
 use crate::GhostexGpuiApp;
-use crate::app::consts::TITLEBAR_BUTTON_HORIZONTAL_PADDING;
+use crate::app::consts::{TITLEBAR_BUTTON_HORIZONTAL_PADDING, WORKAREA_HEADER_COMPACT_WIDTH};
 use crate::app::helpers::{HEADER_ICON_BOX, HeaderSlot};
 use crate::app::native_sidebar::menus::MenuOwner;
 use crate::app::render::workarea_header::header_pins::HeaderSlotState;
@@ -44,7 +44,8 @@ const GOES: [HeaderSlot; 6] = [
     HeaderSlot::Commit,
 ];
 
-pub(super) type SlotLook = (HeaderSlot, HeaderSlotState);
+/// With what it says beside its icon where there is room (`project_button_words`).
+pub(super) type SlotLook = (HeaderSlot, HeaderSlotState, Option<SharedString>);
 
 /// How a bar was last drawn, for its menu.
 #[derive(Default)]
@@ -64,12 +65,15 @@ pub(super) struct AskedSlot {
 }
 
 /// How wide the control is with the space before it, as render/workarea_header draws it.
-fn slot_width((slot, state): &SlotLook, window: &Window) -> f32 {
+fn slot_width((slot, state, words): &SlotLook, named: bool, window: &Window) -> f32 {
     let label = |text: SharedString| 5.0 + text_width(&text, 12.0, window);
     let icon = 2.0 * TITLEBAR_BUTTON_HORIZONTAL_PADDING + HEADER_ICON_BOX;
     let width = match slot {
         HeaderSlot::Voice => 56.0,
-        HeaderSlot::Start | HeaderSlot::Open | HeaderSlot::Commit => 62.0,
+        HeaderSlot::Start | HeaderSlot::Open | HeaderSlot::Commit => {
+            let words = words.clone().filter(|_| named);
+            62.0 + words.map_or(0.0, |words| 9.0 + text_width(&words, 12.5, window))
+        }
         HeaderSlot::SessionDetails => {
             let percent = state.status.clone().unwrap_or_default();
             icon + label(percent.into()).max(35.0)
@@ -86,8 +90,9 @@ fn slot_width((slot, state): &SlotLook, window: &Window) -> f32 {
     width + GAP
 }
 
-pub(super) fn width(slots: &[SlotLook], window: &Window) -> f32 {
-    slots.iter().map(|slot| slot_width(slot, window)).sum()
+pub(super) fn width(slots: &[SlotLook], named: bool, window: &Window) -> f32 {
+    let widths = slots.iter().map(|slot| slot_width(slot, named, window));
+    widths.sum()
 }
 
 impl IslandsStage {
@@ -107,44 +112,51 @@ impl IslandsStage {
         let slots = ORDER.into_iter().filter_map(|slot| {
             let state = app.island_slot_state(content, slot, cx);
             let there = state.available && (state.in_use || app.header_slot_pinned(slot));
-            there.then_some((slot, state))
+            there.then(|| (slot, state, app.project_button_words(slot)))
         });
         slots.collect()
     }
 
-    /// Those of them that fit into `room`. The context % stays while it fits into `most`.
+    /// Those of them that fit into `room`, and whether Start, Open and Commit say their names
+    /// there, as in a header of Classic that is as wide as `pane`. The context % stays while it
+    /// fits into `most`.
     pub(super) fn bar_slots_in(
         &self,
         tile: &Tile,
+        pane: f32,
         room: f32,
         most: f32,
         window: &Window,
         cx: &App,
-    ) -> Vec<SlotLook> {
+    ) -> (Vec<SlotLook>, bool) {
         let mut slots = self.bar_slots(tile, cx);
-        for goes in GOES {
-            if width(&slots, window) <= room {
-                return slots;
-            }
-            slots.retain(|(slot, _)| *slot != goes);
+        if pane >= WORKAREA_HEADER_COMPACT_WIDTH && width(&slots, true, window) <= room {
+            return (slots, true);
         }
-        if width(&slots, window) > most {
+        for goes in GOES {
+            if width(&slots, false, window) <= room {
+                return (slots, false);
+            }
+            slots.retain(|(slot, ..)| *slot != goes);
+        }
+        if width(&slots, false, window) > most {
             slots.clear();
         }
-        slots
+        (slots, false)
     }
 
     pub(super) fn render_bar_slots(
         &self,
         tile: &Tile,
         slots: &[SlotLook],
+        named: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         if slots.is_empty() {
             return Vec::new();
         }
-        let has = |slot| slots.iter().any(|(other, _)| *other == slot);
+        let has = |slot| slots.iter().any(|(other, ..)| *other == slot);
         let session = shell_id(tile.content().id);
         let buttons = self.app.update(cx, |app, cx| {
             let mut buttons = Vec::new();
@@ -153,7 +165,7 @@ impl IslandsStage {
                     app.render_workarea_header_voice_button(cx),
                 ));
             }
-            buttons.extend(app.render_project_buttons(true, has, window, cx));
+            buttons.extend(app.render_project_buttons(!named, has, window, cx));
             if has(HeaderSlot::SessionDetails) {
                 buttons.extend(app.render_session_details_button(session, cx));
             }
