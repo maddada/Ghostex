@@ -5,7 +5,7 @@ use crate::{swipe_keys, Platform};
 /// setting that only counts in it. It is there wherever Flow can be turned on, also while it is off.
 ///
 /// CDXC:Islands 2026-12-26 DECISION:
-/// User: "in flow mode we don't show the back and forward buttons / let's add setting toggle to show them / i want a new settings page in settings under interface called flow and we add this toggle there under power user flags". Flow's own settings live here: its switch (it was a card of Settings > Extensions) and the keys held to move around it (they were on Hotkeys). A setting that also counts in Classic stays where it is.
+/// User: "in flow mode we don't show the back and forward buttons / let's add setting toggle to show them / i want a new settings page in settings under interface called flow and we add this toggle there under power user flags". Flow's own settings live here: its switch and the keys held to move around it (they were on Hotkeys). A setting that also counts in Classic stays where it is. The switch is on Settings > Extensions as well, the same setting: that page can turn Flow on for another computer, this one only here.
 /// SEE-ALSO: apps/desktop/src/app/window/settings_modal/tabs/flow.rs (the page), apps/desktop/src/app/islands/back_forward.rs (the buttons).
 pub(crate) fn page(platform: Platform) -> Page {
     Page {

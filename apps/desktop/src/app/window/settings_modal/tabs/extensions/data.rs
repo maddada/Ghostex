@@ -85,8 +85,6 @@ pub(crate) fn official_categories() -> &'static [OfficialCategory] {
     })
 }
 
-/// The built-in extensions this page lists. One whose switch is on a page of its own (Ghostex Flow:
-/// `switchPage`) is not among them.
 pub(crate) fn official_extensions() -> &'static [OfficialExtension] {
     static EXTENSIONS: OnceLock<Vec<OfficialExtension>> = OnceLock::new();
     EXTENSIONS.get_or_init(|| {
@@ -96,7 +94,6 @@ pub(crate) fn official_extensions() -> &'static [OfficialExtension] {
             .map(|items| {
                 items
                     .iter()
-                    .filter(|item| item.get("switchPage").is_none())
                     .map(|item| OfficialExtension {
                         id: text(item, "id"),
                         title: text(item, "title"),

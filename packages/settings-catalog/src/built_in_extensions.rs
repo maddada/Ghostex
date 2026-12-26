@@ -5,8 +5,8 @@
 //!
 //! A whole-feature entry has `placement: "feature"` and lists what it owns:
 //! `settingsPages` (Settings page ids), `settingKeys` (rows on other pages) and `hotkeys` (hotkey
-//! ids). `switchPage` names the Settings page with its switch when that is not its card on Settings >
-//! Extensions. Adding another feature is one entry in `data/official_extensions.rs`; the readers below and
+//! ids). `switchPage` names a Settings page of its own that has its switch too, beside its card on
+//! Settings > Extensions. Adding another feature is one entry in `data/official_extensions.rs`; the readers below and
 //! the Settings window pick it up without new code.
 //!
 //! CDXC:Extensions 2026-10-01 DECISION:
@@ -207,19 +207,11 @@ pub fn page_available_on(page_id: &str, platform: Platform) -> bool {
         .is_none_or(|id| available_on(id, platform))
 }
 
-/// The Settings page with built-in extension `id`'s switch (`switchPage`), when that is a page of
-/// its own and not its card on Settings > Extensions. The page shows while the extension is off
-/// too, so it can be turned on there.
+/// The Settings page of its own that has built-in extension `id`'s switch too (`switchPage`). It
+/// shows while the extension is off, so it can be turned on there. The card on Settings > Extensions
+/// is the same setting, and the one that can also turn it on for another computer.
 pub fn switch_page(id: &str) -> Option<&'static str> {
     entry(id)?.get("switchPage").and_then(J::as_str)
-}
-
-fn switch_page_title(id: &str) -> Option<&'static str> {
-    let page_id = switch_page(id)?;
-    crate::pages::pages(Platform::current())
-        .into_iter()
-        .find(|page| page.id == page_id)
-        .map(|page| page.title)
 }
 
 /// The built-in extension whose switch is on Settings page `page_id`, if any.
@@ -460,9 +452,8 @@ pub fn off_search_line(id: &str, page: bool) -> String {
 
 /// The one sentence every surface shows when something belongs to a feature that is off.
 pub fn turned_off_message(id: &str) -> String {
-    let page = switch_page_title(id).unwrap_or("Extensions");
     format!(
-        "{} is turned off. Turn it on in Settings > {page}.",
+        "{} is turned off. Turn it on in Settings > Extensions.",
         title(id)
     )
 }
@@ -480,12 +471,6 @@ pub const COMPUTER_SWITCHES: &[&str] = &[GBOTS, CLI_PROXY_API];
 /// [`turned_off_message`] naming the computer whose switch is off, for a refusal that may reach
 /// another computer's app: where to turn it on, there or from a computer connected to it.
 pub fn turned_off_on_message(id: &str, computer: &str) -> String {
-    if let Some(page) = switch_page_title(id) {
-        return format!(
-            "{} is turned off on {computer}. Turn it on in Settings > {page} on that computer.",
-            title(id)
-        );
-    }
     format!(
         "{} is turned off on {computer}. Turn it on in Settings > Extensions; from another computer, pick {computer} at the top of that page first.",
         title(id)
