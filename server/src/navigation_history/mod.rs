@@ -152,25 +152,42 @@ impl ScopeHistory {
         self.cursor = self.entries.len().saturating_sub(1);
     }
 
-    /// Drop entries the client reported as unresolvable (its project or session
-    /// is gone) and keep the cursor pointing at the same place in the trail.
-    fn forget(&mut self, keys: &[String]) {
+    /// Drop entries the client reported as unresolvable (its project or session is gone) and keep
+    /// the cursor pointing at the same place in the trail. A walk is on the entry it is told to
+    /// drop, so that puts the cursor back on the stop the user is still at: the one after it when
+    /// going `back`, the one before it when going forward. Two visits to one stop that are
+    /// neighbours now become one, or the next press would go nowhere.
+    fn forget(&mut self, keys: &[String], back: bool) {
         if keys.is_empty() || self.entries.is_empty() {
             return;
         }
-        let mut kept: Vec<NavigationHistoryEntry> = Vec::with_capacity(self.entries.len());
-        let mut next_cursor = 0usize;
-        for (index, entry) in self.entries.iter().enumerate() {
-            if keys.iter().any(|key| key == &entry.key()) {
+        let entries = std::mem::take(&mut self.entries);
+        let gone = |entry: &NavigationHistoryEntry| keys.contains(&entry.key());
+        let stays = |index: &usize| !gone(&entries[*index]);
+        let cursor = self.cursor.min(entries.len() - 1);
+        let at = if back {
+            (cursor..entries.len())
+                .find(stays)
+                .or_else(|| (0..cursor).rev().find(stays))
+        } else {
+            (0..=cursor)
+                .rev()
+                .find(stays)
+                .or_else(|| (cursor..entries.len()).find(stays))
+        };
+        self.cursor = 0;
+        for (index, entry) in entries.iter().enumerate() {
+            if gone(entry) {
                 continue;
             }
-            if index < self.cursor {
-                next_cursor += 1;
+            let last = self.entries.last();
+            if last.is_none_or(|last| last.key() != entry.key()) {
+                self.entries.push(entry.clone());
             }
-            kept.push(entry.clone());
+            if at == Some(index) {
+                self.cursor = self.entries.len() - 1;
+            }
         }
-        self.entries = kept;
-        self.cursor = next_cursor.min(self.entries.len().saturating_sub(1));
     }
 
     /// The next stop that way whose session id does not start with `skip`. With none left the
@@ -315,7 +332,7 @@ pub fn navigate_history(params: &Map<String, Value>) -> Result<Value, DomainStat
     );
 
     let (target, state) = with_scope(&scope_id, |history| {
-        history.forget(&forget_keys);
+        history.forget(&forget_keys, back);
         let target = history.go(back, skip.as_deref());
         (target, history.state())
     });
