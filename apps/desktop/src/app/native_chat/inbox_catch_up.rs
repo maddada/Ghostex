@@ -8,7 +8,7 @@
 //! as itself, grown out of its card, to read, scroll and answer there (catch_up_page.rs, one copy per host); anything else
 //! (a to-do style status, an ask, a to-do, a decision, an approval) shows its floating card's content
 //! in its card, its answers numbered right above the bar (answers.rs) and that
-//! card's other buttons in the bar (dock_row_card.rs). 1 to 4 (the answers), ← (Later), → (Seen), O (Open link), R (Reply), D (Details) and Z (Undo),
+//! card's other buttons in the bar (dock_row_card.rs). 1 to 4 (the answers), ← (Later), → (Seen), O (Open link), R (Reply), D (For agents) and Z (Undo),
 //! each rebindable in Settings > Hotkeys, Enter (Pop out) and Escape (close) work while it shows, and a click on the backdrop closes it unless the pin is
 //! on (never the click that brings the window back from another app). Answering any
 //! ask moves on by itself. The end card closes itself after `closeAfterMs`. The GPUI web build
@@ -402,7 +402,7 @@ impl NativeChatView {
             }
             let mut rows = vec![json!({
                 "label": "Pop out",
-                "icon": "titlebar/external-link.svg",
+                "iconPath": "titlebar/external-link.svg",
                 "description": "In its own window (\u{21b5})",
                 "command": { "type": POP_OUT },
             })];
@@ -412,7 +412,7 @@ impl NativeChatView {
                 let key = text(row, "key");
                 rows.push(json!({
                     "label": "For agents",
-                    "icon": "titlebar/robot.svg",
+                    "iconPath": "titlebar/robot.svg",
                     "description": match bound_key("catchUpDetails").as_str() {
                         "" => "Links and numbers".to_string(),
                         bound => format!("Links and numbers ({})", crate::hotkey_label::key_cap_label(bound)),

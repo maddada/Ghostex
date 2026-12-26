@@ -819,7 +819,19 @@ impl NativeChatView {
 
     /// The panel's own ⋯ menu: its row's, with For agents ticked while that text shows.
     pub(super) fn opened_row_menu(&self, row: &Value) -> Vec<Value> {
-        let mut rows = wrap_menu_rows(Self::row_menu(row));
+        let mut row = row.clone();
+        // A finished item has Seen and Reply on the card itself. Without them the menu fits a short
+        // card, which it cannot reach past, and For agents is in sight at once.
+        if row["seen"].is_object() && !row["review"].is_object() {
+            if let Some(entries) = row["menu"].as_array_mut() {
+                entries.retain(|entry| {
+                    entry["heading"] != true
+                        && entry["action"] != "seen"
+                        && entry["action"] != "reply"
+                });
+            }
+        }
+        let mut rows = wrap_menu_rows(Self::row_menu(&row));
         for row in &mut rows {
             if row["command"]["type"] == super::work_cards::FOR_AGENTS {
                 row["checked"] = json!(self.board.dock_modal_for_agents);

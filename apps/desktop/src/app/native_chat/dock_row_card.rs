@@ -9,8 +9,8 @@ use super::work_cards::{OPENED_ROW_GAP, answers_divider, pill_fit, pill_widths};
 use super::{appearance::ChatAppearance, state::NativeChatView, transcript::text};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, Context, InteractiveElement as _, IntoElement as _, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, div, px, svg,
+    AnyElement, Context, InteractiveElement as _, ParentElement as _,
+    StatefulInteractiveElement as _, Styled as _, div, px,
 };
 use serde_json::Value;
 
