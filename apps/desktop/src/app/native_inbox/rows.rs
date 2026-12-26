@@ -536,7 +536,7 @@ impl InboxPage {
         // native_chat/suggestion_queue.rs). Reply and the rest of it are on its card.
         if let Some(queue_it) = queue_it {
             let dismiss = super::run::run_dismiss(row).unwrap_or_default();
-            let words = format!("{}: {title}", suggestion_types::DISMISS);
+            let words = format!("Dismissed: {title}");
             for (name, icon, label, command, words) in [
                 (
                     "queue",
