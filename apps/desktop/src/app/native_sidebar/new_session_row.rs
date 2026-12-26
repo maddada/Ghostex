@@ -14,11 +14,11 @@
 //! User, asked what New session should do while the sidebar shows one project: "only when no chat is open". The 2026-11-24 rule above stays while a chat is open; with none open and the sidebar filtered to one project, it starts in that project instead of Main Hub. The rule is gx-core's `filtered_new_session_target` (unified_sidebar/choices.rs), for the desktop, the web build and the phone.
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnyElement, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    StatefulInteractiveElement, Styled, div, px,
+    AnyElement, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled,
+    div, px,
 };
+use gpui_component::ElementExt as _;
 use gpui_component::tooltip::{ManagedTooltipExt as _, ManagedTooltipPlacement};
-use gpui_component::{ElementExt as _, h_flex};
 
 use ghostex_gx_core::{menu_to_json, new_session_menu};
 
@@ -26,21 +26,15 @@ use super::appearance::SidebarAppearance;
 use super::menus::{
     MenuOwner, SidebarMenuOpener, label_menu_hotkeys, press_position, record_menu_owner,
 };
+use super::top_rows::{
+    TOP_ROW_END_GAP, TOP_ROW_ICON, TOP_ROW_ICON_GAP, TOP_ROW_PADDING, TOP_ROW_TEXT,
+    top_row_in_sidebar,
+};
 use crate::GhostexGpuiApp;
-use crate::app::helpers::*;
 
-/// The row's height before the zoom: the top rows' shared button height (navigation.rs). Its side
-/// padding is the sidebar's side insets (`native_sidebar_side_insets`).
-const ROW_HEIGHT: f32 = super::navigation::SIDEBAR_TOP_ROW_BUTTON_HEIGHT;
-/// The button's corner radius and side padding.
-const BUTTON_RADIUS: f32 = super::navigation::SIDEBAR_TOP_ROW_BUTTON_RADIUS;
-const LABEL_PADDING: f32 = 10.0;
 /// The button's least width that still fits its icon, "New session" and the shortcut; below
 /// it the shortcut is left off (the tooltip still names it).
 const LABEL_WITH_KEY_MIN_WIDTH: f32 = 150.0;
-/// The arrow's width, and the line between it and the button.
-const ARROW_WIDTH: f32 = 26.0;
-const ARROW_GAP: f32 = 1.0;
 
 /// The words on the button.
 const LABEL: &str = "New session";
@@ -52,14 +46,15 @@ const MENU_STOP: &str = "new-session:menu";
 /// The arrow's name.
 const MENU_LABEL: &str = "Start something else";
 
-/// The width the button gets in a sidebar `sidebar_width` wide with these side insets, at
-/// `scale`.
+/// The width the button gets in a sidebar `sidebar_width` wide with these side insets and an
+/// `arrow` as wide as that, at `scale`.
 fn button_width(
     sidebar_width: f32,
     insets: super::navigation::SidebarSideInsets,
+    arrow: f32,
     scale: f32,
 ) -> f32 {
-    (sidebar_width - insets.left - insets.right) / scale - ARROW_WIDTH - ARROW_GAP
+    (sidebar_width - insets.left - insets.right) / scale - arrow - TOP_ROW_END_GAP
 }
 
 /// Whether the sidebar draws the New session row (`sidebarShowNewSessionButton`, on by default).
@@ -95,11 +90,12 @@ impl GhostexGpuiApp {
         };
         let insets = self.native_sidebar_side_insets(scale);
         let label = ghostex_i18n::tr(LABEL);
-        let width = button_width(sidebar_width, insets, scale);
+        let row = self.top_row(appearance);
+        let width = button_width(sidebar_width, insets, row.end_width(), scale);
         let configured_key = start_shortcut();
         let key_size = 11.5 * scale;
-        let room = width - 2.0 * LABEL_PADDING - 15.0 - 8.0;
-        let label_width = super::tooltips::text_width(window, label, 13.0 * scale) / scale;
+        let room = width - 2.0 * TOP_ROW_PADDING - TOP_ROW_ICON - TOP_ROW_ICON_GAP;
+        let label_width = super::tooltips::text_width(window, label, TOP_ROW_TEXT * scale) / scale;
         // The shortcut gives way to the label: a narrow button leaves it to the tooltip.
         let shortcut = configured_key.as_deref().filter(|key| {
             let key_width = super::tooltips::text_width(window, key, key_size) / scale + 8.0;
@@ -120,9 +116,6 @@ impl GhostexGpuiApp {
                 configured_key.as_deref().unwrap_or_default()
             },
         );
-        // The usage section's own card fills (usage.rs), so the button is the same neutral surface
-        // as those cards in light and dark, with glass on or off.
-        let fills = super::usage::usage_card_fills(appearance.light);
         // The shortcut shows only while the pointer is over the button or it has the keyboard; at
         // rest it keeps its room, drawn clear, so the label never moves.
         let stops = &self.native_sidebar.focus_stops;
@@ -130,34 +123,12 @@ impl GhostexGpuiApp {
             && stops
                 .handle(&gpui::SharedString::new_static(START_STOP), cx)
                 .is_focused(window);
-        let start = h_flex()
-            .id("native-sidebar-new-session")
+        let start = row
+            .button("native-sidebar-new-session", "titlebar/plus.svg", true)
             .group(START_GROUP)
             .role(gpui::Role::Button)
             .aria_label(aria)
-            .flex_1()
-            .min_w_0()
-            .h_full()
-            .px(px(LABEL_PADDING * scale))
-            .gap(px(8.0 * scale))
-            .rounded_l(px(BUTTON_RADIUS * scale))
-            .bg(fills.rest)
-            .hover(|button| button.bg(fills.hover))
-            .active(|button| button.bg(fills.open))
-            .child(titlebar_svg_icon(
-                "titlebar/plus.svg",
-                15.0 * scale,
-                appearance.chrome_icon,
-            ))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .text_color(titlebar_project_text_color())
-                    .child(label),
-            )
+            .child(row.label(label).flex_1())
             .children(shortcut.map(|key| {
                 /*
                 CDXC:Sidebar 2026-11-11 WHY:
@@ -198,23 +169,15 @@ impl GhostexGpuiApp {
             .as_ref()
             .is_some_and(|menu| menu.opened_by(MENU_STOP));
         let menu_label = ghostex_i18n::tr(MENU_LABEL);
-        let arrow = h_flex()
-            .id("native-sidebar-new-session-menu")
+        let arrow = row
+            .end_button(
+                "native-sidebar-new-session-menu",
+                "titlebar/chevron-down.svg",
+                14.0,
+                open,
+            )
             .role(gpui::Role::Button)
             .aria_label(menu_label)
-            .flex_shrink_0()
-            .justify_center()
-            .w(px(ARROW_WIDTH * scale))
-            .h_full()
-            .rounded_r(px(BUTTON_RADIUS * scale))
-            .bg(if open { fills.open } else { fills.rest })
-            .hover(|button| button.bg(fills.hover))
-            .active(|button| button.bg(fills.open))
-            .child(titlebar_svg_icon(
-                "titlebar/chevron-down.svg",
-                14.0 * scale,
-                appearance.chrome_icon,
-            ))
             .when(tooltips && !open, |button| {
                 button.managed_discrete_tooltip_with_placement(
                     ManagedTooltipPlacement::BelowLeft,
@@ -237,25 +200,12 @@ impl GhostexGpuiApp {
             appearance,
             cx,
         );
-        h_flex()
-            .w_full()
-            .flex_shrink_0()
-            .pl(px(insets.left))
-            .pr(px(insets.right))
-            .child(
-                h_flex()
-                    .on_prepaint(record_menu_owner(&row_bounds))
-                    .flex_1()
-                    .min_w_0()
-                    .gap(px(ARROW_GAP * scale))
-                    .h(px(ROW_HEIGHT * scale))
-                    .rounded(px(BUTTON_RADIUS * scale))
-                    .text_size(px(13.0 * scale))
-                    .font_weight(FontWeight::NORMAL)
-                    .child(start)
-                    .child(arrow),
-            )
-            .into_any_element()
+        let line = row
+            .line()
+            .on_prepaint(record_menu_owner(&row_bounds))
+            .child(start)
+            .child(arrow);
+        top_row_in_sidebar(insets, line).into_any_element()
     }
 
     /// The arrow's menu, under the whole row and as wide as it.
