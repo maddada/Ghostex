@@ -3021,7 +3021,9 @@ words and pictures go there: a chat by its name, a project (the coordinator
 that leads it gets them, also when the name was misheard), or any other chat of yours with "send this to …". When you name
 none, or it isn't clear which you mean, the card waits and shows a list of your agent chats
 on all your computers with its best guess picked: the ones you wrote to in the last day first, then the
-running ones and then the most recent. Say "send it" to send to the picked one, say a name or a number, or click one. A coordinator's workers are never in it: what you
+running ones and then the most recent. Say "send it" to send to the picked one, say a name or a number, or click one. After you clicked Change, Move or Send to, the
+arrow keys, Enter and the numbers work too; otherwise the card leaves the keyboard to the app
+you are in. A sentence that only says where to send it ("Send this to Ghostex PM") is left out of the message. A coordinator's workers are never in it: what you
 say to a worker goes to its coordinator. While "Going to …" counts down, Change (or saying "change", "wrong one" or another chat's name) stops it
 and shows the list again with your words and pictures, and Send now doesn't wait. Pausing Hey
 Ghostex or turning it off before the countdown ends stops the message too. Once it is sent
