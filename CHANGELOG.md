@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **One search for everything.** Cmd+K (Ctrl+K on Windows and Linux) finds chats by their name or by what was said in them, and your projects, files, Inbox, commands, settings and saved prompts, on every connected computer. Press Space to preview a chat. It lists your own chats and top-level coordinators, never the workers they start. The phone's search works the same way.
 - **Hey Ghostex sends in 5 seconds and gets out of your way.** It waits as long as your Unsend setting, counted from your last word. It took about 15 seconds before. Click the countdown to send at once. The card is gone as soon as the message is sent, and comes back only if it couldn't be. The button that picks another chat before it is sent is now called Change. To get a sent message back, say "Hey Ghostex, undo".
 - **Hey Ghostex never sends to a worker.** Its list shows only the chats you started and your coordinators. What you say to a worker goes to its coordinator.
 - **Ask an agent for a project.** In Add Project, press **Ask an agent** and say which one you want, such as "Get the pricing site". It looks on your computers, then on GitHub, clones it if needed, adds it to the sidebar and goes on with you in it. It asks when it isn't sure and never overwrites a folder.
@@ -33,6 +34,7 @@
 - **The sidebar gets its width back.** After the window was small with a view open, the sidebar stayed narrow when the window grew again. It returns to the width you chose.
 - **An open VS Code follows Ghostex's light or dark theme.** It stayed dark when you switched. It changes right away now and keeps your open files and unsaved text. A theme you picked in VS Code before stays.
 - **Ghostex in the browser fits a narrow window.** The sidebar closes by itself there, and the sidebar button opens it over the chat until you pick one. The side panel takes only the room beside the chat. If there isn't enough for both, it covers the chat until you open one.
+- **A saved prompt no longer goes off line by line.** Put into a terminal that had just been opened again, each line was sent on its own. It is copied now, so you can paste it yourself.
 - **Submit on a Live page sits with the content.** On the computer it floats in line with the right edge of the cards instead of in the window's corner. It keeps the same spot while you scroll, and the page leaves room for it at the end.
 - **Tips on a Live page's top bar can be read.** The page hid most of them, such as the one on the (i) beside Ask for changes. In the Inbox and Catch up, tips no longer cover the button beside them.
 - **A chat's model no longer changes by accident.** Enter could pick the model the mouse was resting on. Now it picks only one you reached with the arrow keys or by typing. The effort, permission and other lists in the message box work the same way.

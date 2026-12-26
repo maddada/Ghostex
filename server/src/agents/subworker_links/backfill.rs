@@ -9,7 +9,7 @@ use crate::domain::DomainRepository;
 
 /// The first pass, which missed every message stored as one line.
 const FIRST_PASS_KEY: &str = "subworkerLinks.backfilled";
-const DONE_KEY: &str = "subworkerLinks.backfilledOneLine";
+pub(super) const DONE_KEY: &str = "subworkerLinks.backfilledOneLine";
 
 /// Folds the subworkers already open under the sessions that opened them, once: an agent's first
 /// message to a session it opened ends with its own address (`Reply to:`). One with no match, whose
@@ -108,7 +108,7 @@ fn first_sender(session: &Value, server_id: &str) -> Option<SessionKey> {
 /// The address in the sender block that ends `message`. The message is stored with its line breaks
 /// or as one long line, and may sit whole in a paste tag. Words around that, or after the block,
 /// mean somebody else wrote them: the user, passing an agent's message on.
-fn sender_reference(message: &str) -> Option<&str> {
+pub(super) fn sender_reference(message: &str) -> Option<&str> {
     let block = &message[message.rfind(AGENT_MESSAGE_OPENER)? + AGENT_MESSAGE_OPENER.len()..];
     if !block.trim_start().starts_with("Agent: ") {
         return None;

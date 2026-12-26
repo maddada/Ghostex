@@ -142,6 +142,12 @@ pub(in crate::app::native_chat) fn row_mark(
     let status = text(row, "status");
     let kind = text(row, "kind");
     let (icon, color) = status_look(&status, p);
+    if kind == "computer" {
+        return (
+            "titlebar/unlink.svg",
+            gpui::rgb(if p.light { 0xb45309 } else { 0xf5a524 }).into(),
+        );
+    }
     if kind == "threadWait" {
         return match text(row, "waitKind").as_str() {
             "secret" => (

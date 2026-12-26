@@ -9191,5 +9191,15 @@
  "Could not change the icon": "Tidak dapat mengubah ikon",
  "Could not open the project": "Tidak dapat membuka proyek",
  "That computer's Ghostex is too old for this. Update it, then try again.": "Ghostex di komputer itu terlalu lama untuk ini. Perbarui, lalu coba lagi.",
- "Choose Edit Project again to retry.": "Pilih Edit Proyek lagi untuk mencoba ulang."
+ "Choose Edit Project again to retry.": "Pilih Edit Proyek lagi untuk mencoba ulang.",
+ "Can't reach the API server": "Tidak dapat menjangkau server API",
+ "Can't reach the hub": "Tidak dapat menjangkau hub",
+ "Can't reach {computer}": "Tidak dapat menjangkau {computer}",
+ "Can't connect to {computer}": "Tidak dapat terhubung ke {computer}",
+ "{computer} isn't answering": "{computer} tidak menjawab",
+ "Connecting to {computer}…": "Menghubungkan ke {computer}…",
+ "checking…": "memeriksa…",
+ "last seen {time} ago": "terakhir terlihat {time} lalu",
+ "last seen just now": "baru saja terlihat",
+ "just now": "baru saja"
 }
