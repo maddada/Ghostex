@@ -653,8 +653,7 @@ impl GhostexGpuiApp {
                     return;
                 }
                 VisualPageModalCommand::OpenInBrowser { url } => {
-                    self.gx_air_close_page(cx);
-                    let _ = gpui_open_external_http_url(&url);
+                    self.open_visual_page_outside(url, key, cx);
                     return;
                 }
                 _ => {}
@@ -705,8 +704,7 @@ impl GhostexGpuiApp {
                 return;
             }
             VisualPageModalCommand::OpenInBrowser { url } => {
-                self.close_native_app_modal_from_bridge(cx);
-                let _ = gpui_open_external_http_url(&url);
+                self.open_visual_page_outside(url, key, cx);
                 return;
             }
             // The exported page is saved where the reader picks; the page stays open.

@@ -141,6 +141,7 @@
 - **Close Inactive and Sleep Inactive leave a coordinator alone** while one of its threads, or a subworker of one, works, shows that it waits on you or shows a background shell, or a sleeping coordinator under it has something open for you. They also leave any chat stopped with a red dot alone, such as one that waits for Continue, and a stopped thread's coordinator with it. A coordinator's Sleep Inactive Threads follows the same rule, and the project's two commands are grey when they would take nothing.
 - **A new session no longer gets the same short ID as a session in another project on that computer.** When two shared one, closing a session on your phone could end the wrong one.
 - **Ghostex stays light with thousands of closed chats.** While agents worked, it kept reading the history of every closed chat again from disk: gigabytes a minute with a few thousand of them. Now it reads only what changed.
+- **Opening a page outside closes it in Ghostex.** When you open a page, a Live page or a document in your browser or another app, its tab here closes, and its pane when it was the only tab. It stays when nothing could open it, or when you typed something that isn't sent or saved yet. To keep both, turn on **Keep the page open in Ghostex too** under Power User Flags in Settings.
 
 ## 14.2.0 - 2026-12-25
 

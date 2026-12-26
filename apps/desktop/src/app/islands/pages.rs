@@ -82,6 +82,15 @@ impl GhostexGpuiApp {
         pages.filter_map(|page| page.surface.as_ref())
     }
 
+    /// Closes its tab, as the tab's x does.
+    pub(super) fn close_island_page(&mut self, id: ContentId, cx: &mut Context<Self>) {
+        let stage = self.islands_stage(cx);
+        let at = stage.read(cx).scene.lanes.place(id);
+        if let Some(at) = at {
+            self.islands_close(Action::CloseTab(at.tile, at.tab), "page", cx);
+        }
+    }
+
     /// Those that run, with their project.
     pub(crate) fn running_island_pages(
         &self,
@@ -532,11 +541,7 @@ impl GhostexGpuiApp {
                 covers
             }
             PageEvent::CloseRequested => {
-                let stage = self.islands_stage(cx);
-                let at = stage.read(cx).scene.lanes.place(id);
-                if let Some(at) = at {
-                    self.islands_close(Action::CloseTab(at.tile, at.tab), "page", cx);
-                }
+                self.close_island_page(id, cx);
                 false
             }
             PageEvent::CopyToClipboard(item) => {

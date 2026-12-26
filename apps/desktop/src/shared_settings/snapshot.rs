@@ -648,6 +648,10 @@ impl SharedSidebarSettingsSnapshot {
         strict_bool_field(&self.object, "closeSidePanelWithLastTab").unwrap_or(true)
     }
 
+    pub fn keep_page_open_when_opened_outside(&self) -> bool {
+        strict_bool_field(&self.object, "keepPageOpenWhenOpenedOutside").unwrap_or(false)
+    }
+
     pub fn auto_sleep_duration(&self, target: SharedSettingsAutoSleepTarget) -> Option<Duration> {
         let minutes_key = match target {
             SharedSettingsAutoSleepTarget::CodeEditor => "autoSleepCodeEditorIdleMinutes",

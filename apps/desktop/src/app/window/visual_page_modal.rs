@@ -971,6 +971,10 @@ impl GpuiVisualPageModalWindow {
         }
     }
 
+    pub(crate) fn page_surface(&self) -> Option<&Entity<CefSurface>> {
+        self.surface.as_ref()
+    }
+
     pub(crate) fn key(&self) -> u64 {
         self.key
     }

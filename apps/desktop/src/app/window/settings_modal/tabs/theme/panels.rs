@@ -17,6 +17,7 @@ const COMMANDS_HEIGHT_KEY: &str = "commandsPanelDefaultHeightPx";
 const ANIMATION_KEY: &str = "panelAnimationSpeed";
 const FOLD_SPEED_KEY: &str = "sidebarCollapseAnimationDurationMs";
 const CLOSE_SIDE_PANEL_KEY: &str = "closeSidePanelWithLastTab";
+const KEEP_PAGE_OPEN_KEY: &str = "keepPageOpenWhenOpenedOutside";
 const COMMANDS_SIDE_KEY: &str = "commandsPanelSide";
 pub(super) const SCROLLBARS_KEY: &str = "scrollbars";
 
@@ -181,6 +182,20 @@ impl ThemeTab {
                     "Close the side panel when you close its last tab, instead of showing the Open a view picker.",
                 ),
                 values.bool(CLOSE_SIDE_PANEL_KEY),
+                cx,
+            ));
+        }
+        if t.visible(KEEP_PAGE_OPEN_KEY) {
+            rows.push(toggle_field(
+                self,
+                &p,
+                KEEP_PAGE_OPEN_KEY,
+                t.spec(
+                    KEEP_PAGE_OPEN_KEY,
+                    "Keep the page open in Ghostex too",
+                    "When you open a page or document outside Ghostex, leave it open here as well. Off closes it here.",
+                ),
+                values.bool(KEEP_PAGE_OPEN_KEY),
                 cx,
             ));
         }
