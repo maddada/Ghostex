@@ -156,12 +156,7 @@ impl GhostexGpuiApp {
         view.update(cx, |chat, cx| {
             chat.subscriptions.clear();
             chat.subscriptions.push(subscription);
-            chat.rebind_moved_session(
-                config,
-                send.pending_worktree_action,
-                Some(send.submission),
-                cx,
-            );
+            chat.rebind_moved_session(config, Some(send.submission), cx);
         });
         self.native_chats
             .insert(new_key.clone(), (shell_session_id, view));

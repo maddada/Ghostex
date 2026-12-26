@@ -34,7 +34,10 @@
 
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
-    sync::{Arc, LazyLock, Mutex, MutexGuard},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc, LazyLock, Mutex, MutexGuard,
+    },
     time::{Duration, Instant},
 };
 
@@ -159,7 +162,7 @@ pub(crate) fn view(db: &Connection) -> Option<View> {
     db.path().filter(|path| !path.is_empty())?;
     if !followed_connections()
         .as_ref()
-        .is_some_and(|followed| followed.contains(&handle(db)))
+        .is_some_and(|followed| followed.contains_key(&handle(db)))
     {
         return None;
     }
@@ -175,18 +178,26 @@ pub(crate) fn view(db: &Connection) -> Option<View> {
 /// The rows one pooled connection has written since its marks were last released.
 pub(super) struct RowWrites {
     connection: usize,
+    /// This connection's number in `FOLLOWED`.
+    number: u64,
     rows: Mutex<HashSet<(FollowedTable, i64)>>,
 }
 
-/// The connections whose writes are followed, by their SQLite handle.
-static FOLLOWED: Mutex<Option<HashSet<usize>>> = Mutex::new(None);
+/// The connections whose writes are followed, by their SQLite handle, each with a number of its own.
+///
+/// CDXC:ServerDaemon 2026-12-27 WHY:
+/// SQLite gives a closed connection's memory to the next one, which can be on this list before the
+/// closed one is taken off. Taken off by its handle alone, the closed one took the new one with it,
+/// and that connection read everything from the database for as long as it lived.
+static FOLLOWED: Mutex<Option<HashMap<usize, u64>>> = Mutex::new(None);
+static NEXT_NUMBER: AtomicU64 = AtomicU64::new(0);
 
 fn handle(db: &Connection) -> usize {
     // SAFETY: the pointer is only compared, never followed.
     unsafe { db.handle() as usize }
 }
 
-fn followed_connections() -> MutexGuard<'static, Option<HashSet<usize>>> {
+fn followed_connections() -> MutexGuard<'static, Option<HashMap<usize, u64>>> {
     FOLLOWED
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -195,11 +206,13 @@ fn followed_connections() -> MutexGuard<'static, Option<HashSet<usize>>> {
 impl RowWrites {
     pub(super) fn of(db: &Connection) -> Arc<Self> {
         let connection = handle(db);
+        let number = NEXT_NUMBER.fetch_add(1, Ordering::Relaxed);
         followed_connections()
-            .get_or_insert_with(HashSet::new)
-            .insert(connection);
+            .get_or_insert_with(HashMap::new)
+            .insert(connection, number);
         Arc::new(Self {
             connection,
+            number,
             rows: Mutex::default(),
         })
     }
@@ -243,7 +256,9 @@ impl Drop for RowWrites {
     fn drop(&mut self) {
         self.finish();
         if let Some(followed) = followed_connections().as_mut() {
-            followed.remove(&self.connection);
+            if followed.get(&self.connection) == Some(&self.number) {
+                followed.remove(&self.connection);
+            }
         }
     }
 }
@@ -437,7 +452,7 @@ fn read_one<T: KeptTable>(db: &Connection, row: i64) -> Option<Option<T::Row>> {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::AtomicBool;
 
     use super::*;
     use crate::storage::{pool::borrow_gxserver_database, GxserverDatabase};
@@ -477,6 +492,20 @@ mod tests {
 
     fn ask(db: &Connection) -> BTreeMap<i64, i64> {
         kept::<Goals>(db).expect("a pooled connection").0.clone()
+    }
+
+    /// Which of two connections SQLite gives the same memory is luck, so this puts both on the list
+    /// by hand, in the order that took the living one off.
+    #[test]
+    fn a_closed_connection_takes_only_itself_off_the_list() {
+        let folder = tempfile::tempdir().unwrap();
+        let db = Connection::open(folder.path().join("state.db")).unwrap();
+        let closed = RowWrites::of(&db);
+        let living = RowWrites::of(&db);
+        drop(closed);
+        assert_eq!(view(&db), Some(View::Latest));
+        drop(living);
+        assert_eq!(view(&db), None);
     }
 
     /// A row kept too long would show an old state for minutes and nobody could tell why, so this
