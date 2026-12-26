@@ -3,7 +3,8 @@
 use super::native_modal_kit::*;
 use super::space_editor_modal::space_editor_logo_input::{PictureField, TakesPicture, other_ways};
 use super::space_editor_modal::{SPACE_EDITOR_COLORS, SPACE_EDITOR_ICONS, color_strip};
-use crate::app::native_sidebar::project_tile::glass_tile;
+use crate::app::native_sidebar::project_tile::{glass_tile, project_picture};
+use ghostex_gx_core::ProjectKey;
 use ghostex_gx_protocol::ProjectIconTile;
 use ghostex_i18n::{tr, tr_args};
 use gpui::prelude::FluentBuilder as _;
@@ -69,6 +70,7 @@ pub(crate) struct ProjectEdit {
 }
 
 pub(crate) struct EditProjectModalConfig {
+    pub(crate) project: ProjectKey,
     pub(crate) name: String,
     /// The project's stored `identityIcon`.
     pub(crate) identity_icon: Value,
@@ -89,6 +91,7 @@ pub(crate) enum EditProjectModalCommand {
 pub(crate) type EditProjectModalHost = Rc<dyn Fn(EditProjectModalCommand, &mut App)>;
 
 pub(crate) struct GpuiEditProjectModalWindow {
+    pub(crate) project: ProjectKey,
     host: EditProjectModalHost,
     palette: ModalPalette,
     name: gpui::Entity<InputState>,
@@ -133,6 +136,7 @@ impl GpuiEditProjectModalWindow {
             input.set_selected_range(0..len, cx);
         });
         let mut this = Self {
+            project: config.project,
             host,
             palette: config.palette,
             name,
@@ -282,10 +286,7 @@ impl GpuiEditProjectModalWindow {
             _ => None,
         };
         match picture {
-            Some(picture) => gpui::img(picture)
-                .size(px(PREVIEW))
-                .flex_shrink_0()
-                .into_any_element(),
+            Some(picture) => project_picture(picture, self.palette.light, PREVIEW),
             None => glass_tile(
                 tile.map(|icon| ProjectIconTile {
                     icon,

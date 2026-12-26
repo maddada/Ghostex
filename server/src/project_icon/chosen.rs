@@ -9,7 +9,7 @@ use std::sync::OnceLock;
 
 /// The largest picture taken to be shrunk to an icon, in characters of its data URL (8 MB of file).
 const MAX_PICTURE_CHARS: usize = 11 * 1024 * 1024;
-/// A PNG this small is stored as it came; a larger one is shrunk.
+/// A square PNG this small is stored as it came; a larger one is shrunk.
 const SMALL_PICTURE_CHARS: usize = 32 * 1024;
 /// The side the stored picture of a letter or an icon is drawn at.
 const TILE_SIDE: u32 = 64;
@@ -116,9 +116,6 @@ fn draw_into(next: &mut Map<String, Value>, icon: Value, name: &str) {
 
 /// A user's picture as the small PNG that is stored.
 fn picture(url: &str) -> Result<String, DomainStateError> {
-    if url.len() <= SMALL_PICTURE_CHARS && ghostex_gx_protocol::is_space_logo(url) {
-        return Ok(url.to_string());
-    }
     let unusable = || {
         DomainStateError::bad_request(
             "That is not a picture Ghostex can use. Use a PNG, JPEG, WebP or GIF file under 8 MB.",
@@ -127,9 +124,15 @@ fn picture(url: &str) -> Result<String, DomainStateError> {
     if url.len() > MAX_PICTURE_CHARS || !url.starts_with("data:image/") {
         return Err(unusable());
     }
-    url.split_once(";base64,")
+    let bytes = url
+        .split_once(";base64,")
         .and_then(|(_, payload)| BASE64.decode(payload).ok())
-        .and_then(|bytes| super::pictures::small_png(&bytes))
+        .ok_or_else(unusable)?;
+    let square = super::pictures::is_whole_square(&bytes);
+    if square && url.len() <= SMALL_PICTURE_CHARS && ghostex_gx_protocol::is_space_logo(url) {
+        return Ok(url.to_string());
+    }
+    super::pictures::small_chosen_png(&bytes)
         .map(|png| png_url(&png))
         .filter(|url| url.len() as u64 <= super::MAX_PROJECT_ICON_BYTES * 3 / 2)
         .ok_or_else(unusable)

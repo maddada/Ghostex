@@ -2,7 +2,7 @@
 //! from the app), and what the app hears about it (`StageChanged`).
 
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 use std::time::Instant;
 
@@ -133,6 +133,8 @@ pub(crate) struct IslandsStage {
     /// The islands slide or change their size, so a terminal keeps the size it has.
     pub(super) busy: Rc<Cell<bool>>,
     pub(super) pictures: RefCell<Pictures>,
+    /// The islands whose bar was drawn with the button that opens its page in the default browser.
+    pub(super) outside_buttons: RefCell<HashSet<TileId>>,
     /// Where the islands are, for the ground's tint to leave out.
     pub(super) ground_cards: GroundCards,
     /// The trigger id of the currently open native menu, so a chat island's bar keeps its buttons
@@ -181,6 +183,7 @@ impl IslandsStage {
             under_way: false,
             busy: Rc::default(),
             pictures: RefCell::default(),
+            outside_buttons: RefCell::default(),
             ground_cards: GroundCards::default(),
             open_menu_trigger: None,
         }

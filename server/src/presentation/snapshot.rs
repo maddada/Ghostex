@@ -606,7 +606,7 @@ pub fn list_previous_sessions_with_chat_matches(
     let threads = crate::coordinators::ThreadSessions::read(db);
     let is_hidden_thread = |session: &Value| {
         string_field(session, "sessionId").as_deref() != Some(id_query.as_str())
-            && (threads.contains(session) || crate::flow_agent::is_flow_chat(session))
+            && (threads.left_out_of_search(session) || crate::flow_agent::is_flow_chat(session))
     };
     let hidden_keys = sessions
         .iter()
@@ -706,7 +706,7 @@ pub(crate) fn closed_chat_names(
             .filter(|session| {
                 is_previous_session_history_candidate(session)
                     && (outside_chats || !crate::agent_data_access::is_imported_session(session))
-                    && !threads.contains(session)
+                    && !threads.left_out_of_search(session)
                     && !crate::flow_agent::is_flow_chat(session)
             })
             .filter_map(|session| {
