@@ -15,8 +15,10 @@ from pathlib import Path
 
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 
-# Apple Icon Image format PNG-based types. Each source file is used for the
-# point-size type and, where it is a @2x asset, the retina type.
+# Apple Icon Image format PNG-based types. Emit each distinct pixel size once
+# (16 through 1024 px): the @2x assets for 16/32/128/256 pt are byte-identical
+# to the 32/64/256/512 px 1x assets, so omitting the duplicate ic11-ic14 chunks
+# avoids storing four identical PNGs twice in every .icns file.
 ICON_ENTRIES: tuple[tuple[str, str, int], ...] = (
     ("icp4", "icon_16x16.png", 16),
     ("icp5", "icon_32x32.png", 32),
@@ -25,10 +27,6 @@ ICON_ENTRIES: tuple[tuple[str, str, int], ...] = (
     ("ic08", "icon_256x256.png", 256),
     ("ic09", "icon_512x512.png", 512),
     ("ic10", "icon_512x512@2x.png", 1024),
-    ("ic11", "icon_16x16@2x.png", 32),
-    ("ic12", "icon_32x32@2x.png", 64),
-    ("ic13", "icon_128x128@2x.png", 256),
-    ("ic14", "icon_256x256@2x.png", 512),
 )
 
 
