@@ -120,10 +120,10 @@ async fn submit_inner(
             return reply(status, result);
         }
     }
-    let (answers, body_meta) = match body {
+    let (answers, body_meta, taken) = match body {
         Ok(Value::Object(mut body)) if body.contains_key("answers") => {
-            let meta = body.remove("meta");
-            (body.remove("answers").unwrap_or(Value::Null), meta)
+            let (meta, taken) = (body.remove("meta"), body.remove("taken"));
+            (body.remove("answers").unwrap_or(Value::Null), meta, taken)
         }
         _ => {
             return reply(
@@ -189,6 +189,7 @@ async fn submit_inner(
                     Again::Changed(change) => Some(change),
                 };
                 let title = record["title"].as_str().unwrap_or("Live page").to_string();
+                let taken = super::taken::Taken::read(taken.as_ref(), record);
                 let rest = super::cards::take_rest(record, &id, &answers, &questions);
                 if rest.is_empty() && change.is_none() {
                     return Some((rest.keep, None));
@@ -205,7 +206,7 @@ async fn submit_inner(
                         &id, &title, &rest.send, &keys,
                     ),
                 };
-                let mut message = rest.finish(message);
+                let mut message = rest.finish(taken.mark(message, &rest.send, &keys));
                 if let Some(change) = change {
                     message = change.finish(message);
                     change.keep_cards(record);
@@ -885,14 +886,18 @@ pub(crate) async fn submit_outside_answers(
     let key = delivery_id.clone();
     let outside_keys = crate::answer_sender_log::answer_keys_from_value(&answers);
     let stored = tokio::task::spawn_blocking(move || {
-        store_outside_answers(
+        let stored = store_outside_answers(
             &state_dir,
             &id_owned,
             &name_owned,
             &answers,
             &key,
             &Delivery::new(message, false),
-        )
+        );
+        if stored.is_ok() {
+            super::outside_carry::forward_late(&state_dir, &id_owned);
+        }
+        stored
     })
     .await
     .map_err(|_| {
