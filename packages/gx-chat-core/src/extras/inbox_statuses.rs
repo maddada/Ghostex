@@ -1267,10 +1267,10 @@ fn kind_sections(state: &ChatState, statuses: &[Value]) -> Vec<Value> {
                         "command": { "type": "inboxStatuses", "op": if all { "fewer" } else { "all" }, "section": id },
                     })
                 },
-                // The header's double-check button (extras/inbox_pings.rs, CDXC:Coordinators
-                // 2026-12-12): a section only lists unread statuses, so it always has one. Two
-                // checks on each, clearing its own section only, named "Approve all" and "Mark
-                // seen" (CDXC:Coordinators 2026-12-24, inbox_review.rs).
+                // What its header does with the whole section, and only with it (inbox_review.rs);
+                // a section only lists unread statuses, so it always has one. Finished shows it as
+                // two check marks, the others in a ⋯ (CDXC:Inbox 2026-12-26 on `clear_button` in
+                // apps/desktop/src/app/native_inbox/parts.rs).
                 "markAllRead": if is_review {
                     json!({
                         "label": "Approve all",
@@ -1279,7 +1279,7 @@ fn kind_sections(state: &ChatState, statuses: &[Value]) -> Vec<Value> {
                     })
                 } else {
                     json!({
-                        "label": if *id == FINISHED.0 { "Mark seen" } else { "Dismiss all" },
+                        "label": if *id == FINISHED.0 { "Clear all" } else { "Dismiss all" },
                         "hint": if *id == FINISHED.0 { super::inbox_hints::FINISHED_CLEAR } else { super::inbox_hints::SUGGESTIONS_DISMISS },
                         "command": { "type": "markAllInboxRead", "pageIds": page_ids, "todoTags": [], "statusIds": status_ids, "undo": true },
                     })

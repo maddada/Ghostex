@@ -367,6 +367,11 @@ pub(crate) struct SettingsStore {
     /// The Extensions page's open tab (`extensionsTab` in `settingsModalNavigation`; ids from
     /// tabs/extensions/page_tabs.rs), reopened next time (User, Q2044).
     extensions_tab: String,
+    /// Settings > Cloud Boxes (`cloudServices` in `settingsModalNavigation`): the services the last
+    /// visit found set up, and whether the user left the fold of the others open
+    /// (tabs/cloud_boxes/service_groups.rs).
+    cloud_services_on: Option<Vec<String>>,
+    cloud_services_open: Option<bool>,
     /// Bumped whenever page content may have changed (never on scroll-only updates), so
     /// `settings_page` knows when cached offscreen section heights must be remeasured.
     content_epoch: u64,
@@ -433,6 +438,8 @@ impl SettingsStore {
             reopened_row_cards: Vec::new(),
             row_card_details_open: Vec::new(),
             extensions_tab: String::new(),
+            cloud_services_on: None,
+            cloud_services_open: None,
             content_epoch: 0,
             quiet_switch: false,
             devices_results: false,
@@ -458,6 +465,13 @@ impl SettingsStore {
             .filter_map(Value::as_str)
             .map(str::to_string)
             .collect();
+        let cloud_services = store.value("settingsModalNavigation")["cloudServices"].clone();
+        store.cloud_services_on = cloud_services["on"].as_array().map(|on| {
+            (on.iter().filter_map(Value::as_str))
+                .map(str::to_string)
+                .collect()
+        });
+        store.cloud_services_open = cloud_services["open"].as_bool();
         store.extensions_tab = store
             .value("settingsModalNavigation")
             .get("extensionsTab")
@@ -1760,6 +1774,12 @@ impl SettingsStore {
         if !self.dismissed_row_cards.is_empty() {
             state["dismissedRowCards"] = json!(self.dismissed_row_cards);
         }
+        if self.cloud_services_on.is_some() || self.cloud_services_open.is_some() {
+            state["cloudServices"] = json!({
+                "on": self.cloud_services_on,
+                "open": self.cloud_services_open,
+            });
+        }
         state
     }
 
@@ -1810,6 +1830,27 @@ impl SettingsStore {
             return;
         }
         self.extensions_tab = id.to_string();
+        self.persist_navigation(cx);
+        self.notify_content(cx);
+    }
+
+    /// The cloud services the last visit found set up; `None` before the first one.
+    pub(crate) fn cloud_services_on(&self) -> Option<&[String]> {
+        self.cloud_services_on.as_deref()
+    }
+
+    pub(crate) fn set_cloud_services_on(&mut self, on: &[&str], cx: &mut Context<Self>) {
+        self.cloud_services_on = Some(on.iter().map(|id| id.to_string()).collect());
+        self.persist_navigation(cx);
+    }
+
+    /// The fold of the other services as the user left it; `None` until they touch it.
+    pub(crate) fn cloud_services_open(&self) -> Option<bool> {
+        self.cloud_services_open
+    }
+
+    pub(crate) fn set_cloud_services_open(&mut self, open: bool, cx: &mut Context<Self>) {
+        self.cloud_services_open = Some(open);
         self.persist_navigation(cx);
         self.notify_content(cx);
     }

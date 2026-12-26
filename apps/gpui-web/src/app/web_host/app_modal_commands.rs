@@ -213,6 +213,13 @@ impl GhostexGpuiApp {
                 }
             }
             // Transcript sizes are an optional column; the page leaves them out.
+            "openExternalUrl" => {
+                if let Some(url) = text("url")
+                    .filter(|url| url.starts_with("https://") || url.starts_with("http://"))
+                {
+                    cx.open_url(&url);
+                }
+            }
             "requestSessionTranscriptSizes" => {}
             _ => self.dispatch_gpui_workspace_action_toast(
                 "info",

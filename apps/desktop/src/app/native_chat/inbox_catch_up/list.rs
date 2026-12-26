@@ -1,5 +1,5 @@
 //! The narrow Inbox beside the current Catch up card.
-use super::super::inbox_pings::dock_header_all_button;
+use super::super::inbox_pings::dock_header_all;
 use super::super::work_cards::{dock_group_label, dock_row_mark, status_look};
 use super::*;
 use ghostex_gx_chat_core::extras::inbox_hints;
@@ -56,13 +56,11 @@ impl NativeChatView {
                         s,
                     ))
                     .when(section["readAll"].is_object(), |header| {
-                        let command = section["readAll"]["command"].clone();
-                        let id = format!("inbox-catch-up-read-all:{}", text(section, "id"));
-                        header.child(div().flex_1()).child(dock_header_all_button(
-                            id,
-                            text(&section["readAll"], "label"),
-                            &text(&section["readAll"], "hint"),
-                            command,
+                        let kind = text(section, "id");
+                        header.child(div().flex_1()).child(dock_header_all(
+                            format!("inbox-catch-up-read-all:{kind}"),
+                            (kind == "review").then_some("titlebar/checks.svg"),
+                            &section["readAll"],
                             p,
                             cx,
                         ))

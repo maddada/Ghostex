@@ -50,6 +50,21 @@ impl NativeChatView {
         }
     }
 
+    /// Whether the button is Stop now: the agent works and the box holds nothing to send.
+    pub(super) fn send_is_stop(&self) -> bool {
+        // A Ghostex Collab guest never stops the owner's agent (gxserver refuses it too).
+        (self.snapshot["working"] == true || self.stop_cooldown_task.is_some())
+            && !self.send_has_draft()
+            && !self.collab_guest()
+    }
+
+    fn send_has_draft(&self) -> bool {
+        // A picture still being saved can be sent on its own: it goes the moment it is in.
+        !self.draft.trim().is_empty()
+            || self.attachments_on_their_way()
+            || self.draft_coordinator_mode
+    }
+
     fn stop_from_button(&mut self, cx: &mut Context<Self>) {
         if self.stop_cooldown_task.is_some() {
             return;
@@ -75,14 +90,8 @@ impl NativeChatView {
         window: &Window,
         cx: &Context<Self>,
     ) -> AnyElement {
-        // A picture still being saved can be sent on its own: it goes the moment it is in.
-        let has_draft = !self.draft.trim().is_empty()
-            || self.attachments_on_their_way()
-            || self.draft_coordinator_mode;
-        // A Ghostex Collab guest never stops the owner's agent (gxserver refuses it too).
-        let stop = (self.snapshot["working"] == true || self.stop_cooldown_task.is_some())
-            && !has_draft
-            && !self.collab_guest();
+        let has_draft = self.send_has_draft();
+        let stop = self.send_is_stop();
         let staged_launch = !self.composer_ready && self.snapshot["status"] == "starting";
         let disabled = if stop {
             self.stop_cooldown_task.is_some()
@@ -90,14 +99,11 @@ impl NativeChatView {
             !has_draft || (!self.composer_ready && !staged_launch)
         };
         let blocked = !stop && self.snapshot["sendBlockedReason"].is_string();
-        // With words to send, pointing at Send (or right-clicking it) opens its popup, which names
-        // every way to send and their keys (send_popup.rs); otherwise a plain tooltip names Stop,
-        // or Send and Enter.
-        // CDXC:SessionChat 2026-11-28 SEE-ALSO: the popup replaced this tooltip's gesture rows
-        // (Queue, Compact & Send, Interrupt and send now); the user's words are in send_popup.rs.
-        // The 2026-11-27 decision to name Tab for Queue, not Hold, is kept there.
+        // While there are other ways to send, the tooltip says a right-click shows them
+        // (send_popup.rs, with the user's words); otherwise it names Stop, or Send and Enter.
         let page_box = self.is_page_box();
-        let popup_ready = !stop && has_draft && !page_box;
+        let popup_open = !stop && self.send_popup_open();
+        let other_ways = !stop && !page_box && !blocked && self.send_has_other_ways();
         let chord = super::keyboard::chat_chord_label;
         let (label, keys): (gpui::SharedString, String) = if stop {
             let label = "Stop the agent";
@@ -157,18 +163,20 @@ impl NativeChatView {
                     .hover(move |style| style.bg(hover))
             })
             .when(disabled || blocked, |this| this.opacity(0.5))
-            .when(!popup_ready, |this| {
+            .when(!popup_open, |this| {
                 this.tooltip(move |window, cx| {
-                    crate::app::screenshot_mode::tooltip(label.clone())
-                        .keys(keys.clone())
-                        .build(window, cx)
+                    if other_ways {
+                        crate::app::screenshot_mode::tooltip("Right click for more options")
+                    } else {
+                        crate::app::screenshot_mode::tooltip(label.clone()).keys(keys.clone())
+                    }
+                    .build(window, cx)
                 })
             })
-            .on_hover(cx.listener(move |this, hovered: &bool, window, cx| {
+            .on_hover(cx.listener(|this, hovered: &bool, _, _| {
                 if !hovered {
                     this.send_hold_task = None;
                 }
-                this.send_button_hovered(*hovered && popup_ready, window, cx);
             }))
             .when(!disabled, |this| {
                 this.chat_cursor_pointer()
@@ -204,10 +212,11 @@ impl NativeChatView {
             .when(!stop && !page_box, |this| {
                 this.on_mouse_down(
                     gpui::MouseButton::Right,
-                    cx.listener(move |this, _: &gpui::MouseDownEvent, _, cx| {
+                    cx.listener(|this, _: &gpui::MouseDownEvent, window, cx| {
                         this.send_hold_task = None;
-                        this.toggle_send_popup_pinned(cx);
+                        this.toggle_send_popup(window, cx);
                         cx.stop_propagation();
+                        window.prevent_default();
                     }),
                 )
             })
@@ -223,9 +232,7 @@ impl NativeChatView {
                     .size(px(if stop { 14.0 } else { 16.0 } * p.scale))
                     .text_color(ink),
             )
-            .when(!stop && self.send_popup_open(), |this| {
-                this.child(self.render_send_popup(p, cx))
-            })
+            .when(popup_open, |this| this.child(self.render_send_popup(p, cx)))
             // Where Send was painted, which its tip lines up with (send_tip.rs).
             .child(
                 gpui::canvas(move |bounds, _, _| measured.set(bounds), |_, _, _, _| {})
