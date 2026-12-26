@@ -5,7 +5,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use gpui::{App, ParentElement, Pixels, Styled, px};
+use gpui::{App, ParentElement, Pixels, ScrollHandle, Styled, px};
 use gpui_component::ElementExt as _;
 
 use crate::app::consts::{
@@ -37,6 +37,8 @@ struct Drawn {
     width: Cell<f32>,
     count: Cell<usize>,
     held: Cell<Option<Held>>,
+    /// How wide the row that holds the tabs was last drawn.
+    room: Cell<f32>,
 }
 
 impl TabStrip {
@@ -105,6 +107,26 @@ impl TabStrip {
                 .min_w(px(WORKAREA_VIEW_TAB_LEAST_WIDTH)),
         };
         self.measured(tab, border)
+    }
+
+    /// Scrolls to the shown tab when the row that holds the tabs gets another width, so a narrower
+    /// panel still shows that tab whole, with its close button.
+    pub(crate) fn keeping_in_view<E: ParentElement>(
+        &self,
+        row: E,
+        scroll: &ScrollHandle,
+        shown: Option<usize>,
+    ) -> E {
+        let (strip, scroll) = (self.clone(), scroll.clone());
+        row.on_prepaint(move |bounds, window, _| {
+            let room = bounds.size.width.as_f32();
+            let before = strip.0.room.replace(room);
+            let changed = (room - before).abs() > 0.5;
+            if let Some(shown) = shown.filter(|_| changed && strip.held_width().is_none()) {
+                scroll.scroll_to_item(shown);
+                window.on_next_frame(|window, _| window.refresh());
+            }
+        })
     }
 
     /// Whether `title` is cut in a tab that has `others` points for everything else.

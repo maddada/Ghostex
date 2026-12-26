@@ -147,8 +147,11 @@ impl GhostexGpuiApp {
         let count = tabs.len();
         let strip = self.tab_strips.get(row.element_id());
         strip.begin(tabs.iter().filter(|tab| !tab.pinned).count());
+        let shown = tabs.iter().position(|tab| tab.showing);
+        let kept = strip.clone();
         h_flex()
             .id(row.element_id())
+            .map(|tabs| kept.keeping_in_view(tabs, scroll, shown))
             .on_hover(cx.listener(move |_, over: &bool, _, cx| {
                 if !over && strip.left() {
                     cx.notify();

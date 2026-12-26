@@ -143,6 +143,11 @@ impl GhostexGpuiApp {
         let pinned = |entry: &ViewStripEntry| self.view_strip_tab_pinned(entry.key());
         let strip = self.tab_strips.get(VIEW_TAB_STRIP);
         strip.begin(entries.iter().filter(|entry| !pinned(entry)).count());
+        let showing = self.view_strip_showing_key();
+        let shown = entries
+            .iter()
+            .position(|entry| Some(entry.key()) == showing);
+        let kept = strip.clone();
         let mut view_index = 0;
         let tab_elements = entries
             .iter()
@@ -224,6 +229,7 @@ impl GhostexGpuiApp {
             .child(
                 h_flex()
                     .id("ghostex-gpui-view-tab-strip-row")
+                    .map(|row| kept.keeping_in_view(row, &scroll_handle, shown))
                     .flex_shrink_1()
                     .min_w_0()
                     .h_full()
