@@ -5,6 +5,15 @@ edition = "2021"
 publish = false
 description = "Ghostex's own MP4 to WebM converter for Mac and Windows computers without ffmpeg: the system decodes, libvpx (VP9) and libopus encode."
 
+[[bin]]
+name = "ghostex-video-convert"
+path = "src/main.rs"
+
+[profile.release]
+codegen-units = 1
+lto = true
+panic = "abort"
+
 [dependencies]
 audiopus_sys = { version = "0.2.2", features = ["static"] }
 image = { version = "0.25", default-features = false, features = ["jpeg"] }

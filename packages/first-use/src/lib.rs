@@ -22,9 +22,10 @@
 //! - A build with no sealed record (`cargo xtask start`) carries the parts inside the app, where
 //!   they always were, so each caller looks there first.
 //!
-//! The process that uses a part owns its download: gxserver for the screen helper, the desktop for
-//! the rest, because a Windows desktop can run its gxserver inside WSL, whose store holds Linux
-//! files. Both keep them in the component store, `<store>/<part>/<version>/<platform>/`.
+//! The process that uses a part owns its download: gxserver for the screen helper and the video
+//! converter, the desktop for the rest, because a Windows desktop can run its gxserver inside WSL,
+//! whose store holds Linux files. Both keep them in the component store,
+//! `<store>/<part>/<version>/<platform>/`.
 //! SEE-ALSO: server/src/first_use.rs and apps/desktop/src/app/first_use.rs (the two hosts),
 //! tooling/first-use-parts/ (builds, signs and seals them).
 

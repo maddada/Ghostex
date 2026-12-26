@@ -1,6 +1,7 @@
 //! gxserver's side of the first-use parts (packages/first-use): where they are kept, how they are
-//! fetched (with the proxy the user picked), and who hears about it. gxserver uses one, the screen
-//! helper (remote_screen/helper/launch.rs).
+//! fetched (with the proxy the user picked), and who hears about it. gxserver uses two: the screen
+//! helper (remote_screen/helper/launch.rs) and, on a Mac without ffmpeg, the video converter
+//! (visual_pages/videos/native.rs).
 
 use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
@@ -14,6 +15,9 @@ use crate::components::{self, reason_for_request, DownloadFailureReason};
 
 /// The program that shares this computer's screen.
 pub(crate) const SCREEN_HELPER: &str = "screen-helper";
+
+/// Converts a page's videos on a Mac without ffmpeg.
+pub(crate) const VIDEO_CONVERTER: &str = "video-converter";
 
 /// GhostexEditor, which the desktop downloads and `ghostex prompt-editor` opens.
 #[cfg(any(target_os = "macos", windows))]
@@ -35,7 +39,7 @@ pub(crate) fn prompt_editor() -> Option<PathBuf> {
 }
 
 /// Every part gxserver uses.
-const USED: &[&str] = &[SCREEN_HELPER];
+const USED: &[&str] = &[SCREEN_HELPER, VIDEO_CONVERTER];
 
 /// gxserver, as the parts see it.
 pub(crate) struct Gxserver;

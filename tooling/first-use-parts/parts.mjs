@@ -48,6 +48,10 @@ const BUILD = {
       'tooling/first-use-parts/recipes/screen-helper.sh',
     ],
   },
+  'video-converter': {
+    revision: 1,
+    inputs: ['packages/video-convert', 'tooling/first-use-parts/recipes/video-converter.sh'],
+  },
   'code-grammars-common': {
     revision: 1,
     inputs: [

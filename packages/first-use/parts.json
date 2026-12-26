@@ -11,6 +11,14 @@
       }
     },
     {
+      "name": "video-converter",
+      "title": "the video converter",
+      "contract": "1",
+      "holds": {
+        "darwin": "ghostex-video-convert"
+      }
+    },
+    {
       "name": "code-grammars-common",
       "title": "code colours",
       "contract": "1",

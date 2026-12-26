@@ -324,6 +324,13 @@ The licence files are LICENSE.ghostex-screen (the GPL, versions 2 and 3, and whe
 - Opus, <https://opus-codec.org>, BSD-3-Clause, Copyright (c) the Xiph.Org Foundation and the Opus contributors. It comes from the same places as x264. The Linux app also contains it (the copy in the opusic-sys crate), to play the sound of the computer it views; LICENSE.opus covers both.
 - libyuv, <https://chromium.googlesource.com/libyuv/libyuv>, BSD-3-Clause, Copyright 2011 The LibYuv Project Authors. Windows only, from vcpkg.
 
+## libvpx and Opus (the Mac's video converter only)
+
+`ghostex-video-convert` (packages/video-convert) makes the videos of a page playable on a Mac without ffmpeg. It is not in the app's packages: Ghostex downloads it the first time a video needs it, as the `video-converter` component of <https://github.com/maddada/ghostex-components/releases>. Its licence texts are in the component's NOTICE.md (packages/video-convert/NOTICE.md).
+
+- libvpx, <https://chromium.googlesource.com/webm/libvpx>, BSD-3-Clause, Copyright (c) 2010 The WebM Project authors.
+- Opus, <https://opus-codec.org>, BSD-3-Clause, Copyright (c) the Xiph.Org Foundation and the Opus contributors.
+
 ## Ghostex terminal palettes
 
 The Ghostex terminal palettes (Settings > Themes > Terminal colours), from the theme projects below. The files, their sources and how the adapted ones were written are listed in `.dependencies/theme-presets/README.md`.

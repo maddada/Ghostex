@@ -89,7 +89,6 @@ zbus = { workspace = true }
 rustix = { workspace = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-ghostex-video-convert = { workspace = true }
 core-foundation = { workspace = true }
 core-foundation-sys = { workspace = true }
 

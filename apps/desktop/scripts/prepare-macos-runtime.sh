@@ -517,6 +517,25 @@ build_screen_helper() {
 	SCREEN_HELPER_BIN="$stage_dir/ghostex-screen"
 }
 
+# Builds the converter for a Live page's videos (packages/video-convert, with libvpx and libopus from
+# source) for the package's bin/. A release leaves it out and seals it as a first-use part
+# (tooling/first-use-parts/recipes/video-converter.sh).
+build_video_converter() {
+	local stage_dir="$BUILD_CACHE_DIR/video-converter"
+	VIDEO_CONVERTER_BIN=""
+	if node "$REPO_ROOT/tooling/first-use-parts/parts.mjs" left-out video-converter "darwin-$GHOSTEX_MACOS_ARCH"; then
+		rm -rf "$stage_dir"
+		return 0
+	fi
+	mkdir -p "$stage_dir"
+	(
+		unset GHOSTEX_COMPONENT_SIGNING_KEY
+		CARGO="$(resolve_gxserver_rust_cargo)" \
+			"$REPO_ROOT/tooling/first-use-parts/recipes/video-converter.sh" "darwin-$GHOSTEX_MACOS_ARCH" "$stage_dir"
+	)
+	VIDEO_CONVERTER_BIN="$stage_dir/ghostex-video-convert"
+}
+
 gxserver_rust_package_supports_macos_arch() {
 	local target_dir="$1"
 	local binary_path
@@ -612,6 +631,7 @@ package_gxserver_rust_package() {
 	local package_version="$3"
 	local tray_bin="$4"
 	local screen_bin="$5"
+	local converter_bin="$6"
 	# CDXC:Release 2026-06-22-16:17: Local and release macOS builds no longer keep the deleted gxserver/ TypeScript source tree. Assemble the Rust daemon package directly from server and app-owned tool binaries so `cargo xtask start` never cds into gxserver/ for the default packaged daemon.
 	# CDXC:Build 2026-06-22-23:23: zmx remains required.
 	# CDXC:Release 2026-10-22 WHY: the package no longer ships the TypeScript-era npm package.json, README.md and dist/protocol exports (about 0.2 MB of the download). Nothing reads them: the app, the CLI, `cargo xtask start` and the remote install use only bin/ and build-identity.json, and the Linux remote package dropped the same files on 2026-07-13 (server/package-remote-linux.mjs).
@@ -619,6 +639,9 @@ package_gxserver_rust_package() {
 	rm -rf "$package_dir"
 	mkdir -p "$package_dir"
 	"$SCRIPT_DIR/package-macos-gxserver-bundles.sh" "$package_dir" "$rust_bin" "$WEB_DIR/bin/zmx" "$package_version" "$tray_bin" "$screen_bin"
+	if [[ -n "$converter_bin" ]]; then
+		install -m 755 "$converter_bin" "$package_dir/bin/ghostex-video-convert"
+	fi
 	write_gxserver_package_build_identity "$package_dir" "$package_version"
 }
 
@@ -847,14 +870,16 @@ package_gxserver_if_needed() {
 	fi
 	build_tray_helper
 	build_screen_helper
+	build_video_converter
 	package_version="$(gxserver_rust_package_version)"
 	package_digest="$(fingerprint_inputs \
-		--value "gxserver-package-v12-screen-helper" \
+		--value "gxserver-package-v13-video-converter" \
 		--value "arch=$GHOSTEX_MACOS_ARCH" \
 		--value "version=$package_version" \
 		--value "rust=$(path_identity "$rust_bin")" \
 		--value "tray=$(path_identity "$TRAY_HELPER_BIN")" \
 		--value "screen=$(path_identity "$SCREEN_HELPER_BIN")" \
+		--value "converter=$(path_identity "$VIDEO_CONVERTER_BIN")" \
 		--path "$SCRIPT_DIR/prepare-macos-runtime.sh" \
 		--path "$SCRIPT_DIR/package-macos-gxserver-bundles.sh" \
 		--path "$SCRIPT_DIR/write-macos-icns.py" \
@@ -873,7 +898,7 @@ package_gxserver_if_needed() {
 	fi
 
 	echo "Packaging Rust gxserver with $rust_bin"
-	package_gxserver_rust_package "$package_dir" "$rust_bin" "$package_version" "$TRAY_HELPER_BIN" "$SCREEN_HELPER_BIN"
+	package_gxserver_rust_package "$package_dir" "$rust_bin" "$package_version" "$TRAY_HELPER_BIN" "$SCREEN_HELPER_BIN" "$VIDEO_CONVERTER_BIN"
 	rm -rf "$target_dir"
 	cp -R "$package_dir" "$target_dir"
 	write_cache_stamp "gxserver-package-$GHOSTEX_MACOS_ARCH" "$package_digest"

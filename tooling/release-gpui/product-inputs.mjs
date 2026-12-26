@@ -201,6 +201,8 @@ const FIRST_USE_PART_PATHSPECS = Object.freeze([
   { pathspec: ':(exclude)apps/screen-helper/target' },
   { pathspec: 'tooling/build-screen-helper.sh' },
   { pathspec: 'tooling/build-screen-helper.ps1' },
+  { pathspec: 'packages/video-convert/**' },
+  { pathspec: ':(exclude)packages/video-convert/target' },
   { pathspec: 'tooling/code-grammars-common/**' },
   { pathspec: ':(exclude)tooling/code-grammars-common/target' },
   { pathspec: 'tooling/code-grammars/src/check.rs' },
