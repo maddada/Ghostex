@@ -125,12 +125,12 @@ impl GhostexGpuiApp {
         };
         let (handle, native) = (window.handle, window.native);
         cx.defer(move |cx| {
+            // No window manager looks after this window on Linux, so none gives it the keyboard.
+            #[cfg(target_os = "linux")]
+            platform::show_window(native, true);
+            #[cfg(not(target_os = "linux"))]
             platform::focus_window(native);
-            let _ = handle.update(cx, |view, window, cx| {
-                #[cfg(target_os = "linux")]
-                window.activate_window();
-                view.keys.focus(window, cx);
-            });
+            let _ = handle.update(cx, |view, window, cx| view.keys.focus(window, cx));
         });
     }
 
