@@ -31,8 +31,24 @@ const STATUSES_MOTION: &str = "work-dock:statuses";
 pub(super) const STATUS_ICON: &str = "titlebar/file.svg";
 /// A to-do style status's mark: the to-do's checkbox, gray.
 pub(super) const NOTE_ICON: &str = "titlebar/checkbox.svg";
-/// A coordinator suggestion status's mark, gray.
-const SUGGESTION_ICON: &str = "titlebar/bulb.svg";
+/// A suggestion's mark by its type (gx-protocol suggestion_types.rs `icon`), gray; one without a
+/// type has the bulb.
+pub(crate) fn suggestion_icon(row: &Value) -> &'static str {
+    match row["suggestionType"]["icon"].as_str() {
+        Some("clock") => "titlebar/clock.svg",
+        Some("bug") => "titlebar/bug.svg",
+        Some("alert-triangle") => "titlebar/alert-triangle.svg",
+        Some("bolt") => "titlebar/bolt.svg",
+        Some("eraser") => "titlebar/eraser.svg",
+        _ => "titlebar/bulb.svg",
+    }
+}
+
+/// The word in front of a suggestion's title ("Save time"), in the app's language.
+pub(crate) fn suggestion_word(row: &Value) -> String {
+    let word = row["suggestionType"]["word"].as_str().unwrap_or_default();
+    ghostex_i18n::tr(word).to_string()
+}
 
 /// One kind's section of Statuses (gx-chat-core `inbox_statuses::KINDS`): its fold's motion key,
 /// its optimistic fold's name, its element id and its header's mark. `None` is the one Statuses
@@ -99,7 +115,7 @@ fn statuses_kind(id: &str) -> StatusesKind {
 }
 
 /// A status row's mark and colour, shared by its Inbox row and its opened card so the two always
-/// match: a to-do style status the to-do's checkbox (a suggestion the bulb), a page the file, in
+/// match: a to-do style status the to-do's checkbox (a suggestion its type's icon), a page the file, in
 /// Finished's green when the row sits under Finished, else gray.
 ///
 /// CDXC:Coordinators 2026-12-15 DECISION:
@@ -115,7 +131,7 @@ pub(super) fn status_row_mark(
     }
     let icon = if row["note"] == true {
         if text(row, "noteKind") == "suggestion" {
-            SUGGESTION_ICON
+            suggestion_icon(row)
         } else {
             NOTE_ICON
         }
@@ -301,7 +317,7 @@ impl NativeChatView {
                         p,
                         cx,
                     );
-                    // CDXC:Coordinators 2026-12-26 DECISION: User (W1063), "Buttons, order and the second Catch up" are "the same everywhere", with the buttons "shown": each header names its one button in words (Clear all, Approve all, Mark all as read) and shows it without the pointer over it, as on the phone. Supersedes the 2026-12-14 and 2026-12-24 double-check button that waited for the pointer. What finished also has its own Catch up here.
+                    // CDXC:Coordinators 2026-12-26 DECISION: User (W1063), "Buttons, order and the second Catch up" are "the same everywhere", with the buttons "shown": each header names its one button in words (Clear all, Approve all, Dismiss all) and shows it without the pointer over it, as on the phone. Supersedes the 2026-12-14 and 2026-12-24 double-check button that waited for the pointer. What finished also has its own Catch up here.
                     let finished = &self.snapshot["workDock"]["catchUpParts"]["finished"];
                     let catch_up = (kind.ink == StatusesInk::Finished && finished.is_object())
                         .then(|| self.finished_catch_up_button(finished, p, cx));
@@ -395,7 +411,14 @@ impl NativeChatView {
         let seen_label = Some(text(row, "seenLabel"))
             .filter(|label| !label.is_empty())
             .unwrap_or_else(|| "Seen".to_string());
-        let thread = text(row, "thread");
+        // A suggestion's word takes the thread's room; its card names the thread.
+        let suggestion = text(row, "noteKind") == "suggestion";
+        let thread = if suggestion {
+            String::new()
+        } else {
+            text(row, "thread")
+        };
+        let word = suggestion_word(row);
         let sent = text(row, "age");
         let sent_title = text(row, "sentTitle");
         // One line; a cut title shows its whole text on hover (CDXC:Coordinators 2026-12-09 in
@@ -405,7 +428,13 @@ impl NativeChatView {
         // User, of a Finished row whose long title sat alone under its icon and age: "wtf is this wrapping here please fix this so it's like all the others in the inbox it's very bad". Every status and Review row keeps to one line at any width: the thread's name (Review's pill) gives way first, then the title is cut; the age and buttons stay at the right. Supersedes the 2026-12-21 row that put a title too long for its line on a second one, and Review's in a narrow chat.
         let title = text(row, "title");
         let end_room = DOCK_GAP + dock_trail_button().max(dock_text_width(&sent, 14.0, p, cx));
-        let whole = dock_rows_width(self) - 2.0 * DOCK_ROW_PAD_X - 13.0 - DOCK_GAP - end_room;
+        let word_room = if word.is_empty() {
+            0.0
+        } else {
+            dock_text_width(&word, 14.0, p, cx) + DOCK_GAP
+        };
+        let whole =
+            dock_rows_width(self) - 2.0 * DOCK_ROW_PAD_X - 13.0 - DOCK_GAP - end_room - word_room;
         let thread_room = thread_room(
             whole,
             dock_text_width(&title, 14.0, p, cx),
@@ -521,7 +550,11 @@ impl NativeChatView {
             )))
             .group(hover)
             .role(gpui::Role::Button)
-            .aria_label(text(row, "title"))
+            .aria_label(if word.is_empty() {
+                text(row, "title")
+            } else {
+                format!("{word}: {}", text(row, "title"))
+            })
             .w_full()
             .min_w_0()
             .flex()
@@ -542,6 +575,9 @@ impl NativeChatView {
                 )
             })
             .child(mark)
+            .when(!word.is_empty(), |line| {
+                line.child(div().flex_shrink_0().text_color(p.muted).child(word))
+            })
             .child(label)
             .children(thread)
             .child(end)

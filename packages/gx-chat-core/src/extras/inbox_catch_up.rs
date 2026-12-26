@@ -233,7 +233,7 @@ pub(super) fn is_suggestion(row: &Value) -> bool {
 }
 
 /// The suggestions as pings, for the run that goes through them: Do it is the answer above the
-/// bar, Not now the bar's Dismiss, and Reply stands beside it.
+/// bar, its Dismiss the bar's, and Reply stands beside it.
 pub fn suggestion_asks(statuses: &[Value]) -> Vec<Value> {
     statuses
         .iter()
@@ -241,9 +241,6 @@ pub fn suggestion_asks(statuses: &[Value]) -> Vec<Value> {
         .map(|row| {
             let own = &row["suggestion"];
             let mut ask = row.clone();
-            // The card's first line says that it is a suggestion.
-            let title = text(row, "title");
-            ask["title"] = json!(title.strip_prefix("Suggestion: ").unwrap_or(title));
             if own.is_object() {
                 ask["buttons"] = json!([own["doIt"]]);
                 ask["dismiss"] = own["notNow"]["command"].clone();

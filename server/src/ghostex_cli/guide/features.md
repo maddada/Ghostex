@@ -1040,8 +1040,8 @@ also under **Inbox** in the ☰ menu. Nothing shows when nothing waits.
   - On the phone it fills the screen, and the list button at the top right opens the list.
   - On the phone, something new that comes in meanwhile joins at the top of its group right away, marked
     **New**, and Catch up comes back to it before it ends.
-- **Clear many at once**: **Clear all** beside **N finished** marks them seen, **Mark all as read** beside
-  **Suggestions** does it for those. The **⋯** of a project (hold the project on the phone), or the **⋯** at the
+- **Clear many at once**: **Clear all** beside **N finished** marks them seen, **Dismiss all** beside
+  **Suggestions** clears those, and agents don't send them again. The **⋯** of a project (hold the project on the phone), or the **⋯** at the
   top for every project shown, has **Mark all pings as read**, **Dismiss all pings**, **Approve all in Review**,
   **Clear all finished** and **Remove all answers not sent**. Each has **Undo** for five seconds, except marking
   pings as read, which only makes them dimmer.
@@ -6548,7 +6548,7 @@ version of the Projects features in Cursor and Claude Code.
   computer and its time turns into a check: click it to mark it **Seen**; the
   phone shows that check at the end of every status. Statuses have no
   right-click menu or swipe. Statuses are split into three sections:
-  **Suggestions** (the coordinator's ideas, which want an answer),
+  **Suggestions** (what agents came across and think is worth fixing),
   **Review** (what you should look at) and **Finished** (news you only need to
   read). Ghostex puts something under Review when it is a new Live page, has
   pictures, or belongs to a pull request that is not merged yet, and an agent
@@ -6580,11 +6580,20 @@ version of the Projects features in Cursor and Claude Code.
   **Recent** right after you answered that item's Live page or ask (and
   `--no-status` skips posting a status card). One you approved, marked Seen or read in Catch
   up moves to Recent. Agents send a to-do style status with `ghostex
-  needs-you status "<outcome>" --detail "<markdown>"`. A coordinator's
-  suggestion (bulb icon, `ghostex coordinator suggest`) opens with **Not now**,
-  **Reply** and **Do it** instead of Seen: **Do it** tells the coordinator to go
-  ahead, **Reply** opens the usual reply box to send it your own words (or
-  put them in the chat box), and **Not now** only clears it. The card leaves at once and the message
+  needs-you status "<outcome>" --detail "<markdown>"`. A
+  suggestion says what it is about in front, with an icon: **Save time**
+  (something slowed the work), **Bug**, **Risk**, **Save usage** (tokens or
+  money for nothing), **Clean up** or **Idea**. A thread sends one or two when
+  its task ends, and only when something is worth it; its card says what
+  happened, how to see it again and what it cost. When several threads come
+  across the same thing it stays one card, which says how often it came up.
+  The card has four buttons: **Do it** gives all of it to the coordinator,
+  which starts the work, **Reply** opens the usual reply box to send it your
+  own words (or put them in the chat box), **Later** puts it under **Snoozed**
+  until this time tomorrow, and **Dismiss** clears it, and agents don't send it again.
+  The check on a row and **Dismiss all** on the section's header dismiss too, with **Undo** on Dismiss all.
+  Nothing starts until you press **Do it**. Agents send them with `ghostex needs-you suggest
+  "<what is wrong>" --type <type>`. The card leaves at once and the message
   is retried on its own; you get a ping only if it can't be delivered. Statuses never count in the pink number, make a sound or
   send a notification. While the Inbox is folded, its bar says how many wait in
   Review (an eye and **3 to review**; click it to open them); what is finished is not counted. Open, the

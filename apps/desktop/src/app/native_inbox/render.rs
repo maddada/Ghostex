@@ -419,7 +419,7 @@ impl InboxPage {
         let key = group.key();
         let folded = self.folded.contains(key);
         let wash = ui_hover_wash(p.foreground);
-        let read = InboxSweep::ReadSuggestions;
+        let read = InboxSweep::DismissSuggestions;
         let reads = group == Group::Suggestions
             && (rows.iter()).any(|(project, _)| can_sweep(project, read));
         let color = match group {
@@ -485,7 +485,7 @@ impl InboxPage {
                         .when(reads, |head| {
                             head.child(
                                 small_button(
-                                    "inbox-suggestions-read",
+                                    "inbox-suggestions-dismiss",
                                     None,
                                     read.menu_row().0,
                                     false,

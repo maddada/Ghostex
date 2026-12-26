@@ -691,6 +691,7 @@ impl InboxRun {
         }
         (self.entries.iter())
             .filter(|entry| Self::can_open(entry) && entry.row["read"].is_object())
+            .filter(|entry| self.in_scope(entry))
             .filter(|entry| entry.mark.is_none() || self.is_current(&entry.key))
             .collect()
     }

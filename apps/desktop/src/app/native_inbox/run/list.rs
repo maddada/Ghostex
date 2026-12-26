@@ -21,7 +21,7 @@ use crate::app::native_inbox::motion::{
 };
 use crate::app::native_inbox::page::InboxPage;
 use crate::app::native_inbox::parts::{ROW_TEXT, age, at, icon_at, suggestions_tile, urgent_tile};
-use crate::app::native_inbox::rows::{mark, text};
+use crate::app::native_inbox::rows::{mark, suggestion_word, text};
 use crate::app::native_sidebar::status::QUESTION_COLOR;
 use crate::app::screenshot_mode::masked_string;
 use crate::app::window::native_modal_kit::{
@@ -528,6 +528,7 @@ impl InboxPage {
         let dim = !done && !run.in_scope(entry);
         self.run_line(run, id, on, dim, title.clone(), p, cx)
             .child(icon_at(icon, 14.0, color))
+            .children(suggestion_word(&entry.row, p))
             .child(
                 div()
                     .flex_1()

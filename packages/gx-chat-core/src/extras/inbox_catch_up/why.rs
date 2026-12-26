@@ -58,7 +58,7 @@ pub(super) fn from(state: &ChatState, row: &Value, named: &str, item: Item) -> S
     let (kind, by) = if item == Item::Finished {
         ("Finished", "by")
     } else if item == Item::Suggestion {
-        ("Suggestion", "from")
+        (suggestion_kind(row), "from")
     } else if text(row, "kind") == "secret" {
         ("Secret requested", "by")
     } else if text(row, "kind") == "approval" || text(row, "waitKind") == "approval" {
@@ -78,6 +78,19 @@ pub(super) fn from(state: &ChatState, row: &Value, named: &str, item: Item) -> S
         kind.to_string()
     } else {
         format!("{kind} {by} {thread}")
+    }
+}
+
+/// "Bug suggestion", or "Suggestion" for one without a type.
+fn suggestion_kind(row: &Value) -> &'static str {
+    match row["suggestionType"]["id"].as_str().unwrap_or_default() {
+        "save-time" => "Save time suggestion",
+        "bug" => "Bug suggestion",
+        "risk" => "Risk suggestion",
+        "save-usage" => "Save usage suggestion",
+        "clean-up" => "Clean up suggestion",
+        "idea" => "Idea",
+        _ => "Suggestion",
     }
 }
 

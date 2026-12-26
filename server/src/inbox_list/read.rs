@@ -236,7 +236,7 @@ fn text<'a>(value: &'a Value, key: &str) -> &'a str {
     value.get(key).and_then(Value::as_str).unwrap_or_default()
 }
 
-/// The unread pings of a project's chats, by session.
+/// The unread pings of a project's chats, by session, each with the rows folded into it.
 pub(crate) fn unread_pings(project_id: &str) -> Vec<(String, Vec<String>)> {
     let Ok(kept) = kept().lock() else {
         return Vec::new();
@@ -248,7 +248,12 @@ pub(crate) fn unread_pings(project_id: &str) -> Vec<(String, Vec<String>)> {
                 .as_array()?
                 .iter()
                 .filter(|item| item["unread"] == true)
-                .map(|item| text(item, "id").to_string())
+                .flat_map(|item| {
+                    let copies = item["copyIds"].as_array().into_iter().flatten();
+                    std::iter::once(text(item, "id"))
+                        .chain(copies.filter_map(Value::as_str))
+                        .map(str::to_string)
+                })
                 .collect();
             (!ids.is_empty()).then(|| (key.1.clone(), ids))
         })
