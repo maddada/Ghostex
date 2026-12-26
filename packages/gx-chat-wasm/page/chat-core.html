@@ -2,7 +2,7 @@
 <!--
   The phone's chat core, running as WebAssembly in the app's hidden WebView
   (docs/2026-10-23/mobile-ota/webview-core/PLAN.md). This file is the template: `cargo xtask
-  build-mobile-chat-wasm` fills in the wasm (base64) and writes
+  build-mobile-chat-wasm` fills in the gzipped wasm (base64) and writes
   apps/mobile/app/assets/chat-core/chat-core.html. One self-contained file, because expo-updates
   stores assets flat by hash (a page cannot load a sibling file) and fetch cannot read file://.
 
@@ -91,7 +91,7 @@
 <script>
 (function () {
   'use strict';
-  var WASM_BASE64 = '__GX_CHAT_CORE_WASM_BASE64__';
+  var WASM_GZIP_BASE64 = '__GX_CHAT_CORE_WASM_GZIP_BASE64__';
   var ERROR_PREFIX = '{"error":';
   var encoder = new TextEncoder();
   var decoder = new TextDecoder();
@@ -276,20 +276,52 @@
     return out;
   }
 
+  // Decompresses the inlined gzipped wasm directly via DecompressionStream('gzip') (supported on
+  // iOS 16.4 WebKit and Android WebView 80+, matching the app's floor) without Response/Blob
+  // file:// quirks. Reads and writes run concurrently so backpressure never stalls.
+  function gunzip(compressed) {
+    if (typeof DecompressionStream !== 'function') {
+      return Promise.reject(new Error('DecompressionStream is not available in this WebView.'));
+    }
+    var stream = new DecompressionStream('gzip');
+    var writer = stream.writable.getWriter();
+    var writeDone = writer.write(compressed).then(function () { return writer.close(); });
+    var reader = stream.readable.getReader();
+    var chunks = [];
+    var total = 0;
+    function pump() {
+      return reader.read().then(function (step) {
+        if (step.done) return;
+        chunks.push(step.value);
+        total += step.value.byteLength;
+        return pump();
+      });
+    }
+    return Promise.all([pump(), writeDone]).then(function () {
+      var out = new Uint8Array(total);
+      var offset = 0;
+      for (var i = 0; i < chunks.length; i++) {
+        out.set(chunks[i], offset);
+        offset += chunks[i].byteLength;
+      }
+      return out;
+    });
+  }
+
   window.gxChatCore = { receive: receive };
   window.addEventListener('message', onMessageEvent);
   document.addEventListener('message', onMessageEvent);
 
   var started = Date.now();
-  var module;
+  var compressed;
   try {
-    module = decodeBase64(WASM_BASE64);
+    compressed = decodeBase64(WASM_GZIP_BASE64);
   } catch (error) {
     post(JSON.stringify({ type: 'failed', error: 'The page carries no wasm: ' + String(error) }));
     return;
   }
-  WebAssembly.instantiate(module, {}).then(
-    function (result) {
+  gunzip(compressed).then(function (module) {
+    return WebAssembly.instantiate(module, {}).then(function (result) {
       wasm = result.instance.exports;
       var seed = new Uint32Array(2);
       crypto.getRandomValues(seed);
@@ -300,11 +332,10 @@
         wasmBytes: module.length,
         instantiateMs: Date.now() - started,
       }));
-    },
-    function (error) {
-      post(JSON.stringify({ type: 'failed', error: String((error && error.message) || error) }));
-    }
-  );
+    });
+  }).catch(function (error) {
+    post(JSON.stringify({ type: 'failed', error: String((error && error.message) || error) }));
+  });
 })();
 </script>
 </body>
