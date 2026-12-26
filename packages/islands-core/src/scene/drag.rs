@@ -122,11 +122,13 @@ impl Scene {
         pos: Point,
         aside: bool,
     ) -> bool {
-        if !self.carrying() {
+        let place = open.and_then(|id| self.lanes.place(id));
+        // Something else can open it while it is held: from then on it is what stands here.
+        let known = |d: &Drag| d.only.is_some() && (d.source.is_some() || place.is_none());
+        if !self.drag.as_ref().is_some_and(known) {
             self.drag_cancel();
             self.finish_pinch();
             self.stop_coasting();
-            let place = open.and_then(|id| self.lanes.place(id));
             let source = place.map(|place| DragSource::Tab(place.tile, place.tab));
             self.pick_up(source, Some(lane), pos);
             if let Some(d) = &mut self.drag {
@@ -167,10 +169,10 @@ impl Scene {
 
     /// Let go of the row: `content` lands where it is over. Returns whether it did.
     pub fn carry_end(&mut self, content: Content, pos: Point) -> bool {
-        if !self.carrying() {
+        let Some((lane, aside)) = self.drag.as_ref().and_then(|d| Some((d.only?, d.aside))) else {
             return false;
-        }
-        self.drag_move(pos);
+        };
+        self.carry(Some(content.id), lane, pos, aside);
         self.drag
             .take()
             .is_some_and(|d| self.let_go(d, Some(content)))

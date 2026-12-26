@@ -122,12 +122,17 @@ impl GhostexGpuiApp {
             }));
             stage.update(cx, |stage, _| stage.carried = Some(carried));
         }
-        let open = stage.read(cx).carried.as_ref().and_then(|row| row.open);
+        // A click just before the drag can still be opening it.
+        let session = SessionKey::parse_sidebar_session_id(&drag.id);
+        let open = session.and_then(|session| self.islands.contents.id_of(&session));
+        let open = open.filter(|id| self.island_content(*id, cx).is_some());
         let into = self.message_box_at(&stage, open, position, cx);
         let boxed = into.is_some();
         let (changed, hint) = stage.update(cx, |stage, cx| {
-            let carried = stage.carried.as_mut();
-            let changed = carried.is_some_and(|carried| carried.over_box(into, cx));
+            let changed = stage.carried.as_mut().is_some_and(|carried| {
+                carried.open = open;
+                carried.over_box(into, cx)
+            });
             (changed, stage.row_over(position, window, cx))
         });
         if changed {
@@ -206,19 +211,26 @@ impl GhostexGpuiApp {
             return false;
         }
         // A quick drag begins with the last move before the release, over the row it came from.
-        let carried = carried.or_else(|| {
-            let (kind, row) = self.native_sidebar.dragging.clone()?;
-            (kind == "session").then(|| self.carried(&row, cx))?
-        });
-        let Some(mut carried) = carried else {
+        let row = match carried {
+            Some(mut carried) => {
+                carried.over_box(None, cx);
+                Some(carried.row)
+            }
+            None => self
+                .native_sidebar
+                .dragging
+                .clone()
+                .and_then(|(kind, row)| (kind == "session").then_some(row)),
+        };
+        // Read again: it can have been opened, or have got a window of its own, on the way here.
+        let Some((row, carried)) = row.and_then(|row| {
+            let carried = self.carried(&row, cx)?;
+            Some((row, carried))
+        }) else {
             return false;
         };
-        let row = carried.row.clone();
         if let Some(chat) = self.message_box_at(&stage, carried.open, position, cx) {
-            stage.update(cx, |stage, cx| {
-                carried.over_box(None, cx);
-                stage.row_put_back(window, cx);
-            });
+            stage.update(cx, |stage, cx| stage.row_put_back(window, cx));
             if let Some(link) = self.session_row_mentions(&row) {
                 chat.update(cx, |chat, cx| {
                     chat.insert_composer_drop_text(&link, window, cx);
@@ -312,13 +324,12 @@ impl IslandsStage {
 
     fn row_dropped(
         &mut self,
-        mut carried: Carried,
+        carried: Carried,
         content: Option<Content>,
         position: gpui::Point<gpui::Pixels>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        carried.over_box(None, cx);
         self.carried = Some(carried);
         self.row_over(position, window, cx);
         self.carried = None;
