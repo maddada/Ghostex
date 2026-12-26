@@ -363,13 +363,15 @@ pub(super) fn tailscale_address() -> Option<std::net::SocketAddr> {
 }
 
 /// Where this computer's pair listener can be reached over Tailscale right now, asked anew.
-/// `Err` when Tailscale didn't say.
+/// `Err` when Tailscale didn't say, or while it is there and the listener isn't: that one starts
+/// when this computer is connected for the first time.
 pub(super) fn tailscale_now() -> std::result::Result<Option<std::net::SocketAddr>, ()> {
     let port = node().as_ref().map(|state| state.data.me.address.port());
-    let ip = tailnet_ip_now()?.filter(|ip| tailnet(*ip));
-    Ok(ip
-        .zip(port)
-        .map(|(ip, port)| std::net::SocketAddr::new(ip, port)))
+    match (tailnet_ip_now()?.filter(|ip| tailnet(*ip)), port) {
+        (Some(ip), Some(port)) => Ok(Some(std::net::SocketAddr::new(ip, port))),
+        (Some(_), None) => Err(()),
+        (None, _) => Ok(None),
+    }
 }
 
 /// What the pair listener does, for the listener behind this computer's Easy Connect door.

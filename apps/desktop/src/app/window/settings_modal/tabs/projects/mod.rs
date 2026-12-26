@@ -64,6 +64,8 @@ pub(crate) struct ProjectItem {
     pub(crate) worktree_parent_project_id: Option<String>,
     /// The icon its sidebar row draws, as a data URL (picker.rs).
     pub(crate) icon_data_url: Option<String>,
+    /// The letter or icon chosen for it, drawn in place of that picture.
+    pub(crate) icon_tile: Option<ghostex_gx_protocol::ProjectIconTile>,
 }
 
 fn text(value: &Value, key: &str) -> String {
@@ -99,6 +101,9 @@ fn projects_from_hud(hud: Option<&Value>) -> Vec<ProjectItem> {
                             .and_then(Value::as_str)
                             .filter(|url| !url.is_empty())
                             .map(str::to_string),
+                        icon_tile: project
+                            .get("iconTile")
+                            .and_then(ghostex_gx_protocol::ProjectIconTile::from_icon),
                     })
                 })
                 .collect()
@@ -1123,6 +1128,7 @@ mod tests {
             docs_directory: String::new(),
             worktree_parent_project_id: None,
             icon_data_url: icon.map(str::to_string),
+            icon_tile: None,
         }
     }
 

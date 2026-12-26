@@ -9,6 +9,12 @@
 //! next to it says how much there is, and each item opens there. "Stopped agents first", under the
 //! name Urgent, then project by project. One project's finished work is one step. Supersedes the
 //! 2026-12-23 tour that opened one chat after the other. A chat's own Catch up "stays as it is".
+//!
+//! CDXC:Inbox 2026-12-26 DECISION:
+//! User (W1067), after Seen on an item opened from the middle of the list: "it took me up to review
+//! the first item review. This is wrong. It should just keep me where I am and show me the next one
+//! after, please." The run only ever goes down the list from where the reader is. What it passed
+//! over stays there, and the end says so; Go on and Catch up start from the top.
 //! SEE-ALSO: apps/desktop/src/app/native_inbox/run/ (the computer's and Ghostex web's page),
 //! apps/mobile/app/src/inbox/run.ts (the phone's copy of these rules).
 
@@ -461,11 +467,40 @@ impl InboxRun {
 
     /// How many cards are still to come after the one on screen.
     pub fn to_come(&self) -> usize {
-        self.steps()
-            .iter()
-            .filter(|step| self.current.as_ref() != Some(&step.id))
-            .filter(|step| step.entries.iter().any(|entry| self.is_left(entry)))
-            .count()
+        match self.phase {
+            // What waits above does not come by itself.
+            InboxRunPhase::End => 0,
+            _ => self.below().len(),
+        }
+    }
+
+    /// The steps still left below the one on screen, all of them without one. Where the reader is
+    /// is no part of it, also when it was only put off.
+    fn below(&self) -> Vec<InboxStepId> {
+        let on = self.current_keys();
+        let steps = self.steps();
+        let here = (steps.iter())
+            .position(|step| step.entries.iter().any(|entry| on.contains(&entry.key)));
+        let mut below = Vec::new();
+        // One of several finished things that was opened on its own: the next ones in its project
+        // follow one by one too.
+        if let (Some(at), Some(InboxStepId::One(key))) = (here, &self.current) {
+            below.extend(
+                (steps[at].entries.iter())
+                    .skip_while(|entry| entry.key != *key)
+                    .skip(1)
+                    .filter(|entry| self.is_left(entry))
+                    .map(|entry| InboxStepId::One(entry.key.clone())),
+            );
+        }
+        below.extend(
+            steps
+                .into_iter()
+                .skip(here.map_or(0, |at| at + 1))
+                .filter(|step| step.entries.iter().any(|entry| self.is_left(entry)))
+                .map(|step| step.id),
+        );
+        below
     }
 
     /// What is beside the list.
@@ -569,29 +604,18 @@ impl InboxRun {
         self.forget_gone();
     }
 
-    /// Goes on to the next thing that is left, starting where the reader is.
+    /// Goes on to the next thing that is left below where the reader is; from the top at the start
+    /// and from the end.
     pub fn advance(&mut self) {
-        let (at, steps) = {
-            let steps = self.steps();
-            let on = self.current_keys();
-            let at = steps
-                .iter()
-                .position(|step| step.entries.iter().any(|entry| on.contains(&entry.key)))
-                .unwrap_or(0);
-            let steps: Vec<(InboxStepId, bool)> = steps
-                .into_iter()
-                .map(|step| {
-                    let open = step.entries.iter().any(|entry| self.is_left(entry));
-                    (step.id, open)
-                })
-                .collect();
-            (at, steps)
-        };
-        let next = steps[at.min(steps.len())..]
-            .iter()
-            .chain(&steps[..at.min(steps.len())])
-            .find(|(_, open)| *open)
-            .map(|(id, _)| id.clone());
+        // A finished list can still have something in it after one of its pages was sent.
+        let here = (self.step())
+            .filter(|step| step.entries.iter().any(|entry| self.is_left(entry)))
+            .map(|step| step.id);
+        let next = here.or_else(|| self.below().into_iter().next());
+        self.go_to(next);
+    }
+
+    fn go_to(&mut self, next: Option<InboxStepId>) {
         self.phase = if next.is_some() {
             InboxRunPhase::Item
         } else {
@@ -683,16 +707,24 @@ impl InboxRun {
             .entries
             .iter()
             .any(|entry| on.contains(&entry.key) && entry.project == project);
-        if here || self.phase == InboxRunPhase::End {
+        if here {
             self.advance();
         }
     }
 
-    /// A skipped project's row pressed: it is back in the run.
+    /// A skipped project's row pressed: it is back in the run, which goes on with it from the end.
     pub fn unskip(&mut self, project: &str) {
         self.off.remove(project);
-        if self.phase == InboxRunPhase::End {
-            self.advance();
+        if self.phase != InboxRunPhase::End {
+            return;
+        }
+        let first = (self.steps().into_iter())
+            .find(|step| {
+                (step.entries.iter()).any(|entry| entry.project == project && self.is_left(entry))
+            })
+            .map(|step| step.id);
+        if first.is_some() {
+            self.go_to(first);
         }
     }
 
@@ -776,13 +808,14 @@ impl InboxRun {
                 entry.returning = undo.sent.is_some();
             }
         }
+        let here = (self.phase, self.current.take());
         self.phase = undo.before.phase;
         self.off = undo.before.off;
         self.only = undo.before.only;
         self.current = undo.before.current;
         // What was shown then may have been answered elsewhere since.
         if self.phase == InboxRunPhase::Item && self.step().is_none() {
-            self.advance();
+            (self.phase, self.current) = here;
         }
         undo.sent
     }
@@ -901,11 +934,18 @@ impl InboxRun {
             .count()
     }
 
+    /// Whether opening something further down left things above it, which did not just come in.
+    pub fn passed_over(&self) -> bool {
+        (self.entries.iter()).any(|entry| !entry.fresh && self.is_left(entry))
+    }
+
     /// The end's title, what was done, and what stays.
     pub fn end_words(&self) -> (String, String, String) {
         let tally = self.tally();
         let (stays, rest) = (tally.later + tally.skipped, self.rest());
+        let above = self.passed_over();
         let title = match self.only {
+            _ if above => "That\u{2019}s the end of the list",
             Some(_) if rest > 0 => "That part is done",
             _ if rest > 0 => "Something new came in",
             _ if stays > 0 => "That was everything",
@@ -932,6 +972,8 @@ impl InboxRun {
         let kept = match (rest, stays) {
             (0, 0) => String::new(),
             (0, stays) => format!("{stays} {} in your Inbox, {why}", stay(stays)),
+            (1, _) if above => "1 more waits above".to_string(),
+            (rest, _) if above => format!("{rest} more wait above"),
             (1, _) => "1 more waits in your Inbox".to_string(),
             (rest, _) => format!("{rest} more wait in your Inbox"),
         };

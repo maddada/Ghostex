@@ -44,6 +44,13 @@ struct Saved {
     /// It is off in this mesh. Once this computer is in none, that is how the next one starts.
     #[serde(default)]
     off: bool,
+    /// When the user turned it off in the app here, while no group knows it. Whoever brings this
+    /// computer in reads it and asks first.
+    #[serde(default)]
+    said: Option<u64>,
+    /// The last of those the user saw on another computer, and chose there.
+    #[serde(default)]
+    answered: Option<u64>,
     /// The file couldn't be read. Nobody knows whether it was off, so it is until an owner's app
     /// turns it on.
     #[serde(default)]
@@ -127,6 +134,8 @@ impl Easy {
             self.saved = Saved {
                 mesh: Some(mesh.id().to_owned()),
                 damaged,
+                said: self.saved.said,
+                answered: self.saved.answered,
                 ..Saved::default()
             };
             return self.save();
@@ -157,6 +166,24 @@ impl Easy {
     /// Whether it was off in the mesh this computer was in last.
     pub(super) fn was_off(&self) -> bool {
         self.saved.damaged || self.saved.off
+    }
+
+    /// The app here has an off that waits for a group, or none any more.
+    pub(super) fn say_off(&mut self, said: Option<u64>) {
+        self.saved.said = said;
+        self.save();
+    }
+
+    /// The user saw the off `said` on the computer that brought this one in, and chose there.
+    pub(super) fn answer(&mut self, said: u64) {
+        if self.saved.said == Some(said) {
+            (self.saved.said, self.saved.answered) = (None, Some(said));
+            self.save();
+        }
+    }
+
+    pub(super) fn said(&self) -> (Option<u64>, Option<u64>) {
+        (self.saved.said, self.saved.answered)
     }
 
     /// Whether they would in `mesh` once the owner's app here also said `rules`.

@@ -1026,13 +1026,14 @@ also under **Inbox** in the ☰ menu. Nothing shows when nothing waits.
   projects you want to leave out, then press **Start** (Enter), or pick just a part, such as **Quick
   answers** or **Finished** (keys 1 to 4). With one thing to go through, it opens right away.
   - Items come one by one as cards, **Urgent** first, then project by project. A question shows its
-    answers under its card, with keys 1 to 9. A Live page opens out of its card to read and answer
-    right there; **Hide the list** at its top right gives it the list's room too, and **Show the
+    answers under its card, with keys 1 to 9. A Live page opens at its full size to read and answer
+    right there, and grows out of its card when it comes after another kind of item; **Hide the list** at its top right gives it the list's room too, and **Show the
     list** brings the list back. What a project finished comes as one card with **Mark all seen**.
   - The bar under each item is always in the same place: **Later** (←), **Snooze**, **Reply** (R) and
     **Approve** or **Seen** (→). **Undo** (Z) takes the last step back for five seconds.
-  - The list shows what is done and what is left. Click any row to jump to it, and **Skip** on a
-    project leaves it for later. **Stop** (Escape) ends it; the rest stays in your Inbox.
+  - The list shows what is done and what is left. Click any row to jump to it: Catch up goes on with
+    the one below it, and never goes back up by itself. At the end of the list it says how many wait
+    above, with **Start from the top**. **Skip** on a project leaves it for later. **Stop** (Escape) ends it; the rest stays in your Inbox.
   - On the phone it fills the screen, and the list button at the top right opens the list.
 - **Dismiss all pings**: of one project, in its **⋯** (hold the project on the phone); of every project
   shown, in the **⋯** at the top of the list (on the phone, at the end of the projects menu). It does what
@@ -1117,7 +1118,8 @@ first row: a chat in No project, on the computer its chip shows.
 
 On the computer, both sidebars have a wide New session button in a row of its
 own under the top row: a plus and New session, with its shortcut (Cmd+N) shown
-while you point at it or it has the keyboard. The top row holds
+while you point at it or it has the keyboard. The arrow at its end opens a menu with everything else
+you can start: Terminal, Coordinator, Browser and, under a line, **AI Adds a Project** (below). The top row holds
 Add project, the bell (off by default) and the menu (☰); on a very narrow sidebar Add project
 leaves that row and becomes the menu's first row. The button is there with several computers, while bots are showing and
 in the sidebar that slides in while the sidebar is hidden. Click it (or press
@@ -1129,8 +1131,8 @@ branch or box (Option+B), or toggle **No project** and **Coordinator** in place
 while keeping what you typed; the model pill at the bottom left (Option+P, or
 Option+A) switches the agent and model. Once
 a message is sent the setup bar is gone and the chat stays in its project. To
-open a Terminal, Coordinator, or Browser directly, use the sidebar's main menu
-(☰) or a project header's chat menu.
+open a Terminal, Coordinator, or Browser directly, use the menu of the arrow at
+the end of New session or a project header's chat menu.
 
 **Settings > Sidebar** is where you choose how the sidebar looks and is laid out.
 On the left a made-up sidebar (projects, a group and sessions) shows every setting
@@ -1147,8 +1149,8 @@ repository, the Active projects star, Space tint, Card details, Session links, b
 coordinator titles, the New session button rows, the unanswered question highlight
 and the computer icon rows (with Hide sessions and projects from computers that
 aren't connected). **New session button** (on by default) shows the wide
-New session button; turn it off to start sessions from each project's header
-instead, and Cmd+N (Ctrl+N on Windows and Linux) still starts one. **Always show
+New session button with its menu; turn it off to start sessions from each project's header
+instead (the menu's rows then stand under New in the ☰ menu), and Cmd+N (Ctrl+N on Windows and Linux) still starts one. **Always show
 new session on headers** (off by default) keeps the new-session button on every
 project and group header instead of only while you point at it. Settings:
 `sidebarShowNewSessionButton`, `sidebarHeaderNewSessionAlwaysShown`,
@@ -1475,8 +1477,7 @@ use Cmd+Alt+] and Cmd+Alt+[ (Ctrl+Alt+] and Ctrl+Alt+[ on Windows and Linux).
 Shortcuts: `focusNextSession`, `focusPreviousSession`, `focusNextPaneTab`,
 `focusPreviousPaneTab`; setting: `sidebarSessionCycleSkipsSleeping`.
 The sidebar's menu (☰, the
-three-lines button at the top of the sidebar) has Sort & Filter and Collapse All;
-then, under a New heading, Terminal, Coordinator and Browser; then Connect a Phone,
+three-lines button at the top of the sidebar) has Sort & Filter and Collapse All; then Connect a Phone,
 Connect a Computer, Import Chats... (in the desktop app) and Keep Awake (on macOS, unless
 hidden in Power settings); then, between lines, Join Discord and Send Bug / Feedback with AI; then, in
 the desktop app, the Ghostex submenu (New Window, Check
@@ -1740,7 +1741,8 @@ makes macOS ask once to let "Ghostex Server" read it: that is Ghostex's own
 background service, and Add Project says so before macOS asks. Allow it, or
 your agents can't work in that folder (System Settings > Privacy & Security >
 Files and Folders changes it later).
-To get a project by asking for it, press Ask an agent at the top of Add Project,
+To get a project by asking for it, pick AI Adds a Project in the menu at the end
+of New session, or press Ask an agent at the top of Add Project,
 beside Clone a repo, and say which one you want, such as "Get the pricing site".
 The window closes and a chat with your default agent opens on the computer
 picked there. The agent looks at that computer first, then at your other
@@ -2567,8 +2569,10 @@ first, and repeats send only turns added since the last Bring back:
   hotkey (`openFindPrompts`, default `cmd+shift+f`, Ctrl+Shift+F on Windows and
   Linux) opens Search on Chats. Ghostex reads your chats in the background
   after it starts, so an older chat may take a while to show up the first time,
-  and a running chat is found a few seconds after its latest words. From a
-  terminal, `ghostex sessions search <text> [--project-id <id>] [--limit <n>]
+  and a running chat is found a few seconds after its latest words. Workers and
+  subworkers are never listed, open or closed, by name or by their messages:
+  only your own chats and top-level coordinators are. From a terminal, which
+  finds workers too, `ghostex sessions search <text> [--project-id <id>] [--limit <n>]
   [--json]` searches the same index and prints each match's session, whose
   words they are and a snippet; `ghostex previous-sessions --query <text>
   --chat-search --json` adds each closed session's `chatMatch` and the open
@@ -4187,7 +4191,8 @@ Claude, once the chat is about two thirds of the way to the point where Claude c
 Ghostex has Claude write the summary on a copy of the chat while the work goes on. When the chat
 reaches that point (or you send `/compact`), Claude moves onto that summary between two steps, with
 everything since the copy kept word for word, and goes on with the job; background commands,
-subagents and queued messages are not touched. If the chat gets there before the summary is ready, or
+subagents and queued messages are not touched. A coordinator, which Ghostex compacts earlier
+(at about Compact chats above), gets its summary shortly before that size. If the chat gets there before the summary is ready, or
 anything changed in between (another model or effort, a rewind, the session slept) it compacts the
 usual way. This needs Claude Code 2.1.357 or newer; with an older one the chat moves between
 replies only, with a short restart of Claude, and a long job compacts the usual way. Each background summary counts
@@ -6180,7 +6185,7 @@ version of the Projects features in Cursor and Claude Code.
 - **Start one**: click **New session** (Cmd+N) and turn on the **Coordinator**
   toggle pill in the setup bar above the message box, or choose **Coordinator**
   in a project header's chat menu (hover the (i) beside it for why it is worth
-  it) or in the sidebar main menu (☰). The new coordinator opens straight in
+  it) or in the menu of the arrow at the end of New session. The new coordinator opens straight in
   Chat View as a draft with Coordinator mode on (no separate dialog): before
   sending your first request, the setup bar lets you change its project
   (Option+O), computer (Option+M), folder or worktree (Option+W), branch
@@ -6535,7 +6540,7 @@ version of the Projects features in Cursor and Claude Code.
   computer and its time turns into a check: click it to mark it **Seen**; the
   phone shows that check at the end of every status. Statuses have no
   right-click menu or swipe. Statuses are split into three sections:
-  **Suggestions** (the coordinator's ideas, which want an answer),
+  **Suggestions** (what agents came across and think is worth fixing),
   **Review** (what you should look at) and **Finished** (news you only need to
   read). Ghostex puts something under Review when it is a new Live page, has
   pictures, or belongs to a pull request that is not merged yet, and an agent
@@ -6567,11 +6572,20 @@ version of the Projects features in Cursor and Claude Code.
   **Recent** right after you answered that item's Live page or ask (and
   `--no-status` skips posting a status card). One you approved, marked Seen or read in Catch
   up moves to Recent. Agents send a to-do style status with `ghostex
-  needs-you status "<outcome>" --detail "<markdown>"`. A coordinator's
-  suggestion (bulb icon, `ghostex coordinator suggest`) opens with **Not now**,
-  **Reply** and **Do it** instead of Seen: **Do it** tells the coordinator to go
-  ahead, **Reply** opens the usual reply box to send it your own words (or
-  put them in the chat box), and **Not now** only clears it. The card leaves at once and the message
+  needs-you status "<outcome>" --detail "<markdown>"`. A
+  suggestion says what it is about in front, with an icon: **Save time**
+  (something slowed the work), **Bug**, **Risk**, **Save usage** (tokens or
+  money for nothing), **Clean up** or **Idea**. A thread sends one or two when
+  its task ends, and only when something is worth it; its card says what
+  happened, how to see it again and what it cost. When several threads come
+  across the same thing it stays one card, which says how often it came up.
+  The card has four buttons: **Do it** gives all of it to the coordinator,
+  which starts the work, **Reply** opens the usual reply box to send it your
+  own words (or put them in the chat box), **Later** puts it under **Snoozed**
+  until this time tomorrow, and **Dismiss** clears it, and agents don't send it again.
+  The check on a row and **Dismiss all** on the section's header dismiss too, with **Undo** on Dismiss all.
+  Nothing starts until you press **Do it**. Agents send them with `ghostex needs-you suggest
+  "<what is wrong>" --type <type>`. The card leaves at once and the message
   is retried on its own; you get a ping only if it can't be delivered. Statuses never count in the pink number, make a sound or
   send a notification. While the Inbox is folded, its bar says how many wait in
   Review (an eye and **3 to review**; click it to open them); what is finished is not counted. Open, the
@@ -6595,9 +6609,11 @@ version of the Projects features in Cursor and Claude Code.
   shows as **Image #1**: hover it to see the picture, click it (tap it on the
   phone) to open it. On a wide screen
   the list beside the card highlights the current item. Click another item to jump
-  to it, or expand **Done** to see what you handled. Each item is a card, and a Live
-  page opens out of its card to read, scroll and answer right there, on the phone
-  too. On a wide screen the page stands beside the list; **Fill the window** at the
+  to it: Catch up then goes on with the one below it, and what is above stays in the
+  list. Expand **Done** to see what you handled. Each item is a card, and a Live
+  page opens to read, scroll and answer right there, on the phone too. On the
+  computer it has its full size at once, and grows out of its card when it comes
+  after another kind of item. On a wide screen the page stands beside the list; **Fill the window** at the
   page's top right gives it the whole window, and **Show the list** brings the list
   back. Cmd+F (Ctrl+F on Windows and Linux) finds text in
   it. On a status, the bar's Reply and Seen stand in for the page's own; a page with
@@ -6616,8 +6632,8 @@ version of the Projects features in Cursor and Claude Code.
   Inbox's Snooze row; Enter and Escape stay fixed.
   With the Inbox focused (Cmd+Shift+I, Ctrl+Shift+I on Windows and Linux), R
   replies to the highlighted item, O opens its link and → marks it seen, next
-  to ↑ ↓, Enter and S. If you jump ahead to Finished with pings still waiting,
-  the last status leads to **Go to the pings** or **Stop here**. Every ask shows
+  to ↑ ↓, Enter and S. If something still waits above when the list ends, Catch up says
+  so, with **Start from the top** and **Stop here**. Every ask shows
   inside the same card: a Live page to answer there, any other ask with its
   description and its answers right above the bar, a thread's approval with
   what it wants to run and **Allow** and **Deny**. Keys 1 to 4 pick an answer by its
@@ -7225,7 +7241,7 @@ drawn with its computer icon, this computer first.
   it, or use its ⋯ button, for **History**, **Open Folder**, **Sleep Inactive** and
   **Close Inactive**. It has no New chat, Terminal or
   Coordinator. A chat without a project starts from **New session** or No
-  project's **New Chat**, a coordinator from the sidebar's menu (New > Coordinator,
+  project's **New Chat**, a coordinator from the arrow at the end of New session (Coordinator,
   then No project in the draft's project choice), and a terminal in the home
   folder with `ghostex create-session --no-project` (`ghostex create-agent
   --no-project` starts a chat). It is at the top of Home, the first Space, or of every Space with
@@ -12515,10 +12531,11 @@ and swiping up or down goes from project to project from anywhere; just type, or
 island, to go on writing.
 
 Web pages: a link in a chat or a terminal opens its page beside it, and **Browser** in the
-sidebar's ☰ menu opens a new one beside the island you are using. The page's bar has back,
+menu of the arrow at the end of New session opens a new one beside the island you are using. The page's bar has back,
 forward, reload and the address: click it, or press Cmd+L, to type another one. Cmd+F finds
-something in the page, and Cmd and plus, minus or 0 change its size. The bar's three dots have
-**History** (Cmd+Y), **Copy address**, **Open in default browser** and **Open in Classic**. The
+something in the page, and Cmd and plus, minus or 0 change its size. The button right after the
+address is **Open in default browser**; on a narrow island it is in the bar's three dots instead.
+The three dots also have **History** (Cmd+Y). To copy the address, click it and press Cmd+C. The
 pages are the tabs of the project's Browser in Classic, with the same sign-ins and the same
 history, so closing one closes it there too. A page that has been out of view for its Browser
 sleeps after time sleeps, as in Classic, and loads again when you come back to it. A

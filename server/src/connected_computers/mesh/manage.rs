@@ -29,6 +29,7 @@ use std::{
 
 const UPDATE: &str = "Update Ghostex on this computer first.";
 const CHANGED: &str = "Your computers changed while you were deciding. Check them and try again.";
+const NO_ROOM: &str = "Couldn't save the change. Make room on the disk.";
 /// How long the app waits for this computer's own door at a time: the helper may have to be
 /// downloaded first.
 const DOOR_WAIT: Duration = Duration::from_secs(12);
@@ -67,6 +68,14 @@ pub(crate) fn manage(
     if action == "phoneHere" {
         // The owner's click for the administrator prompt Windows shows (phone_rows.rs).
         super::phone_rows::with_prompt(text(params, "phone")?)?;
+        return Ok(json!({"version":1}));
+    }
+    if action == "easyOff" {
+        start(paths, server_id)?;
+        let mut guard = mesh();
+        let state = guard.as_mut().context(UPDATE)?;
+        state.easy.say_off(params["said"].as_u64());
+        ensure!(!state.easy.unsaved(), NO_ROOM);
         return Ok(json!({"version":1}));
     }
     if action == "forget" && mesh().is_none() {
@@ -111,10 +120,7 @@ pub(crate) fn manage(
             !BROKEN.load(Ordering::SeqCst),
             "Couldn't save the change. Agent access stays off here until there is room on the disk."
         );
-        ensure!(
-            !mesh().as_ref().is_some_and(|s| s.easy.unsaved()),
-            "Couldn't save the change. Make room on the disk."
-        );
+        ensure!(!mesh().as_ref().is_some_and(|s| s.easy.unsaved()), NO_ROOM);
     }
     Ok(result)
 }
@@ -298,12 +304,15 @@ fn own_door(paths: &GxserverPaths, wait: bool) -> Result<Value> {
 }
 
 fn about_easy(state: &State) -> Option<Value> {
+    let (said, answered) = state.easy.said();
     let Some(mesh) = state.mesh() else {
-        return state.easy.was_off().then(|| json!({"on":false}));
+        let off = state.easy.was_off();
+        let known = off || said.is_some() || answered.is_some();
+        return known.then(|| json!({"on":!off, "said":said, "answered":answered}));
     };
     Some(json!({
         "on":state.easy.on(mesh), "rules":state.easy.rules(), "doors":state.easy.doors(),
-        "helper":door::Helper::now().word(),
+        "helper":door::Helper::now().word(), "said":said, "answered":answered,
     }))
 }
 
@@ -354,6 +363,9 @@ pub(super) fn join(params: &Value) -> Result<Changed> {
     notes.insert(0, "This computer was connected to the others".to_owned());
     // Whoever is let in goes by the others' word from now on.
     notes.extend(take_easy(state, &rules, &doors));
+    if let Some(said) = params["answersOff"].as_u64() {
+        state.easy.answer(said);
+    }
     Ok((json!({"version":1}), after, notes))
 }
 

@@ -243,6 +243,18 @@ const SENT: &[&str] = &[
     "{agent}'s service had a problem. Ghostex tried again {count} times.",
     "{agent} couldn't answer. Ghostex tried again once.",
     "{agent} couldn't answer. Ghostex tried again {count} times.",
+    // Whole, so the computer's sentence below doesn't take them (gx-chat-core/src/transcript/api_errors.rs).
+    "Can't reach the API server",
+    "Can't reach the hub",
+    // The chat's computer while it can't be reached (gx-chat-core session/computer.rs).
+    "Can't reach {computer}",
+    "Can't connect to {computer}",
+    "{computer} isn't answering",
+    "Connecting to {computer}…",
+    "checking…",
+    "last seen {time} ago",
+    "last seen just now",
+    "just now",
 ];
 
 /// `message` in the current language when it is one of [`SENT`], else as it came.
