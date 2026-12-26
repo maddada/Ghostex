@@ -27,6 +27,7 @@
 - **Coordinators compact in under a second too.** Quick Compact now writes a coordinator's summary before Ghostex compacts it, so you no longer wait for it.
 - **A chat keeps the record of its earlier agents** whenever its settings change.
 - **Chats stay where you put them in the browser too.** Session order is Manual from the first start, as Settings says, also on a computer where the Ghostex app never ran. Drag a chat and it stays there. If you picked another order, it stays.
+- **New session, New pane and Inbox line up in Ghostex Flow's sidebar.** Their icons and text have one size and stand under each other.
 - **Ghostex Flow has Classic's sidebar, and every project its own strip.** The lanes are gone. The sidebar is the same in both windows, with your projects, groups, menus and dragging. Click a chat to open it in its project's strip, and click a project to go back to what you had open there. Every chat is still there, with its project. Closing an island never closes its chat.
 - **Every pane in Ghostex Flow has three dots.** They also show a web page's History. To move a pane or join it as a tab, drag it by its bar. A right-click on its bar opens the same menu. The chat's own menu is still in the chat box.
 - **A pane you drag out of the window in Ghostex Flow goes back to its place** when you let go there. It used to land at the end of the strip or in the pane it was nearest to.

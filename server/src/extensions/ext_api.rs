@@ -825,6 +825,8 @@ pub(crate) fn presentation_snapshot(state: &AppState) -> Result<Value, Extension
     let db = crate::storage::open_gxserver_database(&state.paths)
         .map_err(|error| internal(format!("Could not open the Ghostex database: {error}")))?;
     let repository = crate::domain::DomainRepository::new(&db, &state.metadata.server_id);
+    let revision = crate::presentation::read_presentation_revision(&db)
+        .map_err(|error| internal(format!("Could not read the sidebar: {}", error.message)))?;
     let sessions = repository
         .list_presentation_sessions()
         .map_err(|error| internal(format!("Could not list sessions: {error}")))?;
@@ -832,6 +834,7 @@ pub(crate) fn presentation_snapshot(state: &AppState) -> Result<Value, Extension
         state,
         &db,
         &state.metadata.server_id,
+        revision,
         sessions,
     )
     .map_err(|error| internal(format!("Could not read the sidebar: {}", error.message)))

@@ -15,10 +15,14 @@ use ghostex_gx_chat_core::transcript::internal_wake::GO_ON_IN_PROJECT;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
+use crate::agents::FIRST_PROMPT_TITLE_KEY;
 use crate::domain::{DomainRepository, DomainStateError};
 use crate::joined_chat::switch::{is_working, stop_for_move, AGENT_WORKING};
 use crate::security::Principal;
-use crate::server::{internal_rpc, queue_session_chat_prompt, republish_session_chat, AppState};
+use crate::server::{
+    internal_rpc, queue_session_chat_prompt, republish_session_chat,
+    schedule_presentation_session_delta, AppState,
+};
 use crate::session_chat_notice::{
     SessionChatTerminalNotice, SessionChatTerminalNoticeAction,
     SessionChatTerminalNoticeActionKind, SessionChatTerminalNoticeSeverity,
@@ -121,7 +125,7 @@ fn internal(error: impl ToString) -> DomainStateError {
     DomainStateError::corrupt_state(format!("The chat was not saved: {}", error.to_string()))
 }
 
-/// BLOCKING. Only the mark is written, onto the row as it is now.
+/// BLOCKING. Only the mark, and the name that comes with it, is written, onto the row as it is now.
 fn mark(
     state: &AppState,
     session: &Value,
@@ -129,17 +133,23 @@ fn mark(
 ) -> Result<(), DomainStateError> {
     let db = open_gxserver_database(&state.paths).map_err(internal)?;
     let repository = DomainRepository::new(&db, &state.metadata.server_id);
-    let runtime: Map<String, Value> = goes_to
-        .map(|goes_to| (GOES_TO_KEY.to_string(), json!(goes_to)))
-        .into_iter()
-        .collect();
-    let written = crate::accounts::endpoint::update_session_members(
-        &repository,
-        session,
-        &runtime,
-        &[GOES_TO_KEY],
-    );
-    written.map(|_| ())
+    let mut runtime = Map::new();
+    let mut members = vec![GOES_TO_KEY];
+    if let Some(goes_to) = goes_to {
+        runtime.insert(GOES_TO_KEY.to_string(), json!(goes_to));
+        // The project it was started to get is known now.
+        if crate::project_chat::is_project_chat(session) {
+            let target = repository.get_project(&goes_to.project_id)?;
+            if let Some(name) = target.as_ref().and_then(|target| target["name"].as_str()) {
+                let name = crate::project_chat::named_after(name);
+                runtime.insert(FIRST_PROMPT_TITLE_KEY.to_string(), json!(name));
+                members.push(FIRST_PROMPT_TITLE_KEY);
+            }
+        }
+    }
+    crate::accounts::endpoint::update_session_members(&repository, session, &runtime, &members)?;
+    let (project_id, session_id) = key_of(session);
+    schedule_presentation_session_delta(state, &db, &repository, &project_id, &session_id)
 }
 
 /// BLOCKING. The chat goes to `target` when its agent's turn ends.
