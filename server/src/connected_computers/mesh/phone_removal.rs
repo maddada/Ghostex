@@ -91,11 +91,10 @@ impl State {
                 };
                 let (why, sure) = match note {
                     Some(note) if note.lines.contains(&key) => ("click", true),
-                    Some(note) if note.paired.contains(&key) && !note.outs.contains(&out) => {
-                        (waits, true)
-                    }
-                    Some(_) => return None,
-                    None => (waits, false),
+                    Some(note) if note.outs.contains(&out) => return None,
+                    Some(note) if note.paired.contains(&key) => (waits, true),
+                    // It may have let the phone in after it said so.
+                    _ => (waits, false),
                 };
                 Some(Open {
                     name: m.member.end.name.clone(),

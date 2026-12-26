@@ -345,7 +345,7 @@ pub(super) fn read_pending_devices(value: &Value) -> Vec<PendingDevice> {
 /// For each phone removed on this computer, the line that names the computers it can still use
 /// (`stillOpen` of `/api/pairedDevices` and of `/api/removePairedDevice`'s answer).
 /// SEE-ALSO: server/src/connected_computers/mesh/phone_removal.rs, the phone's
-/// src/screens/machine-form/stillOpen.ts.
+/// src/screens/machine-form/PairedDevicesSection.tsx.
 pub(super) fn read_still_open(value: &Value) -> Vec<String> {
     let phones = value.get("stillOpen").and_then(Value::as_array);
     phones
