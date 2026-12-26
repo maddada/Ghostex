@@ -208,6 +208,10 @@ pub struct SizesResult {
     /// Every size's price per service. Absent from a gxserver older than 2026-12-25.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub prices: Vec<super::CloudPrices>,
+    /// What is special about each service, AgentBox included (`packages/gx-cloud` `services`).
+    /// Absent from a gxserver older than 2026-12-26.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub about: Vec<super::ServiceAbout>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

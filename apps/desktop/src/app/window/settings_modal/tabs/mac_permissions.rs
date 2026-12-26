@@ -777,7 +777,7 @@ impl MacPermissionsTab {
             p,
             FoldRow {
                 id: "mac-permissions-later",
-                label: "macOS asks for these when they come up",
+                label: "macOS asks for these when they come up".into(),
                 open,
                 frame: FoldFrame::SectionRow,
                 trailing: None,
