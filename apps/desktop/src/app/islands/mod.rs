@@ -17,8 +17,8 @@
 //! CDXC:Islands 2026-12-23 DECISION:
 //! User: "i want you to go ahead and build the gpui islands into a button on the sidebar of ghostex but keep the current ui we have as another button in the sidebar so they live side by side for a bit while i work on the new beta infinite ui that you showed me". So Islands changes nothing in today's window, which keeps its panes, tabs and views while Islands is on screen and comes back as it was left. Since 2026-12-25 nothing in Islands sends the user there: they were worried (2026-12-25) "how we'll lose some features of ghostex due to it like the files thing, vs code, terminal and some others too", so every view opens in the strip, or in its place (full_page.rs).
 //!
-//! CDXC:Islands 2026-12-23 DECISION:
-//! User: "the concept of folders/git branches doesn't matter. we don't need to display it in the ui". An island shows its chat's title, agent and state, never a folder, path or branch. Since 2026-12-25 a strip is a project again (flow.rs), so a chat says which project it is in.
+//! CDXC:Islands 2026-12-26 DECISION:
+//! User: "I removed the requirement for no git or folders for flow for now." So a chat's island shows its project, folder, branch and worktree as Classic does (`NativeChatConfig::in_flow`). It replaces the 2026-12-23 decision that kept them out of Flow.
 //!
 //! CDXC:Islands 2026-12-23 WHY:
 //! The strip is an entity of its own beside the app's, so only it repaints while islands move. The app calls into it; it never calls the app back (but for the app's buttons in its bar, `bar_project`, which only reads the app), and emits `StageChanged`, and `islands_reconcile` then brings the chats, the keyboard, the sidebar and the saved layout in line with what the strip shows. One direction each way keeps the two from borrowing each other.

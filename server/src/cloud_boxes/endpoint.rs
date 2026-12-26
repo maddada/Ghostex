@@ -92,7 +92,11 @@ pub(crate) async fn dispatch(
                 .iter()
                 .filter_map(ghostex_gx_cloud::prices::price_list)
                 .collect();
-            to_value(&SizesResult { sizes, prices })
+            to_value(&SizesResult {
+                sizes,
+                prices,
+                about: ghostex_gx_cloud::services::all(),
+            })
         }
         CloudBoxesAction::List => {
             let request: ListParams = typed(params)?;

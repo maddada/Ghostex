@@ -329,7 +329,7 @@ pub(crate) fn hosted_modal_select_menu_rows<V: 'static>(
             .rounded(px(UI_RADIUS_PANEL))
             .border_1()
             .border_color(hsla(p.menu_border))
-            .bg(hsla(p.surface))
+            .bg(hsla(p.lifted_menu_fill()))
             .font_family(MODAL_UI_FONT)
             .children(rows)
             .into_any_element()

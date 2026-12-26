@@ -1,126 +1,286 @@
-//! The card in a window of its own, while the mouse is free and after the talk.
+//! The card's window: one for the whole talk, over the pictures of the screens and after them.
+//!
+//! CDXC:HeyGhostex 2026-12-26 WHY: the window keeps one place and one size, with room for the biggest card, and the card moves in it. It used to be as big as the card, and a second card was drawn on the pictures of the screens: a window that grows shows its old content stretched or cut for a frame, and the card jumped from the one window into the other. Only the card takes clicks (`platform::set_window_region`).
+
+use std::time::{Duration, Instant};
 
 use gpui::prelude::*;
 use gpui::{
-    App, Bounds, Context, FocusHandle, KeyDownEvent, Pixels, ScrollHandle, Subscription,
-    WeakEntity, Window, WindowBackgroundAppearance, canvas, div, point, px, size,
+    App, Bounds, Context, FocusHandle, KeyDownEvent, Pixels, ScrollHandle, Subscription, Task,
+    WeakEntity, Window, WindowBackgroundAppearance, div, point, px, size,
 };
+use image::RgbaImage;
 
-use super::card;
-use super::floating::{Floating, watch};
+use super::card::{self, Card, Colors, Motion, Next};
+use super::card_list;
+use super::card_scene::{List, Mark, Scene};
+use super::floating::Floating;
 use super::screens;
-use super::state::Stage;
+use super::state::{Stage, Stroke};
 use crate::GhostexGpuiApp;
-use crate::app::ghostex_capture::platform;
+use crate::app::ghostex_capture::{grab, own_window, platform};
+use crate::app::helpers::{
+    FrozenGlass, POINTS_PER_PIXEL, chrome_uses_light_appearance, frosted_surface_blur,
+    window_glass_active,
+};
+use crate::app::panel_motion::panel_motion_duration;
+
+/// Around the card, for its shadow.
+pub(super) const AROUND: f32 = 36.0;
+/// The card's gap to the bottom of the screen.
+const FROM_BOTTOM: f32 = 28.0;
+/// The biggest card and what is around it.
+const HIGH: f32 = 650.0;
+/// While only the ring and the bars run.
+const SOON: Duration = Duration::from_millis(33);
+/// The most the card moves on in one frame, in seconds: after a late frame it goes on from where it
+/// was, a little longer, instead of jumping.
+const LONGEST_STEP: f32 = 1.0 / 30.0;
+/// So a card that goes is seen going.
+const LAST_STEP: f32 = 0.05;
+/// A card opens without the picture behind it when that takes longer.
+const GLASS_WITHIN: Duration = Duration::from_millis(250);
+/// The card makes way for a line this near.
+const NEAR: f32 = 28.0;
 
 #[derive(Default)]
 pub(super) struct CardWindow {
     window: Option<Floating<CardView>>,
     opening: bool,
-    /// The screen it is on, kept for the whole talk.
-    screen: Option<Bounds<Pixels>>,
+    /// Where the window is, for the whole talk.
+    frame: Option<Bounds<Pixels>>,
     /// The user clicked: keys go to the card as soon as it is there.
     pub(super) keyboard: bool,
-    /// The list of chats.
-    pub(super) rows: ScrollHandle,
+    glass: Option<FrozenGlass>,
+    /// Not in the pictures of the screens that are being taken.
+    pub(super) hidden: bool,
+    /// Nothing of it shows any more.
+    unseen: bool,
+    /// The message is on its way, and the card says so as it goes.
+    pub(super) sent: bool,
 }
 
 impl CardWindow {
+    pub(super) fn is_open(&self) -> bool {
+        self.window.is_some()
+    }
+
+    pub(super) fn unseen(&self) -> bool {
+        self.window.is_none() || self.unseen
+    }
+
     pub(super) fn close(&mut self, cx: &mut App) {
-        self.opening = false;
-        if let Some(window) = self.window.take() {
+        if let Some(window) = std::mem::take(self).window {
             window.close(cx);
+        }
+    }
+
+    /// Over the pictures of the screens, which opened after it.
+    pub(super) fn raise(&self) {
+        if let Some(window) = &self.window {
+            platform::raise_window(window.native);
         }
     }
 }
 
-fn place(screen: Bounds<Pixels>, extent: gpui::Size<Pixels>) -> Bounds<Pixels> {
+fn frame_on(screen: Bounds<Pixels>) -> Bounds<Pixels> {
+    let extent = size(
+        px(card::WIDE + 2.0 * AROUND).min(screen.size.width),
+        px(HIGH).min(screen.size.height),
+    );
     Bounds::new(
         point(
             screen.center().x - extent.width / 2.0,
-            screen.bottom() - px(card::FROM_BOTTOM) - extent.height,
+            screen.bottom() - extent.height,
         ),
         extent,
     )
 }
 
+/// The part of `picture`, a picture of `screen`, that is behind `frame`, as `FrozenGlass` wants it.
+fn behind(picture: &RgbaImage, screen: Bounds<Pixels>, frame: Bounds<Pixels>) -> RgbaImage {
+    let scale = picture.width() as f32 / f32::from(screen.size.width).max(1.0);
+    let pixels = |value: Pixels| (f32::from(value) * scale).round().max(0.0) as u32;
+    let at = frame.origin - screen.origin;
+    let part = image::imageops::crop_imm(
+        picture,
+        pixels(at.x),
+        pixels(at.y),
+        pixels(frame.size.width),
+        pixels(frame.size.height),
+    )
+    .to_image();
+    let small = |value: Pixels| (f32::from(value) / POINTS_PER_PIXEL).round().max(1.0) as u32;
+    let mut part = own_window::shrink(&part, small(frame.size.width), small(frame.size.height));
+    for pixel in part.pixels_mut() {
+        pixel.0.swap(0, 2);
+        pixel.0[3] = 255;
+    }
+    part
+}
+
+fn glass_of(
+    frame: Bounds<Pixels>,
+    take: impl FnOnce() -> Option<RgbaImage> + Send + 'static,
+) -> FrozenGlass {
+    let glass = FrozenGlass::waiting(frame, chrome_uses_light_appearance(), false);
+    glass.take_in_background(frosted_surface_blur(), take);
+    glass
+}
+
 impl GhostexGpuiApp {
-    /// Shows the card by itself, or lets the open one draw its new stage.
+    /// Shows the card, or lets the open one flow into what it shows now.
     pub(super) fn show_hey_ghostex_card(&mut self, cx: &mut Context<Self>) {
         self.redraw_hey_ghostex(cx);
         let scale = self.hey_ghostex_scale();
-        let Some(talk) = self.hey_ghostex.talk.as_mut() else {
+        let hey = &mut self.hey_ghostex;
+        let Some(talk) = hey.talk.as_ref() else {
             return;
         };
-        if talk.window.window.is_some() || talk.window.opening || !talk.screens.is_empty() {
+        if hey.card.window.is_some() || hey.card.opening || talk.opening_pen {
             return;
         }
-        let screen = match talk.window.screen {
-            Some(screen) => screen,
-            None => {
-                let all = screens::all(scale, cx);
-                let Some(screen) = all.get(screens::with_pointer(&all, scale)) else {
+        let all = screens::all(scale, cx);
+        let Some(screen) = all.get(screens::with_pointer(&all, scale)) else {
+            return;
+        };
+        let frame = frame_on(screen.visible);
+        hey.card.frame = Some(frame);
+        hey.card.opening = true;
+        // The one behind it is on the picture that is drawn on already.
+        let shot = talk
+            .screens
+            .iter()
+            .find(|entry| entry.screen.bounds.contains(&frame.center()))
+            .map(|entry| (entry.shot.clone(), entry.screen.bounds));
+        if !window_glass_active() {
+            return self.open_hey_ghostex_card(cx);
+        }
+        if let Some((shot, screen)) = shot {
+            hey.card.glass = Some(glass_of(frame, move || Some(behind(&shot, screen, frame))));
+            return self.open_hey_ghostex_card(cx);
+        }
+        if !grab::screen_access(false) {
+            return self.open_hey_ghostex_card(cx);
+        }
+        let executor = cx.background_executor().clone();
+        let picture = executor.spawn(async move { grab::grab_area(frame, scale) });
+        cx.spawn(async move |this, cx| {
+            let late = executor.timer(GLASS_WITHIN);
+            let picture = match futures::future::select(picture, late).await {
+                futures::future::Either::Left((picture, _)) => picture,
+                futures::future::Either::Right(_) => None,
+            };
+            let _ = this.update(cx, |app, cx| {
+                if !app.hey_ghostex.card.opening {
                     return;
-                };
-                screen.visible
-            }
-        };
-        talk.window.screen = Some(screen);
-        talk.window.opening = true;
-        let height = match talk.stage {
-            Stage::Talking | Stage::Finishing { .. } => talk.card_height.unwrap_or(px(126.0)),
-            Stage::Choosing { .. } => px(380.0),
-            _ => px(112.0),
-        };
-        let frame = place(screen, size(px(card::width(&talk.stage)), height));
+                }
+                app.hey_ghostex.card.glass = picture
+                    .map(|picture| glass_of(frame, move || Some(behind(&picture, frame, frame))));
+                app.open_hey_ghostex_card(cx);
+            });
+        })
+        .detach();
+    }
+
+    fn open_hey_ghostex_card(&mut self, cx: &mut Context<Self>) {
         let app = cx.weak_entity();
+        let (Some(frame), Some(redraw)) =
+            (self.hey_ghostex.card.frame, self.hey_ghostex.redraw.clone())
+        else {
+            return;
+        };
         cx.defer(move |cx| {
             let owner = app.clone();
-            let window = Floating::open(
-                frame,
-                WindowBackgroundAppearance::Transparent,
-                cx,
-                move |_, cx| {
-                    cx.new(|cx| CardView {
-                        keys: cx.focus_handle(),
-                        _observe: watch(&owner, cx),
-                        app: owner.clone(),
-                    })
-                },
-            );
-            let (Some(window), Some(app)) = (window, app.upgrade()) else {
+            // The talk ended before its card was there.
+            let wanted = app.upgrade().is_some_and(|app| {
+                let hey = &app.read(cx).hey_ghostex;
+                hey.card.opening && hey.talk.is_some()
+            });
+            let window = wanted.then(|| {
+                Floating::open(
+                    frame,
+                    WindowBackgroundAppearance::Transparent,
+                    cx,
+                    move |_, cx| cx.new(|cx| CardView::new(owner, &redraw, cx)),
+                )
+            });
+            let Some(app) = app.upgrade() else {
                 return;
             };
             app.update(cx, |app, cx| {
-                match app
-                    .hey_ghostex
-                    .talk
-                    .as_mut()
-                    .filter(|talk| talk.window.opening)
-                {
-                    Some(talk) => {
-                        talk.window.opening = false;
-                        talk.window.window = Some(window);
-                        if talk.window.keyboard {
-                            app.give_hey_ghostex_keyboard(cx);
-                        }
-                    }
-                    None => window.close(cx),
+                let card = &mut app.hey_ghostex.card;
+                card.opening = false;
+                let Some(window) = window.flatten() else {
+                    return card.close(cx);
+                };
+                let (handle, native, scale) = (window.handle, window.native, window.scale);
+                // Nothing of it takes a click until it is drawn.
+                platform::set_window_region(native, None, scale);
+                card.window = Some(window);
+                card.raise();
+                let keyboard = card.keyboard;
+                cx.defer(move |cx| {
+                    let _ = handle.update(cx, |view, _, cx| {
+                        view.native = Some((native, scale));
+                        cx.notify();
+                    });
+                });
+                if keyboard {
+                    app.give_hey_ghostex_keyboard(cx);
                 }
-                app.redraw_hey_ghostex(cx);
             });
         });
+    }
+
+    /// The card has faded away: its window closes, unless it is to come back.
+    fn hey_ghostex_card_gone(&mut self, cx: &mut Context<Self>) {
+        let hey = &mut self.hey_ghostex;
+        if hey.talk.is_none() {
+            hey.card.close(cx);
+        } else if hey.card.hidden {
+            hey.card.unseen = true;
+        }
+    }
+
+    /// The card goes for the pictures of the screens (`pen.rs`).
+    pub(super) fn hide_hey_ghostex_card(&mut self, cx: &mut Context<Self>) {
+        self.hey_ghostex.card.hidden = true;
+        self.hey_ghostex.card.unseen = false;
+        self.redraw_hey_ghostex(cx);
+    }
+
+    /// The pictures are taken: it comes back over them, with what is behind it now.
+    pub(super) fn unhide_hey_ghostex_card(&mut self, cx: &mut Context<Self>) {
+        let hey = &mut self.hey_ghostex;
+        if hey.card.window.is_some()
+            && let (Some(talk), Some(frame)) = (hey.talk.as_ref(), hey.card.frame)
+            && let Some(entry) = talk
+                .screens
+                .iter()
+                .find(|entry| entry.screen.bounds.contains(&frame.center()))
+            && window_glass_active()
+        {
+            let (shot, screen) = (entry.shot.clone(), entry.screen.bounds);
+            let glass = glass_of(frame, move || Some(behind(&shot, screen, frame)));
+            if let Some(old) = hey.card.glass.replace(glass) {
+                old.forget(cx);
+            }
+        }
+        hey.card.hidden = false;
+        self.redraw_hey_ghostex(cx);
     }
 
     /// After a click that opens the list, the arrow keys, Enter, Escape and the numbers work on it.
     ///
     /// CDXC:HeyGhostex 2026-12-26 WHY: never by itself. The card shows over whatever app the user types in, and an Enter meant for that app would send a message.
     pub(super) fn give_hey_ghostex_keyboard(&mut self, cx: &mut Context<Self>) {
-        let Some(talk) = self.hey_ghostex.talk.as_mut() else {
+        if self.hey_ghostex.talk.is_none() {
             return;
-        };
-        talk.window.keyboard = true;
-        let Some(window) = &talk.window.window else {
+        }
+        self.hey_ghostex.card.keyboard = true;
+        self.redraw_hey_ghostex(cx);
+        let Some(window) = &self.hey_ghostex.card.window else {
             return;
         };
         let (handle, native) = (window.handle, window.native);
@@ -134,12 +294,25 @@ impl GhostexGpuiApp {
         });
     }
 
-    /// The card shows something else or moved: the keyboard it was given stays with it.
-    pub(super) fn keep_hey_ghostex_keyboard(&mut self, cx: &mut Context<Self>) {
-        let talk = self.hey_ghostex.talk.as_ref();
-        if talk.is_some_and(|talk| talk.window.keyboard) {
+    /// A click anywhere on the card while it asks where the message goes.
+    pub(super) fn hey_ghostex_card_pressed(&mut self, cx: &mut Context<Self>) {
+        let asks = self
+            .hey_ghostex
+            .talk
+            .as_ref()
+            .is_some_and(|talk| matches!(talk.stage, Stage::Choosing { .. }));
+        if asks && !self.hey_ghostex.card.keyboard {
             self.give_hey_ghostex_keyboard(cx);
         }
+    }
+
+    /// "Send it", for the chat that is picked.
+    pub(super) fn confirm_picked_hey_ghostex(&mut self, cx: &mut Context<Self>) {
+        let picked = match self.hey_ghostex.talk.as_ref().map(|talk| &talk.stage) {
+            Some(Stage::Choosing { picked, .. }) => *picked,
+            _ => return,
+        };
+        self.confirm_hey_ghostex(picked, cx);
     }
 
     fn hey_ghostex_key(&mut self, key: &str, cx: &mut Context<Self>) {
@@ -149,41 +322,28 @@ impl GhostexGpuiApp {
         match &mut talk.stage {
             Stage::Choosing {
                 targets, picked, ..
-            } => {
-                let place = match key {
-                    "down" => (*picked + 1).min(targets.len() - 1),
-                    "up" => picked.saturating_sub(1),
-                    "escape" => return self.cancel_hey_ghostex(cx),
-                    _ => {
-                        if key == "enter" {
-                            let row = *picked;
-                            return self.confirm_hey_ghostex(row, cx);
-                        }
-                        let number = key.parse::<usize>().ok();
-                        let row = number.and_then(|number| number.checked_sub(1));
-                        if let Some(target) = row.and_then(|row| targets.get(row)).cloned() {
-                            self.choose_hey_ghostex_target(target, false, cx);
-                        }
-                        return;
+            } => match key {
+                "down" => {
+                    *picked = (*picked + 1).min(targets.len() - 1);
+                    self.redraw_hey_ghostex(cx);
+                }
+                "up" => {
+                    *picked = picked.saturating_sub(1);
+                    self.redraw_hey_ghostex(cx);
+                }
+                "escape" => self.cancel_hey_ghostex(cx),
+                "enter" => self.confirm_picked_hey_ghostex(cx),
+                _ => {
+                    let number = key.parse::<usize>().ok();
+                    let row = number.and_then(|number| number.checked_sub(1));
+                    if let Some(target) = row.and_then(|row| targets.get(row)).cloned() {
+                        self.choose_hey_ghostex_target(target, false, cx);
                     }
-                };
-                *picked = place;
-                talk.window.rows.scroll_to_item(place);
-                self.redraw_hey_ghostex(cx);
-            }
+                }
+            },
             Stage::Going { .. } if key == "enter" => self.send_hey_ghostex_now(true, cx),
             Stage::Going { .. } if key == "escape" => self.undo_hey_ghostex(cx),
             _ => {}
-        }
-    }
-
-    /// The window is as big as the card in it, so it covers nothing it doesn't show.
-    fn fit_hey_ghostex_card(&mut self, drawn: gpui::Size<Pixels>, cx: &mut Context<Self>) {
-        let Some(talk) = self.hey_ghostex.talk.as_mut() else {
-            return;
-        };
-        if let (Some(window), Some(screen)) = (talk.window.window.as_mut(), talk.window.screen) {
-            window.place(place(screen, drawn), cx);
         }
     }
 }
@@ -191,25 +351,170 @@ impl GhostexGpuiApp {
 pub(super) struct CardView {
     keys: FocusHandle,
     app: WeakEntity<GhostexGpuiApp>,
+    /// The window and its scale, once the app knows it.
+    native: Option<(platform::NativeWindow, f32)>,
+    /// Whether what is behind the window shows through it.
+    see_through: bool,
+    motion: Motion,
+    scene: Option<Scene>,
+    /// Something changed since `scene` was made.
+    stale: bool,
+    /// Kept while they close.
+    list: Option<List>,
+    rows: ScrollHandle,
+    picked: usize,
+    drawn: Instant,
+    rested: bool,
+    /// What takes clicks now.
+    region: Option<Bounds<Pixels>>,
+    soon: Option<Task<()>>,
     _observe: Subscription,
+}
+
+impl CardView {
+    fn new(
+        app: WeakEntity<GhostexGpuiApp>,
+        redraw: &gpui::Entity<super::floating::Redraw>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self {
+            keys: cx.focus_handle(),
+            app,
+            native: None,
+            see_through: own_window::see_through_windows(),
+            motion: Motion::default(),
+            scene: None,
+            stale: true,
+            list: None,
+            rows: ScrollHandle::new(),
+            picked: 0,
+            drawn: Instant::now(),
+            rested: true,
+            region: None,
+            soon: None,
+            _observe: cx.observe(redraw, |this, _, cx| {
+                this.stale = true;
+                cx.notify();
+            }),
+        }
+    }
+
+    /// Takes over what changed and moves everything on. Answers whether the card works.
+    fn step(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(app) = self.app.upgrade() else {
+            return false;
+        };
+        let app = app.read(cx);
+        let hey = &app.hey_ghostex;
+        let talk = hey.talk.as_ref();
+        let still = cx.reduce_motion() || panel_motion_duration().is_zero();
+        let now = Instant::now();
+        let view = window.viewport_size();
+        if self.stale {
+            self.stale = false;
+            if let Some(scene) = Scene::of(app) {
+                let room = (
+                    card::card_width(view.width),
+                    f32::from(view.height) - FROM_BOTTOM - AROUND,
+                );
+                self.motion.aim(&scene, room, still, now, window);
+                self.follow(&scene, still);
+                self.scene = Some(scene);
+            } else if let Some(scene) = self.scene.as_mut().filter(|_| hey.card.sent) {
+                scene.mark = Mark::Sent;
+                self.motion.sent(still);
+            }
+        }
+        // Out of the way of a line that comes near it, so a circle can go under it.
+        let over = |stroke: &Stroke| {
+            let screen = talk.and_then(|talk| talk.screens.get(stroke.screen));
+            let (Some(screen), Some(at)) = (screen, hey.card.frame) else {
+                return false;
+            };
+            let mut card = self.motion.frame(view, FROM_BOTTOM, 1.0).dilate(px(NEAR));
+            card.origin += at.origin - screen.screen.bounds.origin;
+            stroke.points.iter().any(|point| card.contains(point))
+        };
+        let draws = talk.and_then(|talk| talk.stroke.as_ref()).is_some_and(over);
+        let here = talk.is_some() && !hey.card.hidden && !draws && self.native.is_some();
+        self.motion
+            .show(here, hey.card.sent, still || !self.see_through);
+        let level = talk
+            .filter(|_| here)
+            .and_then(|talk| talk.recording.as_ref())
+            .map(|recording| recording.level());
+        let count = self
+            .scene
+            .as_ref()
+            .and_then(|scene| scene.count)
+            .filter(|_| here);
+        let passed = now.duration_since(self.drawn).as_secs_f32();
+        let dt = if self.rested {
+            0.0
+        } else {
+            passed.min(if here { LONGEST_STEP } else { LAST_STEP })
+        };
+        self.drawn = now;
+        let next = self.motion.step(dt, count, level, still, now);
+        self.rested = next == Next::Nothing;
+        self.soon = None;
+        match next {
+            Next::Frame => window.request_animation_frame(),
+            Next::Soon => {
+                self.soon = Some(cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(SOON).await;
+                    let _ = this.update(cx, |_, cx| cx.notify());
+                }));
+            }
+            Next::Nothing => {}
+        }
+        if self.motion.gone() && self.native.is_some() {
+            let app = self.app.clone();
+            cx.defer(move |cx| {
+                let _ = app.update(cx, |app, cx| app.hey_ghostex_card_gone(cx));
+            });
+        }
+        here
+    }
+
+    /// The list opens at its top, and follows the row the keys pick.
+    fn follow(&mut self, scene: &Scene, still: bool) {
+        let Some(list) = &scene.list else {
+            return;
+        };
+        if self.list.is_none() {
+            self.rows.set_offset(point(px(0.0), px(0.0)));
+            self.motion.scroll = None;
+        } else if self.picked != list.picked {
+            let at = -f32::from(self.rows.offset().y);
+            let to = card_list::scrolled_to(list.picked, at, self.motion.list.target);
+            self.motion.scroll_to(at, to, still);
+        }
+        self.picked = list.picked;
+        self.list = Some(list.clone());
+    }
+
+    /// Clicks beside the card go to the app under it.
+    fn takes_clicks(&mut self, region: Option<Bounds<Pixels>>, cx: &mut Context<Self>) {
+        let Some((native, scale)) = self.native.filter(|_| self.region != region) else {
+            return;
+        };
+        self.region = region;
+        let region = region.map(|region| platform::Region {
+            bounds: region,
+            radius: px(card::RADIUS),
+            around: px(AROUND - 8.0),
+            see_through: self.see_through,
+        });
+        cx.defer(move |_| platform::set_window_region(native, region, scale));
+    }
 }
 
 impl Render for CardView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let owner = self.app.clone();
-        let app = self.app.upgrade();
-        let drawn = app
-            .as_ref()
-            .and_then(|app| card::card(app.read(cx), &self.app, cx));
-        let talk = app
-            .as_ref()
-            .and_then(|app| app.read(cx).hey_ghostex.talk.as_ref());
-        if talk.is_some_and(|talk| matches!(talk.stage, Stage::Leaving { .. })) {
-            window.request_animation_frame();
-        }
-        // Taller than the window at first: the card is measured, then the window follows it.
+        let works = self.step(window, cx);
         let keys = self.app.clone();
-        div()
+        let root = div()
             .track_focus(&self.keys)
             .on_key_down(move |event: &KeyDownEvent, _, cx| {
                 let key = event.keystroke.key.clone();
@@ -217,28 +522,43 @@ impl Render for CardView {
                 let _ = keys.update(cx, |app, cx| app.hey_ghostex_key(&key, cx));
             })
             .size_full()
-            .relative()
-            .child(
-                div()
-                    .absolute()
-                    .top(px(0.0))
-                    .left(px(0.0))
-                    .children(drawn)
-                    .child(
-                        canvas(
-                            move |bounds: Bounds<Pixels>, _, cx: &mut App| {
-                                let drawn =
-                                    size(bounds.size.width.ceil(), bounds.size.height.ceil());
-                                cx.defer(move |cx| {
-                                    let _ = owner
-                                        .update(cx, |app, cx| app.fit_hey_ghostex_card(drawn, cx));
-                                });
-                            },
-                            |_, _, _, _| (),
-                        )
-                        .absolute()
-                        .inset_0(),
-                    ),
-            )
+            .relative();
+        if let Some(scroll) = &self.motion.scroll {
+            self.rows.set_offset(point(px(0.0), px(-scroll.value)));
+            if scroll.settled() {
+                self.motion.scroll = None;
+            }
+        }
+        if self.motion.list.value < 0.5 && self.motion.list.target == 0.0 {
+            self.list = None;
+        }
+        let frame = self
+            .motion
+            .frame(window.viewport_size(), FROM_BOTTOM, window.scale_factor());
+        let gone = self.motion.gone();
+        let Some(app) = self.app.upgrade() else {
+            return root;
+        };
+        let colors = Colors::of(&app.read(cx).gpui_native_notice_palette());
+        self.takes_clicks((!gone).then_some(frame), cx);
+        let Some(scene) = self.scene.as_ref().filter(|_| !gone) else {
+            return root;
+        };
+        let card = Card {
+            c: colors,
+            owner: &self.app,
+            works,
+            motion: &self.motion,
+            now: self.drawn,
+        };
+        let glass = app.read(cx).hey_ghostex.card.glass.clone();
+        root.child(card.draw(
+            scene,
+            frame,
+            glass.as_ref(),
+            self.list.as_ref(),
+            &self.rows,
+            self.see_through,
+        ))
     }
 }

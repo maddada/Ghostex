@@ -240,7 +240,11 @@ impl NativeAutomateView {
         };
         self.close_dialog(cx);
         self.request_sessions(&draft.project_id, cx);
-        let palette = host.palette;
+        let palette = if host.palette.glass {
+            host.palette.on_card()
+        } else {
+            host.palette
+        };
         let config = AutomationDialogConfig {
             palette,
             all_projects: scope.all_projects,
@@ -276,12 +280,23 @@ impl NativeAutomateView {
             .display_for(window_bounds, cx),
             titlebar: None,
             // The dialog draws the app modals' palette, frosted under window glass.
-            window_background: crate::app::helpers::modal_window_glass_background_appearance(),
+            window_background: crate::app::helpers::card_window_background(),
             ..Default::default()
         };
         let dialog_slot = Rc::new(RefCell::new(None));
         let dialog_out = dialog_slot.clone();
         let window_border = palette.window_border();
+        #[cfg(not(target_os = "macos"))]
+        let frozen = {
+            use crate::app::ghostex_capture::own_window::{PicturedWindow, freeze_behind_card};
+            let main = PicturedWindow {
+                native: host.main_window_native_view as usize,
+                frame: host.main_window_bounds,
+            };
+            freeze_behind_card(Some(host.window), main, Vec::new(), cx)
+        };
+        #[cfg(target_os = "macos")]
+        let frozen = None;
         #[cfg(target_os = "macos")]
         let main_window_native_view = host.main_window_native_view;
         #[cfg(not(target_os = "macos"))]
@@ -302,7 +317,9 @@ impl NativeAutomateView {
                 );
                 let dialog = cx.new(|cx| AutomationDialog::new(config, view, window, cx));
                 *dialog_out.borrow_mut() = Some(dialog.clone());
-                let frame = cx.new(|_| crate::app::window::ModalWindowFrame::new(dialog, palette));
+                let frame = cx.new(|_| {
+                    crate::app::window::ModalWindowFrame::new(dialog, palette).on_card(frozen)
+                });
                 cx.new(|cx| {
                     Root::new(frame, window, cx)
                         .bordered(false)

@@ -80,8 +80,15 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
+          fetch-depth: 2
           persist-credentials: false
           submodules: false
+      - name: No library goes back to an older version
+        if: ${{ github.event_name == 'pull_request' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: tooling/check-library-pins.sh
       # Some tests compare the phone's copy of a rule with the original.
       - name: Check out the phone app
         run: tooling/release-gpui/retry.sh 3 5 -- git submodule update --init --depth=1 -- apps/mobile/app

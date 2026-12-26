@@ -1,9 +1,9 @@
 //! The Inbox's Pings header (gx-chat-core `extras::inbox_pings`, the dock's `pings`): "Pings" over
 //! the asks at the top of the open Inbox, drawn as the Statuses header is. It folds the pings and,
 //! while they show, carries a ⋯ left of the chevron with Snooze all (the dock row's snooze lengths
-//! as a submenu, led by "Snooze all N for"), Mark all as read and Dismiss all. The other
-//! sections show what clears them as a button with its words (`dock_header_all_button`). The GPUI
-//! web build compiles this file too.
+//! as a submenu, led by "Snooze all N for"), Mark all as read and Dismiss all. What clears or
+//! approves another section is in its own ⋯ too, but for Finished (`dock_header_clear_button`). The
+//! GPUI web build compiles this file too.
 //!
 //! CDXC:Coordinators 2026-12-12 SEE-ALSO: the user's decisions live in
 //! packages/gx-chat-core/src/extras/inbox_pings.rs; the phone draws the same header
@@ -137,10 +137,33 @@ impl NativeChatView {
     }
 }
 
-/// The one thing a dock header does with all of its rows (Clear all, Approve all, Mark all as
-/// read), as a button with its words, running `command` (which keeps an Undo toast); it stops the
-/// header's own click. Hovering says what it does (`hint`, gx-chat-core `inbox_hints`).
-pub(super) fn dock_header_all_button(
+/// What a header does with all of its rows at once (`all`, the core's `{label, hint, command}`,
+/// which keeps an Undo): a row with `menu_icon` in a ⋯, or two check marks without one. Never a button in words
+/// (CDXC:Inbox 2026-12-26 on `clear_button` in native_inbox/parts.rs).
+pub(super) fn dock_header_all(
+    id: impl Into<gpui::SharedString>,
+    menu_icon: Option<&'static str>,
+    all: &Value,
+    p: &ChatAppearance,
+    cx: &mut Context<NativeChatView>,
+) -> AnyElement {
+    let label = text(all, "label");
+    let Some(icon) = menu_icon else {
+        let command = all["command"].clone();
+        return dock_header_clear_button(id, label, &text(all, "hint"), command, p, cx);
+    };
+    let row = json!({
+        "label": label,
+        "tooltip": text(all, "hint"),
+        "iconPath": icon,
+        "command": all["command"],
+    });
+    dock_header_more_button(id, "More", vec![row], 200.0, p, cx)
+}
+
+/// Clears a header's rows with one press: two check marks, with its words and what it does (`hint`,
+/// gx-chat-core `inbox_hints`) on hover. It stops the header's own click.
+fn dock_header_clear_button(
     id: impl Into<gpui::SharedString>,
     label: String,
     hint: &str,
@@ -149,29 +172,26 @@ pub(super) fn dock_header_all_button(
     cx: &mut Context<NativeChatView>,
 ) -> AnyElement {
     let s = p.scale;
-    let fills = p.neutral_button_fills();
+    let tip = format!("{label}\n{hint}").trim_end().to_string();
     div()
         .id(id.into())
         .role(gpui::Role::Button)
-        .aria_label(label.clone())
+        .aria_label(label)
         .flex_shrink_0()
-        .h(px(22.0 * s))
-        .px(px(8.0 * s))
+        .size(px(22.0 * s))
         .flex()
         .items_center()
+        .justify_center()
         .rounded(px(6.0 * s))
-        .bg(fills.rest)
-        .hover(move |style| style.bg(fills.hover))
-        .active(move |style| style.bg(fills.pressed))
         .chat_cursor_pointer()
-        .text_size(px(12.0 * s))
-        .text_color(p.foreground)
-        .whitespace_nowrap()
-        .child(label)
-        .when(!hint.is_empty(), |button| {
-            let hint = hint.to_string();
-            button.tooltip(move |window, cx| compact_card_tooltip(hint.clone(), 280.0, window, cx))
-        })
+        .hover(|style| style.bg(p.foreground.opacity(0.08)))
+        .child(
+            svg()
+                .path("titlebar/checks.svg")
+                .size(px(14.0 * s))
+                .text_color(p.card_muted),
+        )
+        .tooltip(move |window, cx| compact_card_tooltip(tip.clone(), 280.0, window, cx))
         .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
             cx.stop_propagation();
             this.invoke(command.clone(), cx);
@@ -187,7 +207,7 @@ pub(super) fn dock_header_all_button(
 /// "remove the circle bg around the 3 dots next to the word Inbox". The phone matches
 /// (apps/mobile/app/src/chat/native/cards/InboxPings.tsx, InboxStatuses.tsx).
 pub(super) fn dock_header_more_button(
-    id: &'static str,
+    id: impl Into<gpui::SharedString>,
     label: &'static str,
     rows: Vec<Value>,
     menu_width: f32,
@@ -196,7 +216,7 @@ pub(super) fn dock_header_more_button(
 ) -> AnyElement {
     let s = p.scale;
     div()
-        .id(id)
+        .id(id.into())
         .role(gpui::Role::Button)
         .aria_label(label)
         .flex_shrink_0()

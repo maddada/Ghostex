@@ -20,6 +20,7 @@ mod machine_sections;
 mod model;
 mod note;
 mod overlay;
+pub(crate) mod own_window;
 mod panel_window;
 mod persistence;
 pub(crate) mod placement;

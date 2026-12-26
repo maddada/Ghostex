@@ -795,7 +795,7 @@ impl PermissionsTab {
             p,
             FoldRow {
                 id,
-                label,
+                label: label.into(),
                 open,
                 frame: FoldFrame::Card,
                 trailing: None,

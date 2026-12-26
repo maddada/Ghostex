@@ -158,12 +158,10 @@ pub(crate) struct NativeChatConfig {
     pub(crate) parent_native_view: *mut std::ffi::c_void,
     pub(crate) initial_snapshot: Option<Value>,
     pub(crate) initial_presentation: Option<Value>,
-    /// The chat is an island of Ghostex Flow (app/islands/chats.rs). It says lane and chat where
-    /// Classic says session, and leaves the project, folder, branch and worktree out of what it
-    /// shows; it works in the same folder as ever.
+    /// The chat is an island of Ghostex Flow (app/islands/chats.rs).
     ///
-    /// CDXC:Islands 2026-12-23 DECISION:
-    /// User: "the concept or folders/git branches doesn't matter. we don't need to display it in the ui honestly. agent should manage it for the user automatically."
+    /// CDXC:Islands 2026-12-26 DECISION:
+    /// User: "why are we differentiating classic vs flow here? aren't they mostly the same now? I removed the requirement for no git or folders for flow for now." A chat shows its folder, branch and worktree in Flow as in Classic (Q2985). It replaces the 2026-12-23 decision that left them out.
     pub(crate) in_flow: bool,
     /// The Live page this view is the "Ask for changes" box of (page_box.rs): it draws only its chat
     /// box, whose draft is that page's own.
@@ -1731,6 +1729,11 @@ impl NativeChatView {
         // Catch up's ⋯ menu Pop out (inbox_catch_up.rs): the app opens the page, never the core.
         if action.get("type").and_then(Value::as_str) == Some(super::inbox_catch_up::POP_OUT) {
             self.catch_up_pop_out(cx);
+            return;
+        }
+        // A row's or card's ⋯ menu For agents (dock_row_card.rs): only what the card shows.
+        if action.get("type").and_then(Value::as_str) == Some(super::work_cards::FOR_AGENTS) {
+            self.toggle_for_agents(action["key"].as_str().unwrap_or_default(), cx);
             return;
         }
         // The long paste toast's Keep inline (long_paste.rs): the chat box's own text.

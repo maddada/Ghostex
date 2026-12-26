@@ -8,10 +8,12 @@ use super::super::super::native_modal_kit::*;
 use super::super::palette::SettingsPalette;
 use super::SettingsPage;
 use super::icon;
-use super::row::{ROW_MIN_HEIGHT, ROW_PADDING_X, settings_icon};
+use super::row::{
+    LIST_ITEM_DOT, LIST_ITEM_ICON, ROW_GAP, ROW_MIN_HEIGHT, ROW_PADDING_X, settings_icon,
+};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _,
+    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
     StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 use gpui_component::h_flex;
@@ -75,7 +77,7 @@ pub(crate) fn advanced_fold_header<V: SettingsPage>(
         p,
         FoldRow {
             id: "settings-advanced-fold",
-            label: "Advanced",
+            label: "Advanced".into(),
             open,
             frame: FoldFrame::Card,
             trailing: None,
@@ -94,14 +96,20 @@ pub(crate) enum FoldFrame {
     /// The header row of a hairline panel that holds the fold's sections (Settings > Projects'
     /// Global settings): no border of its own, a hairline under it while open.
     PanelHeader,
-    /// The first row of a `settings_section` card, which draws the hairlines between its rows
-    /// (Settings > Permissions' log).
+    /// A row of a `settings_section` card, which draws the hairlines between its rows (Settings >
+    /// Permissions' log, and the services of Cloud Boxes that aren't connected).
     SectionRow,
+    /// [`Self::SectionRow`] among `settings_list_item`s with a status dot and an icon: the chevron
+    /// is centered under the dots and the label starts where the names do.
+    ListRow,
 }
+
+/// The chevron of a fold row.
+const FOLD_CHEVRON: f32 = 16.0;
 
 pub(crate) struct FoldRow {
     pub(crate) id: &'static str,
-    pub(crate) label: &'static str,
+    pub(crate) label: SharedString,
     pub(crate) open: bool,
     pub(crate) frame: FoldFrame,
     /// Muted content at the row's right end, such as a summary of what the fold holds.
@@ -127,10 +135,11 @@ pub(crate) fn settings_fold_row<V: SettingsPage>(
         held_open,
     } = row;
     let pressable = held_open.is_none();
+    let ring = ui_focus_ring_inset(p.ring);
     // GPUI has no disabled state to announce, so a held-open row is plain text, not a button.
     let base = h_flex()
         .id(id)
-        .aria_label(label)
+        .aria_label(label.clone())
         .aria_expanded(open)
         .accessibility_id(id)
         .w_full()
@@ -139,6 +148,13 @@ pub(crate) fn settings_fold_row<V: SettingsPage>(
         .when_some(held_open, |row, reason| row.aria_description(reason))
         .when(pressable, |row| {
             row.role(gpui::Role::Button)
+                .focusable()
+                .tab_stop(true)
+                .focus_visible(move |this| this.shadow(ring))
+                // A mouse press leaves the focus where it was.
+                .on_mouse_down(gpui::MouseButton::Left, |_, window, _| {
+                    window.prevent_default()
+                })
                 .cursor_pointer()
                 .on_press(cx, move |page, window, cx| on_toggle(page, window, cx))
         });
@@ -153,7 +169,7 @@ pub(crate) fn settings_fold_row<V: SettingsPage>(
                 .bg(hsla(p.raised))
                 .when(pressable, |row| row.hover(move |this| this.bg(hsla(hover))))
         }
-        FoldFrame::SectionRow => {
+        FoldFrame::SectionRow | FoldFrame::ListRow => {
             let hover = p.raised_hover;
             base.min_h(px(ROW_MIN_HEIGHT))
                 .px(px(ROW_PADDING_X))
@@ -175,6 +191,13 @@ pub(crate) fn settings_fold_row<V: SettingsPage>(
             }
         }
     };
+    let (chevron_side, label_side) = if frame == FoldFrame::ListRow {
+        // What the wider chevron takes on each side of the dot's column.
+        let side = (LIST_ITEM_DOT - FOLD_CHEVRON) / 2.0;
+        (side, LIST_ITEM_ICON + 2.0 * ROW_GAP - 10.0)
+    } else {
+        (0.0, 0.0)
+    };
     framed
         .child(
             settings_icon(
@@ -183,14 +206,16 @@ pub(crate) fn settings_fold_row<V: SettingsPage>(
                 } else {
                     icon::CHEVRON_RIGHT
                 },
-                16.0,
+                FOLD_CHEVRON,
                 p.muted,
             )
-            .flex_shrink_0(),
+            .flex_shrink_0()
+            .mx(px(chevron_side)),
         )
         .child(
             div()
                 .min_w_0()
+                .ml(px(label_side))
                 .text_size(px(14.0))
                 .line_height(px(18.9))
                 .text_color(hsla(p.foreground))

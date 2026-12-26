@@ -2,11 +2,13 @@
 
 ## Unreleased
 
+- **Share links stay up until you end them.** A link comes back by itself at the same address after Ghostex or the computer restarts, an update, sleep or a network change. Before, every restart ended all of them, also those set to Until stopped. Links with an end still end on time. Settings > Share Links now shows when a link is offline and why, and a shared site that isn't running shows visitors a "Back in a moment" page.
 - **Agents suggest things as they finish, sorted by type.** Save time, Bug, Risk, Save usage, Clean up or Idea, each with its own icon, under Suggestions in the Inbox. They make no sound, the same one from several threads is one card, and one you dismiss doesn't come back. **Later** hides one until tomorrow, and **Do it** starts the work.
 - **One search for everything.** Cmd+K (Ctrl+K on Windows and Linux) finds chats by their name or by what was said in them, and your projects, files, Inbox, commands, settings and saved prompts, on every connected computer. Press Space to preview a chat. It lists your own chats and top-level coordinators, never the workers they start. The phone's search works the same way.
 - **Hey Ghostex sends in 5 seconds and gets out of your way.** It waits as long as your Unsend setting, counted from your last word. It took about 15 seconds before. Click the countdown to send at once. The card is gone as soon as the message is sent, and comes back only if it couldn't be. The button that picks another chat before it is sent is now called Change. To get a sent message back, say "Hey Ghostex, undo".
 - **Hey Ghostex already knows which chat you mean.** Say a project's name, even when it's misheard, and it goes to that project's coordinator. Name nobody, and its best guess is picked: say "send it", or say or click another one. Your recently used and running chats are at the top of the list. Before a message goes out you can say "change" or "wrong one", and "Writing" is gone.
 - **Hey Ghostex never sends to a worker.** Its list shows only the chats you started and your coordinators. What you say to a worker goes to its coordinator.
+- **Hey Ghostex's card is one smooth card now.** Listening, your words, the list, the countdown and sent flow into each other, and the buttons stay in one place. It shows how loud it hears you and which chat the message goes to. While you draw through it, it gets out of the way, and clicks next to it reach the app below.
 - **Ask an agent for a project.** In Add Project, press **Ask an agent** and say which one you want, such as "Get the pricing site". It looks on your computers, then on GitHub, clones it if needed, adds it to the sidebar and goes on with you in it. It asks when it isn't sure and never overwrites a folder.
 - **New session has a menu.** The arrow at its end lists everything else you can start: Terminal, Coordinator and Browser, which were in the ☰ menu, and **AI Adds a Project**. A click on New session itself still starts a chat right away.
 - **Questions about cloud boxes wait in your Inbox.** When an agent needs a higher daily limit, or a project's first cloud box, the question stands first as Blocked and stays until you answer, in the coordinator's Inbox or the chat's own. One answer, on the computer or the phone, lets every waiting thread go on. It was a card that went away after 10 minutes.
@@ -29,7 +31,9 @@
 - **A commit message you typed stays with its project** when Changes turns to another one.
 - **Dev servers opens the right computer in Ghostex Flow.** A site of another computer could open as this computer's own localhost, and so could a new window of such a page or a visit from History. Opening a site from the panel no longer quits Ghostex; that also happened in Ghostex Classic with Draw web pages in the window on.
 - **Closing a chat in the Resources panel works in Ghostex Flow.** Nothing happened before, also in Ghostex Classic with Draw web pages in the window on.
-- **Ghostex Flow's pill names the project.** Above the chat box it shows the computer and the project the chat works in, or its worktree.
+- **A new chat says where it starts, in Ghostex Flow too.** The bar above its box shows the project, the folder or worktree and the branch at the left, and the computer at the right. Click one to change it. In Ghostex Flow it showed only the computer. When there is little room, the computer and the folder become icons instead of cut-off words.
+- **A new chat you send to another project in Ghostex Flow** goes to that project's strip and stays open.
+- **A chat looks the same in Ghostex Flow as in Classic.** The pill above the chat box shows the project and the branch, and a click on the branch switches it. A chat that starts in a new worktree says when it is ready.
 - **Hiding a project or a group closes nothing in Ghostex Flow.** What you have open of it keeps its strip.
 - **Project icons look nicer, and you can pick your own.** A project without a logo shows its first letter on clear glass. Ghostex now also finds the icons of Mac, iPhone, Tauri, Electron and Expo apps. **Edit Project** in a project's menu takes the place of Rename Project: change the name, and pick a letter, one of 59 icons or your own picture. It shows on every computer and the phone.
 - **Delayed Send works in Ghostex Flow.** Saving it from a chat there closed the window and set nothing. Close After Done from the same window works there too, and the chat box shows the countdown.
@@ -77,7 +81,7 @@
 - **`ghostex rename` works,** the same as `ghostex rename-session`. When you mistype a setting's name, Ghostex suggests only names that look alike.
 - **Catch up stays where you are.** After Seen, Approve, Later or an answer, the next item is the one below it in the list, in a chat's Catch up and in the full Inbox. It used to go back to the top when you had opened an item further down. At the end of the list it says what still waits above.
 - **What finished has its own Catch up.** The main one goes through what needs you: Urgent first, then each project's pings and reviews, suggestions last. Then it offers what finished, which you can also start from the play button beside **N finished**. The same in the full Inbox, in a chat's Inbox and on the phone.
-- **Clear whole sections of the Inbox at once.** **Clear all** for what finished, **Approve all** for reviews and **Dismiss all** for suggestions, with Undo, for one project or for all of them. Answers that could not be sent can now be removed too.
+- **Clear whole sections of the Inbox at once.** The two check marks beside what finished clear all of it. **Approve all in Review** and **Dismiss all** are in the three dots, so a slip of the finger does nothing. Each has **Undo**, for one project or for all of them. Answers that could not be sent can now be removed too.
 - **New items show up while you catch up.** They stand at the top of their section at once, marked **New**, in a chat's Catch up and in the full Inbox. The item you are at stays where it is, and the new ones come after the last one, before Catch up ends.
 - **A computer that drops off for a moment keeps its items in Catch up.** They used to count as answered somewhere else.
 - **Undo stays while you catch up.** What you did last shows in the app's own notice over the buttons of Catch up and of the full Inbox, with **Undo** (Z). It no longer goes away after a few seconds, and Undo goes back step by step. An answer that already went out has no Undo.
@@ -88,6 +92,7 @@
 - **Easy Connect is back sooner after sleep.** When its link stopped working while your computer slept, Ghostex now notices as the computer wakes and starts a new one. It took up to a minute before.
 - **A tooltip waits until you move the mouse.** When a click changed what is under your mouse, the new button's tooltip opened by itself. In Catch up it covered Undo after a Dismiss.
 - **Dismiss on a suggestion can be taken back** as long as Catch up is open, with Undo or with Restore in the list, as Dismiss in the three dots could.
+- **The other ways to send open on a right-click only.** Pointing at Send no longer opens the list over your text. It shows a tooltip, Right click for more options, while there are any. The list stays open until you pick, press Escape or click elsewhere, and the arrow keys work in it.
 
 ## 14.2.0 - 2026-12-25
 

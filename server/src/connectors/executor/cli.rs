@@ -224,6 +224,11 @@ fn run_json(
         .windows(2)
         .find(|pair| pair[0] == "--host")
         .map(|pair| pair[1]);
+    let _call = if local {
+        Some(super::service::enter(executable).map_err(|e| (None, e))?)
+    } else {
+        None
+    };
     let mut command = command(executable, host);
     let _client = if local {
         Some(super::local::isolate(&mut command).map_err(|e| (None, e))?)

@@ -11,6 +11,16 @@
 //! `seen_only = true` (never turning a report into a Ping). Once the coordinator pastes that page
 //! id in its own reply, the synthetic row steps aside so only the pasted card renders, and
 //! retiring or republishing the same `source` removes the superseded synthetic card.
+//!
+//! CDXC:Coordinators 2026-12-26 DECISION:
+//! User: "if i answer any live page let's please show it's answered state appear in the chat
+//! transcript with on the coordinator with the time it was answered to the left of the word
+//! "Answered" (even if it's going to a worker thread not the coordinator)". Once answered, a
+//! worker's page has its row where it was answered ([`AnsweredPageMark`]) instead of where it was
+//! published, so the user finds it at the time they answered. A page the coordinator pasted in its
+//! own reply keeps that card (reading Answered with the same time) and gets the row only when other
+//! messages came in between. The row stays when the thread publishes the file again. It is drawn
+//! from gxserver's index alone: nothing is written to the transcript and no agent is woken.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -22,6 +32,33 @@ use crate::state::{ChatRow, ChatState};
 
 /// The `id` prefix of a synthetic direct worker-published Live page row.
 pub const PUBLISHED_PAGE_ID_PREFIX: &str = "published-page:";
+
+/// The `id` prefix of an answered worker page's row, placed when it was answered.
+const ANSWERED_ROW_PREFIX: &str = "published-page:answered:";
+
+/// The `id` prefix of the hidden row that holds the publish place of a page whose row moved to its
+/// answer. The question rules read order (a tag asked again later is a new question), so the page
+/// keeps asking where it asked.
+const ASKED_ROW_PREFIX: &str = "published-page:asked:";
+
+/// The page an answered worker page's row draws.
+pub(crate) fn answered_row_page_id(message: &ChatMessage) -> Option<&str> {
+    message.id.strip_prefix(ANSWERED_ROW_PREFIX)
+}
+
+/// Whether `message` only holds an answered page's publish place and is never drawn.
+pub(crate) fn is_asked_place(message: &ChatMessage) -> bool {
+    message.role == ChatRole::Assistant && message.id.starts_with(ASKED_ROW_PREFIX)
+}
+
+/// The row that draws what `message_id` asks: the answered row for a hidden publish place, so
+/// "Show in chat" lands on a row that is there.
+pub(crate) fn drawn_row_id(message_id: &str) -> String {
+    match message_id.strip_prefix(ASKED_ROW_PREFIX) {
+        Some(id) => format!("{ANSWERED_ROW_PREFIX}{id}"),
+        None => message_id.to_string(),
+    }
+}
 
 /// Whether `message` is a synthetic direct worker-published page card row.
 pub fn is_published_page_row(message: &ChatMessage) -> bool {
@@ -41,11 +78,23 @@ pub struct PublishedPageMark {
     pub at_ms: i64,
 }
 
+/// A worker's Live page the user answered, on its way to the worker rather than to this chat.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AnsweredPageMark {
+    pub id: String,
+    pub title: String,
+    pub url: String,
+    pub thread_title: String,
+    /// When the user answered it (`ResourceEntry::settled_at_ms`).
+    pub answered_at_ms: i64,
+}
+
 /// Composition memo key for synthetic direct worker-published page cards. Empty (zero allocation)
 /// for every chat without unpasted direct worker Live pages.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PublishedPagesKey {
     pub marks: Vec<PublishedPageMark>,
+    pub answered: Vec<AnsweredPageMark>,
     pub has_more: bool,
     pub retired_page_ids: Vec<String>,
 }
@@ -53,11 +102,13 @@ pub struct PublishedPagesKey {
 impl PublishedPagesKey {
     pub fn of(state: &ChatState) -> Self {
         let marks = published_page_marks(state);
-        if marks.is_empty() {
+        let answered = answered_page_marks(state);
+        if marks.is_empty() && answered.is_empty() {
             return Self::default();
         }
         Self {
             marks,
+            answered,
             has_more: state.messages.has_more,
             retired_page_ids: state.session.retired_page_ids.clone(),
         }
@@ -153,12 +204,59 @@ pub fn published_page_marks(state: &ChatState) -> Vec<PublishedPageMark> {
     out
 }
 
+/// The worker pages the user answered, once each, oldest answer first. A page that only waited to be
+/// looked at is not an answer, and one whose answers are still on their way as this chat's own
+/// message gets the answers card for it (`page_answers.rs`).
+pub fn answered_page_marks(state: &ChatState) -> Vec<AnsweredPageMark> {
+    let view = state.session.resource_index.view();
+    let indices = view.answered_worker_page_indices();
+    if indices.is_empty() {
+        return Vec::new();
+    }
+    let records = view.records();
+    let on_the_way = crate::questions::open_questions::answers_on_the_way(state);
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut out: Vec<AnsweredPageMark> = Vec::new();
+    for &idx in indices {
+        let entry = &records[idx];
+        let (Some(answered_at_ms), Some(url), Some(thread)) = (
+            entry.settled_at_ms,
+            entry.url.as_deref().map(str::trim),
+            entry.from_thread.as_ref().or(entry.thread.as_ref()),
+        ) else {
+            continue;
+        };
+        if url.is_empty()
+            || on_the_way
+                .iter()
+                .any(|sent| sent.page_id.eq_ignore_ascii_case(&entry.id))
+            || !seen.insert(entry.id.to_ascii_lowercase())
+        {
+            continue;
+        }
+        let title = entry.title.trim();
+        out.push(AnsweredPageMark {
+            id: entry.id.clone(),
+            title: if title.is_empty() { "Live page" } else { title }.to_string(),
+            url: url.to_string(),
+            thread_title: thread.title.trim().to_string(),
+            answered_at_ms,
+        });
+    }
+    out.sort_by(|a, b| {
+        a.answered_at_ms
+            .cmp(&b.answered_at_ms)
+            .then_with(|| a.id.cmp(&b.id))
+    });
+    out
+}
+
 /// `transcript` with synthetic ` ```visual ` card rows for `key.marks`, placed in timestamp order.
 /// Skips any page already pasted in an assistant row of `transcript`, and leaves cards older than
 /// the loaded window out while `key.has_more` is true (they still wait in Pings via
-/// `resource_index::add_linked_pages`).
+/// `resource_index::add_linked_pages`). An answered worker page's row goes where it was answered.
 pub fn with_published_page_rows(transcript: Vec<ChatRow>, key: &PublishedPagesKey) -> Vec<ChatRow> {
-    if key.marks.is_empty() || transcript.is_empty() {
+    if (key.marks.is_empty() && key.answered.is_empty()) || transcript.is_empty() {
         return transcript;
     }
     let retired: HashSet<String> = key
@@ -166,9 +264,21 @@ pub fn with_published_page_rows(transcript: Vec<ChatRow>, key: &PublishedPagesKe
         .iter()
         .map(|id| id.to_ascii_lowercase())
         .collect();
-    let mut already_shown: HashSet<String> = HashSet::new();
+    // Each pasted page, with the last row that shows its card.
+    let mut already_shown: HashMap<String, String> = HashMap::new();
+    let mut answered_here: HashSet<String> = HashSet::new();
     let mut latest_retired_source_at: HashMap<String, i64> = HashMap::new();
     for row in &transcript {
+        if row.role == ChatRole::User && !key.answered.is_empty() {
+            // Answers this chat received have a card of their own (`page_answers.rs`).
+            answered_here.extend(
+                crate::transcript::page_answers::answers_page_ids(
+                    &crate::transcript::prose::prose_markdown(&row.blocks),
+                )
+                .into_iter()
+                .map(|id| id.to_ascii_lowercase()),
+            );
+        }
         if row.role != ChatRole::Assistant {
             continue;
         }
@@ -189,7 +299,7 @@ pub fn with_published_page_rows(transcript: Vec<ChatRow>, key: &PublishedPagesKe
                 continue;
             };
             let lower_id = id.to_ascii_lowercase();
-            already_shown.insert(lower_id.clone());
+            already_shown.insert(lower_id.clone(), row.id.clone());
             if retired.contains(&lower_id) {
                 if let (Some(src), Some(ts)) = (page.source.as_deref(), row.timestamp) {
                     let slot = latest_retired_source_at
@@ -203,10 +313,19 @@ pub fn with_published_page_rows(transcript: Vec<ChatRow>, key: &PublishedPagesKe
         }
     }
     let first_at = transcript.iter().find_map(|row| row.timestamp);
-    let mut pending: Vec<(i64, &PublishedPageMark)> = key
+    let before_loaded = |at: i64| key.has_more && first_at.is_some_and(|first| at < first);
+    let answered: Vec<&AnsweredPageMark> = key
+        .answered
+        .iter()
+        .filter(|mark| {
+            !answered_here.contains(&mark.id.to_ascii_lowercase())
+                && !before_loaded(mark.answered_at_ms)
+        })
+        .collect();
+    let mut pending: Vec<(i64, ChatRow)> = key
         .marks
         .iter()
-        .filter(|mark| !already_shown.contains(&mark.id.to_ascii_lowercase()))
+        .filter(|mark| !already_shown.contains_key(&mark.id.to_ascii_lowercase()))
         .filter_map(|mark| {
             // Never place an active replacement before a late-pasted retired copy from the same
             // file, otherwise `settle_askers` would treat the retired card as replacing it.
@@ -216,33 +335,66 @@ pub fn with_published_page_rows(transcript: Vec<ChatRow>, key: &PublishedPagesKe
                 .and_then(|src| latest_retired_source_at.get(src))
                 .map_or(i64::MIN, |ts| ts.saturating_add(1));
             let effective_at = mark.at_ms.max(min_after_retired);
-            if key.has_more && first_at.is_some_and(|first| effective_at < first) {
+            if before_loaded(effective_at) {
                 return None;
             }
-            Some((effective_at, mark))
+            let moved = answered
+                .iter()
+                .any(|known| known.id.eq_ignore_ascii_case(&mark.id));
+            Some((effective_at, published_page_row(mark, effective_at, moved)))
         })
+        .chain(
+            answered
+                .iter()
+                .map(|mark| (mark.answered_at_ms, answered_page_row(mark))),
+        )
         .collect();
     if pending.is_empty() {
         return transcript;
     }
     pending.sort_by(|(a_at, a), (b_at, b)| a_at.cmp(b_at).then_with(|| a.id.cmp(&b.id)));
+    // A pasted card right above already shows the answer and its time.
+    let push = |out: &mut Vec<ChatRow>, row: ChatRow| {
+        let card_above = answered_row_page_id(&row)
+            .and_then(|id| already_shown.get(&id.to_ascii_lowercase()))
+            .is_some_and(|card| {
+                out.iter()
+                    .rev()
+                    .find(|above| !is_published_page_row(above))
+                    .is_some_and(|above| above.id == *card)
+            });
+        if !card_above {
+            out.push(row);
+        }
+    };
     let mut next = pending.into_iter().peekable();
     let mut out = Vec::with_capacity(transcript.len() + 1);
     for row in transcript {
         if let Some(time) = row.timestamp {
-            while let Some((at, mark)) = next.next_if(|(at, _)| *at < time) {
-                out.push(published_page_row(mark, at));
+            while let Some((_, page)) = next.next_if(|(at, _)| *at < time) {
+                push(&mut out, page);
             }
         }
         out.push(row);
     }
-    for (at, mark) in next {
-        out.push(published_page_row(mark, at));
+    for (_, page) in next {
+        push(&mut out, page);
     }
     out
 }
 
-fn published_page_row(mark: &PublishedPageMark, effective_at: i64) -> ChatRow {
+/// The row of a page the user answered. Its block says neither what the page asked nor the file it
+/// came from, so it never counts as a newer question or a newer version of that file.
+fn answered_page_row(mark: &AnsweredPageMark) -> ChatRow {
+    page_row(
+        format!("{ANSWERED_ROW_PREFIX}{}", mark.id),
+        &mark.thread_title,
+        json!({ "title": mark.title, "url": mark.url, "open": "popup" }),
+        mark.answered_at_ms,
+    )
+}
+
+fn published_page_row(mark: &PublishedPageMark, effective_at: i64, moved: bool) -> ChatRow {
     let mut page = serde_json::Map::new();
     page.insert("title".to_string(), json!(mark.title));
     page.insert("url".to_string(), json!(mark.url));
@@ -256,19 +408,33 @@ fn published_page_row(mark: &PublishedPageMark, effective_at: i64) -> ChatRow {
     } else {
         page.insert("questions".to_string(), json!(mark.tags));
     }
+    let prefix = if moved {
+        ASKED_ROW_PREFIX
+    } else {
+        PUBLISHED_PAGE_ID_PREFIX
+    };
+    page_row(
+        format!("{prefix}{}", mark.id),
+        &mark.thread_title,
+        page.into(),
+        effective_at,
+    )
+}
+
+fn page_row(id: String, thread_title: &str, page: serde_json::Value, at: i64) -> ChatRow {
     let payload = serde_json::to_string(&json!({ "page": page })).unwrap_or_default();
-    let header = if mark.thread_title.is_empty() {
+    let header = if thread_title.is_empty() {
         String::new()
     } else {
-        format!("From **{}**:\n\n", mark.thread_title.replace('*', ""))
+        format!("From **{}**:\n\n", thread_title.replace('*', ""))
     };
     let text = format!("{header}```visual\n{payload}\n```");
     Arc::new(ChatMessage {
-        id: format!("{PUBLISHED_PAGE_ID_PREFIX}{}", mark.id),
+        id,
         role: ChatRole::Assistant,
         blocks: vec![ChatBlock::Text { text }],
         async_questions: None,
-        timestamp: (effective_at > 0).then_some(effective_at),
+        timestamp: (at > 0).then_some(at),
         source: ChatSource::Transcript,
         turn_id: None,
         byte_offset: None,
