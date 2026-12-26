@@ -6,7 +6,7 @@
 
 use serde_json::{json, Value};
 
-use super::super::inbox_hints;
+use super::super::{inbox_hints, page_menu};
 use super::cards::{self, Stand};
 use super::{held, started_row, text, CatchUpState, Now, Took};
 use crate::effect::Effect;
@@ -52,6 +52,11 @@ impl<'a> Past<'a> {
         }
         reopens(self.recent_of(id)?)
     }
+
+    /// The command that takes the reader's answer to the page `id` back (`page_menu`).
+    pub(super) fn take_back(&self, id: &str) -> Option<Value> {
+        page_menu::take_back_command(self.recent_of(id)?)
+    }
 }
 
 /// The command that makes the Recent row open again, for its Restore: none for an answer or an
@@ -80,9 +85,13 @@ fn way_back_of(run: &CatchUpState, id: &str, state: &str, past: &Past) -> Option
         return Some(Value::Null);
     }
     // An answer that still waits has the notice's Undo.
-    let sent = run.settled_as(id) == Some("answered")
-        || run.held.as_ref().is_some_and(|held| held.item == id);
-    if sent || is_approved(run, id) {
+    if run.held.as_ref().is_some_and(|held| held.item == id) || is_approved(run, id) {
+        return None;
+    }
+    if let Some(command) = past.take_back(id) {
+        return Some(command);
+    }
+    if run.settled_as(id) == Some("answered") {
         return None;
     }
     past.way_back(id)
@@ -103,13 +112,17 @@ pub(super) fn offer(item: &mut Value, run: &CatchUpState, id: &str, state: &str,
     // One kept for later is still in the Inbox, so it opens as it is.
     let op = if state == "later" { "jump" } else { "look" };
     item["command"] = json!({ "type": "inboxCatchUp", "op": op, "id": id });
-    let back = way_back_of(run, id, state, past).is_some();
-    item["restore"] = if back {
-        json!({ "label": "Restore", "hint": inbox_hints::RESTORE, "command": restore_command(id) })
-    } else {
-        Value::Null
+    let back = way_back_of(run, id, state, past);
+    item["restore"] = match &back {
+        Some(back) => json!({
+            "label": inbox_hints::restore_label(back),
+            "hint": inbox_hints::restore_hint(back),
+            "tip": inbox_hints::restore_tip(back),
+            "command": restore_command(id),
+        }),
+        None => Value::Null,
     };
-    item["stays"] = if back {
+    item["stays"] = if back.is_some() {
         Value::Null
     } else {
         json!(why_not(run, id))
@@ -169,8 +182,11 @@ pub(super) fn draw(
             }
         })
         .unwrap_or_default();
-    let back = way_back_of(run, id, how, past).is_some();
-    let line = if back {
+    let back = way_back_of(run, id, how, past);
+    let takes_back = back.as_ref().is_some_and(inbox_hints::takes_back);
+    let line = if takes_back {
+        inbox_hints::ANSWERED_PAGE.to_string()
+    } else if back.is_some() {
         inbox_hints::DONE.to_string()
     } else if label == "Answered" {
         inbox_hints::stays_answered(answer)
@@ -183,9 +199,11 @@ pub(super) fn draw(
             "line": line,
             "newest": Value::Null,
             // One button is all the bar has then, as for one that was answered somewhere else.
-            "elsewhere": !back,
+            "elsewhere": back.is_none(),
         }),
-        restore: if back {
+        label: back.as_ref().map_or("", inbox_hints::restore_label),
+        hint: back.as_ref().map_or("", inbox_hints::restore_hint),
+        restore: if back.is_some() {
             restore_command(id)
         } else {
             Value::Null
@@ -214,22 +232,8 @@ pub(super) fn take_out_of_later(run: &mut CatchUpState, id: &str) {
     run.kept_rows.retain(|row| text(row, "id") != id);
 }
 
-/// Makes the done item `id` open again, back in its place in the list. The card moves only when it
-/// is the one being looked at.
-pub(super) fn restore(state: &mut ChatState, context: &ChatContext, id: &str) -> Vec<Effect> {
-    let dock = super::super::work_cards::dock(state, context);
-    let list = |name: &str| dock[name].as_array().cloned().unwrap_or_default();
-    let (recent, snoozed) = (list("recent"), list("snoozed"));
-    let past = Past {
-        recent: &recent,
-        snoozed: &snoozed,
-    };
-    let run = &mut state.extras.panels.inbox_catch_up;
-    let later = run.later.iter().chain(&run.kept).any(|known| known == id);
-    let command = past.way_back(id);
-    if started_row(run, id).is_none() || is_approved(run, id) || !(later || command.is_some()) {
-        return Vec::new();
-    }
+/// The run's own side of an item that is open again.
+fn open_again(run: &mut CatchUpState, id: &str) {
     if run.looking.as_deref() == Some(id) {
         run.looking = None;
         run.at = Some(id.to_string());
@@ -243,6 +247,48 @@ pub(super) fn restore(state: &mut ChatState, context: &ChatContext, id: &str) ->
         step.ids.retain(|known| known != id);
     }
     run.steps.retain(|step| !step.ids.is_empty());
+}
+
+/// The reader took their answers to the page `page_id` back, here or anywhere else.
+pub(crate) fn reopened(run: &mut CatchUpState, page_id: &str) {
+    let of_page: Vec<String> = (run.rows.iter())
+        .filter(|(_, row)| {
+            text(&row["open"]["page"], "pageId").eq_ignore_ascii_case(page_id)
+        })
+        .map(|(id, _)| id.clone())
+        .collect();
+    for id in of_page {
+        open_again(run, &id);
+    }
+}
+
+/// Makes the done item `id` open again, back in its place in the list. The card moves only when it
+/// is the one being looked at.
+pub(super) fn restore(state: &mut ChatState, context: &ChatContext, id: &str) -> Vec<Effect> {
+    let dock = super::super::work_cards::dock(state, context);
+    let list = |name: &str| dock[name].as_array().cloned().unwrap_or_default();
+    let (recent, snoozed) = (list("recent"), list("snoozed"));
+    let past = Past {
+        recent: &recent,
+        snoozed: &snoozed,
+    };
+    // An answer goes back at gxserver first, which can refuse; the item is open again here when the
+    // page says so (`reopened`).
+    let run = &state.extras.panels.inbox_catch_up;
+    if started_row(run, id).is_some() && run.held.as_ref().is_none_or(|held| held.item != id) {
+        let action = (past.take_back(id))
+            .and_then(|back| serde_json::from_value::<crate::action::UserAction>(back).ok());
+        if let Some(action) = action {
+            return held::run_now(state, &action, context);
+        }
+    }
+    let run = &mut state.extras.panels.inbox_catch_up;
+    let later = run.later.iter().chain(&run.kept).any(|known| known == id);
+    let command = past.way_back(id);
+    if started_row(run, id).is_none() || is_approved(run, id) || !(later || command.is_some()) {
+        return Vec::new();
+    }
+    open_again(run, id);
     let action = (command.filter(|_| !later))
         .and_then(|command| serde_json::from_value::<crate::action::UserAction>(command).ok());
     match action {

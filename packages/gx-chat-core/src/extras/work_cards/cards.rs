@@ -406,10 +406,12 @@ pub fn snoozes_end_at(state: &ChatState, now_ms: i64) -> Option<i64> {
         .last_mark_all_read
         .as_ref()
         .map(|undo| undo.expires_at_ms);
+    let taken_back = (state.extras.panels.taken_back_notice.as_ref()).map(|notice| notice.until_ms);
     sent.chain(todos)
         .chain(local)
         .chain(questions)
         .chain(undo)
+        .chain(taken_back)
         .filter(|until| *until > now_ms && !ghostex_gx_protocol::snooze::is_indefinite(*until))
         .min()
 }

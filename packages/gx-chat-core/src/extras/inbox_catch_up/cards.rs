@@ -19,6 +19,9 @@ pub(super) enum Stand {
     /// Done, and opened again from the list: what was done, and the command that makes it open again.
     Done {
         notice: Value,
+        /// What the button says, and what it does on hover.
+        label: &'static str,
+        hint: &'static str,
         restore: Value,
     },
 }
@@ -59,8 +62,8 @@ pub(super) fn status(
     let pass = json!({ "type": "inboxCatchUp", "op": "pass", "key": id, "how": "read" });
     let (read, read_label, later, later_label) = match stand {
         Stand::Elsewhere => (pass.clone(), "Next", pass, "Later"),
-        Stand::Done { restore, .. } if restore.is_object() => {
-            (restore.clone(), "Restore", own("back"), "Back")
+        Stand::Done { restore, label, .. } if restore.is_object() => {
+            (restore.clone(), *label, own("back"), "Back")
         }
         Stand::Done { .. } => (own("back"), "Back", own("back"), "Back"),
         _ => (
@@ -191,7 +194,12 @@ pub(super) fn ask(
         "openLabel": "Pop out",
         "later": later,
         // Where Seen is on what finished, on a done one that can be open again.
-        "restore": if restore.is_object() { json!({ "label": "Restore", "command": restore }) } else { Value::Null },
+        "restore": match stand {
+            Stand::Done { label, hint, .. } if restore.is_object() => {
+                json!({ "label": label, "hint": hint, "command": restore })
+            }
+            _ => Value::Null,
+        },
         "stop": { "label": "Stop", "command": { "type": "inboxCatchUp", "op": "close" } },
         "gone": stand.notice(state, page_id),
         // The bar's Snooze lengths and Dismiss, each noted by the run first.

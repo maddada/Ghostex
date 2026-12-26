@@ -38,6 +38,7 @@ pub mod inbox_fold;
 pub mod inbox_hints;
 pub mod inbox_hold;
 mod inbox_menu;
+pub mod page_menu;
 pub mod inbox_pings;
 pub mod inbox_review;
 pub mod inbox_statuses;

@@ -344,6 +344,7 @@ fn take_resource_index(
         state.extras.panels.answered_page_ids.remove(&id);
         state.extras.panels.pending_page_submits.remove(&id);
         state.extras.panels.page_question_counts.remove(&id);
+        crate::extras::inbox_catch_up::reopened(&mut state.extras.panels.inbox_catch_up, &id);
     }
 }
 

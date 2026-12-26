@@ -259,6 +259,7 @@ fn ping(state: &ChatState, context: &ChatContext, row: &Value) -> Value {
             .collect::<Vec<_>>(),
         "markAnswered": row["markAnswered"],
         "reference": reference_of(row),
+        "pageMenu": row["pageMenu"],
         // A secret is answered and written back about straight to its session's gxserver
         // (`answerSecretRequest`), with nothing of it passing through the Inbox's own answers.
         "reply": if row["reply"].is_object() && !secret.is_object() {

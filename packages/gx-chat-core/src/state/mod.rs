@@ -25,7 +25,7 @@ pub use crate::state::context::{
     ChatContext, ClockFormat, DateOrder, FormattedTime, FormattedTimeStyle,
 };
 pub use crate::state::extras::{
-    ExtrasState, MarkAllReadUndo, PanelsState, PendingBoardChange, PendingPageSubmit,
+    ExtrasState, MarkAllReadUndo, TakenBackNotice, PanelsState, PendingBoardChange, PendingPageSubmit,
     PendingPageUpdate, PendingPageWithdrawal, PendingSecretCall, SaveMarkdownRequest,
     SaveMarkdownSheet, SaveMarkdownStage, SaveMarkdownState, SearchSeek, SearchState, SubagentGap,
     SubagentRequest, SubagentState, SubagentTarget, TerminalTailState, WorkSnoozeEntry,

@@ -13,7 +13,8 @@
 //! (supersedes the 2026-11-13 decision that asked for Copy as Markdown in this menu, the 2026-11-25
 //! Q4918 word Not needed, and the W770 row Withdraw page of 2026-12-21).
 //! SEE-ALSO: apps/desktop/src/app/native_chat/work_cards/row_parts.rs (`row_menu`),
-//! apps/mobile/app/src/chat/native/cards/workItemParts.tsx (`workMenuRows`),
+//! apps/mobile/app/src/chat/native/cards/workItemParts.tsx (`workMenuRows`), page_menu.rs (the rows of a Live page, which stand
+//! last under Use elsewhere),
 //! packages/gx-core/src/menu_letters.rs (the letters).
 
 use serde_json::{json, Value};
@@ -34,16 +35,25 @@ pub(super) fn add(rows: &mut [Value]) {
 }
 
 fn rows_of(row: &Value) -> Vec<Value> {
-    // A settled row only goes back: two rows need no headings.
+    let (answer, page) = super::page_menu::row_entries(row);
+    // A settled row only goes back. One about a page has the page's own rows too.
     if text(row, "kind") == "answered" {
-        return [
-            ("showInChat", "Show in chat"),
-            ("markUnread", "Mark as unread"),
-        ]
-        .into_iter()
-        .filter(|(action, _)| row[*action].is_object())
-        .map(|(action, label)| entry(action, label))
-        .collect();
+        let has = |action: &str| row[action].is_object();
+        let mut rows = answer;
+        if has("markUnread") && !page.is_empty() {
+            rows.push(entry("markUnread", "Mark as unread"));
+        }
+        if !page.is_empty() {
+            rows.push(json!({ "heading": true, "label": super::page_menu::ELSEWHERE }));
+        }
+        if has("showInChat") {
+            rows.push(entry("showInChat", "Show in chat"));
+        }
+        if has("markUnread") && page.is_empty() {
+            rows.push(entry("markUnread", "Mark as unread"));
+        }
+        rows.extend(page);
+        return rows;
     }
     let review = super::inbox_review::is_review(row);
     let has = |key: &str| row[key].is_object();
@@ -87,7 +97,9 @@ fn rows_of(row: &Value) -> Vec<Value> {
     if has("showInChat") && !review {
         elsewhere.push(entry("showInChat", "Show in chat"));
     }
-    if !text(row, "reference").is_empty() || !text(row, "mention").is_empty() {
+    if !page.is_empty() {
+        elsewhere.extend(page);
+    } else if !text(row, "reference").is_empty() || !text(row, "mention").is_empty() {
         elsewhere.push(entry("copyReference", "Copy reference"));
     }
     let sections = [
@@ -95,8 +107,8 @@ fn rows_of(row: &Value) -> Vec<Value> {
         ("Off my list", off),
         ("Use elsewhere", elsewhere),
     ];
-    let headed = sections.iter().filter(|(_, rows)| !rows.is_empty()).count() > 1;
-    sections
+    let headed = !answer.is_empty() || sections.iter().filter(|(_, rows)| !rows.is_empty()).count() > 1;
+    let own = sections
         .into_iter()
         .filter(|(_, rows)| !rows.is_empty())
         .flat_map(|(label, rows)| {
@@ -104,6 +116,6 @@ fn rows_of(row: &Value) -> Vec<Value> {
                 .then(|| json!({ "heading": true, "label": label }))
                 .into_iter()
                 .chain(rows)
-        })
-        .collect()
+        });
+    answer.into_iter().chain(own).collect()
 }
