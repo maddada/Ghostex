@@ -217,6 +217,16 @@ pub fn mark_note_approved(
     settle_note(state, id, true, true, request_id)
 }
 
+/// Whether every one of these statuses is a suggestion.
+pub(crate) fn all_suggestions(state: &ChatState, ids: &[String]) -> bool {
+    let notes = notes(state);
+    ids.iter().all(|id| {
+        notes
+            .iter()
+            .any(|note| text(note, "id") == id && text(note, "kind") == "suggestion")
+    })
+}
+
 fn settle_note(
     state: &mut ChatState,
     id: &str,
