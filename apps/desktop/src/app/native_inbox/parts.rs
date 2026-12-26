@@ -39,11 +39,17 @@ pub(super) fn icon_at(path: &'static str, size: f32, color: Rgba) -> Svg {
     modal_icon(path, size * chat_scale(), color).flex_shrink_0()
 }
 
-/// What a button that takes many rows at once does, said on hover: its name is on it already.
-pub(super) fn hint_tip(
-    sweep: InboxSweep,
-) -> impl Fn(&mut gpui::Window, &mut gpui::App) -> gpui::AnyView + 'static {
-    move |window, cx| compact_card_tooltip(sweep.hint().to_string(), 280.0, window, cx)
+/// Clear all, for what is finished: two check marks, with its name and what it does on hover. The
+/// caller adds its click, which is behind an Undo.
+///
+/// CDXC:Inbox 2026-12-26 DECISION:
+/// User, of the "Clear all" button on a Finished line: "dismiss all/clear all has to be under 3 dots not shown directly even in inbox / or in some cases it can be just 2 checkmarks button icon but have to have undo if i click it by mistake". No heading has a button in words that takes all of its rows: Finished, where clearing is the usual thing to do, has this icon, and Suggestions and Review have theirs in the ⋯, in the full Inbox, the chat's and on the phone. Supersedes the same day's buttons in words.
+/// SEE-ALSO: `dock_header_clear_button` in native_chat/inbox_pings.rs.
+pub(super) fn clear_button(id: impl Into<ElementId>, p: &ModalPalette) -> Stateful<Div> {
+    icon_box(id, "titlebar/checks.svg", "Clear all", p).tooltip(|window, cx| {
+        let hint = InboxSweep::ClearFinished.hint();
+        compact_card_tooltip(format!("Clear all\n{hint}"), 280.0, window, cx)
+    })
 }
 
 /// A small filled button; the caller adds its click.
@@ -102,6 +108,18 @@ pub(super) fn icon_button_with_tip(
     tip_side: Placement,
     p: &ModalPalette,
 ) -> Stateful<Div> {
+    icon_box(id, icon, label, p).managed_tooltip_at(tip_side, move |window, cx| {
+        crate::app::screenshot_mode::tooltip(label).build(window, cx)
+    })
+}
+
+/// An icon button without its tip.
+fn icon_box(
+    id: impl Into<ElementId>,
+    icon: &'static str,
+    label: &'static str,
+    p: &ModalPalette,
+) -> Stateful<Div> {
     let wash = ui_hover_wash(p.foreground);
     let ring = p.focus_border;
     div()
@@ -118,9 +136,6 @@ pub(super) fn icon_button_with_tip(
         .rounded(at(6.0))
         .cursor_pointer()
         .hover(move |button| button.bg(hsla(wash)))
-        .managed_tooltip_at(tip_side, move |window, cx| {
-            crate::app::screenshot_mode::tooltip(label).build(window, cx)
-        })
         .child(icon_at(icon, 15.0, p.muted))
 }
 

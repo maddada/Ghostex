@@ -253,7 +253,7 @@ impl NativeChatView {
         let (motion, turn) = self.dock_fold(kind.motion, open, cx);
         let line_above = above && (open || motion.is_some() || *open_above);
         *open_above = open || motion.is_some();
-        let mark_all = value["markAllRead"]["command"].clone();
+        let mark_all = &value["markAllRead"]["command"];
         let header = div()
             .id(kind.element)
             .group(kind.element)
@@ -301,23 +301,21 @@ impl NativeChatView {
                         s,
                     )),
             )
-            // What clears the section is the header's own button, folded or not; no ⋯ (CDXC:Coordinators 2026-12-12 in
-            // gx-chat-core extras/inbox_pings.rs).
+            // What clears or approves the section, folded or not (`dock_header_all`).
             .child(super::work_cards::dock_header_end(
                 if mark_all.is_object() {
-                    let label = match kind.ink {
-                        StatusesInk::Finished => "Clear all".to_string(),
-                        _ => text(&value["markAllRead"], "label"),
-                    };
-                    let button = super::inbox_pings::dock_header_all_button(
+                    let button = super::inbox_pings::dock_header_all(
                         kind.mark,
-                        label,
-                        &text(&value["markAllRead"], "hint"),
-                        mark_all,
+                        match kind.ink {
+                            StatusesInk::Finished => None,
+                            StatusesInk::Review => Some("titlebar/checks.svg"),
+                            StatusesInk::Quiet => Some("titlebar/x.svg"),
+                        },
+                        &value["markAllRead"],
                         p,
                         cx,
                     );
-                    // CDXC:Coordinators 2026-12-26 DECISION: User (W1063), "Buttons, order and the second Catch up" are "the same everywhere", with the buttons "shown": each header names its one button in words (Clear all, Approve all, Dismiss all) and shows it without the pointer over it, as on the phone. Supersedes the 2026-12-14 and 2026-12-24 double-check button that waited for the pointer. What finished also has its own Catch up here.
+                    // CDXC:Coordinators 2026-12-26 DECISION: User (W1063), "Buttons, order and the second Catch up" are "the same everywhere": what finished also has its own Catch up here.
                     let finished = &self.snapshot["workDock"]["catchUpParts"]["finished"];
                     let catch_up = (kind.ink == StatusesInk::Finished && finished.is_object())
                         .then(|| self.finished_catch_up_button(finished, p, cx));

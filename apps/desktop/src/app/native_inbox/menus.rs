@@ -14,7 +14,9 @@ use super::page::InboxPage;
 use super::parts::{icon_button, small_button};
 use super::rows::text;
 use crate::GhostexGpuiApp;
-use crate::app::gx_store::{InboxItemRef, InboxSweep, InboxWrite, can_read_pings, offered};
+use crate::app::gx_store::{
+    InboxItemRef, InboxSweep, InboxWrite, can_read_pings, can_sweep, offered,
+};
 use crate::app::native_sidebar::menus::{
     MenuOwner, SidebarMenuAlign, SidebarMenuOpener, press_position, record_menu_owner,
 };
@@ -256,10 +258,27 @@ fn sweep_rows<'a>(
     });
     let sweeps = offered(projects).into_iter().map(|sweep| {
         let (label, icon) = sweep.menu_row();
-        let command = json!({ "type": "inboxMenu", "op": "sweep", "sweep": sweep.name() });
-        row(label, icon, sweep.hint(), command)
+        row(label, icon, sweep.hint(), sweep_command(sweep))
     });
     read.into_iter().chain(sweeps).collect()
+}
+
+fn sweep_command(sweep: InboxSweep) -> Value {
+    json!({ "type": "inboxMenu", "op": "sweep", "sweep": sweep.name() })
+}
+
+/// The ⋯ of Suggestions, which are every project's.
+pub(super) fn suggestions_menu<'a>(
+    mut projects: impl Iterator<Item = &'a InboxProject>,
+) -> Vec<Value> {
+    let sweep = InboxSweep::DismissSuggestions;
+    if !projects.any(|project| can_sweep(project, sweep)) {
+        return Vec::new();
+    }
+    let (label, icon) = sweep.menu_row();
+    let mut command = sweep_command(sweep);
+    command["all"] = json!(true);
+    vec![json!({ "label": label, "icon": icon, "tooltip": sweep.hint(), "command": command })]
 }
 
 /// The top bar's ⋯: what goes for every project shown.

@@ -439,12 +439,11 @@ impl InboxPage {
         if run.phase != InboxRunPhase::Item || run.clearable().is_empty() {
             return None;
         }
-        let clear = parts::RunButton::new("Clear all")
-            .tip(InboxSweep::ClearFinished.hint())
-            .draw("inbox-run-clear", p)
-            .on_click(cx.listener(|this, _, _, cx| {
+        let clear = super::parts::clear_button("inbox-run-clear", p).on_click(cx.listener(
+            |this, _, _, cx| {
                 this.with_app(cx, |app, cx| app.inbox_run_clear(cx));
-            }));
+            },
+        ));
         Some(clear.into_any_element())
     }
 
