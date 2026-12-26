@@ -698,7 +698,8 @@ impl InboxPage {
             });
             return true;
         }
-        self.run_answer(on, InboxMark::Answered, label, command, cx);
+        let said = format!("Sent: {label}");
+        self.run_answer(on, InboxMark::Answered, said, command, cx);
         true
     }
 

@@ -141,8 +141,8 @@ fn said(action: &UserAction, how: &str) -> String {
                 "Replied".to_string()
             }
             _ => field("undoLabel")
-                .or_else(|| field("label"))
                 .map(str::to_string)
+                .or_else(|| field("label").map(|label| format!("Sent: {label}")))
                 .unwrap_or_else(|| "Answered".to_string()),
         },
     }
