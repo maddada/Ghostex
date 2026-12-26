@@ -420,7 +420,7 @@ impl InboxPage {
     #[cfg(not(ghostex_web))]
     pub(crate) fn off_screen(&mut self, cx: &mut Context<Self>) {
         self.hide_live_page(cx);
-        self.run_view.live.ahead.close();
+        self.run_view.live.ahead.close(cx);
     }
 
     /// Windows tells the window of a focus change at once, which a window being drawn can't hear.

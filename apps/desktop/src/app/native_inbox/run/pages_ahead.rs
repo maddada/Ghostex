@@ -171,12 +171,25 @@ fn put_to_rest(surface: &Entity<CefSurface>, cx: &mut gpui::App) {
     });
 }
 
+/// Closes a page the reader went on from, once what they sent or typed there had the time to land:
+/// closing a page ends the task that hears it.
+fn let_page_go(page: LastPage, cx: &mut Context<InboxPage>) {
+    let rest = SAVES.saturating_sub(page.left.elapsed());
+    cx.spawn(async move |_, cx| {
+        cx.background_executor().timer(rest).await;
+        drop(page);
+    })
+    .detach();
+}
+
 impl PagesAhead {
     /// Closes every page that is not on screen, and the one about to be opened stays closed.
-    pub(super) fn close(&mut self) {
+    pub(super) fn close(&mut self, cx: &mut Context<InboxPage>) {
         self.starts = None;
         self.next.clear();
-        self.last = None;
+        if let Some(last) = self.last.take() {
+            let_page_go(last, cx);
+        }
     }
 
     fn is_empty(&self) -> bool {
@@ -501,7 +514,7 @@ impl InboxPage {
             came = Some((last.view, None, true));
         } else if live.view.surface.is_none() {
             // Not a page that was expected: the browser of the one before loads it.
-            if let Some(last) = live.ahead.last.take() {
+            if let Some(last) = (live.ahead.last).take_if(|last| last.left.elapsed() >= SAVES) {
                 let _ = live.change_view(last.view, cx);
             }
         }
@@ -538,6 +551,7 @@ impl InboxPage {
         let ahead = &mut self.run_view.live.ahead;
         let is_it = |view: &PageView| Rc::ptr_eq(&view.shown, shown);
         if let Some(last) = ahead.last.take_if(|last| is_it(&last.view)) {
+            ahead.failed.push((last.view.load.clone(), Instant::now()));
             cx.defer(move |_| drop(last));
         }
         let Some(index) = ahead.next.iter().position(|page| is_it(&page.view)) else {
@@ -558,11 +572,14 @@ impl InboxPage {
         put_to_rest(surface, cx);
         view.shown.borrow_mut().left = Some(Instant::now());
         let ahead = &mut self.run_view.live.ahead;
-        ahead.last = Some(LastPage {
+        let before = ahead.last.replace(LastPage {
             view,
             left: Instant::now(),
             shows: false,
         });
+        if let Some(before) = before {
+            let_page_go(before, cx);
+        }
         // Whether it can still be shown is worked out anew.
         ahead.plan = None;
         self.watch_idle_pages(cx);
@@ -587,7 +604,7 @@ impl InboxPage {
                     };
                     let ahead = &mut this.run_view.live.ahead;
                     if minutes >= IDLE_MINUTES {
-                        ahead.close();
+                        ahead.close(cx);
                         ahead.closed = true;
                     }
                     if ahead.is_empty() {
