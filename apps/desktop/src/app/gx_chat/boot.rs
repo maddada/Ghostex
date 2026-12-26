@@ -344,7 +344,7 @@ pub(super) fn chat_settings() -> ChatSettings {
             object,
             ghostex_settings_catalog::built_in_extensions::CHAT_STATUS_LINE,
         )),
-        // The chat box row switches Settings > Experience sets (gx-chat-core `composer/row.rs`);
+        // The chat box row switches of Settings > Chat Box (gx-chat-core `composer/row.rs`);
         // a web page whose settings have not arrived keeps the whole row.
         composer_row: (!object.is_empty()).then(|| {
             let switch = |key: &str| object.get(key).and_then(Value::as_bool).unwrap_or(true);

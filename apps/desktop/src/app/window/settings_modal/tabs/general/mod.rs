@@ -59,7 +59,7 @@ pub(crate) struct GeneralTab {
     sidebar_look: sidebar_look::SidebarLookMotion,
     /// How the Chat Box or Chat Transcript page's preview is moving (chat_look/motion.rs).
     chat_look: chat_look::ChatLookMotion,
-    /// The preview the Experience, Sidebar, Chat Box or Chat Transcript page drew this frame, kept
+    /// The preview the Sidebar, Chat Box or Chat Transcript page drew this frame, kept
     /// in view while only the rows scroll (`PinnedPreview`, page.rs).
     pinned: Option<PinnedPreview>,
 }

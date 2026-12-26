@@ -1,4 +1,4 @@
-//! Which controls the chat box's row shows (Settings > Experience): the terminal
+//! Which controls the chat box's row shows (Settings > Chat Box): the terminal
 //! button, the context ring and the computer's Maximize. Each host sends its own switches (the
 //! desktop and the web build from the computer's settings file, the phone from its own settings),
 //! and the core says what the row leaves out, so both renderers draw the same row.

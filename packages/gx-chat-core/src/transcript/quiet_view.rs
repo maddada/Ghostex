@@ -49,11 +49,11 @@ pub struct QuietViewSettings {
     /// The newest stretch shows open (`chatQuietViewExpandLast`, on since 2026-11-13).
     #[serde(default = "on")]
     pub expand_last: bool,
-    /// Calm Quiet View (`chatQuietViewCalm`, Experience's Chill): the running turn stays one shut
+    /// Calm Quiet View (`chatQuietViewCalm`): the running turn stays one shut
     /// line that counts its time, and every line names only its reports.
     ///
     /// CDXC:Experience 2026-11-15 DECISION:
-    /// User, Q3280 B: "Chill folds Quiet View further": the newest turn stays as one line ("Working · 1m 12s") and lines name only reports; tool calls and messages sent stay inside the line, which opens on a click as before. A line with no reports keeps its time ("Worked for 2m 5s") or says Worked. Regular and Advanced do not change. The running line publishes `startedAt` and the renderers count up, since a line's words are only rebuilt when its rows change.
+    /// User, Q3280 B, when it came with the Chill level: "Chill folds Quiet View further": the newest turn stays as one line ("Working · 1m 12s") and lines name only reports; tool calls and messages sent stay inside the line, which opens on a click as before. A line with no reports keeps its time ("Worked for 2m 5s") or says Worked. Regular and Advanced do not change. The running line publishes `startedAt` and the renderers count up, since a line's words are only rebuilt when its rows change.
     #[serde(default)]
     pub calm: bool,
 }

@@ -14,8 +14,8 @@ Compact companion to `ghostex guide settings` (generated), `ghostex guide hotkey
 Project-scoped side panel beside your agent sessions. Each project remembers its open tabs, split width, and open/closed state.
 
 - **Open / enable**: Toggle panel with `Cmd+Option+B` (`toggleViewPanel`) or the header toggle; expand over sessions with `Cmd+Ctrl+E`, expand fully with `Cmd+Ctrl+Shift+E`, or pop the whole panel out with the header button. Empty panel shows **Open a view** (single-letter keys: `C` VS Code, `B` Browser, `K` Beads, `U` Automate, `D` Files, `G` Changes, `T` Terminal, `W` Issues, `V` Canvas, `S` Storybook). Switch tabs with `Option/Alt+1–9`.
-  - **On by default**: Agents, Browser, Files, Changes, Terminal, Linear, Jira, GitHub (auto on GitHub repos), Storybook (auto when project has Storybook), Issues (auto once Linear key, Jira, or `gh` is set up).
-  - **Off by default** (**Settings > Extensions > Views** or `ghostex features on <name>`): **VS Code**, **Beads**, **Automate**, **Sentry**, **Figma**, **Vercel**, **Supabase**, **GitHub Actions**, **PostHog**, **Custom Website**.
+  - **On by default**: Files, Changes, Browser, Automate, Linear and GitHub (on GitHub repos) show at once. **More views** has Terminal, Jira, Storybook (when the project has one) and Issues (once a Linear key, Jira or `gh` is set up).
+  - **Off by default** (**Settings > Extensions > Views** or `ghostex features on <name>`): **VS Code**, **Beads**, **Sentry**, **Figma**, **Vercel**, **Supabase**, **GitHub Actions**, **PostHog**, **Custom Website**.
 - **Built-in views**:
   - **Agents**: The session grid. Split panes by dragging sidebar rows onto pane edges (`Cmd+D` / `Option+Shift+D`); `Cmd+N` opens a one-click chat draft with the setup bar above the box, in Classic and Ghostex Flow (project, where it starts and branch at the left, computer at the right; click one to change it, or `Option+O` project, `Option+W` folder/worktree/Cloud Box, `Option+B` branch, `Option+M` computer; `Option+P`/`Option+A` agent & model, plus **No project** and **Coordinator** toggles).
   - **Changes**: Whole-project diff (**Whole branch**, **Uncommitted only**, **Against a branch**, **One commit**), Unified/Split, **Hide test files**, **Viewed** checkboxes, line/range **Comment** (attached as a pill to the last-clicked chat), hunk/file revert, and bottom Commit / Push / PR / Merge bar (blank message uses AI). Keyboard: `J`/`K` hunks, `]`/`[` files, `C` comment, `V` viewed, `O` open in Files.
@@ -150,7 +150,7 @@ Embedded Ghostty terminal surfaces with independent config, Kitty inline images,
 
 Configures built-in, custom, and ACP agents, Native vs. Terminal-based mode, CLI updates/hooks, saved Actions, Agents Hub & Agent Sync, subworkers, and cross-agent CLI messaging.
 
-- **Open / enable**: **Settings > Agents** (`Option+A` picks agent in a new chat).
+- **Open / enable**: **Settings > Agents** (`Option+A` picks agent in a new chat). Built-in agents show only when their CLI is on this computer; the others are under **More agents**, where turning one on offers to install it.
   - **Actions**: Off by default (**Settings > Extensions > Built-in** or `ghostex features on Actions`, `actionsHidden`).
   - **Lean Codex workers**: Off by default (**Settings > Agents > Power User Flags**, `leanCodexWorkers`).
   - **Claude in Chrome**: On by default for Claude chats (`claudeInChrome`; user-only to turn back on).
@@ -279,7 +279,7 @@ Project issue tracker backed by the repository's `.beads` workspace and the `bd`
 Scheduled (timer, once, interval, daily, weekly, cron with timezone) and event-triggered agent runs, plus self-scheduled agent reminders.
 
 - **Open / enable**:
-  - **Automate view** (per-project): **Off by default** on new installs (**Settings > Extensions > Views** or `ghostex features on Automate`, `automateViewTabHidden`).
+  - **Automate view** (per-project): on for new installs (switch: **Settings > Extensions > Views** or `ghostex features on Automate`, `automateViewTabHidden`).
   - **All Automations** (project-less, on rail): **Preview, off by default** (**Settings > Extensions > Staff picks / Beta**, `allAutomationsEnabled`).
   - Phone: `Menu > More > Automations`.
 - **Key capabilities**: Event triggers fire on turn end, needs input, linked PR changes, or manual CI/script calls (`ghostex automation-fire`). Runs in local checkout, fresh worktree (with optional setup script), or an existing Thread, reporting to Ghostex AI, a coordinator, or a chosen chat. Agents schedule self-reminders (`ghostex reminder add`) that wake sleeping or closed sessions.
@@ -590,7 +590,7 @@ Repo cloning, single- and multi-repo worktrees, branch switching, Issues Workflo
 Central hub for built-in feature toggles, third-party extensions, Usage meters, embedded AI web views, Open In, skills, Computer Use, Browser Use, developer tools, and Connectors.
 
 - **Open / enable**: **Settings > Extensions** (tabs: Staff picks, On, Built-in, Views, Panels & menus, Installed, Community, Beta) or `ghostex features [on|off <name>]`.
-  - **Key off-by-default built-ins**: **Actions**, **Cloud Boxes**, **Connectors**, **Workspaces**, **GBots**, **Freefall**, **Beads**, **Automate**, **VS Code**, **Gx Air**, **Ghostex Flow** (macOS), **Ghostex Apps**, **Floating Capture**, **Delayed Send**, **Close After Done**, **Session Tags**, **Session notes**, **Read aloud**, **Chat Status Line**, **Tool call lines**, **Catch Me Up**, **All Automations**, **Low memory & disk warnings**, **Terminal shaders** (macOS), **Default Apps**, **CLIProxyAPI**, **Claude**, **Codex Web**, **Hermes Web**, **Grok Bot Embed**, **Bots**.
+  - **Key off-by-default built-ins**: **Actions**, **Cloud Boxes**, **Connectors**, **Workspaces**, **GBots**, **Freefall**, **Beads**, **VS Code**, **Gx Air**, **Ghostex Flow** (macOS), **Ghostex Apps**, **Floating Capture**, **Delayed Send**, **Close After Done**, **Session Tags**, **Session notes**, **Read aloud**, **Chat Status Line**, **Tool call lines**, **Catch Me Up**, **All Automations**, **Low memory & disk warnings**, **Terminal shaders** (macOS), **Default Apps**, **CLIProxyAPI**, **Claude**, **Codex Web**, **Hermes Web**, **Grok Bot Embed**, **Bots**.
   - **On by default**: **Open In**, **Voice agent**, **Grok Bot Integration**, **Debugging**, **Quick Compact**.
 - **Key capabilities**:
   - **Extensions & scoping**: Explicit install permissions, **Install from folder…**, per-project/Space visibility rules, and four extension types: Sidebar (e.g., Workbench), Chat (Prompt Enhancer, Follow-ups), View (Canvas, Tower, Mobile Emulators), and Terminal-pane (Lazygit, btop; local only). **Work items** extension gives ordinary sessions a Work panel.
@@ -790,7 +790,7 @@ Unified image generation, image editing, and video generation for you and every 
 - **"Update everything" / "update my agents"**: **Settings > Updates > Update all** (`ghostex settings open --tab updates`), or `ghostex agent-cli update <agent-id>` for one CLI.
 - **"Use Ghostex from my phone or another computer"**: See **Remote machines, web, and mobile**, then `ghostex settings open --tab remote`.
 - **"Have my coordinator run work on my other computer"**: Connect that computer (**Settings > Devices > Saved computers**, **Agent access** on), then tell the coordinator `"run this on <computer name>"` (or `ghostex coordinator start-thread --computer <name>`).
-- **"Run an agent on a schedule"**: Turn on **Automate** (**Settings > Extensions > Views**) or drive `ghostex automation-save` (`ghostex automations --help`).
+- **"Run an agent on a schedule"**: Open the **Automate** view (switch: **Settings > Extensions > Views**) or drive `ghostex automation-save` (`ghostex automations --help`).
 - **"Play a sound and notify me when an agent finishes"**: Set `completionSound` (not `off`), optional `needsYouSound`, `notificationSoundVolume` (0–100, default 30), `showMacOSAttentionNotifications true`, and optional sidebar bell (`notificationsTitlebarButtonHidden false`).
 - **"What does the Beads view do, and how do I start work on a bead?"** (also "Kanban board"): Enable **Beads** (**Settings > Extensions > Views**); click **Send to coordinator** or **Start new session** on a card, or run `ghostex board start-work <bead-id> [--coordinator --project-id <id>]`.
 - **"Does a coordinator use the Kanban board?"**: Not automatically. A coordinator tracks its own **Work panel** items (`W<n>`); tell it `"use Beads to manage the work"` (it reads `ghostex board guide`) or send a card from Beads with **Send to coordinator**. Docs: `ghostex.dev/docs/workflows/coordinators`.
