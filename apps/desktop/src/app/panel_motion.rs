@@ -226,8 +226,15 @@ impl GhostexGpuiApp {
         &self,
         window: &Window,
     ) -> crate::app::model::CommandPaneWorkspaceLayoutPlan {
-        let workspace_width =
-            crate::app::model::command_pane_workspace_width(window, self.sidebar_extent_at_rest());
+        // Gx Air has no terminal panel; the pane keeps its mode for Gx Max.
+        if self.gx_air_on() {
+            return crate::app::model::CommandPaneWorkspaceLayoutPlan::Hidden;
+        }
+        let workspace_width = crate::app::model::command_pane_workspace_width(
+            window,
+            self.sidebar_extent_at_rest(),
+            self.sidebar_rail_width(),
+        );
         crate::app::model::command_pane_workspace_layout_plan(
             self.command_pane.mode,
             self.command_pane.has_panel_sessions(),

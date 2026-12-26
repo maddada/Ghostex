@@ -1421,6 +1421,10 @@ pub struct PresentationSession {
     /// the one agents contact by default. Absent from an older gxserver.
     #[serde(default, skip_serializing_if = "is_false")]
     pub is_main_coordinator: bool,
+    /// What a coordinator said last, as one line; only while Gx Air is on there
+    /// (server/src/coordinators/last_line.rs).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_message: Option<PresentationGbotsLastMessage>,
     /// A chat of a GBot (server/src/gbots/presentation.rs): its bot and who opened it; absent
     /// for every other session and while GBots are off.
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -779,6 +779,8 @@ pub(crate) struct NativeChatView {
     /// The transcript starts at the window's top edge under the floating work area header, so its
     /// first row reserves the header's height (`set_under_workarea_header`).
     pub(crate) under_workarea_header: bool,
+    /// Gx Air shows this chat: its box has no strip of pills (`set_in_gx_air`).
+    pub(crate) in_gx_air: bool,
     /// How far a resize rail's grab strip on the pane's right reaches into it; the pane keeps
     /// that much room so the strip never covers the scrollbar (`set_right_rail_reach`).
     pub(crate) right_rail_reach: f32,
@@ -1236,6 +1238,7 @@ impl NativeChatView {
             api_error_tick: std::cell::Cell::new(false),
             tool_clock_tick: std::cell::Cell::new(false),
             under_workarea_header: false,
+            in_gx_air: false,
             right_rail_reach: 0.0,
             where_pill_shows_project: false,
             where_copied: None,

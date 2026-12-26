@@ -92,6 +92,7 @@ impl GhostexGpuiApp {
         };
         let sidebar_visibility_memory =
             GpuiSidebarVisibilityMemory::from_shared_settings(&shared_settings_snapshot);
+        let gx_air = crate::app::gx_air::GxAir::restored(&mut shell_layout_state);
         let islands = crate::app::islands::Islands::restored(shell_layout_state.islands.as_ref());
         let restored_panes = shell_layout_state
             .view_pane_layouts
@@ -300,6 +301,7 @@ impl GhostexGpuiApp {
                 view_panel_maximized: shell_layout_state.view_panel_maximized,
                 view_panel_picker_open: shell_layout_state.view_panel_picker_open,
                 claude_takeover: shell_layout_state.claude_takeover,
+                gx_air,
                 islands,
                 agents_hub_takeover: None,
                 usage_takeover: None,

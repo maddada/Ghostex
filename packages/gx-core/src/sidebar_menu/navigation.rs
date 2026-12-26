@@ -55,6 +55,8 @@ pub const ASK_FOR_PROJECT_ACTION: &str = "askForProject";
 /// the `MENU_PANEL_*` ids. Only a host that says it has those panels gets the rows
 /// (`MenuHost::menu_panels`).
 pub const MENU_PANEL_MESSAGE_TYPE: &str = "openSidebarMenuPanel";
+/// Switches this window between Gx Max and Gx Air (`{ type, on }`).
+pub const GX_AIR_MESSAGE_TYPE: &str = "switchGxAir";
 pub const MENU_PANEL_HELP: &str = "help";
 pub const MENU_PANEL_RESOURCES: &str = "resources";
 pub const MENU_PANEL_DEV_SERVERS: &str = "devServers";
@@ -408,6 +410,15 @@ pub fn more_menu(input: &MoreMenuInput<'_>) -> Vec<MenuItem> {
         more.push(MenuItem::separator());
     }
     // CDXC:Sidebar 2026-11-11 DECISION: User (sidebar bottom page, Q2530 A and Q2531): the row of buttons under the usage meters goes away, and Commands, its lightning button, becomes a row of this menu, above Agents Hub, with its hotkey as the hint. Settings, the gear of that row, is already this menu's last row.
+    // CDXC:GxAir 2026-12-26 DECISION: User: "put switch to Gx Air in the hamburger menu in the
+    // sidebar pls". Only while the Gx Air beta is on in Settings > Extensions.
+    if input.host.gx_air_offered {
+        more.push(MenuItem::row(
+            "Switch to Gx Air",
+            "switch-horizontal",
+            MenuCommand::command(message::switch_gx_air(true)),
+        ));
+    }
     more.push(intent("Commands", "bolt", COMMANDS_ACTION));
     more.push(intent("Agents Hub", "users-group", "agentsHub"));
     more.push(MenuItem::row(

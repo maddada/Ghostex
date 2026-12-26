@@ -659,6 +659,29 @@ impl UnifiedSidebarHost {
         })
     }
 
+    /// Every computer's projects with all their chats, for Gx Air's sidebar (app/gx_air/).
+    #[cfg(not(ghostex_web))]
+    pub(crate) fn machine_groups(
+        &self,
+    ) -> impl Iterator<
+        Item = (
+            &ghostex_gx_core::GroupCore,
+            Vec<&ghostex_gx_core::SessionRow>,
+        ),
+    > {
+        self.lanes
+            .values()
+            .flat_map(|lane| lane.model.built_groups())
+    }
+
+    /// The menu of a project as its own computer's list has it.
+    #[cfg(not(ghostex_web))]
+    pub(crate) fn machine_group_menu(&self, group_id: &str) -> Option<Arc<Value>> {
+        self.lanes
+            .values()
+            .find_map(|lane| Some(lane.cached_groups.get(group_id)?.menu.clone()))
+    }
+
     /// Brings every machine's list up to date with `changes` and builds the Unified list.
     #[allow(clippy::too_many_arguments)]
     fn update(
@@ -1330,7 +1353,8 @@ impl GhostexGpuiApp {
         self.gx_store.unified_sidebar.moved = false;
         #[cfg(not(ghostex_web))]
         {
-            self.gx_store.unified_sidebar.keeps_out_of_reach = self.islands_on();
+            self.gx_store.unified_sidebar.keeps_out_of_reach =
+                self.islands_on() || self.gx_air_on();
         }
         self.gx_store_rebuild_unified_sidebar(changes, cx);
         #[cfg(not(ghostex_web))]
@@ -1338,15 +1362,16 @@ impl GhostexGpuiApp {
             self.gx_store_read_machine_lists(changes);
             let moved = self.gx_store.unified_sidebar.moved;
             self.gx_store_flow_strips_changed(moved, changes, cx);
+            self.gx_air_list_changed(cx);
         }
     }
 
-    /// Brings the lists of the computers up to date for Ghostex Flow while the Unified sidebar,
+    /// Brings the lists of the computers up to date for Ghostex Flow and Gx Air while the Unified sidebar,
     /// which does that itself, is not the one selected.
     #[cfg(not(ghostex_web))]
     fn gx_store_read_machine_lists(&mut self, changes: &ChangeSummary) {
         let settings = &self.gx_store.sidebar_list.last_inputs.settings;
-        if !self.islands_on() || settings.unified_sidebar {
+        if !(self.islands_on() || self.gx_air_on()) || settings.unified_sidebar {
             return;
         }
         let Some(hud) = self.gx_store_sidebar_hud() else {
