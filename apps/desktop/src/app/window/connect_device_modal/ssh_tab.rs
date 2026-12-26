@@ -218,6 +218,7 @@ impl GpuiConnectDeviceWindow {
                 cx,
             ))
             .child(advanced)
+            .child(self.easy_row(cx))
             .child(self.agents_line())
             .children((!can_save).then(|| self.muted(reason).text_size(px(12.0))))
             .child(modal_footer(vec![modal_action_button(

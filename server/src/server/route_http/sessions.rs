@@ -976,9 +976,22 @@ pub(super) async fn route_sessions_http(
                             )?
                         }
                     };
+                    // A linked computer's app asks every three seconds and names the revision it
+                    // shows, the same rule as a socket's `lastRevision` (ws.rs).
+                    let holds = params.get("unlessRevision").and_then(Value::as_i64);
+                    if holds.is_some() && cached.snapshot(false)["revision"].as_i64() == holds {
+                        return Ok(SnapshotHttpResponse::Owned(
+                            json!({ "unchanged": true, "revision": holds }),
+                        ));
+                    }
                     if !slim {
                         return Ok(SnapshotHttpResponse::Shared {
-                            snapshot: if icon_refs {
+                            // `iconsByRef`: each icon once, in a map beside the projects, as on
+                            // the socket. Its own name, so a gxserver from before it sends the
+                            // icons inline instead of refs without their pictures.
+                            snapshot: if slim_payloads::wants(params, "iconsByRef") {
+                                cached.snapshot(true)
+                            } else if icon_refs {
                                 cached.http_icon_refs_snapshot()
                             } else {
                                 cached.snapshot(false)

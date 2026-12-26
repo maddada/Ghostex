@@ -334,6 +334,7 @@ impl GhostexGpuiApp {
             },
             cx,
         );
+        self.read_easy_for_connecting(cx);
     }
 
     /// Runs `update` on the open Connect a phone window, if it is open.
@@ -420,7 +421,10 @@ impl GhostexGpuiApp {
                 })
                 .detach();
             }
-            ConnectDeviceCommand::Copied => gpui_copy_feedback(cx),
+            ConnectDeviceCommand::Copied => {
+                self.connecting_from_window();
+                gpui_copy_feedback(cx)
+            }
             ConnectDeviceCommand::OpenExternalUrl(url) => {
                 self.receive_gpui_titlebar_resources_open_external_url_message(&json!({
                     "type": "openExternalUrl",

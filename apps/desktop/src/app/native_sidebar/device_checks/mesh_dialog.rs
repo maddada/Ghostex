@@ -4,7 +4,9 @@ use super::mesh::{
     Ask, Candidate, Operation, Shown, call, has_others, left_behind, removal_effects,
 };
 use super::mesh_card::names;
+use super::mesh_easy::off_there;
 use super::*;
+use crate::app::window::easy_fallback_row;
 use crate::app::window::settings_modal::{fields::settings_dialog_sheet, palette::SettingsPalette};
 
 /// The dialog's title, its one line, and the button that goes ahead.
@@ -24,7 +26,7 @@ fn words(ask: &Ask, shown: Option<&Shown>, busy: bool) -> Option<Words> {
             .flat_map(|m| m.members())
     };
     Some(match ask {
-        Ask::Add(new, _, leaves) => {
+        Ask::Add(new, _, leaves, _) => {
             let others: Vec<String> = members().map(|m| m.member.end.name.clone()).collect();
             let mut line = if new.target.is_none() {
                 "It’s offline. It comes in when it’s back.".to_owned()
@@ -138,7 +140,7 @@ impl GhostexGpuiApp {
             return;
         }
         let leaves = match &ask {
-            Ask::Add(new, _, None) if new.target.is_some() => Some(new.clone()),
+            Ask::Add(new, _, None, _) if new.target.is_some() => Some(new.clone()),
             _ => None,
         };
         panel.ask = Some(ask);
@@ -161,13 +163,22 @@ impl GhostexGpuiApp {
             let Ok(status) = call(new.target, &new.name, params).await else {
                 return;
             };
+            let _ = this.update(cx, |app, cx| {
+                if let Some(Ask::Add(asked, _, _, easy)) = &mut app.native_sidebar.checks.mesh.ask
+                    && asked.server == new.server
+                    && let Some(off) = off_there(&status)
+                {
+                    *easy = easy.starts_off(off);
+                    cx.notify();
+                }
+            });
             if !has_others(&status) {
                 return;
             }
             let left = left_behind(&status, &shown);
             let _ = this.update(cx, |app, cx| {
                 let panel = &mut app.native_sidebar.checks.mesh;
-                if let Some(Ask::Add(asked, _, leaves)) = &mut panel.ask
+                if let Some(Ask::Add(asked, _, leaves, _)) = &mut panel.ask
                     && asked.server == new.server
                     && !panel.busy
                 {
@@ -270,14 +281,16 @@ impl GhostexGpuiApp {
         let focus = panel.focus.as_ref()?;
         let busy = panel.busy;
         let op = match ask {
-            Ask::Add(new, on, leaves) => Operation::Add(new.clone(), *on, leaves.clone()),
+            Ask::Add(new, on, leaves, easy) => {
+                Operation::Add(new.clone(), *on, leaves.clone(), Some(*easy))
+            }
             Ask::Main(id) => Operation::Hub(id.clone()),
             Ask::Remove(id) => Operation::Remove(id.clone()),
             Ask::StartAgain => Operation::Local(json!({"action":"forget"})),
         };
         let mut body = vec![];
-        if let Ask::Add(_, on, _) = ask {
-            let on = *on;
+        if let Ask::Add(_, on, _, easy) = ask {
+            let (on, easy) = (*on, easy.on);
             let row = h_flex()
                 .id("mesh-add-access")
                 .mx(px(-8.))
@@ -294,7 +307,8 @@ impl GhostexGpuiApp {
                     "Agent access".into(),
                     on,
                     |app, cx| {
-                        if let Some(Ask::Add(_, on, _)) = &mut app.native_sidebar.checks.mesh.ask {
+                        if let Some(Ask::Add(_, on, _, _)) = &mut app.native_sidebar.checks.mesh.ask
+                        {
                             *on = !*on;
                         }
                         cx.notify();
@@ -307,6 +321,18 @@ impl GhostexGpuiApp {
                     .child(Self::agent_switch(on, busy))
                     .into_any_element(),
             );
+            body.push(easy_fallback_row(
+                &self.gpui_native_dialog_palette(),
+                "mesh-add-easy",
+                easy,
+                busy,
+                |app: &mut Self, _| {
+                    if let Some(Ask::Add(_, _, _, easy)) = &mut app.native_sidebar.checks.mesh.ask {
+                        easy.flip();
+                    }
+                },
+                cx,
+            ));
         }
         if let Ask::Main(picked) = ask {
             body.push(self.main_choices(picked, busy, cx));
