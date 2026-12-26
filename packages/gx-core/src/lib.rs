@@ -103,7 +103,7 @@ pub use crate::claude_cloud::{
 };
 pub use crate::claude_cloud::{
     claude_cloud_page_account, claude_cloud_session_link, close_keeps_claude_cloud_row,
-    is_claude_cloud_agent, is_claude_cloud_run_location, is_claude_cloud_session,
+    is_claude_cloud_agent, is_claude_cloud_run_location, is_claude_cloud_session, is_github_remote,
     is_running_claude_cloud_page, project_last_cloud_account, session_claude_cloud_page,
     CLAUDE_CLOUD_AGENT_ID, CLAUDE_CLOUD_RUN_LOCATION, THIS_COMPUTER_DESCRIPTION,
 };
@@ -288,7 +288,7 @@ pub mod quick_tiles {
     };
 }
 pub use crate::sidebar_menu::{
-    AgentChoicePlace, AgentChoiceScope, AgentChoices, AGENT_CHOICES_STORAGE_KEY,
+    starts_by_itself, AgentChoicePlace, AgentChoiceScope, AgentChoices, AGENT_CHOICES_STORAGE_KEY,
     AGENT_CHOICE_SCOPE_SETTING_KEY,
 };
 pub use crate::sidebar_ui::{

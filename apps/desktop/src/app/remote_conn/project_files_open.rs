@@ -3,11 +3,13 @@
 
 use serde_json::json;
 
-use crate::app::model::*;
+use crate::app::core::*;
+use crate::app::helpers::titlebar::mode_switcher::*;
+use crate::app::model::project_editor_shell::*;
+use crate::app::model::titlebar_mode::*;
 use crate::app::window::toast::{
     GPUI_APP_TOAST_DEFAULT_DURATION_MS, GpuiAppToast, GpuiAppToastAction, GpuiAppToastLevel,
 };
-use crate::*;
 
 impl GhostexGpuiApp {
     /// Shows remote project `project_id` (a workspace project id) in the Files view at its root.

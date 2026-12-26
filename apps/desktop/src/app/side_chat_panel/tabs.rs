@@ -2,9 +2,11 @@
 
 use gpui::Window;
 
-use crate::app::helpers::*;
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::project::terminal_state_types::*;
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
+use crate::app::model::titlebar_mode::*;
+use crate::app::model::view_tabs::*;
 
 impl GhostexGpuiApp {
     pub(crate) fn has_side_chat_tabs(&self) -> bool {

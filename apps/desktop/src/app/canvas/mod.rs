@@ -34,9 +34,16 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use gpui::Context;
 use serde_json::json;
 
+use crate::app::core::*;
 use crate::app::gx_store::{RecordRead, RecordStore, read_record_raw, write_record};
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::helpers::manage_docs::files_bridge::*;
+use crate::app::helpers::remote::attach::*;
+use crate::app::helpers::titlebar::mode_switcher::*;
+use crate::app::helpers::titlebar::titlebar_actions::*;
+use crate::app::model::runtime_state::*;
+use crate::app::model::titlebar_mode::*;
+use crate::prelude::*;
+use crate::shared_settings;
 
 /// The view's id: the Community Canvas extension's, so its saved tabs and numbers carry over.
 pub(crate) const CANVAS_VIEW_ID: &str = "canvas";

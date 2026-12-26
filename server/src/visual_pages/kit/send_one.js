@@ -46,7 +46,7 @@ function sendOne(questions,host){
   }
   function titleOf(fold){
     var h=fold.node!==fold.qs[0].el&&Array.prototype.filter.call(fold.node.querySelectorAll("h2,h3,h4,h5"),function(h){return !h.closest("gx-question,details");})[0];
-    if(h){h=h.cloneNode(true);Array.prototype.forEach.call(h.querySelectorAll("button"),function(b){b.remove();});}
+    if(h){h=h.cloneNode(true);Array.prototype.forEach.call(h.querySelectorAll("button,.gx-n"),function(b){b.remove();});}
     return h&&h.textContent.replace(/\s+/g," ").trim()||questionText(fold.qs[0]);
   }
   function questionText(q){return q.el.querySelector(".gx-q-title").textContent.replace(/\s+/g," ").trim();}

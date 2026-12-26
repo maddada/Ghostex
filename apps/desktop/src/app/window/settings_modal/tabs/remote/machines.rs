@@ -1140,7 +1140,7 @@ fn dialog_machine_id(tab: &RemoteTab) -> Option<String> {
         .and_then(|dialog| dialog.machine_id.clone())
 }
 
-/// The dialog's pairing line: the three words to compare, or why pairing stopped.
+/// The dialog's pairing line: the code to compare, or why pairing stopped.
 fn computer_pairing_panel(t: &RemoteTokens, pairing: &ComputerPairing) -> AnyElement {
     let frame = v_flex()
         .w_full()
@@ -1173,18 +1173,27 @@ fn computer_pairing_panel(t: &RemoteTokens, pairing: &ComputerPairing) -> AnyEle
                         format!("Approve this computer on {computer}. Check it shows the same PIN:")
                     } else {
                         format!(
-                            "Approve this computer on {computer}. Check it shows the same three words:"
+                            "Approve this computer on {computer}. Check it shows the same words:"
                         )
                     },
                     true,
                 ))
-                .child(pairing_code_boxes(&t.p.modal, pin.as_deref(), words, true))
+                .child(pairing_code_boxes(
+                    &t.p.modal,
+                    pin.as_deref(),
+                    words,
+                    CodeSize::Row,
+                ))
                 .child(detail(
                     t,
                     if has_pin {
-                        "Click Approve there only if it shows this PIN."
+                        "Click Approve there only if it shows this PIN.".to_string()
                     } else {
-                        "Click Approve there only if it shows these words."
+                        format!(
+                            "{} {}",
+                            ghostex_i18n::tr("Click Approve there only if it shows these words."),
+                            older_there(computer)
+                        )
                     },
                     true,
                 ))

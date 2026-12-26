@@ -5,7 +5,10 @@ pub(crate) use workarea::*;
 // move, no logic changes; items made pub(crate) so main.rs and sibling
 // modules can still reach them). See docs/2026-08-22/repo-restructure/SPLITS.md C1.
 
-use crate::*;
+use crate::app::consts::workarea::*;
+use crate::app::window::native_modal_kit::scale::*;
+use crate::data_url_image::*;
+use crate::prelude::*;
 
 pub(crate) const DEFAULT_BROWSER_URL: &str = "https://www.google.com";
 

@@ -11,9 +11,13 @@ use gpui::{
 };
 use gpui_component::ElementExt as _;
 
-use crate::app::helpers::*;
+use crate::app::consts::*;
+use crate::app::core::*;
+use crate::app::helpers::titlebar::chrome_colors::*;
+use crate::app::window::hey_ghostex_setup_modal::*;
 use crate::app::window::jobs_popover_view::{jobs_button, jobs_button_text};
-use crate::*;
+use crate::app::window::titlebar_panels::*;
+use crate::prelude::*;
 
 thread_local! {
     /// Where the button was last painted, for its popover to hang from.

@@ -4,9 +4,24 @@
 use crate::app::helpers::web_bridge_types::AppModalHostBridgeEvent;
 use gpui::Window;
 
-use crate::app::helpers::*;
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::os_cli::notifications::*;
+use crate::app::helpers::project::colors::*;
+use crate::app::helpers::project::project_settings::*;
+use crate::app::helpers::remote::config::*;
+use crate::app::helpers::sidebar::env_and_bridge::*;
+use crate::app::helpers::titlebar::urls_and_sessions::*;
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
+use crate::app::model::app_modal_kind::*;
+use crate::app::model::command_pane_focus_return::*;
+use crate::app::model::command_pane_ids::*;
+use crate::app::model::focus_and_keyboard::*;
+use crate::app::model::terminal_mount_slots::*;
+use crate::app::model::titlebar_mode::*;
+use crate::app::model::workspace_tree::*;
+use crate::prelude::*;
+use crate::support_logs;
+use crate::support_logs::*;
 
 thread_local! {
     /// Dialogs asked for while another app was frontmost (`open_app_modal_from_bridge`).

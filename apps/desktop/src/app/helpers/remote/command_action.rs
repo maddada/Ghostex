@@ -14,8 +14,19 @@ use std::{
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt as _;
 
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::consts::*;
+use crate::app::helpers::project::contract_and_paths::*;
+use crate::app::helpers::remote::attach::*;
+use crate::app::helpers::remote::sidebar_bridge::request_allowlist::*;
+use crate::app::helpers::remote::tunnel_and_auth::*;
+use crate::app::helpers::remote::types::*;
+use crate::app::helpers::remote::windows::*;
+use crate::app::model::command_pane_action_run::*;
+use crate::app::model::command_pane_ids::*;
+use crate::app::window::agent_update_password_modal::*;
+use crate::app::window::hey_ghostex_setup_modal::*;
+use crate::prelude::*;
+use crate::windows_terminal_backend;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum GpuiCommandActionRunFileStatus {

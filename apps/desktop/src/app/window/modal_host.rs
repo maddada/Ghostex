@@ -2,8 +2,20 @@
 // move, no logic changes; items made pub(crate) so main.rs and sibling
 // modules can still reach them). See docs/2026-08-22/repo-restructure/SPLITS.md C1.
 
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::consts::*;
+use crate::app::element::cef_surface::*;
+use crate::app::helpers::chrome_palette::*;
+use crate::app::helpers::titlebar::chrome_colors::*;
+use crate::app::helpers::titlebar::urls_and_sessions::*;
+use crate::app::helpers::window_glass::*;
+use crate::app::model::app_modal_kind::*;
+use crate::app::window::modal_window_frame::*;
+use crate::app::window::native_modal_kit::palette::*;
+use crate::app::window::native_modal_kit::shell::*;
+use crate::cef;
+use crate::prelude::*;
+use crate::support_logs;
+use crate::support_logs::*;
 
 fn app_modal_host_background() -> Hsla {
     if CHROME_LIGHT_APPEARANCE.load(std::sync::atomic::Ordering::Relaxed) {

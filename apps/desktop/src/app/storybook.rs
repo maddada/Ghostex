@@ -1,5 +1,11 @@
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::element::cef_surface::*;
+use crate::app::helpers::browser::*;
+use crate::app::helpers::titlebar::mode_switcher::*;
+use crate::app::model::runtime_state::*;
+use crate::app::model::titlebar_mode::*;
+use crate::prelude::*;
+use crate::shared_settings;
 use gpui_component::{WindowExt as _, notification::Notification};
 use serde_json::json;
 

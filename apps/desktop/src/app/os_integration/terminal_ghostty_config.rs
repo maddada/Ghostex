@@ -1,8 +1,9 @@
 //! Settings > Terminal's own-config actions: open Ghostex's terminal config, and Import from
 //! Ghostty (fonts and cursor, never the theme) into it.
 
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::agents_hub::open_targets::*;
+use crate::shared_settings;
 
 impl GhostexGpuiApp {
     pub(crate) fn open_gpui_ghostex_terminal_config_file(&mut self, cx: &mut gpui::Context<Self>) {

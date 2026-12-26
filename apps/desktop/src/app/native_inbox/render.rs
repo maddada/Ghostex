@@ -95,6 +95,12 @@ impl InboxPage {
                         line.child(list.summary())
                     }),
             )
+            .children(
+                (run.is_some())
+                    .then(|| self.run(cx))
+                    .flatten()
+                    .and_then(|run| self.run_low_notice(&run, p, cx)),
+            )
             .when(
                 matches!(run, Some(InboxRunPhase::Start | InboxRunPhase::Item)),
                 |bar| {

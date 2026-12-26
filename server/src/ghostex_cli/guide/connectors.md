@@ -109,10 +109,26 @@ These stay yours, in Settings › Connectors (an agent opens it for you with
 `ghostex connectors open <section>` and says what to click):
 
 - Adding a server by its address (Connect app › Custom MCP server).
-- The Ask / Allow / Never rules for what agents may change (Approvals and sign-ins).
+- The Ask / Allow / Never rules for what agents may change, and the list of allowed
+  apps and tools (Approvals and sign-ins › Allowed apps and tools).
 - Removing a connection, disconnecting an app or signing out.
 - Adding a service to a Claude login (open the app), and claude.ai's own pages.
 - A self-hosted Executor, This computer and installing Executor directly.
+
+## When a tool asks
+
+A call that only reads never asks. Any other call shows a card in the chat:
+
+- **Approve**: this once.
+- **Always allow**: this one tool, in this workspace.
+- **Always allow everything in this app**: every tool of the app, in this
+  workspace. Tools that delete, share, send, post or cost money still ask,
+  unless you allow them one by one. A card for such a tool has no app button.
+- **Deny**: don't run it.
+
+See, change and take back what you allowed, app by app, in Settings ›
+Connectors › Approvals and sign-ins › Allowed apps and tools, or on the app's
+own page there. **Ask for all again** clears an app.
 
 ### Local or hosted Executor from chat
 

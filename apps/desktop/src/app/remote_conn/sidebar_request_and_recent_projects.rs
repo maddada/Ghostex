@@ -1,8 +1,16 @@
 use gpui::ClipboardItem;
 
-use crate::app::helpers::*;
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::board_gxserver::projects_and_previous_sessions::*;
+use crate::app::helpers::os_cli::notifications::*;
+use crate::app::helpers::project::project_settings::*;
+use crate::app::helpers::remote::attach::*;
+use crate::app::helpers::remote::config::*;
+use crate::app::helpers::remote::sidebar_bridge::request_allowlist::*;
+use crate::app::helpers::sidebar::native_action_exec::*;
+use crate::app::helpers::sidebar::native_action_types::*;
+use crate::app::model::runtime_state::*;
+use crate::app::model::sidebar_bridge_messages::*;
 
 impl GhostexGpuiApp {
     pub(crate) fn gpui_remote_gxserver_request_target(

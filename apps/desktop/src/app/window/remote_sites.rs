@@ -2,8 +2,18 @@
 //! User: name the native globe dropdown Dev servers and move the local servers here from Resources, with this computer always first, followed by remote computers with page titles and favicons.
 //! Its proportions now match Resources exactly through resources_style.rs, superseding the HTML mockup sizing.
 use super::resources_style::*;
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::consts::*;
+use crate::app::core::*;
+use crate::app::helpers::browser::*;
+use crate::app::helpers::chrome_palette::*;
+use crate::app::helpers::dev_servers::*;
+use crate::app::helpers::os_cli::notifications::*;
+use crate::app::helpers::remote::browser_sites::*;
+use crate::app::helpers::remote::config::*;
+use crate::app::helpers::remote::tunnel_and_auth::*;
+use crate::app::window::titlebar_panels::*;
+use crate::prelude::*;
+use crate::shared_settings;
 use futures::{FutureExt as _, StreamExt as _};
 use gpui::img;
 use std::sync::atomic::{AtomicBool, Ordering};

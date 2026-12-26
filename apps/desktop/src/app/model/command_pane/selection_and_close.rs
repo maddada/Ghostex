@@ -1,5 +1,7 @@
-use super::*;
-use crate::*;
+use crate::app::actions::*;
+use crate::app::model::command_pane::state::*;
+use crate::app::model::command_pane_ids::*;
+use crate::app::model::command_terminal_session::*;
 
 impl CommandPaneModel {
     pub(crate) fn set_focused_group_for_selected_owner(&mut self, group_id: CommandPaneGroupId) {

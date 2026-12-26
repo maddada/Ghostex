@@ -473,6 +473,14 @@ pub(super) fn approve_there(name: &str, pin: &str) -> String {
     )
 }
 
+/// [`approve_there`] beside the code in its boxes.
+pub(super) fn approve_there_shown(name: &str) -> String {
+    ghostex_i18n::tr_args(
+        "Press Approve on {name} if it shows this PIN.",
+        &[("name", name)],
+    )
+}
+
 /// What to do while this app's ask waits on `target`'s computer, with the PIN its card shows.
 pub(super) fn waiting(
     target: Option<&GpuiRemoteGxserverRequestTarget>,

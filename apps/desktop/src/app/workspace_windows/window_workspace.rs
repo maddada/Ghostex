@@ -21,9 +21,11 @@ use serde_json::{Map, Value, json};
 use super::open::{WorkspaceWindowStart, open_new_workspace_window_on};
 use super::registry::WORKSPACE_WINDOWS;
 use super::slots::workspace_window_state_path;
+use crate::app::core::*;
 use crate::app::gx_store::WorkspacePlace;
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::helpers::project::contract_and_paths::*;
+use crate::app::window::agent_update_password_modal::*;
+use crate::prelude::*;
 
 fn window_workspace_path(slot: u32) -> PathBuf {
     workspace_window_state_path(
