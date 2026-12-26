@@ -70,7 +70,7 @@ pub use hotkeys::{
 pub use intros::page_intro;
 pub use json::{Json, ToJson, J};
 pub use layout::{general_group, general_navigation, GeneralGroup, NavItem, GENERAL_GROUPS};
-pub use pages::{devices_page_title, DEVICES_PAGES};
+pub use pages::{devices_page_title, DEVICES_PAGES, FLOW_BACK_FORWARD, FLOW_PAGE};
 pub use pages_list::{is_settings_page, settings_page, OLD_SETTINGS_PAGES, SETTINGS_PAGES};
 pub use rows::{Page, RuntimeOptions, Section, SettingOption, SettingRow};
 

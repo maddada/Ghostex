@@ -27,6 +27,11 @@ pub const NAVIGATION_HISTORY_NAVIGATE_ENDPOINT: &str = "/api/navigateHistory";
 pub const NAVIGATION_HISTORY_SCOPE_GPUI: &str = "gpui-desktop";
 /// Ghostex Flow's trail, so its chats are no stops of Classic's.
 pub const NAVIGATION_HISTORY_SCOPE_FLOW: &str = "gpui-desktop-flow";
+/// How the `session_id` of a stop starts that is a web page of Flow and no session. The tab's id
+/// follows. A walk that goes past them names this as `skipSessionPrefix`.
+pub const NAVIGATION_PAGE_STOP: &str = "flow-page:";
+/// The same for a pane of Flow with a view: Files, Changes, VS Code, an extension.
+pub const NAVIGATION_VIEW_STOP: &str = "flow-view:";
 /// How long a changed stop waits before it is sent, so a burst of focus changes is one visit.
 pub const NAVIGATION_VISIT_DEBOUNCE_MS: u64 = 150;
 /// How long a Back or Forward target stays authoritative while it activates.
@@ -195,9 +200,13 @@ struct Settle {
 
 /// The key of a stop whose focus can come back after the user left it: a session on another
 /// computer, which its attach selects again when it completes. A session of this computer cannot,
-/// since its attach checks it is still the selected one (`gx_store_selection_names_local_session`).
+/// since its attach checks it is still the selected one (`gx_store_selection_names_local_session`),
+/// nor can a web page or view, which attaches nothing.
 fn late_focus_key(entry: &NavigationHistoryEntry) -> Option<String> {
-    entry.project_id.starts_with("remote:").then(|| entry.key())
+    let pane = entry.session_id.as_deref().is_some_and(|stop| {
+        stop.starts_with(NAVIGATION_PAGE_STOP) || stop.starts_with(NAVIGATION_VIEW_STOP)
+    });
+    (entry.project_id.starts_with("remote:") && !pane).then(|| entry.key())
 }
 
 /// The controller's bookkeeping, without the timer or the calls.

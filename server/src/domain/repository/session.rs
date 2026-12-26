@@ -68,6 +68,7 @@ pub(crate) fn running_sessions_index_stamp(db: &rusqlite::Connection) -> (i64, O
     .unwrap_or((0, None))
 }
 
+use crate::domain::repository::kept_session::{list_kept_sessions, Listed};
 use crate::domain::repository::project::MAX_ID_GENERATION_ATTEMPTS;
 use crate::domain::{
     insert_optional_string, merge_session_update, normalize_create_agent_session_params,
@@ -850,6 +851,9 @@ impl<'a> DomainRepository<'a> {
     /// so SQLite can use it. The `+` keeps the planner off the lifecycle index for `stopped`, which
     /// would visit all 10,000+ stopped rows.
     pub fn list_presentation_sessions(&self) -> DomainResult<Vec<Value>> {
+        if let Some(sessions) = self.kept_sessions(Listed::Presented) {
+            return sessions;
+        }
         let mut statement = self
             .db
             .prepare_cached(
@@ -942,6 +946,11 @@ impl<'a> DomainRepository<'a> {
         &self,
         project_id: Option<&str>,
     ) -> DomainResult<Vec<Value>> {
+        if project_id.is_none() {
+            if let Some(sessions) = self.kept_sessions(Listed::Live) {
+                return sessions;
+            }
+        }
         let rows = if let Some(project_id) = project_id {
             let mut statement = self
                 .db
@@ -1014,158 +1023,43 @@ impl<'a> DomainRepository<'a> {
     }
 
     /// The `running` sessions as `list_sessions_with_lifecycle_state("running")` lists them,
-    /// shared: parsed once and reused while their stored rows are unchanged.
+    /// shared: the same list as last time while none of their rows was written.
     ///
-    /// CDXC:SessionStatus 2026-11-12 WHY:
-    /// Seven background loops (title sync every 1 s, async questions 2 s, self-heal 3 s, fleet status 5 s, stall and open questions 10 s, hookless activity 2 s) each read every running row and parsed its six JSON columns, about 130 full rebuilds a minute on an idle Mac, and that JSON churn was much of gxserver's CPU and freed-page growth. Each call now hashes the stored rows (no JSON parsing) and returns the parsed list from the last call when the hash is unchanged, so a change to any column of any running row, or a row starting or stopping, is seen on the next call as before.
-    ///
-    /// CDXC:SessionStatus 2026-12-26 WHY:
-    /// With 45+ active agents writing every second, two costs remained: (1) idle ticks still ran
-    /// `SELECT *` over all running rows even when neither `sessions_write_generation()` nor
-    /// `DbFileStamp` had moved; (2) when 1 of 50 running rows changed, the whole-table fingerprint
-    /// missed and ran a second `SELECT *` that re-parsed all 300 JSON columns of all 50 rows. Now
-    /// an unchanged `(sessions_write_generation, DbFileStamp)` fast-paths with zero SQLite reads,
-    /// and a dirty read does a single `SELECT *` that hashes each row individually and reuses the
-    /// cached parsed `Value` for untouched rows.
+    /// CDXC:SessionStatus 2026-12-27 WHY:
+    /// Seven background loops (title sync every 1 s, async questions 2 s, self-heal 3 s, fleet status 5 s, stall and open questions 10 s, hookless activity 2 s) ask for this list, and parsing every running row's JSON for each was much of gxserver's CPU. The parsed chats come from `kept_session`, so a change to any column of a running row, or a row starting or stopping, is seen on the next call.
     pub fn running_sessions(&self) -> DomainResult<std::sync::Arc<Vec<Value>>> {
-        use rusqlite::types::ValueRef;
-        use std::collections::HashMap;
-        use std::hash::{Hash, Hasher};
-        use std::sync::{Arc, Mutex, OnceLock};
-
-        struct Snapshot {
-            database: String,
-            server_id: String,
-            fast_path: Option<(u64, crate::presentation::DbFileStamp)>,
-            row_hashes: HashMap<(String, String), (u64, usize)>,
-            sessions: Arc<Vec<Value>>,
-        }
-        static SNAPSHOT: OnceLock<Mutex<Option<Snapshot>>> = OnceLock::new();
-        let snapshot = SNAPSHOT.get_or_init(|| Mutex::new(None));
-        let database = self.db.path().unwrap_or_default().to_string();
-        let can_fast_path = !database.is_empty() && self.db.is_autocommit();
-        let active_before = sessions_active_writers();
-        let write_gen = sessions_write_generation();
-        let db_stamp = if can_fast_path {
-            Some(crate::presentation::DbFileStamp::read(&database))
-        } else {
-            None
+        use std::sync::{Arc, Mutex};
+        /// The chats the list was made of, and the list.
+        type Made = (Vec<Arc<Value>>, Arc<Vec<Value>>);
+        static LAST: Mutex<Option<Made>> = Mutex::new(None);
+        let Some(chats) = list_kept_sessions(self.db, &self.server_id, Listed::Running) else {
+            return self
+                .read_sessions_with_lifecycle_state("running")
+                .map(Arc::new);
         };
-        let previous = if let Ok(held) = snapshot.lock() {
-            if let Some(held) = held
-                .as_ref()
-                .filter(|held| held.database == database && held.server_id == self.server_id)
+        let chats = chats?;
+        let mut last = LAST.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some((made_of, list)) = last.as_ref() {
+            if made_of.len() == chats.len()
+                && made_of.iter().zip(&chats).all(|(a, b)| Arc::ptr_eq(a, b))
             {
-                if can_fast_path
-                    && active_before == 0
-                    && held.fast_path.as_ref().is_some_and(|(cached_gen, stamp)| {
-                        *cached_gen == write_gen && db_stamp.as_ref() == Some(stamp)
-                    })
-                {
-                    return Ok(Arc::clone(&held.sessions));
-                }
-                Some((held.row_hashes.clone(), Arc::clone(&held.sessions)))
-            } else {
-                None
+                return Ok(Arc::clone(list));
             }
-        } else {
-            None
-        };
+        }
+        let list = Arc::new(chats.iter().map(|chat| chat.as_ref().clone()).collect());
+        *last = Some((chats, Arc::clone(&list)));
+        Ok(list)
+    }
 
-        let mut statement = self
-            .db
-            .prepare_cached(
-                "SELECT * FROM sessions WHERE lifecycleState = 'running' ORDER BY updatedAt DESC, projectId ASC, sessionId ASC",
-            )
-            .map_err(sql_error)?;
-        let columns = statement.column_count();
-        let mut rows = statement.query([]).map_err(sql_error)?;
-        let mut parsed_sessions = Vec::new();
-        let mut next_row_hashes = HashMap::new();
-        let mut any_row_changed = previous.is_none();
-        let mut row_index = 0usize;
-        while let Some(row) = rows.next().map_err(sql_error)? {
-            let mut hasher = std::collections::hash_map::DefaultHasher::new();
-            for index in 0..columns {
-                match row.get_ref(index).map_err(sql_error)? {
-                    ValueRef::Null => 0_u8.hash(&mut hasher),
-                    ValueRef::Integer(value) => (1_u8, value).hash(&mut hasher),
-                    ValueRef::Real(value) => (2_u8, value.to_bits()).hash(&mut hasher),
-                    ValueRef::Text(bytes) => (3_u8, bytes).hash(&mut hasher),
-                    ValueRef::Blob(bytes) => (4_u8, bytes).hash(&mut hasher),
-                }
-            }
-            let row_hash = hasher.finish();
-            let project_id: String = row.get("projectId").map_err(sql_error)?;
-            let session_id: String = row.get("sessionId").map_err(sql_error)?;
-            let key = (project_id, session_id);
-            let reused = previous.as_ref().and_then(|(prev_hashes, prev_sessions)| {
-                let &(prev_hash, prev_idx) = prev_hashes.get(&key)?;
-                if prev_hash == row_hash {
-                    if prev_idx != row_index {
-                        any_row_changed = true;
-                    }
-                    prev_sessions.get(prev_idx).cloned()
-                } else {
-                    None
-                }
-            });
-            let value = match reused {
-                Some(existing) => existing,
-                None => {
-                    any_row_changed = true;
-                    let sql_row = session_row_from_sql(row).map_err(sql_error)?;
-                    session_from_row(&self.server_id, sql_row)?
-                }
-            };
-            next_row_hashes.insert(key, (row_hash, row_index));
-            parsed_sessions.push(value);
-            row_index += 1;
-        }
-        let sessions = match &previous {
-            Some((_, prev_sessions))
-                if !any_row_changed && prev_sessions.len() == parsed_sessions.len() =>
-            {
-                Arc::clone(prev_sessions)
-            }
-            _ => Arc::new(parsed_sessions),
-        };
-        let fast_path = if can_fast_path
-            && active_before == 0
-            && sessions_active_writers() == 0
-            && sessions_write_generation() == write_gen
-        {
-            db_stamp
-                .filter(|before| crate::presentation::DbFileStamp::read(&database) == *before)
-                .map(|stamp| (write_gen, stamp))
-        } else {
-            None
-        };
-        // Row hashes are content-addressed over every SQL column, so saving `(row_hashes, sessions)`
-        // stays safe even when a concurrent write happened during the read (leaving `fast_path:
-        // None` so the next call still queries SQLite instead of skipping it).
-        if self.db.is_autocommit() {
-            if let Ok(mut held) = snapshot.lock() {
-                let newer_fast_path = held.as_ref().is_some_and(|prev| {
-                    prev.database == database
-                        && prev.server_id == self.server_id
-                        && prev
-                            .fast_path
-                            .as_ref()
-                            .is_some_and(|(prev_gen, _)| *prev_gen > write_gen)
-                });
-                if !newer_fast_path {
-                    *held = Some(Snapshot {
-                        database,
-                        server_id: self.server_id.clone(),
-                        fast_path,
-                        row_hashes: next_row_hashes,
-                        sessions: Arc::clone(&sessions),
-                    });
-                }
-            }
-        }
-        Ok(sessions)
+    /// A list from the chats kept in memory; `None` when it has to be read here.
+    fn kept_sessions(&self, listed: Listed) -> Option<DomainResult<Vec<Value>>> {
+        let sessions = list_kept_sessions(self.db, &self.server_id, listed)?;
+        Some(sessions.map(|sessions| {
+            sessions
+                .iter()
+                .map(|session| session.as_ref().clone())
+                .collect()
+        }))
     }
 
     fn read_sessions_with_lifecycle_state(

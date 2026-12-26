@@ -1,42 +1,52 @@
-//! The Hotkeys page's Swipe and scroll group: which keys are held to move around Flow, along a lane
-//! with a mouse wheel, and between Spaces (packages/settings-catalog/src/swipe_keys.rs). Two rows
-//! never get the same keys: the one asked for them says who has them and keeps its own.
-use super::super::super::super::native_modal_kit::{NoticeAction, bind_press};
-use super::super::super::catalog::{section_def, settings_catalog};
-use super::super::super::fields::{
-    PageAction, RowCardTone, RowSpec, row_card, select_field, with_row_card,
+//! The rows that pick the keys held to swipe or turn a mouse wheel (packages/settings-catalog/src/swipe_keys.rs):
+//! the Hotkeys page's Swipe and scroll group and the Flow page's Moving around group. No two of
+//! them get the same keys, on whichever page they are: the one asked for them says who has them and
+//! keeps its own.
+use super::super::super::native_modal_kit::{NoticeAction, bind_press};
+use super::super::catalog::{section_def, settings_catalog};
+use super::super::fields::{
+    PageAction, RowCardTone, RowSpec, SettingsPage, row_card, select_field, with_row_card,
 };
-use super::super::super::palette::SettingsPalette;
-use super::super::super::search::{SectionSearch, should_show_setting};
-use super::HotkeysTab;
+use super::super::palette::SettingsPalette;
+use super::super::search::{SectionSearch, should_show_setting};
 use ghostex_settings_catalog::key_icons::is_key_word;
+use ghostex_settings_catalog::rows::Section;
 use ghostex_settings_catalog::{Platform, hotkey_label, swipe_keys};
 use gpui::{AnyElement, Context, Window};
 use serde_json::{Value, json};
 use std::rc::Rc;
 
 /// The keys a row was asked to take, and the row that has them.
-pub(super) struct Refused {
+pub(crate) struct Refused {
     key: &'static str,
     value: String,
     taken_by: &'static str,
 }
 
-impl HotkeysTab {
-    /// The rows a search and the switches of Flow and Spaces leave (`hidden`).
-    pub(super) fn swipe_rows(
+/// A Settings page with rows of these keys.
+pub(crate) trait SwipeKeysPage: SettingsPage {
+    fn refused_swipe_keys(&mut self) -> &mut Option<Refused>;
+
+    /// The rows of `group` a search and the switches of Flow and Spaces leave (`hidden`).
+    fn swipe_rows(
         &mut self,
+        group: &Section,
         p: &SettingsPalette,
         result: &SectionSearch,
         hidden: &[&'static str],
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        let values = self.store.read(cx).values();
+        let values = self.settings_store().read(cx).values();
         let platform = Platform::current();
         let mut rows = Vec::new();
-        let group = section_def(&swipe_keys::group(platform));
-        for (key, row) in swipe_keys::SETTING_KEYS.into_iter().zip(group.settings) {
+        for row in section_def(group).settings {
+            let Some(key) = swipe_keys::SETTING_KEYS
+                .into_iter()
+                .find(|key| *key == row.key)
+            else {
+                continue;
+            };
             if hidden.contains(&key) || !should_show_setting(result, key, None) {
                 continue;
             }
@@ -44,9 +54,7 @@ impl HotkeysTab {
                 .description(row.subtitle)
                 .keyed(&values, key);
             let reset: PageAction<Self> = Rc::new(move |page, _window, cx| {
-                let default = settings_catalog().default_value(key);
-                let default = default.and_then(Value::as_str).unwrap_or_default();
-                page.take_swipe_keys(key, default.to_string(), cx);
+                page.reset_swipe_keys(key, cx);
             });
             // Each choice is its icons, then the keys in words, unless the icons are the words already.
             let mut options = row.options;
@@ -73,7 +81,7 @@ impl HotkeysTab {
                 window,
                 cx,
             );
-            let refused = self.refused_swipe_keys.as_ref();
+            let refused = self.refused_swipe_keys().as_ref();
             let card = refused.filter(|refused| refused.key == key).map(|refused| {
                 row_card(
                     "swipe-keys-taken",
@@ -88,7 +96,7 @@ impl HotkeysTab {
                 .action(NoticeAction::secondary(
                     "Dismiss",
                     bind_press(cx, |page: &mut Self, _window, cx| {
-                        page.refused_swipe_keys = None;
+                        *page.refused_swipe_keys() = None;
                         cx.notify();
                     }),
                 ))
@@ -101,7 +109,7 @@ impl HotkeysTab {
 
     fn take_swipe_keys(&mut self, key: &'static str, value: String, cx: &mut Context<Self>) {
         let (values, hidden) = {
-            let store = self.store.read(cx);
+            let store = self.settings_store().read(cx);
             (store.values(), store.general_search().hidden_keys.clone())
         };
         let taken_by = swipe_keys::taken_by(
@@ -111,25 +119,23 @@ impl HotkeysTab {
             |other| !hidden.contains(&other),
             |other| Some(values.string(other)),
         );
-        self.refused_swipe_keys = taken_by.map(|taken_by| Refused {
+        let free = taken_by.is_none();
+        *self.refused_swipe_keys() = taken_by.map(|taken_by| Refused {
             key,
             value: value.clone(),
             taken_by,
         });
-        if self.refused_swipe_keys.is_none() {
-            self.store
-                .update(cx, |store, cx| store.update_setting(key, json!(value), cx));
+        if free {
+            let store = self.settings_store().clone();
+            store.update(cx, |store, cx| store.update_setting(key, json!(value), cx));
         }
         cx.notify();
     }
 
-    /// Reset Hotkeys puts these back too.
-    pub(super) fn reset_swipe_keys(&mut self, cx: &mut Context<Self>) {
-        self.refused_swipe_keys = None;
-        self.store.update(cx, |store, cx| {
-            for key in swipe_keys::SETTING_KEYS {
-                store.reset_setting(key, cx);
-            }
-        });
+    /// Puts `key` back to its default, unless another row holds those keys now.
+    fn reset_swipe_keys(&mut self, key: &'static str, cx: &mut Context<Self>) {
+        let default = settings_catalog().default_value(key);
+        let default = default.and_then(Value::as_str).unwrap_or_default();
+        self.take_swipe_keys(key, default.to_string(), cx);
     }
 }
