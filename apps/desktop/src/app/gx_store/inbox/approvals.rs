@@ -10,6 +10,11 @@ pub(super) fn is_approval(command: &Value) -> bool {
     command["type"] == "approvalRequest"
 }
 
+/// Whether a row's id is one of these (`approval_row_id` in gxserver).
+pub(super) fn is_item(id: &str) -> bool {
+    id.starts_with("approval-request:")
+}
+
 /// Puts those answers where every view of the list looks for a row's answers. A page in a browser
 /// can't give them, so its row says where to.
 pub(super) fn offer(list: &mut Value) {
@@ -32,7 +37,8 @@ pub(super) fn offer(list: &mut Value) {
 }
 
 impl GhostexGpuiApp {
-    /// Gives such an answer. The row is back in the list if it did not go through.
+    /// Gives such an answer. The row is back in the list if it did not go through; one that did
+    /// stays away until its computer lists it no more ([`super::InboxHost::hold`]).
     #[cfg(not(ghostex_web))]
     pub(super) fn gx_store_answer_approval(
         &mut self,
@@ -67,12 +73,14 @@ impl GhostexGpuiApp {
         let deny = command["approve"] != true;
         let decided = self.owner_security_decision(&request, deny, machine.remote_id(), cx);
         cx.spawn(async move |this, cx| {
-            decided.await;
+            let taken = decided.await;
             let _ = this.update(cx, |this, cx| {
-                this.gx_store
-                    .inbox
-                    .leaving
-                    .retain(|leaving| *leaving != item);
+                if !taken {
+                    this.gx_store
+                        .inbox
+                        .leaving
+                        .retain(|leaving| *leaving != item);
+                }
                 this.gx_store_read_inbox(machine, super::RETRY_FIRST, true, cx);
             });
         })

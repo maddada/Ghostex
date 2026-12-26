@@ -459,6 +459,10 @@ pub fn wait_for_approval(
             "approved" => return Ok(id),
             // gxserver made the change as it was approved.
             "consumed" if made_on_approval => return Ok(id),
+            // The user allowed it another way, such as a higher limit set in Settings.
+            "expired" if read.pointer("/result/request/notNeeded") == Some(&Value::Bool(true)) => {
+                return Ok(id)
+            }
             "denied" if executor_setup => {
                 return Err(CliError::Other(
                     "The Executor request was denied or cancelled.".into(),

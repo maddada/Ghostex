@@ -79,6 +79,10 @@ const NOTICES: &[&[&str]] = &[
         "any held reports follow.",
     ],
     &["Ghostex: no new output from you for ", "or carry on."],
+    // What the user answered to an agent's own ask (server/src/owner_asks/tell.rs).
+    &["Ghostex: the user said yes to \"", ""],
+    &["Ghostex: the user said no to \"", ""],
+    &["Ghostex: the user raised the cloud box limit, so \"", ""],
     &[
         "Ghostex: your background job looks finished",
         "read its result and carry on.",

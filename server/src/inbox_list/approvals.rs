@@ -1,5 +1,5 @@
-//! What an agent asks gxserver itself for (a higher daily limit of the cloud boxes) as rows of its
-//! project.
+//! What an agent asks gxserver itself for (a higher daily limit of the cloud boxes) as rows of the
+//! project whose chat has it in its Inbox (owner_asks/).
 //!
 //! CDXC:Inbox 2026-12-25 DECISION:
 //! User, on the daily limit of the cloud boxes: "allow agent to show me a ping to change it if needed
@@ -12,55 +12,53 @@
 
 use std::collections::HashMap;
 
-use ghostex_gx_protocol::approval::ApprovalRequest;
 use serde_json::{json, Value};
 
+use crate::owner_asks::{self, Home, OwnerAsk};
 use crate::server::AppState;
 
-/// By project, newest last. One a terminal asked for has no project and stays a card.
+/// By project. One a terminal asked for has no chat and stays a card.
 pub(super) fn rows(state: &AppState) -> HashMap<String, Vec<Value>> {
     let mut rows = HashMap::<String, Vec<Value>>::new();
-    for request in state
-        .security
-        .approvals
-        .list_pending(crate::security::now_ms())
-    {
-        if !request.action.is_made_on_approval() {
-            continue;
-        }
-        if let Some(project_id) = request.requested_by.project_id.clone() {
-            rows.entry(project_id).or_default().push(row(&request));
+    for ask in owner_asks::waiting() {
+        // Threads of two coordinators may wait for the same: it is one question, listed once.
+        if let Some(home) = ask.homes.first() {
+            rows.entry(home.chat.0.clone())
+                .or_default()
+                .push(row(state, &ask, home));
         }
     }
     rows
 }
 
-fn row(request: &ApprovalRequest) -> Value {
-    let command =
-        |approve: bool| json!({ "type": "approvalRequest", "id": request.id, "approve": approve });
-    let mut answers = vec![json!({
-        "label": request.approve_label.as_deref().unwrap_or("Approve"),
-        "tone": "primary",
-        "command": command(true),
-    })];
-    for choice in &request.choices {
-        let mut command = command(true);
-        command["choice"] = json!(choice.id);
-        answers.push(json!({ "label": choice.label, "command": command }));
+/// How such a row is called in the list and in the alert about it.
+pub(crate) fn row_id(request_id: &str) -> String {
+    format!("approval-request:{request_id}")
+}
+
+fn row(state: &AppState, ask: &OwnerAsk, home: &Home) -> Value {
+    let request = &ask.request;
+    let chat = crate::switch_requests::lookup_session(state, &home.chat.0, &home.chat.1)
+        .map(|session| crate::coordinators::session_title_of(&session))
+        .unwrap_or_default();
+    let mut threads: Vec<&str> = (ask.homes.iter())
+        .flat_map(|home| home.threads.iter().map(String::as_str))
+        .collect();
+    if threads.is_empty() {
+        threads.push(&chat);
     }
-    answers.push(json!({ "label": "Deny", "command": command(false) }));
     json!({
-        "id": format!("approval-request:{}", request.id),
-        "sessionId": request.requested_by.session_id,
+        "id": row_id(&request.id),
+        "sessionId": home.chat.1,
         "kind": "approval",
         "title": request.summary,
-        "from": format!("Approval from {}", request.requested_by.label),
-        "chat": request.requested_by.label,
+        "from": format!("Blocked in {}", threads.join(", ")),
+        "chat": chat,
         "at": request.created_at_ms,
         "unread": true,
         "urgent": true,
         "detail": request.detail,
-        "ownerAnswers": answers,
+        "ownerAnswers": owner_asks::answers(request),
         "approvalRequest": request,
     })
 }
