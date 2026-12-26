@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Close the Hey Ghostex pill, and turn it on again with one click.** Point at the pill at the screen's edge and press its ×: Hey Ghostex goes off, with Undo for a few seconds. The microphone in the rail on the left turns it on and off. The pill is only a microphone now, and in dark mode it is dark glass.
 - **Allow and Deny work from the Inbox again.** In the full Inbox and on the phone, answering an agent that wanted to run a command said "Your answer didn't go through" in 14.2.0. In the chat it worked.
 - **What Autopilot holds back comes to your Inbox.** A step it won't allow by itself keeps its card for 30 minutes, then the agent goes on with the rest. The step stands first in your Inbox, under Urgent, whichever chat, project or computer it is from: **Allow it now**, or **Leave it out**. Before, it was refused and you had to find out yourself.
 - **Every item in the Inbox is one line.** A request for permission says in a few words what it is about ("Run: git push"). **Allow** and **Deny** stand on its line, under each other from line to line, with the three dots at the far right. Click the line for its card with all of it and every answer. Short answers stand side by side there.

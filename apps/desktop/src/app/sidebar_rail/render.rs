@@ -72,6 +72,21 @@ pub(super) fn rail_button_artwork(face: &RailButtonFace, color: Hsla) -> AnyElem
 
 /// The face of rail item `key`.
 fn rail_item_face(key: &'static str) -> RailButtonFace {
+    #[cfg(not(ghostex_web))]
+    if key == crate::app::hey_ghostex::rail::RAIL_KEY {
+        use crate::app::hey_ghostex::rail::{Now, now};
+        let now = now();
+        return RailButtonFace {
+            label: now.label().to_string(),
+            icon: gpui::SharedString::new_static(if now == Now::Listens {
+                "titlebar/microphone.svg"
+            } else {
+                "titlebar/microphone-off.svg"
+            }),
+            icon_size: RAIL_ICON,
+            image: None,
+        };
+    }
     RailButtonFace {
         label: rail_item(key).map_or(key, |item| item.label).to_string(),
         icon: gpui::SharedString::new_static(rail_item_icon(key)),
@@ -971,7 +986,12 @@ impl GhostexGpuiApp {
             Some(hotkey) => titlebar_tooltip_label(&name, hotkey).to_string(),
             None => name,
         };
-        let color = if look.on {
+        let color = if key == "heyGhostex" {
+            // Off or paused: the microphone is closed.
+            appearance
+                .chrome_icon
+                .opacity(if look.on { 1.0 } else { 0.6 })
+        } else if look.on {
             appearance.foreground
         } else {
             appearance.chrome_icon

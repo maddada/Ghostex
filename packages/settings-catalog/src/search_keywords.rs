@@ -414,6 +414,11 @@ pub fn section_search_keywords(section_id: &str) -> &'static [&'static str] {
             "always listening",
             "hands free",
             "voice command",
+            "pill",
+            "screen edge",
+            "microphone icon",
+            "hide",
+            "close",
         ],
         _ => &[],
     }

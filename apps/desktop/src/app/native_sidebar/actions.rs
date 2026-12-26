@@ -239,6 +239,12 @@ impl GhostexGpuiApp {
             self.connect_for_full_access(cx);
             return;
         }
+        // The menu of the rail's Hey Ghostex button.
+        #[cfg(not(ghostex_web))]
+        if self.run_hey_ghostex_command(&command, cx) {
+            self.dismiss_native_sidebar_menu(cx);
+            return;
+        }
         if command["type"] == "remoteScreenSettings" {
             self.route_remote(
                 crate::app::window::settings_modal::SettingsOpenRequest {

@@ -1,33 +1,38 @@
-//! The tab at the screen's edge: there while Hey Ghostex is on, so the user always sees that the
-//! microphone is open.
+//! The pill ("tab" in code) at the screen's edge: there while Hey Ghostex is on, so the user always
+//! sees that the microphone is open. `tab_look.rs` draws it.
 //!
 //! CDXC:HeyGhostex 2026-12-24 DECISION: User picked "Tab at the screen edge" (Q2474): a small tab that can be dragged to any height, the same on every computer; a click pauses listening.
+//!
+//! CDXC:HeyGhostex 2026-12-27 DECISION: User: "please let me close the hey ghostex pill on the side of screen". Picked on the Live page: a × on it while the mouse is on it (Q3109), which turns Hey Ghostex off until the user turns it on again (Q3110); a note with Undo stays for six seconds. The rail has its button (`rail.rs`).
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use gpui::prelude::*;
 use gpui::{
-    Bounds, Context, DispatchPhase, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    Pixels, Point, Subscription, WeakEntity, Window, WindowBackgroundAppearance, canvas, div,
-    point, px, rgb, size,
+    AppContext as _, Bounds, Context, Font, Pixels, Point, TextRun, WindowBackgroundAppearance,
+    WindowTextSystem, point, px, size,
 };
 
-use super::floating::{Floating, TITLE, watch};
-use super::picture::INK;
+use super::floating::{Floating, TITLE};
 use super::screens;
+use super::tab_look::{self, TabView};
 use crate::GhostexGpuiApp;
-use crate::app::ghostex_capture::glass::SolidPalette;
 use crate::app::ghostex_capture::placement::Screen;
-use crate::app::ghostex_capture::platform;
+use crate::app::ghostex_capture::{grab, platform};
+use crate::app::helpers::{
+    FrozenGlass, chrome_uses_light_appearance, frosted_surface_blur, window_glass_active,
+};
 
-const WIDTH: f32 = 24.0;
-const HEIGHT: f32 = 52.0;
-const RADIUS: f32 = 10.0;
 /// A press that moves less is a click.
 const DRAG: f32 = 4.0;
-/// Beside a hovered tab: what it is doing.
-const LABEL_MOST: f32 = 340.0;
+/// Beside it while the mouse is on it: what it is doing.
+const WIDE_MOST: f32 = 400.0;
 const HOVER_LEAVE: Duration = Duration::from_millis(250);
+const OPENS_FOR: Duration = Duration::from_millis(180);
+/// It opens without its glass when the picture takes longer.
+const GLASS_WITHIN: Duration = Duration::from_millis(120);
+/// How long the note with Undo stays, and how soon it looks again while the mouse is on it.
+const NOTE_FOR: Duration = Duration::from_secs(6);
+const NOTE_AGAIN: Duration = Duration::from_secs(1);
 
 #[derive(Default)]
 pub(super) struct Tab {
@@ -35,10 +40,61 @@ pub(super) struct Tab {
     opening: bool,
     hidden: bool,
     press: Option<Press>,
-    hovered: bool,
+    pub(super) hovered: bool,
     /// Counts the hovers, so an old one's end doesn't close a new one.
     hovers: u64,
-    on_left: bool,
+    pub(super) on_left: bool,
+    /// Hey Ghostex was just turned off: it says so, with Undo.
+    pub(super) note: bool,
+    /// Counts the notes, as `hovers`.
+    notes: u64,
+    /// The mouse is on its ×.
+    pub(super) over_close: bool,
+    /// The window has the size of the open pill.
+    wide: bool,
+    /// Its way open or shut.
+    slide: Slide,
+    /// What is behind the open pill, on Linux.
+    pub(super) glass: Option<FrozenGlass>,
+}
+
+/// From how far open to how far, and since when.
+#[derive(Clone, Copy, Default)]
+struct Slide {
+    from: f32,
+    to: f32,
+    since: Option<Instant>,
+}
+
+impl Slide {
+    /// How far open it is now, and whether it still moves.
+    fn now(&self) -> (f32, bool) {
+        let gone = self.since.map_or(1.0, |since| {
+            (since.elapsed().as_secs_f32() / OPENS_FOR.as_secs_f32()).min(1.0)
+        });
+        let eased = 1.0 - (1.0 - gone).powi(3);
+        (self.from + (self.to - self.from) * eased, gone < 1.0)
+    }
+
+    fn go(&mut self, to: f32, still: bool) {
+        *self = Self {
+            from: self.now().0,
+            to,
+            since: (!still).then(Instant::now),
+        };
+    }
+}
+
+impl Tab {
+    pub(super) fn open_now(&self) -> (f32, bool) {
+        self.slide.now()
+    }
+}
+
+/// What it says while it is open: one thing, and what a click does.
+pub(super) struct Says {
+    pub(super) title: String,
+    pub(super) detail: Option<&'static str>,
 }
 
 struct Press {
@@ -58,21 +114,72 @@ impl GhostexGpuiApp {
             .map_or(1.0, |window| window.scale)
     }
 
-    /// What the tab says while the mouse is on it.
-    fn hey_ghostex_status(&self) -> String {
+    pub(super) fn hey_ghostex_says(&self) -> Says {
         let hey = &self.hey_ghostex;
-        if hey.saved.paused {
-            "Paused. Click to listen again".to_string()
+        let (title, detail) = if hey.tab.note {
+            let back = if super::rail::in_view() {
+                "Turn it on in the rail"
+            } else {
+                "Turn it on in Settings > Dictation"
+            };
+            ("Hey Ghostex is off", Some(back))
+        } else if hey.saved.paused {
+            ("Paused", Some("Click to listen again"))
         } else if let Some(problem) = &hey.problem {
-            problem.clone()
+            return Says {
+                title: problem.clone(),
+                detail: None,
+            };
         } else if hey.checking {
-            "I heard something".to_string()
+            ("I heard something", None)
         } else {
-            "Listening for \u{201c}Hey Ghostex\u{201d}. Click to pause".to_string()
+            (
+                "Listening for \u{201c}Hey Ghostex\u{201d}",
+                Some("Click to pause"),
+            )
+        };
+        Says {
+            title: title.to_string(),
+            detail: if hey.tab.over_close {
+                Some("Turn it off")
+            } else {
+                detail
+            },
         }
     }
 
-    fn hey_ghostex_tab_frame(&self, screens: &[Screen]) -> Option<(Bounds<Pixels>, bool)> {
+    /// How wide the open pill is: as wide as its words.
+    fn hey_ghostex_tab_width(&self, cx: &Context<Self>) -> f32 {
+        let says = self.hey_ghostex_says();
+        let text = WindowTextSystem::new(cx.text_system().clone());
+        let wide = |words: &str, font: Font| {
+            let words = ghostex_i18n::tr(words).to_string();
+            let run = TextRun {
+                len: words.len(),
+                font,
+                color: gpui::black(),
+                background_color: None,
+                underline: None,
+                strikethrough: None,
+            };
+            let line = text.shape_line(words.into(), px(tab_look::TEXT), &[run], None);
+            f32::from(line.width)
+        };
+        let title = wide(&says.title, tab_look::font(true));
+        // The words change under the mouse, and the pill keeps its size.
+        let detail = says.detail.map_or(0.0, |detail| {
+            wide(detail, tab_look::font(false)).max(wide("Turn it off", tab_look::font(false)))
+        });
+        (tab_look::around_words(self.hey_ghostex.tab.note) + title.max(detail).ceil())
+            .min(WIDE_MOST)
+    }
+
+    fn hey_ghostex_tab_frame(
+        &self,
+        screens: &[Screen],
+        wide: bool,
+        cx: &Context<Self>,
+    ) -> Option<(Bounds<Pixels>, bool)> {
         let saved = &self.hey_ghostex.saved;
         let screen = saved
             .tab_screen
@@ -80,21 +187,23 @@ impl GhostexGpuiApp {
             .and_then(|key| screens.iter().find(|screen| screen.key == *key))
             .or_else(|| screens.first())?
             .visible;
-        let width = if self.hey_ghostex.tab.hovered {
-            (WIDTH + 24.0 + self.hey_ghostex_status().chars().count() as f32 * 6.6).min(LABEL_MOST)
+        let extent = if wide {
+            size(px(self.hey_ghostex_tab_width(cx)), px(tab_look::OPEN_HIGH))
         } else {
-            WIDTH
+            size(px(tab_look::WIDE), px(tab_look::HIGH))
         };
         let middle =
             screen.top() + screen.size.height * saved.tab_at.unwrap_or(0.44).clamp(0.0, 1.0);
-        let top = (middle - px(HEIGHT / 2.0)).clamp(screen.top(), screen.bottom() - px(HEIGHT));
+        // The open pill's height decides at the screen's ends, so it opens around its middle.
+        let half = px(tab_look::OPEN_HIGH / 2.0);
+        let middle = middle.clamp(screen.top() + half, screen.bottom() - half);
         let left = if saved.tab_left {
             screen.left()
         } else {
-            screen.right() - px(width)
+            screen.right() - extent.width
         };
         Some((
-            Bounds::new(point(left, top), size(px(width), px(HEIGHT))),
+            Bounds::new(point(left, middle - extent.height / 2.0), extent),
             saved.tab_left,
         ))
     }
@@ -108,7 +217,8 @@ impl GhostexGpuiApp {
             return;
         }
         // The scale is known once a window is open: the place is set again then.
-        let Some((frame, on_left)) = self.hey_ghostex_tab_frame(&screens::all(1.0, cx)) else {
+        let screens = screens::all(1.0, cx);
+        let Some((frame, on_left)) = self.hey_ghostex_tab_frame(&screens, false, cx) else {
             return;
         };
         self.hey_ghostex.tab.opening = true;
@@ -121,12 +231,7 @@ impl GhostexGpuiApp {
                 frame,
                 WindowBackgroundAppearance::Transparent,
                 cx,
-                move |_, cx| {
-                    cx.new(|cx| TabView {
-                        _observe: watch(&owner, cx),
-                        app: owner.clone(),
-                    })
-                },
+                move |_, cx| cx.new(|cx| TabView::new(owner, cx)),
             );
             let Some(app) = app.upgrade() else {
                 return;
@@ -150,14 +255,16 @@ impl GhostexGpuiApp {
     }
 
     pub(super) fn close_hey_ghostex_tab(&mut self, cx: &mut Context<Self>) {
-        if let Some(window) = std::mem::take(&mut self.hey_ghostex.tab).window {
+        let tab = std::mem::take(&mut self.hey_ghostex.tab);
+        if let Some(window) = tab.window {
             window.close(cx);
         }
     }
 
     pub(super) fn place_hey_ghostex_tab(&mut self, cx: &mut Context<Self>) {
         let screens = screens::all(self.hey_ghostex_scale(), cx);
-        let Some((frame, on_left)) = self.hey_ghostex_tab_frame(&screens) else {
+        let wide = self.hey_ghostex.tab.wide;
+        let Some((frame, on_left)) = self.hey_ghostex_tab_frame(&screens, wide, cx) else {
             return;
         };
         let tab = &mut self.hey_ghostex.tab;
@@ -187,8 +294,11 @@ impl GhostexGpuiApp {
         self.redraw_hey_ghostex(cx);
     }
 
-    fn hey_ghostex_tab_pressed(&mut self) {
+    pub(super) fn hey_ghostex_tab_pressed(&mut self) {
         let tab = &mut self.hey_ghostex.tab;
+        if tab.note {
+            return;
+        }
         let Some(window) = &tab.window else {
             return;
         };
@@ -199,7 +309,7 @@ impl GhostexGpuiApp {
         });
     }
 
-    fn hey_ghostex_tab_dragged(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn hey_ghostex_tab_dragged(&mut self, cx: &mut Context<Self>) {
         let tab = &mut self.hey_ghostex.tab;
         let (Some(window), Some(press)) = (tab.window.as_mut(), tab.press.as_mut()) else {
             return;
@@ -211,17 +321,29 @@ impl GhostexGpuiApp {
         if !press.dragging && f32::from(moved.x).hypot(f32::from(moved.y)) < DRAG {
             return;
         }
-        press.dragging = true;
-        window.place(Bounds::new(pointer + press.corner, window.frame.size), cx);
+        // Only the microphone goes along, held in its middle.
+        let small = size(px(tab_look::WIDE), px(tab_look::HIGH));
+        if !std::mem::replace(&mut press.dragging, true) {
+            press.corner = point(-small.width / 2.0, -small.height / 2.0);
+            tab.wide = false;
+            tab.over_close = false;
+            tab.slide.go(0.0, true);
+            if let Some(glass) = tab.glass.take() {
+                glass.forget(cx);
+            }
+        }
+        window.place(Bounds::new(pointer + press.corner, small), cx);
+        self.redraw_hey_ghostex(cx);
     }
 
-    fn hey_ghostex_tab_released(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn hey_ghostex_tab_released(&mut self, cx: &mut Context<Self>) {
         let Some(press) = self.hey_ghostex.tab.press.take() else {
             return;
         };
         if !press.dragging {
             return self.toggle_hey_ghostex_pause(cx);
         }
+        self.hey_ghostex.tab.hovered = false;
         let Some(frame) = self
             .hey_ghostex
             .tab
@@ -246,146 +368,173 @@ impl GhostexGpuiApp {
         self.redraw_hey_ghostex(cx);
     }
 
-    fn hey_ghostex_tab_hovered(&mut self, hovered: bool, cx: &mut Context<Self>) {
+    pub(super) fn hey_ghostex_tab_hovered(&mut self, hovered: bool, cx: &mut Context<Self>) {
         let tab = &mut self.hey_ghostex.tab;
         tab.hovers += 1;
         if hovered {
             tab.hovered = true;
             if tab.press.is_none() {
-                self.place_hey_ghostex_tab(cx);
+                self.widen_hey_ghostex_tab(cx);
             }
-            return self.redraw_hey_ghostex(cx);
+            return;
         }
         let hovers = tab.hovers;
         cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(HOVER_LEAVE).await;
-            let _ = this.update(cx, |app, cx| {
-                let tab = &mut app.hey_ghostex.tab;
-                if tab.hovers == hovers && tab.press.is_none() {
+            loop {
+                cx.background_executor().timer(HOVER_LEAVE).await;
+                let stays = this.update(cx, |app, cx| {
+                    let tab = &mut app.hey_ghostex.tab;
+                    if tab.hovers != hovers || tab.press.is_some() {
+                        return false;
+                    }
+                    // A click ends the hover for GPUI, until the mouse moves again.
+                    let on_it = tab.window.as_ref().is_some_and(|window| {
+                        platform::pointer(window.scale)
+                            .is_some_and(|pointer| window.frame.contains(&pointer))
+                    });
+                    if on_it {
+                        return true;
+                    }
                     tab.hovered = false;
-                    app.place_hey_ghostex_tab(cx);
-                    app.redraw_hey_ghostex(cx);
+                    tab.over_close = false;
+                    app.shut_hey_ghostex_tab(cx);
+                    false
+                });
+                if !matches!(stays, Ok(true)) {
+                    break;
                 }
+            }
+        })
+        .detach();
+    }
+
+    pub(super) fn hey_ghostex_close_hovered(&mut self, hovered: bool, cx: &mut Context<Self>) {
+        self.hey_ghostex.tab.over_close = hovered;
+        self.redraw_hey_ghostex(cx);
+    }
+
+    /// Opens it for its words.
+    ///
+    /// CDXC:HeyGhostex 2026-12-27 WHY: only macOS and Windows blur what is behind such a window by themselves. On Linux the glass is a picture of what is there, as the card's is, so it has to be taken before the pill grows over it; the small pill, which is on it, is filled with what is beside it.
+    fn widen_hey_ghostex_tab(&mut self, cx: &mut Context<Self>) {
+        if self.hey_ghostex.tab.wide {
+            return self.grow_hey_ghostex_tab(cx);
+        }
+        let scale = self.hey_ghostex_scale();
+        let screens = screens::all(scale, cx);
+        let frame = self
+            .hey_ghostex_tab_frame(&screens, true, cx)
+            .filter(|_| cfg!(target_os = "linux") && window_glass_active());
+        let Some((frame, on_left)) = frame else {
+            return self.grow_hey_ghostex_tab(cx);
+        };
+        let executor = cx.background_executor().clone();
+        let picture = executor.spawn(async move { grab::grab_area(frame, scale) });
+        cx.spawn(async move |this, cx| {
+            let late = executor.timer(GLASS_WITHIN);
+            let picture = match futures::future::select(picture, late).await {
+                futures::future::Either::Left((picture, _)) => picture,
+                futures::future::Either::Right(_) => None,
+            };
+            let _ = this.update(cx, |app, cx| {
+                let glass = picture.map(|mut picture| {
+                    let glass = FrozenGlass::clear(frame, chrome_uses_light_appearance());
+                    glass.take_in_background(frosted_surface_blur(), move || {
+                        tab_look::without_pill(&mut picture, scale, on_left);
+                        Some(super::card_window::behind(&picture, frame, frame))
+                    });
+                    glass
+                });
+                if let Some(old) = std::mem::replace(&mut app.hey_ghostex.tab.glass, glass) {
+                    old.forget(cx);
+                }
+                app.grow_hey_ghostex_tab(cx);
             });
         })
         .detach();
     }
-}
 
-pub(super) struct TabView {
-    app: WeakEntity<GhostexGpuiApp>,
-    _observe: Subscription,
-}
+    fn grow_hey_ghostex_tab(&mut self, cx: &mut Context<Self>) {
+        let still = cx.reduce_motion();
+        let tab = &mut self.hey_ghostex.tab;
+        if tab.press.is_some() || !(tab.hovered || tab.note) {
+            return;
+        }
+        tab.wide = true;
+        tab.slide.go(1.0, still);
+        self.place_hey_ghostex_tab(cx);
+        self.redraw_hey_ghostex(cx);
+    }
 
-/// Follows a held button wherever the pointer is (CDXC:GhostexCapture 2026-10-24 on `drag_tracker`
-/// in ghostex_capture/icon_window.rs).
-fn drag_tracker(app: WeakEntity<GhostexGpuiApp>) -> impl IntoElement {
-    canvas(
-        |_, _, _| (),
-        move |_, _, window, _| {
-            window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
-                if phase == DispatchPhase::Capture
-                    && event.pressed_button == Some(MouseButton::Left)
-                {
-                    let _ = app.update(cx, |app, cx| app.hey_ghostex_tab_dragged(cx));
+    /// It slides shut, and its window gets small once it has.
+    fn shut_hey_ghostex_tab(&mut self, cx: &mut Context<Self>) {
+        let still = cx.reduce_motion();
+        let tab = &mut self.hey_ghostex.tab;
+        if tab.hovered || tab.note {
+            return;
+        }
+        tab.slide.go(0.0, still);
+        self.redraw_hey_ghostex(cx);
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(OPENS_FOR).await;
+            let _ = this.update(cx, |app, cx| {
+                let tab = &mut app.hey_ghostex.tab;
+                if tab.hovered || tab.note || tab.press.is_some() || !tab.wide {
+                    return;
                 }
+                tab.wide = false;
+                if let Some(glass) = tab.glass.take() {
+                    glass.forget(cx);
+                }
+                app.place_hey_ghostex_tab(cx);
+                app.redraw_hey_ghostex(cx);
             });
-        },
-    )
-    .absolute()
-    .inset_0()
-}
+        })
+        .detach();
+    }
 
-impl Render for TabView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let c = SolidPalette::resolve();
-        let Some(owner) = self.app.upgrade() else {
-            return div().into_any_element();
-        };
-        let app = owner.read(cx);
-        let hey = &app.hey_ghostex;
-        let off = hey.saved.paused || hey.problem.is_some();
-        let color = if hey.checking {
-            rgb(INK).into()
-        } else if off {
-            c.faint
-        } else {
-            c.body
-        };
-        let microphone = if off {
-            "titlebar/microphone-off.svg"
-        } else {
-            "titlebar/microphone.svg"
-        };
-        let left = hey.tab.on_left;
-        let icons = div()
-            .flex()
-            .flex_col()
-            .flex_none()
-            .w(px(WIDTH - 1.0))
-            .items_center()
-            .gap(px(6.0))
-            .children(
-                ["titlebar/ghostex.svg", microphone]
-                    .map(|icon| gpui::svg().path(icon).size(px(14.0)).text_color(color)),
-            );
-        let label = hey.tab.hovered.then(|| {
-            div()
-                .flex_1()
-                .min_w_0()
-                .px(px(8.0))
-                .text_size(px(12.0))
-                .line_height(px(16.0))
-                .max_h(px(32.0))
-                .overflow_hidden()
-                .text_color(c.body)
-                .child(app.hey_ghostex_status())
-        });
-        let call = |act: fn(&mut GhostexGpuiApp, &mut Context<GhostexGpuiApp>)| {
-            let app = self.app.clone();
-            move |cx: &mut gpui::App| {
-                let _ = app.update(cx, |app, cx| act(app, cx));
-            }
-        };
-        let pressed = call(|app, _| app.hey_ghostex_tab_pressed());
-        let released = call(GhostexGpuiApp::hey_ghostex_tab_released);
-        let released_away = call(GhostexGpuiApp::hey_ghostex_tab_released);
-        let hovering = self.app.clone();
-        div()
-            .id("hey-ghostex-tab")
-            .size_full()
-            .relative()
-            .flex()
-            .when(!left, |tab| tab.flex_row_reverse())
-            .items_center()
-            .overflow_hidden()
-            .cursor_pointer()
-            .bg(c.surface)
-            .border_1()
-            .border_color(c.edge)
-            .map(|tab| {
-                if left {
-                    tab.border_l_0().rounded_r(px(RADIUS))
-                } else {
-                    tab.border_r_0().rounded_l(px(RADIUS))
+    /// Hey Ghostex goes off: the pill says so and offers Undo, then it goes.
+    pub(super) fn note_hey_ghostex_off(&mut self, cx: &mut Context<Self>) {
+        let tab = &mut self.hey_ghostex.tab;
+        tab.note = true;
+        tab.over_close = false;
+        tab.notes += 1;
+        let notes = tab.notes;
+        self.widen_hey_ghostex_tab(cx);
+        cx.spawn(async move |this, cx| {
+            let mut wait = NOTE_FOR;
+            loop {
+                cx.background_executor().timer(wait).await;
+                wait = NOTE_AGAIN;
+                let stays = this.update(cx, |app, cx| {
+                    let tab = &mut app.hey_ghostex.tab;
+                    if tab.notes != notes || !tab.note {
+                        return false;
+                    }
+                    if tab.hovered {
+                        return true;
+                    }
+                    app.end_hey_ghostex_note(cx);
+                    false
+                });
+                if !matches!(stays, Ok(true)) {
+                    break;
                 }
-            })
-            .on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, _, cx| {
-                pressed(cx)
-            })
-            .on_mouse_up(MouseButton::Left, move |_: &MouseUpEvent, _, cx| {
-                released(cx)
-            })
-            .on_mouse_up_out(MouseButton::Left, move |_: &MouseUpEvent, _, cx| {
-                released_away(cx)
-            })
-            .on_hover(move |hovered, _, cx| {
-                let hovered = *hovered;
-                let _ = hovering.update(cx, |app, cx| app.hey_ghostex_tab_hovered(hovered, cx));
-            })
-            .child(drag_tracker(self.app.clone()))
-            .child(icons)
-            .children(label)
-            .into_any_element()
+            }
+        })
+        .detach();
+    }
+
+    /// The note goes: with the pill, or without it when Hey Ghostex is on again.
+    pub(super) fn end_hey_ghostex_note(&mut self, cx: &mut Context<Self>) {
+        if !std::mem::replace(&mut self.hey_ghostex.tab.note, false) {
+            return;
+        }
+        if self.hey_ghostex.on {
+            self.place_hey_ghostex_tab(cx);
+            self.shut_hey_ghostex_tab(cx);
+        } else {
+            self.sync_hey_ghostex(cx);
+        }
     }
 }

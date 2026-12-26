@@ -132,6 +132,11 @@ pub const RAIL_ITEMS: &[RailItem] = &[
     // CDXC:Freefall 2026-12-15 DECISION:
     // User: "show it as a new button in the rail i can click to activate this mode (similar ui to the voice agent we already have)". Pinned by default and on saved pins once (`pin_freefall_on_saved_rail_pins` in packages/settings-catalog), drawn only while the Freefall built-in extension is on (Mac, Linux and Windows). A click turns Freefall on or off; the button stays lit while it is on.
     item("freefall", "Freefall", "Agents"),
+    // CDXC:HeyGhostex 2026-12-27 DECISION in apps/desktop/src/app/hey_ghostex/rail.rs: one click turns
+    // Hey Ghostex on or off. Pinned by default and on saved pins once
+    // (`pin_hey_ghostex_on_saved_rail_pins` in packages/settings-catalog); it stays in view for
+    // whoever has set Hey Ghostex up. A page has no such button.
+    item("heyGhostex", "Hey Ghostex", "General"),
 ];
 
 /// Pinned when `sidebarRailPins` is missing.
@@ -143,6 +148,7 @@ pub const RAIL_DEFAULT_PINS: &[&str] = &[
     "mainHub",
     "gbots",
     "agentsHub",
+    "heyGhostex",
     "allAutomations",
     "remoteScreen",
     "hermes",

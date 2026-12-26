@@ -130,6 +130,12 @@ impl GhostexGpuiApp {
                 state.available = crate::app::freefall::freefall_on();
                 state.showing = self.freefall.active();
             }
+            // CDXC:HeyGhostex 2026-12-27 in app/hey_ghostex/rail.rs: lit while it listens.
+            "heyGhostex" => {
+                state.available = crate::app::hey_ghostex::rail::supported();
+                state.showing = crate::app::hey_ghostex::rail::now()
+                    == crate::app::hey_ghostex::rail::Now::Listens;
+            }
             _ => {}
         }
         state
@@ -346,6 +352,7 @@ impl GhostexGpuiApp {
             "autopilot" => self.toggle_native_sidebar_autopilot_mode(cx),
             "voiceCall" => self.toggle_voice_agent_conversation(cx),
             "freefall" => self.toggle_freefall(cx),
+            "heyGhostex" => self.toggle_hey_ghostex_from_rail(cx),
             "usage" => self.toggle_usage_takeover(cx),
             "storage" => self.toggle_takeover_page(TakeoverPage::Storage, window, cx),
             "mediaGen" => self.toggle_takeover_page(TakeoverPage::MediaGen, window, cx),

@@ -207,6 +207,22 @@ pub fn migrate_sidebar_rail_media_gen_once() {
     );
 }
 
+/// Pins Hey Ghostex on `sidebarRailPins` in an existing settings file, once, when its button arrived
+/// (CDXC:HeyGhostex 2026-12-27 in app/hey_ghostex/rail.rs).
+pub fn migrate_sidebar_rail_hey_ghostex_once() {
+    edit_rail_pins_once(
+        ghostex_storage_paths()
+            .state_dir
+            .join("sidebar-rail-hey-ghostex-pinned"),
+        ghostex_settings_catalog::pin_hey_ghostex_on_saved_rail_pins,
+        (
+            "saved rail pins, heyGhostex pinned",
+            "no saved rail pins without heyGhostex",
+        ),
+        "pin Hey Ghostex on the rail",
+    );
+}
+
 /// Runs `edit` over the settings file once, behind `marker`, writing the file when it changed
 /// something; `notes` are the marker's text when it did and when it did not, `what` the error's.
 fn edit_rail_pins_once(

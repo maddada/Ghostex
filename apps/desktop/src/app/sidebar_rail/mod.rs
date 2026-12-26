@@ -19,6 +19,8 @@ mod tooltip;
 #[cfg(not(ghostex_web))]
 mod window_modes;
 
+#[cfg(not(ghostex_web))]
+pub(crate) use menu::sidebar_rail_layout_now;
 pub(crate) use model::*;
 #[cfg(not(ghostex_web))]
 pub(crate) use render::window_lights_tab;
