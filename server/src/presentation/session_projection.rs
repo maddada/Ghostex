@@ -327,8 +327,8 @@ pub(crate) fn project_presentation_session_with_local_lookups(
     output.insert(
         "pendingQuestionCount".to_string(),
         Value::from(match lifecycle_state.as_str() {
-            "running" => unanswered_question_count + owner_asks,
-            "sleeping" => owner_asks,
+            // What only the user may allow is `awaitingApproval` below, not a question too.
+            "running" => unanswered_question_count,
             _ => 0,
         }),
     );

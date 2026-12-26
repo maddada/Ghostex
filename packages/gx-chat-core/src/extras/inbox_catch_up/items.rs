@@ -40,6 +40,25 @@ pub const REPLY: &str = "inboxReply";
 /// The most of an approval's command or an item's details a row carries.
 const MAX_CHARS: usize = 4_000;
 
+/// What an approval allows, and the line under it that says what is not shown: `left_out`, what the
+/// computer cut already, and what is cut here.
+fn cut_saying_so(words: &str, left_out: &str) -> (String, String) {
+    let more = words.trim().chars().count().saturating_sub(MAX_CHARS);
+    let here = match more {
+        0 => String::new(),
+        1 => "1 more character isn't shown here. Open the chat to see all of it.".to_string(),
+        more => {
+            format!("{more} more characters aren't shown here. Open the chat to see all of it.")
+        }
+    };
+    let said = [here.as_str(), left_out]
+        .into_iter()
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n");
+    (cut(words), said)
+}
+
 /// The most of a finished item's own words: they show whole on its card, so only a runaway text is
 /// cut (an older one can have more than gxserver takes now).
 const MAX_NOTE_CHARS: usize = 20_000;
@@ -241,10 +260,14 @@ fn ping(state: &ChatState, context: &ChatContext, row: &Value) -> Value {
             text(value, code)
         };
         let path = text(value, "path");
+        let (code, more) = cut_saying_so(
+            if words.trim().is_empty() { path } else { words },
+            text(value, cut_field),
+        );
         json!({
-            "code": cut(if words.trim().is_empty() { path } else { words }),
+            "code": code,
             "path": if words.trim().is_empty() { "" } else { path },
-            "more": text(value, cut_field),
+            "more": more,
             "why": text(&value[if display == "codeDisplay" { "reason" } else { "note" }], "text"),
         })
     };
@@ -572,11 +595,12 @@ fn permission_card(
     item["from"] = json!("");
     // Its row, as every notice's (extras/notice_rows.rs).
     item["notice"] = item["title"].clone();
+    let (code, more) = cut_saying_so(&plain_visible(sends), "");
     item["allows"] = json!({
-        "code": cut(&plain_visible(sends)),
+        "code": code,
         // The whole sentence, over what it sends.
         "path": title.map(|_| plain_visible(asked)).unwrap_or_default(),
-        "more": "",
+        "more": more,
         "why": held.as_ref().map_or("", |line| text(line, "held")),
     });
     item

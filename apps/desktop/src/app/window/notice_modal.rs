@@ -639,12 +639,13 @@ impl GpuiNoticeModalWindow {
         div()
             .w_full()
             .flex_none()
-            .on_children_prepainted(move |bounds, window, _| {
+            .on_children_prepainted(move |bounds, window, cx| {
                 let drawn = bounds.first().map(|bounds| f32::from(bounds.size.height));
                 if let Some(drawn) = drawn.filter(|drawn| (drawn - height.get()).abs() >= 1.0) {
                     height.set(drawn);
                     refit();
-                    window.refresh();
+                    // A refresh asked for while the window draws is dropped.
+                    window.defer(cx, |window, _| window.refresh());
                 }
             })
             .child(footer)

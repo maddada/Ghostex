@@ -45,12 +45,14 @@ pub(super) fn of_tools(provider: &str, tools: &[ToolFacts], labels: &[String]) -
     }
 }
 
-/// The title of a card for a program, naming its app when all it uses is one.
-pub(super) fn of_program(tools: &[ToolFacts]) -> String {
+/// The title of a card for a program, naming its app when all it uses is one: `any_tool_of` names
+/// the apps it may use any tool of, which have no tools listed.
+pub(super) fn of_program(tools: &[ToolFacts], any_tool_of: &[String]) -> String {
     let mut apps = tools.iter().map(|tool| tool.app.as_ref());
     let one = apps
         .next()
         .flatten()
+        .filter(|_| any_tool_of.is_empty())
         .filter(|app| apps.all(|other| other.is_some_and(|other| other.key == app.key)));
     let name = one.map_or("Executor", |app| short_app(&app.name));
     format!("{name}: run a program")

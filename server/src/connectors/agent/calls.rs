@@ -361,7 +361,7 @@ async fn program_permission(
             .await
             .unwrap_or(Rule::Ask)
     };
-    let title = titles::of_program(&program.tools);
+    let title = titles::of_program(&program.tools, &program.whole_apps);
     let question = program_question(&program.labels, &program.code);
     // A program that may use any tool of an app can use the ones that keep asking.
     let app = whole_app(&program.tools).filter(|_| program.whole_apps.is_empty());

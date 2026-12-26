@@ -259,8 +259,8 @@ impl InboxPage {
                             )
                             .when(!refused.is_empty(), |line| {
                                 line.child(
+                                    // Shares the line with a long title, so both keep their start.
                                     div()
-                                        .flex_1()
                                         .min_w_0()
                                         .truncate()
                                         .text_size(at(ROW_TEXT))

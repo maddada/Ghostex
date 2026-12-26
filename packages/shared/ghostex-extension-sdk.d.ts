@@ -117,11 +117,11 @@ export interface GhostexExtensionApi {
       agent: string;
       activity: string;
       lifecycleState?: string;
-      /** A running session holds a question card only the user can answer. */
+      /** A running session holds a question card only the user can answer. An app's request for permission is `awaitingApproval`. */
       awaitingAnswer?: boolean;
       /** How many questions wait on the user: asks, question forms and pages. Independent of `awaitingAnswer`. */
       pendingQuestionCount?: number;
-      /** The session is stuck on a permission prompt or an approval. */
+      /** The session asks for the user's permission: a permission prompt, an approval, an app's request, or a step Autopilot held. */
       awaitingApproval?: boolean;
       lastActiveAt: string;
       /** The session it was forked from, when it is a fork. */
