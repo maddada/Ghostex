@@ -30,7 +30,10 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Map, Value};
 
-use crate::domain::{project_path_state, DomainRepository, ProjectPathState};
+use crate::domain::{
+    project_path_state, repository::session_marks::session_marks, DomainRepository,
+    ProjectPathState,
+};
 use crate::project_folder_mounts::WatchRead;
 use crate::server::AppState;
 use crate::session_chat_notice::{
@@ -510,29 +513,33 @@ fn mark_sessions(
     repository: &DomainRepository<'_>,
     missing: &HashMap<String, String>,
 ) {
+    let sessions = if missing.is_empty() {
+        Arc::default()
+    } else if let Ok(sessions) = session_marks(repository.db) {
+        sessions
+    } else {
+        // Unreadable now: the cards stay as they are until the next pass.
+        return;
+    };
     let mut now = HashSet::new();
     let mut changed = Vec::new();
-    for (project_id, title) in missing {
-        let Ok(sessions) = repository.list_sessions(Some(project_id)) else {
+    for session in sessions.iter() {
+        let (project_id, session_id) = (&session.project_id, &session.session_id);
+        let Some(title) = missing.get(project_id) else {
             continue;
         };
-        for session in sessions {
-            let Some(session_id) = session.get("sessionId").and_then(Value::as_str) else {
-                continue;
-            };
-            let showing =
-                crate::session_chat_notice::session_chat_watchdog_notice(project_id, session_id)
-                    .is_some_and(|notice| notice.kind == NOTICE_KIND);
-            if !showing {
-                crate::session_chat_notice::set_session_chat_watchdog_notice(
-                    project_id,
-                    session_id,
-                    session_notice(title),
-                );
-                changed.push((project_id.clone(), session_id.to_string()));
-            }
-            now.insert((project_id.clone(), session_id.to_string()));
+        let showing =
+            crate::session_chat_notice::session_chat_watchdog_notice(project_id, session_id)
+                .is_some_and(|notice| notice.kind == NOTICE_KIND);
+        if !showing {
+            crate::session_chat_notice::set_session_chat_watchdog_notice(
+                project_id,
+                session_id,
+                session_notice(title),
+            );
+            changed.push((project_id.clone(), session_id.clone()));
         }
+        now.insert((project_id.clone(), session_id.clone()));
     }
     let Ok(mut carded) = carded().lock() else {
         return;
