@@ -832,7 +832,11 @@ pub fn value(
         });
         return out;
     }
-    let undo_left = held::left_ms(state, context.now_millis()).map(|left| left as u64);
+    let undo_left = if steps::took_many(&run.steps) {
+        Some(super::actions::UNDO_TOAST_MS as u64)
+    } else {
+        held::left_ms(state, context.now_millis()).map(|left| left as u64)
+    };
     let mut kept_rows = run.kept_rows.clone();
     kept_rows.retain(|kept| {
         let id = text(kept, "id");
@@ -861,7 +865,7 @@ pub fn value(
         "kept": kept_rows,
         "note": if run.later.is_empty() && run.kept.is_empty() { "" } else { "Kept for later. They stay in your Inbox." },
         "back": { "label": "Back to the chat", "command": close },
-        // The last answer can still be undone here, so the card waits for that first.
+        // The last answer can still be undone here, so the card waits for that first. One press that took many keeps its Undo as long as it does outside Catch up (CDXC:Inbox 2026-12-26 on `clear_button` in apps/desktop/src/app/native_inbox/parts.rs).
         "closeAfterMs": undo_left.map_or(END_CLOSES_AFTER_MS, |left| END_CLOSES_AFTER_MS.max(left)),
     });
     let finished = statuses.len() - review_count(statuses.iter());

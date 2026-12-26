@@ -109,7 +109,7 @@ pub(crate) struct CoordinatorBoardView {
     /// The open run knows that this chat tells it when a page is sent (`hearsPages`).
     pub(in crate::app::native_chat) catch_up_told: bool,
     /// Catch up's end card has its close after `closeAfterMs` on the way.
-    pub(in crate::app::native_chat) catch_up_closing: bool,
+    pub(in crate::app::native_chat) catch_up_closing: Option<gpui::Task<()>>,
     /// The Catch up ask whose Snooze lengths show in the card's bar (inbox_catch_up.rs).
     pub(in crate::app::native_chat) catch_up_snooze: Option<String>,
     /// The Live page Catch up's centered card shows (catch_up_page.rs, one copy per host).
