@@ -117,6 +117,7 @@ pub const DOOR_SESSION_ENDPOINTS: &[&str] = &[
     "/api/signOutExecutorCli",
     "/api/removeOldExecutor",
     "/api/setConnectorRule",
+    "/api/setConnectorAppRule",
     "/api/setConnectorsMainComputer",
     "/api/addConnectorServer",
     "/api/addServerToClaudeLogin",

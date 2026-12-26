@@ -17566,8 +17566,8 @@
     },
     {
       "key": "connectorRulesTools",
-      "title": "Rules for one tool",
-      "subtitle": "The tools set to always allow or never run, for example after Always allow on a card. Open them from Rules for single tools.",
+      "title": "Allowed apps and tools",
+      "subtitle": "What agents may do without asking, app by app: everything in an app, or single tools, for example after Always allow on a card. Take any of it back here.",
       "tab": "connectors",
       "tabTitle": "Connectors",
       "section": "rules",
