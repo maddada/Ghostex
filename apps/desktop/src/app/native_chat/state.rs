@@ -163,7 +163,8 @@ pub(crate) struct NativeChatConfig {
     /// shows; it works in the same folder as ever.
     ///
     /// CDXC:Islands 2026-12-23 DECISION:
-    /// User: "the concept or folders/git branches doesn't matter. we don't need to display it in the ui honestly. agent should manage it for the user automatically."
+    /// User: "the concept or folders/git branches doesn't matter. we don't need to display it in the ui honestly. agent should manage it for the user automatically." The bar of a new chat is the exception since
+    /// 2026-12-26: it shows them as in Classic (the decision in worktree_tray.rs).
     pub(crate) in_flow: bool,
     /// The Live page this view is the "Ask for changes" box of (page_box.rs): it draws only its chat
     /// box, whose draft is that page's own.

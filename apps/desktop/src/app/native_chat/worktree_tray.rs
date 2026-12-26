@@ -1,5 +1,5 @@
-//! The bar on top of a new chat's message box: project › computer › where › detail, plus the draft's
-//! agent, with each choice's shortcut shown in its hover tooltip.
+//! The bar on top of a new chat's message box: the project, where the chat starts and its branch at
+//! the left, the computer at the right end, with each choice's shortcut shown in its hover tooltip.
 //! The draft's "No project" and "Coordinator" toggle pills live in the composer's own top strip
 //! (`pills_strip.rs`). gx-chat-core decides the worktree/branch parts
 //! (`packages/gx-chat-core/src/menus/draft_worktree.rs`); this file measures the parts, draws them
@@ -14,16 +14,10 @@
 //! User (Q828): the tray sits on top of the message box, attached to it like a tab, while the chat is
 //! new.
 //!
-//! CDXC:Worktrees 2026-11-04 DECISION:
-//! User (Q1227 "D. One breadcrumb", "dont have a border around the breadcrumb"): the chips and the
-//! 4-way switch are gone; the bar reads as one path whose parts open their own menus, with no border
-//! of their own (a hover wash shows what can be clicked). A part cut short shows its full words in
-//! its tooltip, with its hotkey (Q1228).
-use super::tray_layout::{NARROW_WIDTH, PartSize, shrink};
-use super::{
-    appearance::ChatAppearance, composer::hotkey_chord, option_pills::agent_accent,
-    state::NativeChatView,
-};
+//! CDXC:Worktrees 2026-12-26 DECISION:
+//! User, of the bar holding only the computer in Ghostex Flow: "i dont like how this bar above the pills looks like in this case and i'm not sure why it's not showing me the stuff about where the session should start". They picked "B. Full bar, computer on the right" (Q2955): the bar keeps its full width, project, folder or worktree and branch at its left, the computer at its right, each with a small arrow, the same in Ghostex Classic and Flow. Without a project Flow says No project there (Classic has the No project pill below), and a computer left alone reads "Starts on m7-arch". It replaces the › line of 2026-11-04 (Q1227), whose parts still have no border of their own, and its two rows on a narrow bar: there the computer, then the folder, go down to their icons, with their words in the tooltip.
+use super::tray_layout::{BarPart, fit_bar};
+use super::{appearance::ChatAppearance, composer::hotkey_chord, state::NativeChatView};
 use crate::app::native_chat::cursor::ChatCursor as _;
 use crate::app::window::native_modal_kit::ComputerGlyph;
 use gpui::prelude::FluentBuilder as _;
@@ -36,6 +30,8 @@ use serde_json::{Value, json};
 use std::cell::Cell;
 use std::rc::Rc;
 
+const PROJECT_PART: &str = "chat-draft-project";
+const COMPUTER_PART: &str = "chat-draft-machine";
 const WHERE_TRIGGER: &str = "chat-worktree-where";
 const DETAIL_TRIGGER: &str = "chat-worktree-detail";
 const REPOS_TRIGGER: &str = "chat-worktree-repos";
@@ -54,10 +50,10 @@ const PART_PADDING: f32 = 6.0;
 const ICON: f32 = 13.0;
 const GAP: f32 = 5.0;
 const FONT: f32 = 13.0;
-/// The › between place/where parts, with its margins.
-const SEPARATOR: f32 = 14.0;
-/// The vertical hairline between the place/where group and the agent on one row.
-const GROUP_DIVIDER: f32 = 13.0;
+/// The arrow of a part that opens something.
+const ARROW: f32 = 11.0;
+/// What a computer that is all the bar has to say reads.
+const ALONE: &str = "Starts on";
 /// The least a cut part keeps of its words.
 const MIN_WORDS: f32 = 36.0;
 
@@ -81,13 +77,18 @@ enum PartAction {
     },
 }
 
+impl Part {
+    fn opens(&self) -> bool {
+        !matches!(self.action, PartAction::None)
+    }
+}
+
 #[derive(Clone)]
 struct Part {
     id: &'static str,
     glyph: Option<String>,
     /// The computer the chat starts on, whose own icon the part draws.
     computer: Option<ComputerGlyph>,
-    agent_icon: Option<String>,
     star: bool,
     prefix: Option<String>,
     label: String,
@@ -223,89 +224,53 @@ impl NativeChatView {
         self.invoke(json!({ "type": "setDraftCoordinator", "on": on }), cx);
     }
 
-    /// The setup bar's parts in two groups:
-    /// - Row 0: place and where (`project`, `computer`, `where`, `branch/detail`)
-    /// - Row 1: empty since the agent chip left the bar (below)
+    /// The bar's parts from left to right, the computer last.
     ///
     /// CDXC:Worktrees 2026-11-25 DECISION:
     /// User: "no need to be able to pick the model again here wtf. it's already there bottom left of
     /// the chat box". The bar carries no model or effort part; Option+P opens the model pop-up from
     /// the chat box's own model pill (`option_pills.rs`).
-    fn tray_parts(&self, tray: &Value, cx: &Context<Self>) -> [Vec<Part>; 2] {
-        let mut place = Vec::new();
-        if self.config.in_flow || self.draft_is_no_project(cx) {
-            // Without a project, or with the folder out of sight, hide Project, Where and
-            // Branch/Worktree; keep only the machine picker.
-            if let Some((label, icon, pickable)) = self.draft_machine_part(cx) {
-                place.push(Part {
-                    id: "chat-draft-machine",
-                    glyph: None,
-                    computer: Some(icon),
-                    agent_icon: None,
-                    star: false,
-                    prefix: None,
-                    tooltip: format!("Computer: {label}"),
-                    label,
-                    muted: !pickable,
-                    hotkey: pickable.then_some("newChatPickComputer"),
-                    action: if pickable {
-                        PartAction::Place { machines: true }
-                    } else {
-                        PartAction::None
-                    },
-                    bounds: self.draft_machine_chip_bounds.clone(),
-                });
-            }
+    fn tray_parts(&self, tray: &Value, cx: &Context<Self>) -> Vec<Part> {
+        let mut parts = Vec::new();
+        let no_project = self.draft_is_no_project(cx);
+        let project_name = if no_project {
+            // Classic says it with the No project pill of the strip below, which Flow leaves out.
+            self.config
+                .in_flow
+                .then(|| ghostex_gx_core::NO_PROJECT_NAME.to_owned())
         } else {
-            let project_name = tray["projectName"]
+            tray["projectName"]
                 .as_str()
                 .map(str::trim)
                 .filter(|name| !name.is_empty())
                 .map(str::to_owned)
-                .or_else(|| self.draft_choice(cx).map(|choice| choice.label));
-            if let Some(name) = project_name {
-                place.push(Part {
-                    id: "chat-draft-project",
-                    glyph: Some("folder".into()),
-                    computer: None,
-                    agent_icon: None,
-                    star: false,
-                    prefix: None,
-                    tooltip: format!("Project: {name}"),
-                    label: name,
-                    muted: false,
-                    hotkey: Some("newChatPickProject"),
-                    action: PartAction::Place { machines: false },
-                    bounds: self.draft_project_chip_bounds.clone(),
-                });
-                if let Some((label, icon, pickable)) = self.draft_machine_part(cx) {
-                    place.push(Part {
-                        id: "chat-draft-machine",
-                        glyph: None,
-                        computer: Some(icon),
-                        agent_icon: None,
-                        star: false,
-                        prefix: None,
-                        tooltip: format!("Computer: {label}"),
-                        label,
-                        muted: !pickable,
-                        hotkey: pickable.then_some("newChatPickComputer"),
-                        action: if pickable {
-                            PartAction::Place { machines: true }
-                        } else {
-                            PartAction::None
-                        },
-                        bounds: self.draft_machine_chip_bounds.clone(),
-                    });
-                }
-            }
+                .or_else(|| self.draft_choice(cx).map(|choice| choice.label))
+        };
+        let computer = (no_project || project_name.is_some())
+            .then(|| self.draft_machine_part(cx))
+            .flatten();
+        if let Some(name) = project_name {
+            parts.push(Part {
+                id: PROJECT_PART,
+                glyph: Some(if no_project { "message" } else { "folder" }.into()),
+                computer: None,
+                star: false,
+                prefix: None,
+                tooltip: format!("Project: {name}"),
+                label: name,
+                muted: false,
+                hotkey: Some("newChatPickProject"),
+                action: PartAction::Place { machines: false },
+                bounds: self.draft_project_chip_bounds.clone(),
+            });
+        }
+        if !no_project {
             let place_of = &tray["where"];
             if let Some(label) = place_of["label"].as_str() {
-                place.push(Part {
+                parts.push(Part {
                     id: WHERE_TRIGGER,
                     glyph: Some(place_of["glyph"].as_str().unwrap_or("folder-open").into()),
                     computer: None,
-                    agent_icon: None,
                     star: false,
                     prefix: None,
                     label: label.to_owned(),
@@ -334,11 +299,10 @@ impl NativeChatView {
                     }
                     _ => None,
                 };
-                place.push(Part {
+                parts.push(Part {
                     id: if cloud { CLOUD_TRIGGER } else { DETAIL_TRIGGER },
                     glyph: Some(detail["glyph"].as_str().unwrap_or("git-branch").into()),
                     computer: None,
-                    agent_icon: None,
                     star: detail["star"] == true,
                     prefix: detail["prefix"].as_str().map(str::to_owned),
                     label: label.to_owned(),
@@ -373,11 +337,10 @@ impl NativeChatView {
             // `menus/draft_worktree.rs` `repos_part`).
             let repos = &tray["repos"];
             if let Some(label) = repos["label"].as_str() {
-                place.push(Part {
+                parts.push(Part {
                     id: REPOS_TRIGGER,
                     glyph: Some(repos["glyph"].as_str().unwrap_or("folders").into()),
                     computer: None,
-                    agent_icon: None,
                     star: false,
                     prefix: None,
                     label: label.to_owned(),
@@ -393,8 +356,27 @@ impl NativeChatView {
                 });
             }
         }
+        if let Some((label, icon, pickable)) = computer {
+            parts.push(Part {
+                id: COMPUTER_PART,
+                glyph: None,
+                computer: Some(icon),
+                star: false,
+                prefix: parts.is_empty().then(|| ALONE.to_owned()),
+                tooltip: format!("Computer: {label}"),
+                label,
+                muted: !pickable,
+                hotkey: pickable.then_some("newChatPickComputer"),
+                action: if pickable {
+                    PartAction::Place { machines: true }
+                } else {
+                    PartAction::None
+                },
+                bounds: self.draft_machine_chip_bounds.clone(),
+            });
+        }
         // CDXC:Drafts 2026-11-30 DECISION: User: "We shouldn't have two places where I can click to set the agent. Please only let me set the agent from the bottom left there in the chat box. I don't like having it also above the chat box." The bar has no agent part: a new chat's agent is picked on the model picker's agent tabs (gx-chat-core `picker::agent_tabs`), and New Chat: Agent (Option+A) opens that picker.
-        [place, Vec::new()]
+        parts
     }
 
     /// Opens what a part opens, from a click or its hotkey.
@@ -450,21 +432,18 @@ impl NativeChatView {
         let parts = self.tray_parts(&tray, cx);
         if let Some(part) = parts
             .iter()
-            .flatten()
             .find(|part| part.hotkey == Some(action_id))
             .cloned()
         {
             self.open_tray_part(&part.action, part.bounds.get(), window, cx);
-        } else if action_id == "newChatPickProject"
-            && !self.config.in_flow
-            && self.draft_is_no_project(cx)
-        {
+        } else if action_id == "newChatPickProject" && self.draft_is_no_project(cx) {
             self.toggle_draft_place_picker(false, window, cx);
         }
     }
 
-    /// A part's natural width and the least it may be cut to, at the chat's zoom.
-    fn measure_tray_part(&self, part: &Part, p: &ChatAppearance, window: &Window) -> PartSize {
+    /// A part's width whole, as its icon alone, and the least its words may be cut to, at the
+    /// chat's zoom.
+    fn measure_tray_part(&self, part: &Part, p: &ChatAppearance, window: &Window) -> BarPart {
         let s = p.scale;
         let mut style = window.text_style();
         style.font_family = p.font.clone().into();
@@ -480,19 +459,23 @@ impl NativeChatView {
                 .width
                 .as_f32()
         };
-        let has_icon = part.glyph.is_some() || part.computer.is_some() || part.agent_icon.is_some();
-        let mut chrome = (PART_PADDING * 2.0) * s;
-        if has_icon {
-            chrome += (ICON + GAP) * s;
+        // Every part has an icon, a computer's at its own width.
+        let icon = part
+            .computer
+            .map_or(ICON * s, |computer| computer.width(ICON * s, s));
+        let mut chrome = PART_PADDING * 2.0 * s + icon + GAP * s;
+        if part.opens() {
+            chrome += (ARROW + GAP) * s;
         }
         if let Some(prefix) = part.prefix.as_deref() {
             chrome += text_width(prefix) + GAP * s;
         }
         // A pixel of slack so a part measured whole is never drawn cut by rounding.
         let words = text_width(&part.label).ceil() + 1.0;
-        PartSize {
+        BarPart {
             natural: chrome + words,
             min: chrome + words.min(MIN_WORDS * s),
+            icon_only: chrome - GAP * s,
         }
     }
 
@@ -500,14 +483,16 @@ impl NativeChatView {
         &self,
         part: Part,
         width: f32,
-        natural: f32,
+        size: BarPart,
         p: &ChatAppearance,
         busy: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let s = p.scale;
-        let clickable = !busy && !matches!(part.action, PartAction::None);
-        let cut = width + 0.5 < natural;
+        let opens = part.opens();
+        let clickable = !busy && opens;
+        let cut = width + 0.5 < size.natural;
+        let icon_only = width < size.min;
         let bounds = part.bounds.clone();
         let visible = if cut { "" } else { part.label.as_str() };
         let title = part
@@ -521,16 +506,7 @@ impl NativeChatView {
             &hotkey_chord(part.hotkey),
         );
         let action = part.action.clone();
-        let icon = if let Some(agent_icon) = part.agent_icon.as_deref() {
-            Some(
-                svg()
-                    .path(format!("agent-icons/{agent_icon}.svg"))
-                    .size(px(ICON * s))
-                    .flex_shrink_0()
-                    .text_color(rgb(agent_accent(agent_icon, p)))
-                    .into_any_element(),
-            )
-        } else if let Some(computer) = part.computer {
+        let mut icon = if let Some(computer) = part.computer {
             Some(computer.element_in(ICON * s, s, p.muted, super::fonts::CHAT_MONO))
         } else {
             part.glyph.as_deref().map(|glyph| {
@@ -569,64 +545,37 @@ impl NativeChatView {
                     }))
             })
             .when_some(tooltip, |part, tip| part.tooltip(tip))
-            .children(icon)
+            // "Starts on" comes before the computer's icon, "from" after the branch's.
+            .when(part.computer.is_none(), |this| this.children(icon.take()))
             .when_some(part.prefix, |this, prefix| {
                 this.child(div().flex_shrink_0().text_color(p.muted).child(prefix))
             })
-            .child(
-                div()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .text_ellipsis()
-                    .whitespace_nowrap()
-                    .text_color(if part.muted { p.muted } else { p.primary })
-                    .child(part.label),
-            )
+            .children(icon)
+            .when(!icon_only, |this| {
+                this.child(
+                    div()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .text_ellipsis()
+                        .whitespace_nowrap()
+                        .text_color(if part.muted { p.muted } else { p.primary })
+                        .child(part.label),
+                )
+            })
+            .when(opens, |this| {
+                this.child(
+                    svg()
+                        .path("titlebar/chevron-down.svg")
+                        .size(px(ARROW * s))
+                        .flex_shrink_0()
+                        .text_color(p.muted),
+                )
+            })
             .into_any_element()
     }
 
-    fn tray_separator(p: &ChatAppearance) -> AnyElement {
-        div()
-            .flex_shrink_0()
-            .w(px(SEPARATOR * p.scale))
-            .flex()
-            .justify_center()
-            .child(
-                svg()
-                    .path("titlebar/chevron-right.svg")
-                    .size(px(12.0 * p.scale))
-                    .text_color(p.muted),
-            )
-            .into_any_element()
-    }
-
-    fn tray_group_divider(p: &ChatAppearance) -> AnyElement {
-        div()
-            .flex_shrink_0()
-            .w(px(GROUP_DIVIDER * p.scale))
-            .h(px(12.0 * p.scale))
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(div().w(px(1.0)).h_full().bg(p.border))
-            .into_any_element()
-    }
-
-    /// Computes widths for one natural row (using `shrink` only when the row exceeds `available`).
-    fn fit_row_widths(sizes: &[PartSize], gap_total: f32, available: f32) -> Vec<f32> {
-        let natural: Vec<f32> = sizes.iter().map(|part| part.natural).collect();
-        let total = natural.iter().sum::<f32>() + gap_total;
-        if available > 0.0 && total > available {
-            let mins: Vec<f32> = sizes.iter().map(|part| part.min).collect();
-            shrink(&natural, &mins, (available - gap_total).max(0.0))
-        } else {
-            natural
-        }
-    }
-
-    /// The setup bar breadcrumb: one row while every segment fits, else two compact rows
-    /// (place/where on top, the agent underneath) so nothing clips or stretches awkwardly.
-    fn render_tray_breadcrumb(
+    /// The bar's one row: the parts at its left, the computer at its right end.
+    fn render_tray_row(
         &self,
         tray: &Value,
         p: &ChatAppearance,
@@ -635,15 +584,11 @@ impl NativeChatView {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let s = p.scale;
-        let [place_parts, agent_parts] = self.tray_parts(tray, cx);
-        if place_parts.is_empty() && agent_parts.is_empty() {
+        let parts = self.tray_parts(tray, cx);
+        if parts.is_empty() {
             return None;
         }
-        let place_sizes: Vec<PartSize> = place_parts
-            .iter()
-            .map(|part| self.measure_tray_part(part, p, window))
-            .collect();
-        let agent_sizes: Vec<PartSize> = agent_parts
+        let sizes: Vec<BarPart> = parts
             .iter()
             .map(|part| self.measure_tray_part(part, p, window))
             .collect();
@@ -654,120 +599,35 @@ impl NativeChatView {
         } else {
             0.0
         };
-        let place_sep_total = SEPARATOR * s * place_parts.len().saturating_sub(1) as f32;
-        let divider_total = if !place_parts.is_empty() && !agent_parts.is_empty() {
-            GROUP_DIVIDER * s
-        } else {
-            0.0
-        };
-        let one_row_natural = place_sizes.iter().map(|part| part.natural).sum::<f32>()
-            + agent_sizes.iter().map(|part| part.natural).sum::<f32>()
-            + place_sep_total
-            + divider_total;
-        let measured = available > 0.0;
-        let two_rows = measured
-            && !place_parts.is_empty()
-            && !agent_parts.is_empty()
-            && one_row_natural > available;
-        let centered = measured && available < NARROW_WIDTH * s;
-
-        let breadcrumb = if !two_rows {
-            let mut all_sizes = Vec::with_capacity(place_sizes.len() + agent_sizes.len());
-            all_sizes.extend_from_slice(&place_sizes);
-            all_sizes.extend_from_slice(&agent_sizes);
-            let widths =
-                Self::fit_row_widths(&all_sizes, place_sep_total + divider_total, available);
-            let split = place_parts.len();
-            let mut cells = Vec::new();
-            for (index, (part, width)) in place_parts.into_iter().zip(&widths[..split]).enumerate()
-            {
-                if index > 0 {
-                    cells.push(Self::tray_separator(p));
-                }
-                cells.push(self.render_tray_part(
-                    part,
-                    *width,
-                    place_sizes[index].natural,
-                    p,
-                    busy,
-                    cx,
-                ));
+        // The computer says the least by its name, then the folder.
+        let icons_first: Vec<usize> = [COMPUTER_PART, WHERE_TRIGGER]
+            .into_iter()
+            .filter_map(|id| parts.iter().position(|part| part.id == id))
+            .collect();
+        let widths = fit_bar(&sizes, &icons_first, available);
+        let alone = parts.len() == 1;
+        let mut left = Vec::new();
+        let mut right = None;
+        for (index, part) in parts.into_iter().enumerate() {
+            let at_right = part.id == COMPUTER_PART && !alone;
+            let part = self.render_tray_part(part, widths[index], sizes[index], p, busy, cx);
+            if at_right {
+                right = Some(part);
+            } else {
+                left.push(part);
             }
-            if split > 0 && !agent_parts.is_empty() {
-                cells.push(Self::tray_group_divider(p));
-            }
-            for (index, (part, width)) in agent_parts.into_iter().zip(&widths[split..]).enumerate()
-            {
-                cells.push(self.render_tray_part(
-                    part,
-                    *width,
-                    agent_sizes[index].natural,
-                    p,
-                    busy,
-                    cx,
-                ));
-            }
-            div()
-                .w_full()
-                .flex()
-                .items_center()
-                .when(centered, |this| this.justify_center())
-                .children(cells)
-        } else {
-            let place_widths = Self::fit_row_widths(&place_sizes, place_sep_total, available);
-            let agent_widths = Self::fit_row_widths(&agent_sizes, 0.0, available);
-            let mut row_zero = Vec::new();
-            for (index, (part, width)) in place_parts.into_iter().zip(place_widths).enumerate() {
-                if index > 0 {
-                    row_zero.push(Self::tray_separator(p));
-                }
-                row_zero.push(self.render_tray_part(
-                    part,
-                    width,
-                    place_sizes[index].natural,
-                    p,
-                    busy,
-                    cx,
-                ));
-            }
-            let mut row_one = Vec::new();
-            for (index, (part, width)) in agent_parts.into_iter().zip(agent_widths).enumerate() {
-                row_one.push(self.render_tray_part(
-                    part,
-                    width,
-                    agent_sizes[index].natural,
-                    p,
-                    busy,
-                    cx,
-                ));
-            }
-            div()
-                .w_full()
-                .flex()
-                .flex_col()
-                .gap(px(2.0 * s))
-                .child(
-                    div()
-                        .w_full()
-                        .flex()
-                        .items_center()
-                        .when(centered, |this| this.justify_center())
-                        .children(row_zero),
-                )
-                .child(
-                    div()
-                        .w_full()
-                        .flex()
-                        .items_center()
-                        .when(centered, |this| this.justify_center())
-                        .children(row_one),
-                )
-        };
+        }
         Some(
-            breadcrumb
+            div()
                 .id("chat-worktree-breadcrumb")
                 .role(gpui::Role::Toolbar)
                 .aria_label("New chat setup")
+                .w_full()
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(div().flex().items_center().children(left))
+                .children(right)
                 .when(busy, |this| this.opacity(0.6))
                 .into_any_element(),
         )
@@ -782,7 +642,7 @@ impl NativeChatView {
         let tray = self.effective_draft_tray()?;
         let s = p.scale;
         let busy = tray["busy"] == true;
-        let breadcrumb = self.render_tray_breadcrumb(&tray, p, busy, window, cx);
+        let row = self.render_tray_row(&tray, p, busy, window, cx);
         let status = &tray["status"];
         let status_line = match status["state"].as_str() {
             Some("creating") | Some("opened") => Some(
@@ -871,7 +731,7 @@ impl NativeChatView {
             _ => None,
         };
         let folder_prompt = self.render_folder_prompt(&tray["folderPrompt"], p, cx);
-        if breadcrumb.is_none()
+        if row.is_none()
             && status_line.is_none()
             && folder_prompt.is_none()
             && !status["card"].is_object()
@@ -907,7 +767,7 @@ impl NativeChatView {
                         .border_b_0()
                         .border_color(p.composer_border)
                         .bg(p.composer_background)
-                        .children(breadcrumb)
+                        .children(row)
                         .children(status_line)
                         .children(folder_prompt)
                         .when(status["card"].is_object(), |tray| {
