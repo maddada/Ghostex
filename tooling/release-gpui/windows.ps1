@@ -545,6 +545,10 @@ if ($CertumSigning) {
     & (Join-Path $ScriptDir "certum-verify-package.ps1") -Package $FullPackage.FullName -Installer $Installer -WorkDir (Join-Path $SigningRoot "signature-check")
 }
 $UpdateArtifacts = @(Get-ChildItem $Output -File -Filter "*.nupkg" | Where-Object { $_.Name -match $CurrentPackagePattern } | ForEach-Object { $_.FullName })
+foreach ($checkedArtifact in (@($Installer) + $UpdateArtifacts)) {
+    & node (Join-Path $ScriptDir "size-guard.mjs") check-file $checkedArtifact
+    if ($LASTEXITCODE -ne 0) { throw "Release size budget check failed for $checkedArtifact" }
+}
 foreach ($feed in @($FeedName, "assets.$Channel.json", "RELEASES-$Channel")) {
     $path = Join-Path $Output $feed
     if (Test-Path $path) { $UpdateArtifacts += $path }

@@ -47,5 +47,6 @@ DEB="$OUTPUT/ghostex_${VERSION}_${DEB_ARCH}.deb"
 # thread; installing needs 65 MiB.
 dpkg-deb --build --root-owner-group -Zxz -z9 -Sextreme "$PACKAGE_ROOT" "$DEB"
 dpkg-deb --info "$DEB" >/dev/null
+release_gpui_assert_size_budget "$DEB"
 release_gpui_write_manifest "$OUTPUT" "linux-deb-$LINUX_ARCH" "$VERSION" "$DEB"
 printf 'Built Debian/Ubuntu %s release payload in %s\n' "$LINUX_ARCH" "$OUTPUT"

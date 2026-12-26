@@ -185,6 +185,8 @@ jobs:
           tar -tzf "$GZ_PATH" >/dev/null
           tar -tJf "$XZ_PATH" >/dev/null
           source tooling/release-gpui/common.sh
+          release_gpui_assert_size_budget "$GZ_PATH"
+          release_gpui_assert_size_budget "$XZ_PATH"
           release_gpui_write_manifest \
             "$OUTPUT" \
             "gxserver-linux-${{ inputs.arch }}" \

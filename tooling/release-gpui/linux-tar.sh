@@ -107,5 +107,6 @@ grep -qE '^l.* \./opt/ghostex/Ghostex -> ghostex-gpui-runtime$' <<<"$DETAILED" |
 	exit 1
 }
 
+release_gpui_assert_size_budget "$TARBALL"
 release_gpui_write_manifest "$OUTPUT" "linux-tar-$LINUX_ARCH" "$VERSION" "$TARBALL"
 printf 'Built portable Linux %s tarball in %s\n' "$LINUX_ARCH" "$OUTPUT"

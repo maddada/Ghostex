@@ -258,5 +258,6 @@ grep -q "^SHA-1: $(sha1sum "$APPIMAGE" | awk '{ print $1 }')$" "$ZSYNC" || {
 	exit 1
 }
 
+release_gpui_assert_size_budget "$APPIMAGE"
 release_gpui_write_manifest "$OUTPUT" "linux-appimage-$LINUX_ARCH" "$VERSION" "$APPIMAGE" "$ZSYNC"
 printf 'Built Linux %s AppImage in %s\n' "$LINUX_ARCH" "$OUTPUT"

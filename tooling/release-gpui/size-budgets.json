@@ -1,0 +1,99 @@
+{
+  "schemaVersion": 1,
+  "maxGrowthBytes": 2000000,
+  "notes": "Ceilings use decimal MB (1,000,000 bytes) with ~5-10% headroom above v14.2.0. Lower ceilings as approved size cuts land. Any release whose download grows by more than maxGrowthBytes over the previous stable release requires a written reason under growthOverrides[version][key] (or '*') or GHOSTEX_RELEASE_SIZE_GROWTH_REASON.",
+  "ceilings": {
+    "macos-arm64.dmg": {
+      "maxBytes": 105000000,
+      "baseline14_2_0Bytes": 99393696
+    },
+    "windows-x64.exe": {
+      "maxBytes": 122000000,
+      "baseline14_2_0Bytes": 116306200
+    },
+    "windows-x64-full.nupkg": {
+      "maxBytes": 185000000,
+      "baseline14_2_0Bytes": 174741774
+    },
+    "windows-x64-delta.nupkg": {
+      "maxBytes": 125000000,
+      "baseline14_2_0Bytes": 111627902,
+      "checkGrowth": false
+    },
+    "windows-arm64.exe": {
+      "maxBytes": 108000000,
+      "baseline14_2_0Bytes": 100868672
+    },
+    "windows-arm64-full.nupkg": {
+      "maxBytes": 172000000,
+      "baseline14_2_0Bytes": 162125680
+    },
+    "windows-arm64-delta.nupkg": {
+      "maxBytes": 118000000,
+      "baseline14_2_0Bytes": 104566133,
+      "checkGrowth": false
+    },
+    "linux-deb-x64": {
+      "maxBytes": 118000000,
+      "baseline14_2_0Bytes": 112610468
+    },
+    "linux-deb-arm64": {
+      "maxBytes": 104000000,
+      "baseline14_2_0Bytes": 97783984
+    },
+    "linux-rpm-x64": {
+      "maxBytes": 118000000,
+      "baseline14_2_0Bytes": 111377381
+    },
+    "linux-rpm-arm64": {
+      "maxBytes": 104000000,
+      "baseline14_2_0Bytes": 97072609
+    },
+    "linux-tar-x64": {
+      "maxBytes": 125000000,
+      "baseline14_2_0Bytes": 119009014
+    },
+    "linux-tar-arm64": {
+      "maxBytes": 116000000,
+      "baseline14_2_0Bytes": 110525354
+    },
+    "linux-appimage-x64": {
+      "maxBytes": 148000000,
+      "baseline14_2_0Bytes": 141543928
+    },
+    "linux-appimage-arm64": {
+      "maxBytes": 138000000,
+      "baseline14_2_0Bytes": 132307464
+    },
+    "gxserver-linux-x64.tar.gz": {
+      "maxBytes": 85000000,
+      "baseline14_2_0Bytes": 79284318
+    },
+    "gxserver-linux-x64.tar.xz": {
+      "maxBytes": 60000000
+    },
+    "gxserver-linux-arm64.tar.gz": {
+      "maxBytes": 78000000,
+      "baseline14_2_0Bytes": 71863236
+    },
+    "gxserver-linux-arm64.tar.xz": {
+      "maxBytes": 60000000
+    },
+    "gxserver-wsl-windows-x64.zip": {
+      "maxBytes": 85000000,
+      "baseline14_2_0Bytes": 79113315
+    },
+    "gxserver-wsl-windows-arm64.zip": {
+      "maxBytes": 78000000,
+      "baseline14_2_0Bytes": 71762262
+    },
+    "android.apk": {
+      "maxBytes": 48000000,
+      "baseline14_2_0Bytes": 43745330
+    },
+    "android-play.aab": {
+      "maxBytes": 48000000
+    }
+  },
+  "growthOverrides": {}
+}
