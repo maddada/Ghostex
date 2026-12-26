@@ -4130,6 +4130,7 @@
  "Easy Connect is on. Only the devices in this list get in.": "Easy Connect はオンです。この一覧のデバイスだけが接続できます。",
  "Easy Connect is still being set up on {name}. It comes in by itself then.": "{name} で Easy Connect を設定中です。終わると自動で加わります。",
  "Easy Connect served ports": "Easy Connect で公開するポート",
+ "Easy Connect uses Tailscale's official Tailcat package. We also host our own relay, so you get a better connection when Tailscale's free relays are congested. Ghostex uses ours unless you pick another one in Settings on your computer.": "Easy Connect は Tailscale 公式の Tailcat パッケージを使います。Tailscale の無料リレーが混雑しているときも快適につながるよう、Ghostex 独自のリレーも運用しています。パソコンの設定で別のリレーを選ばないかぎり、Ghostex のリレーを使います。",
  "Edit": "編集",
  "Edit Delayed Send": "遅延送信を編集",
  "Edit Machine": "マシンを編集",
