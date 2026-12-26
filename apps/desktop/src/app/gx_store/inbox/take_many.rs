@@ -290,10 +290,10 @@ async fn send_on(
         if let Some((call, list)) = fresh {
             host.hold(&machine, call, Some(list));
         }
+        host.back(refused.iter().map(|(answer, _)| &answer.item));
         refused.retain(|(answer, _)| {
             (host.listed(&answer.item)).is_some_and(|row| row["offer"] == answer.offer.as_str())
         });
-        host.back(refused.iter().map(|(answer, _)| &answer.item));
         // The user answered it on another device: nothing to report.
         refused.retain(|(_, words)| words != ANSWERED_ELSEWHERE);
         host.back(&copies);

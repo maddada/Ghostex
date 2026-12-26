@@ -27,6 +27,8 @@ use crate::app::voice_agent::recorder::ActiveRecording;
 const WRITING: Duration = Duration::from_millis(1500);
 const A_PAUSE: Duration = Duration::from_millis(1000);
 const ONE_WORD: Duration = Duration::from_millis(1200);
+/// CDXC:HeyGhostex 2026-12-26 WHY: it was three seconds. It is part of the time a message can be undone (`send::wait`), so a longer pause leaves less of that time with the chat's name and Change on the card.
+pub(super) const OVER_PAUSE: Duration = Duration::from_secs(2);
 
 #[derive(Default)]
 pub(crate) struct HeyGhostex {
@@ -89,8 +91,19 @@ pub(super) struct Talk {
     /// What was said so far, without the name.
     pub(super) words: String,
     pub(super) began: Instant,
-    /// When the words last changed.
+    /// How long a message can be undone (`send::wait`), as the setting was when the talk began.
+    pub(super) wait: Duration,
+    /// When the message goes out, once the user is done talking.
+    pub(super) due: Option<Instant>,
+    /// A click on the countdown: it goes out as soon as its words and its chat are there.
+    pub(super) at_once: bool,
+    /// When the last words were spoken, at the latest, and when they appeared here.
     pub(super) changed: Instant,
+    pub(super) written: Instant,
+    /// Hex has written, or found empty, everything up to the last sound of a voice.
+    pub(super) caught_up: bool,
+    /// How far into the sound the words written so far reach.
+    pub(super) heard_to: Duration,
     /// When the microphone last heard something that isn't silence.
     pub(super) loud: Instant,
     /// When the voice went on after the last pause.
@@ -175,6 +188,11 @@ impl Talk {
         let written = now - self.changed;
         written.max((now - self.loud).min(written + WRITING))
     }
+
+    /// "Over", then this long without another word, ends the talk.
+    pub(super) fn over_pause(&self) -> Duration {
+        OVER_PAUSE.min(self.wait)
+    }
 }
 
 /// Which chat the words go to, looked up as soon as "over" is heard.
@@ -205,21 +223,20 @@ pub(super) enum Stage {
         since: Instant,
         why: Why,
     },
-    /// On its way at `at`, unless Undo is pressed.
+    /// On its way at `at`, unless Change is pressed.
     Going {
         message: Outgoing,
         at: Instant,
     },
-    /// Being handed over. `from` is the message as the wrong chat got it, when it is moved.
-    Sending {
+    /// Moved by voice: where to, so a misheard name shows.
+    Moving {
         message: Outgoing,
-        from: Option<Outgoing>,
-    },
-    /// The chat has it.
-    Arrived {
-        message: Outgoing,
-        moved: Option<Moved>,
         until: Instant,
+    },
+    /// The message is on its way and the card fades out as it was, with buttons that do nothing.
+    Leaving {
+        was: Box<Stage>,
+        since: Instant,
     },
     Failed {
         message: Outgoing,
@@ -245,12 +262,6 @@ pub(super) enum Why {
     Again,
     /// The wrong chat has it: the message as that one got it.
     Moving(Outgoing),
-}
-
-/// The chat a message was taken from, and whether it could be told.
-pub(super) struct Moved {
-    pub(super) from: String,
-    pub(super) told: bool,
 }
 
 /// The last thing said with Hey Ghostex.

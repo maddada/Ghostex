@@ -544,7 +544,7 @@ fn finished(state: &ChatState, row: &Value) -> Value {
     out
 }
 
-/// A suggestion: Do it or Not now, and Reply, as its card in the chat has them. One from a gxserver
+/// A suggestion: Do it or Dismiss, and Reply, as its card in the chat has them. One from a gxserver
 /// that takes no answer to it has only its Seen.
 fn suggestion(state: &ChatState, row: &Value) -> Value {
     let id = status_id(row);
@@ -560,6 +560,7 @@ fn suggestion(state: &ChatState, row: &Value) -> Value {
     json!({
         "id": id,
         "kind": "suggestion",
+        "suggestionType": row["suggestionType"],
         "finished": false,
         "title": row["title"],
         "from": why::from(state, row, "", why::Item::Suggestion),

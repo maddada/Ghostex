@@ -39,7 +39,7 @@ use super::motion::{Side, SplitFrame, finished_name, row_name};
 use super::page::InboxPage;
 use super::parts::at;
 use super::rows::text;
-use crate::app::gx_store::InboxWrite;
+use crate::app::gx_store::{InboxSweep, InboxWrite};
 use crate::app::native_chat::card_deck::CardDeck as _;
 use crate::app::native_chat::keyboard::matches_configured_inbox_hotkey as bound;
 use crate::app::native_chat::zoom::chat_scale;
@@ -435,7 +435,7 @@ impl InboxPage {
             return None;
         }
         let clear = parts::RunButton::new("Clear all")
-            .tip("Marks all of them seen")
+            .tip(InboxSweep::ClearFinished.hint())
             .draw("inbox-run-clear", p)
             .on_click(cx.listener(|this, _, _, cx| {
                 this.with_app(cx, |app, cx| app.inbox_run_clear(cx));
@@ -453,15 +453,16 @@ impl InboxPage {
 
     /// A row of the list, or of a card's own list, was clicked.
     fn pick_run_step(&mut self, id: InboxStepId, cx: &mut Context<Self>) {
-        self.catch_up_picked(&id.0);
+        let InboxStepId(item) = &id;
+        self.catch_up_picked(item);
         self.run_step(cx, move |run| run.open(id));
     }
 
     /// What a press in the list brought on screen opens as a clicked item does.
     fn note_picked_step(&mut self, cx: &mut Context<Self>) {
         let on = self.run(cx).and_then(|run| run.current().cloned());
-        if let Some(on) = on {
-            self.catch_up_picked(&on.0);
+        if let Some(InboxStepId(item)) = on {
+            self.catch_up_picked(&item);
         }
     }
 

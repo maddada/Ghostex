@@ -762,6 +762,9 @@ pub fn find_due_date_wait_alerts(
     due
 }
 
+/// The cue of a remote thread that ended its turn waiting for something.
+pub const REMOTE_WAITING_CUE: &str = "said it was waiting on an async step and never resumed";
+
 /// Lightweight idle-cue classifier for remote threads (parity with local `idle_wait.rs` without
 /// touching `idle_wait.rs`, keeping W181 isolated from W205/#1603).
 /// Returns `Some(reason)` when a remote thread's last assistant message indicates unfinished
@@ -803,7 +806,7 @@ pub fn classify_remote_idle_cue(last_assistant_text: &str) -> Option<&'static st
         "once that finishes",
     ];
     if WAITING_CUES.iter().any(|cue| lower.contains(cue)) {
-        return Some("said it was waiting on an async step and never resumed");
+        return Some(REMOTE_WAITING_CUE);
     }
     const CARRYING_ON_CUES: &[&str] = &[
         "now i'll ",

@@ -298,6 +298,7 @@ impl<'a> DomainRepository<'a> {
             Some(project_id) => Some(stashed_prompt_project_family(self.db, &project_id)?),
             None => None,
         };
+        // CDXC:SavedPrompts 2026-12-25 WHY: `json_valid(…) AND …json_extract(…)` does not guard the extract: SQLite reads it first to look up `main`, and one damaged worktree record failed the whole list. A CASE does.
         let mut statement = self
             .db
             .prepare(
@@ -307,8 +308,8 @@ impl<'a> DomainRepository<'a> {
                        p.path, p.worktreeJson, s.agentSessionId, main.identityIconJson
                 FROM stashed_prompts s
                 LEFT JOIN projects p ON p.projectId = s.projectId
-                LEFT JOIN projects main ON json_valid(p.worktreeJson)
-                  AND main.projectId = json_extract(p.worktreeJson, '$.parentProjectId')
+                LEFT JOIN projects main ON main.projectId = CASE WHEN json_valid(p.worktreeJson)
+                  THEN json_extract(p.worktreeJson, '$.parentProjectId') END
                 ORDER BY s.updatedAt DESC, s.rowid DESC
                 "#,
             )
@@ -1160,7 +1161,7 @@ fn stashed_prompt_json_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Val
         .into_iter()
         .flatten()
         .filter_map(|value| serde_json::from_str::<Value>(&value).ok())
-        .find(|icon| icon.get("icon").is_some() || icon.get("iconDataUrl").is_some());
+        .find(|icon| !icon["icon"].is_null() || !icon["iconDataUrl"].is_null());
     let project_icon = identity_icon
         .as_ref()
         .and_then(|icon| icon.get("icon").cloned());
@@ -1205,8 +1206,8 @@ fn read_stashed_prompt_row(db: &Connection, prompt_id: &str) -> DomainResult<Opt
                p.path, p.worktreeJson, s.agentSessionId, main.identityIconJson
         FROM stashed_prompts s
         LEFT JOIN projects p ON p.projectId = s.projectId
-        LEFT JOIN projects main ON json_valid(p.worktreeJson)
-          AND main.projectId = json_extract(p.worktreeJson, '$.parentProjectId')
+        LEFT JOIN projects main ON main.projectId = CASE WHEN json_valid(p.worktreeJson)
+          THEN json_extract(p.worktreeJson, '$.parentProjectId') END
         WHERE s.promptId = ?1
         "#,
             [prompt_id],

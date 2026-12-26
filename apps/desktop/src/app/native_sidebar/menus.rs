@@ -1,4 +1,5 @@
 mod panels;
+mod row_hint;
 
 use super::{
     actions::NativeSidebarAction,
@@ -152,6 +153,19 @@ fn rail_menu_only_swallows_the_click_that_closed_it() {
     ));
 }
 
+/// Writes the shortcut of each row that names one beside it.
+pub(super) fn label_menu_hotkeys(items: &mut Value) {
+    for row in items.as_array_mut().into_iter().flatten() {
+        if row.get("keyLabel").is_none()
+            && let Some(hotkey) = row["hotkey"].as_str()
+            && let Some(label) = crate::app::hotkeys::gpui_configured_hotkey_label(hotkey)
+                .filter(|label| !label.is_empty())
+        {
+            row["keyLabel"] = Value::from(label);
+        }
+    }
+}
+
 impl GhostexGpuiApp {
     pub(crate) fn show_native_sidebar_menu(
         items: &Value,
@@ -296,6 +310,7 @@ impl GhostexGpuiApp {
         cx: &gpui::App,
     ) -> Value {
         let mut items = items.clone();
+        label_menu_hotkeys(&mut items);
         if let Some(rows) = items.as_array_mut() {
             if let Some(shortcut) = commands_shortcut.filter(|shortcut| !shortcut.is_empty())
                 && let Some(row) = rows.iter_mut().find(|row| {
@@ -304,15 +319,6 @@ impl GhostexGpuiApp {
                 })
             {
                 row["keyLabel"] = Value::from(shortcut);
-            }
-            for row in rows.iter_mut() {
-                if row.get("keyLabel").is_none()
-                    && let Some(hotkey) = row["hotkey"].as_str()
-                    && let Some(label) = crate::app::hotkeys::gpui_configured_hotkey_label(hotkey)
-                        .filter(|label| !label.is_empty())
-                {
-                    row["keyLabel"] = Value::from(label);
-                }
             }
             // A row the rail reaches (pinned or under its ⋯) is the rail's
             // (CDXC:Sidebar 2026-11-27 DECISION on gx-core `more_menu_row_rail_key`).
@@ -570,9 +576,10 @@ impl GhostexGpuiApp {
                         max_height,
                         ..SidebarMenuPanel::new(items, position).with_requested_search()
                     };
-                    if toggle
-                        .as_ref()
-                        .is_some_and(|(trigger, _)| trigger == SIDEBAR_MORE_TRIGGER)
+                    if panel.button_width().is_some()
+                        || toggle
+                            .as_ref()
+                            .is_some_and(|(trigger, _)| trigger == SIDEBAR_MORE_TRIGGER)
                     {
                         panel.whole_rows_width = Some(panel.whole_rows_width(|text| {
                             super::link_chips::ui_text_width(
@@ -590,8 +597,9 @@ impl GhostexGpuiApp {
                         previous_focus,
                         trigger: toggle.map(|(trigger, _)| trigger),
                         scale,
-                        // CDXC:Tooltips 2026-10-17 DECISION: User (2026-09-15): no tooltip may show while a context menu is open; the suppression is held for as long as the menu is. The one exception, the user's choice on 2026-10-17 ("real tooltip"): the (i) beside New Orchestrator… shows its benefits as a real tooltip while the menu is open, so the suppression is lifted only while the pointer is on that (i) (`set_native_sidebar_menu_info_hover` in agent_launcher_menu.rs). Every other tooltip stays hidden while a menu is open.
+                        // CDXC:Tooltips 2026-10-17 DECISION: User (2026-09-15): no tooltip may show while a context menu is open; the suppression is held for as long as the menu is. The one exception, the user's choice on 2026-10-17 ("real tooltip"): the (i) beside New Orchestrator… shows its benefits as a real tooltip while the menu is open, so the suppression is lifted only while the pointer is on that (i) (`set_native_sidebar_menu_info_hover` in agent_launcher_menu.rs). A row's own hint is the other (CDXC:Tooltips 2026-12-26 in menus/row_hint.rs). Every other tooltip stays hidden while a menu is open.
                         tooltips: Some(Root::suppress_tooltips(window, cx)),
+                        hinted: None,
                         region,
                         rail,
                         opened_at: web_time::Instant::now(),
@@ -659,6 +667,9 @@ impl GhostexGpuiApp {
         if let Some(menu) = self.native_sidebar.menu.take() {
             cx.defer(move |cx| {
                 let _ = menu.window.update(cx, |_, window, cx| {
+                    if menu.hinted.is_some() {
+                        Root::hide_tooltip(window, cx);
+                    }
                     if let Some(focus) = menu.previous_focus {
                         focus.focus(window, cx);
                     }
@@ -674,6 +685,9 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) {
         if let Some(menu) = self.native_sidebar.menu.take() {
+            if menu.hinted.is_some() {
+                Root::hide_tooltip(window, cx);
+            }
             if let Some(focus) = menu.previous_focus {
                 focus.focus(window, cx);
             }

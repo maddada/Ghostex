@@ -225,6 +225,7 @@ async fn update(
         }
         "markPingsRead" => {
             let project_id = text(params, "projectId");
+            let mut unanswered = Vec::new();
             for (session_id, keys) in inbox_list::unread_pings(&project_id) {
                 let answer = Answer {
                     project_id: project_id.clone(),
@@ -233,13 +234,18 @@ async fn update(
                     offer: String::new(),
                     command: json!({ "type": "inboxPings", "op": "read", "keys": keys }),
                 };
-                // One gone since has no pings left to mark.
-                if let Some(chat) =
-                    inbox_list::chat_of(state, &answer.project_id, &answer.session_id).await
-                {
-                    run_on(chat, state, headers, body_json, &answer).await?;
+                match inbox_list::chat_of(state, &answer.project_id, &answer.session_id).await {
+                    Some(chat) => mark_read(chat, state, headers, body_json, &answer).await?,
+                    None => unanswered.push(answer.session_id),
                 }
             }
+            let list = inbox_list::refresh(state).await?;
+            // One deleted since has no pings left to mark; one still listed could not be read.
+            let left = inbox_list::unread_pings(&project_id);
+            if left.iter().any(|(session, _)| unanswered.contains(session)) {
+                return Err("Some pings could not be marked as read. Try again.".to_string());
+            }
+            return Ok(list);
         }
         "undo" => {
             if !undo(&text(params, "answerId")) {
@@ -405,6 +411,23 @@ async fn send(
     run_on(chat, state, headers, body_json, answer).await
 }
 
+/// Marks a chat's pings read. Already read on another device since the list was made, there is
+/// nothing to call.
+async fn mark_read(
+    chat: Box<headless::HeadlessChat>,
+    state: &Arc<AppState>,
+    headers: &HeaderMap,
+    body_json: &Value,
+    answer: &Answer,
+) -> Result<(), String> {
+    let command = answer.command.clone();
+    let (chat, calls) = apart(chat, move |chat| chat.run(&command)).await?;
+    if calls.is_empty() && chat.refusal().is_none() {
+        return Ok(());
+    }
+    carry_on(chat, calls, state, headers, body_json, answer).await
+}
+
 async fn run_on(
     chat: Box<headless::HeadlessChat>,
     state: &Arc<AppState>,
@@ -413,7 +436,19 @@ async fn run_on(
     answer: &Answer,
 ) -> Result<(), String> {
     let command = answer.command.clone();
-    let (mut chat, calls) = apart(chat, move |chat| chat.run(&command)).await?;
+    let (chat, calls) = apart(chat, move |chat| chat.run(&command)).await?;
+    carry_on(chat, calls, state, headers, body_json, answer).await
+}
+
+/// Makes the calls a command asked for, and the ones their answers ask for.
+async fn carry_on(
+    mut chat: Box<headless::HeadlessChat>,
+    calls: Vec<headless::Call>,
+    state: &Arc<AppState>,
+    headers: &HeaderMap,
+    body_json: &Value,
+    answer: &Answer,
+) -> Result<(), String> {
     let mut calls: std::collections::VecDeque<headless::Call> = calls.into();
     if calls.is_empty() {
         return Err(chat.refusal().unwrap_or(FAILED).to_string());

@@ -43,8 +43,12 @@ pub(super) fn text<'a>(value: &'a Value, key: &str) -> &'a str {
 
 /// The icon of a row, by its name in the titlebar's set, for the search.
 pub(crate) fn row_icon(row: &Value) -> &'static str {
-    if row["review"].is_object() {
-        let path = crate::app::native_chat::review_icon(&row["review"]);
+    let own = if row["review"].is_object() {
+        Some(crate::app::native_chat::review_icon(&row["review"]))
+    } else {
+        (row["kind"] == "suggestion").then(|| crate::app::native_chat::suggestion_icon(row))
+    };
+    if let Some(path) = own {
         return path
             .strip_prefix("titlebar/")
             .and_then(|name| name.strip_suffix(".svg"))
@@ -56,7 +60,6 @@ pub(crate) fn row_icon(row: &Value) -> &'static str {
         "todo" => "checkbox",
         "blocked" => "barrier-block",
         "wait" => "clock",
-        "suggestion" => "bulb",
         _ if row["finished"] == true => "circle-check",
         _ => "help-circle",
     }
@@ -81,10 +84,22 @@ pub(super) fn mark(row: &Value, p: &ModalPalette) -> (&'static str, Rgba) {
         "todo" => ("titlebar/checkbox.svg", pink),
         "blocked" => ("titlebar/barrier-block.svg", pink),
         "wait" => ("titlebar/clock.svg", pink),
-        "suggestion" => ("titlebar/bulb.svg", p.muted),
+        "suggestion" => (crate::app::native_chat::suggestion_icon(row), p.muted),
         _ if row["finished"] == true => ("titlebar/circle-check.svg", p.success),
         _ => ("titlebar/help-circle.svg", pink),
     }
+}
+
+/// The word in front of a suggestion's title ("Save time"), as in its chat.
+pub(super) fn suggestion_word(row: &Value, p: &ModalPalette) -> Option<gpui::Div> {
+    let word = crate::app::native_chat::suggestion_word(row);
+    (!word.is_empty()).then(|| {
+        div()
+            .flex_shrink_0()
+            .text_size(at(ROW_TEXT))
+            .text_color(hsla(p.muted))
+            .child(word)
+    })
 }
 
 /// The start of `code` as a row shows it, and whether there is more of it.
@@ -207,6 +222,7 @@ impl InboxPage {
                                 }
                             })
                             .child(icon_at(icon, 15.0, color))
+                            .children(suggestion_word(row, p))
                             .child(
                                 div()
                                     .min_w_0()

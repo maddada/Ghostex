@@ -682,8 +682,15 @@ pub fn handle_with_ids(
             {
                 return effects;
             }
+            // Suggestions' Dismiss all.
+            let only_suggestions = pages.is_empty()
+                && cleared_tags.is_empty()
+                && read_pings.is_empty()
+                && crate::extras::inbox_statuses::all_suggestions(state, &seen_statuses);
             let label = if approve {
                 approved_label(approved.len())
+            } else if only_suggestions {
+                format!("Dismissed {}", seen_statuses.len())
             } else {
                 undo_label(
                     pages.len() + seen_statuses.len(),

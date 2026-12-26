@@ -256,7 +256,7 @@ pub(super) fn is_suggestion(row: &Value) -> bool {
 }
 
 /// The suggestions as pings, for the run that goes through them: Do it is the answer above the
-/// bar, Not now the bar's Dismiss, and Reply stands beside it.
+/// bar, its Dismiss the bar's, and Reply stands beside it.
 pub fn suggestion_asks(statuses: &[Value]) -> Vec<Value> {
     statuses
         .iter()
@@ -264,9 +264,6 @@ pub fn suggestion_asks(statuses: &[Value]) -> Vec<Value> {
         .map(|row| {
             let own = &row["suggestion"];
             let mut ask = row.clone();
-            // The card's first line says that it is a suggestion.
-            let title = text(row, "title");
-            ask["title"] = json!(title.strip_prefix("Suggestion: ").unwrap_or(title));
             if own.is_object() {
                 ask["buttons"] = json!([own["doIt"]]);
                 ask["dismiss"] = own["notNow"]["command"].clone();
@@ -1154,16 +1151,16 @@ fn read_all(now: &Now, section: &str, items: &[&Value], clears: bool) -> Value {
     if now.statuses_left.is_empty() || (items.len() == 1 && items[0]["state"] == "current") {
         return Value::Null;
     }
-    let label = if section == super::inbox_review::REVIEW.0 {
-        "Approve all"
+    let (label, hint) = if section == super::inbox_review::REVIEW.0 {
+        ("Approve all", super::inbox_hints::REVIEW_APPROVE)
     } else if clears {
-        "Clear all"
+        ("Clear all", super::inbox_hints::FINISHED_CLEAR)
     } else {
-        "Mark seen"
+        ("Mark seen", super::inbox_hints::FINISHED_CLEAR)
     };
     json!({
         "label": label,
-        "hint": label,
+        "hint": hint,
         "command": { "type": "inboxCatchUp", "op": "readAll", "section": section },
     })
 }

@@ -89,7 +89,7 @@ mod inbox_hold;
 mod inbox_pings;
 mod inbox_statuses;
 pub(crate) mod steady_list;
-pub(crate) use inbox_statuses::{review_blue, review_icon};
+pub(crate) use inbox_statuses::{review_blue, review_icon, suggestion_icon, suggestion_word};
 pub(crate) use tone_card::secret_lock_color;
 pub(crate) mod indicator_overlay;
 mod inline_answers;

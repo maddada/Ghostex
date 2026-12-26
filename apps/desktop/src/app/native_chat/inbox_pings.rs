@@ -12,6 +12,7 @@
 use super::work_cards::{DOCK_GAP, DOCK_ROW_PAD_X, dock_group_label};
 use super::{appearance::ChatAppearance, state::NativeChatView, transcript::text};
 use crate::app::native_chat::cursor::ChatCursor as _;
+use crate::app::native_sidebar::tooltips::compact_card_tooltip;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -99,6 +100,7 @@ impl NativeChatView {
                 if mark_all.is_object() {
                     rows.push(json!({
                         "label": text(&value["markAllRead"], "label"),
+                        "tooltip": text(&value["markAllRead"], "hint"),
                         "iconPath": "titlebar/checks.svg",
                         "command": mark_all,
                     }));
@@ -106,6 +108,7 @@ impl NativeChatView {
                 if value["dismissAll"]["command"].is_object() {
                     rows.push(json!({
                         "label": text(&value["dismissAll"], "label"),
+                        "tooltip": text(&value["dismissAll"], "hint"),
                         "iconPath": "titlebar/x.svg",
                         "command": value["dismissAll"]["command"],
                     }));
@@ -136,10 +139,11 @@ impl NativeChatView {
 
 /// The one thing a dock header does with all of its rows (Clear all, Approve all, Mark all as
 /// read), as a button with its words, running `command` (which keeps an Undo toast); it stops the
-/// header's own click.
+/// header's own click. Hovering says what it does (`hint`, gx-chat-core `inbox_hints`).
 pub(super) fn dock_header_all_button(
-    id: &'static str,
+    id: impl Into<gpui::SharedString>,
     label: String,
+    hint: &str,
     command: Value,
     p: &ChatAppearance,
     cx: &mut Context<NativeChatView>,
@@ -147,7 +151,7 @@ pub(super) fn dock_header_all_button(
     let s = p.scale;
     let fills = p.neutral_button_fills();
     div()
-        .id(id)
+        .id(id.into())
         .role(gpui::Role::Button)
         .aria_label(label.clone())
         .flex_shrink_0()
@@ -164,6 +168,10 @@ pub(super) fn dock_header_all_button(
         .text_color(p.foreground)
         .whitespace_nowrap()
         .child(label)
+        .when(!hint.is_empty(), |button| {
+            let hint = hint.to_string();
+            button.tooltip(move |window, cx| compact_card_tooltip(hint.clone(), 280.0, window, cx))
+        })
         .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
             cx.stop_propagation();
             this.invoke(command.clone(), cx);

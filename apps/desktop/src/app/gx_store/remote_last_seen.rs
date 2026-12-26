@@ -80,8 +80,9 @@ fn machine_key(machine_id: &str) -> String {
     format!("{MACHINE_KEY_PREFIX}{}", encode_uri_component(machine_id))
 }
 
-/// When this app last stored the machine's rows, which it does while connected to it: the closest
-/// thing to "last connected" the app keeps (the 11.0.1 security notice shows it).
+/// When this app last stored the machine's rows, which it does while connected to it and only when
+/// they change: an "at the earliest" for the 11.0.1 security notice about a computer this app has
+/// not heard from since it notes that (`remote_last_contact.rs`). Never a time to show as "last seen".
 pub(crate) fn remote_last_connected_ms(machine_id: &str) -> Option<i64> {
     super::records_storage::read_record_updated_at(STORE, &machine_key(machine_id))
 }

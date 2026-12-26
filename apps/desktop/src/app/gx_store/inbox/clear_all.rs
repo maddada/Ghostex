@@ -1,5 +1,5 @@
 //! What a section of the Inbox does with all of its rows at once: Dismiss all for the pings, Approve
-//! all for Review, Clear all for what is finished, Mark all as read for the suggestions, and Remove
+//! all for Review, Clear all for what is finished, Dismiss all for the suggestions, and Remove
 //! for answers to chats that were deleted. Every one takes its rows away behind one Undo
 //! (`take_many.rs`). Which ones a place offers is `offered`, so the whole Inbox and a project read
 //! the same everywhere.
@@ -18,13 +18,14 @@ use serde_json::{Value, json};
 use super::take_many::Picked;
 use super::{INBOX_REMOVE_ANSWERS, InboxItemRef};
 use crate::GhostexGpuiApp;
+use ghostex_gx_chat_core::extras::inbox_hints;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum InboxSweep {
     DismissPings,
     ApproveReview,
     ClearFinished,
-    ReadSuggestions,
+    DismissSuggestions,
     RemoveAnswers,
 }
 
@@ -41,7 +42,7 @@ impl InboxSweep {
         Self::DismissPings,
         Self::ApproveReview,
         Self::ClearFinished,
-        Self::ReadSuggestions,
+        Self::DismissSuggestions,
         Self::RemoveAnswers,
     ];
 
@@ -50,7 +51,7 @@ impl InboxSweep {
             Self::DismissPings => "dismissPings",
             Self::ApproveReview => "approveReview",
             Self::ClearFinished => "clearFinished",
-            Self::ReadSuggestions => "readSuggestions",
+            Self::DismissSuggestions => "dismissSuggestions",
             Self::RemoveAnswers => "removeAnswers",
         }
     }
@@ -65,8 +66,19 @@ impl InboxSweep {
             Self::DismissPings => ("Dismiss all pings", "x"),
             Self::ApproveReview => ("Approve all in Review", "checks"),
             Self::ClearFinished => ("Clear all finished", "circle-check"),
-            Self::ReadSuggestions => ("Mark all as read", "mail-opened"),
+            Self::DismissSuggestions => ("Dismiss all", "x"),
             Self::RemoveAnswers => ("Remove all answers not sent", "trash"),
+        }
+    }
+
+    /// What it does, said on hover.
+    pub(crate) fn hint(self) -> &'static str {
+        match self {
+            Self::DismissPings => inbox_hints::PINGS_DISMISS,
+            Self::ApproveReview => inbox_hints::REVIEW_APPROVE,
+            Self::ClearFinished => inbox_hints::FINISHED_CLEAR,
+            Self::DismissSuggestions => inbox_hints::SUGGESTIONS_DISMISS,
+            Self::RemoveAnswers => inbox_hints::ANSWERS_REMOVE,
         }
     }
 
@@ -75,7 +87,7 @@ impl InboxSweep {
             Self::DismissPings | Self::RemoveAnswers => &project.pings,
             Self::ApproveReview => &project.review,
             Self::ClearFinished => &project.finished,
-            Self::ReadSuggestions => &project.suggestions,
+            Self::DismissSuggestions => &project.suggestions,
         }
     }
 
@@ -89,7 +101,7 @@ impl InboxSweep {
             Self::RemoveAnswers => return (row["removable"] == true).then_some(Value::Null),
             Self::DismissPings => &row["dismiss"]["command"],
             Self::ApproveReview => &row["review"]["approve"]["command"],
-            Self::ClearFinished | Self::ReadSuggestions => &row["read"],
+            Self::ClearFinished | Self::DismissSuggestions => &row["read"],
         };
         (command.is_object() && row["busy"] != true).then(|| command.clone())
     }
@@ -102,8 +114,8 @@ impl InboxSweep {
             Self::DismissPings => format!("{count} pings dismissed"),
             Self::ApproveReview => format!("{count} approved"),
             Self::ClearFinished => format!("{count} finished cleared"),
-            Self::ReadSuggestions if one => "1 suggestion marked as read".to_string(),
-            Self::ReadSuggestions => format!("{count} suggestions marked as read"),
+            Self::DismissSuggestions if one => "1 suggestion dismissed".to_string(),
+            Self::DismissSuggestions => format!("{count} suggestions dismissed"),
             Self::RemoveAnswers if one => "1 answer removed".to_string(),
             Self::RemoveAnswers => format!("{count} answers removed"),
         }
@@ -117,8 +129,8 @@ impl InboxSweep {
             Self::DismissPings => format!("{count} {} {were} not dismissed", of("ping", "pings")),
             Self::ApproveReview => format!("{count} {were} not approved"),
             Self::ClearFinished => format!("{count} finished could not be cleared"),
-            Self::ReadSuggestions => format!(
-                "{count} {} {were} not marked as read",
+            Self::DismissSuggestions => format!(
+                "{count} {} {were} not dismissed",
                 of("suggestion", "suggestions")
             ),
             Self::RemoveAnswers => {

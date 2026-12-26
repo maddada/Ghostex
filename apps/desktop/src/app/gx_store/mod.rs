@@ -121,6 +121,7 @@ mod quick_access_files;
 mod quick_access_search;
 mod records_storage;
 mod remote_clients;
+mod remote_last_contact;
 mod remote_last_seen;
 mod remote_last_seen_prune;
 mod remote_project_docs;
@@ -225,7 +226,7 @@ pub(crate) use primary_launcher::{
 };
 pub(crate) use quick_access_search::QUICK_ACCESS_SEARCH_TYPES;
 pub(crate) use remote_clients::enabled_remote_machines;
-#[allow(unused_imports)] // the first callers arrive with the runtime port's family commits
+pub(crate) use remote_last_contact::remote_last_contact_ms;
 pub(crate) use remote_last_seen::remote_last_connected_ms;
 pub(crate) use rpc::{gx_rpc, gx_rpc_with_timeout};
 #[allow(unused_imports)]

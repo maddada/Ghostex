@@ -374,6 +374,12 @@ fn import_one(
         "agentSessionPath".into(),
         json!(transcript.to_string_lossy()),
     );
+    if crate::agents::subworker_links::transcript_opened_by_agent(&transcript) {
+        runtime.insert(
+            crate::agents::subworker_links::OPENED_BY_AGENT_KEY.into(),
+            json!(true),
+        );
+    }
     runtime.insert("titleSource".into(), json!("user"));
     runtime.insert("agentActivity".into(), json!("idle"));
     // The tidy pass treats it as one the user just took out (as a restore does) and leaves it.

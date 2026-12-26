@@ -11,7 +11,7 @@
 //! Asked to do the same for any other Windows or Linux key whose sign is as unclear: Tab, Space, Delete, Caps Lock, Home, End, Page Up, Page Down and Insert are words there too, because those keyboards print the names and the signs (⇥ ␣ ⌦ ⇪ ↖ ↘ ⇞ ⇟ ⎀) are a Mac's. Shift, Enter, Backspace, the arrows and the Windows key keep signs that are printed on the keys or known from phones. A word is one character of the key font, so it keeps its size beside other keys and a screen reader still says "Ctrl" or "Esc".
 //!
 //! CDXC:Hotkeys 2026-12-25 DECISION:
-//! User, of the words beside bare letters: "the ctrl alt are shorter than normal characters and shift doesn't have space between it and the letter this looks ugly", and, after seeing every key in an outlined box: "honestly i hate the outlines, maybe let's keep this font but without the outlines". On a Windows or Linux keyboard every key, letters, digits and signs too, is as high as the text's capitals with the same clear room between any two, with no box, cap or chip around it, and Shift keeps its arrow (Q2904). Supersedes the outlines of the same day (Q2903); a Mac keeps its signs as they were.
+//! User, of the words beside bare letters: "the ctrl alt are shorter than normal characters and shift doesn't have space between it and the letter this looks ugly", and, after seeing every key in an outlined box: "honestly i hate the outlines, maybe let's keep this font but without the outlines". On a Windows or Linux keyboard every key, letters, digits and signs too, is as high as the text's capitals with the same clear room between any two, with no box, cap or chip around it, and Shift keeps its arrow (Q2904). Supersedes the outlines of the same day (Q2903); a Mac keeps its signs as they were. Shown the merged look: "It's cool, but ... maybe slightly reduce the spacing between the words if possible". Offered five condensed monospace fonts, the user chose "keep today's" (Q2930) with the smaller space between keys (Q2931): Inter stays, and the room between two keys is about a third less.
 //!
 //! CDXC:Hotkeys 2026-12-24 WHY:
 //! The icons are characters of our own font (`KEY_FONT`), so a hotkey stays a plain string that menus, tooltips and buttons measure and draw like any other text. They sit in a private range no other font uses: gpui draws that range in the key font whatever font the text around it has (`TextSystem::set_symbol_font`), and an agent's own `⌘` is left alone.
@@ -203,11 +203,11 @@ pub fn hotkey_ems(label: &str) -> f32 {
     label
         .chars()
         .map(|character| match key_icon_name(character) {
-            Some("pc-space") => 3.9,
-            Some("ctrl" | "pc-pageup" | "pc-pagedown" | "pc-home" | "pc-capslock") => 3.4,
-            Some("alt" | "pc-tab" | "pc-delete" | "pc-end" | "pc-insert" | "pc-escape") => 2.5,
-            Some(name) if is_pc_key(name) && name.len() > 5 && name.starts_with("pc-f") => 2.1,
-            Some(name) if is_pc_key(name) => 1.4,
+            Some("pc-space") => 3.7,
+            Some("ctrl" | "pc-pageup" | "pc-pagedown" | "pc-home" | "pc-capslock") => 3.2,
+            Some("alt" | "pc-tab" | "pc-delete" | "pc-end" | "pc-insert" | "pc-escape") => 2.3,
+            Some(name) if is_pc_key(name) && name.len() > 5 && name.starts_with("pc-f") => 2.0,
+            Some(name) if is_pc_key(name) => 1.2,
             _ => 1.0,
         })
         .sum()

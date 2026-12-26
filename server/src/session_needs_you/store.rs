@@ -224,6 +224,13 @@ pub(crate) struct StatusNote {
     /// The pull requests it links, which keep it under Review while one is open.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(crate) pull_requests: Vec<String>,
+    /// What a suggestion is about (gx-protocol `suggestion_types`), empty for one without a type.
+    /// Additive: an older gxserver drops it, and the title keeps the word.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub(crate) suggestion_type: String,
+    /// The threads that sent this suggestion, first one first (suggestions.rs).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) reported_by: Vec<super::suggestions::Report>,
 }
 
 impl StatusNote {
@@ -276,6 +283,10 @@ pub(crate) struct NeedsYouRecord {
     pub(crate) review_cleared_pages: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(crate) approvals: Vec<super::review::Approval>,
+    /// The suggestions the user dismissed or answered, newest last, so the same one is not sent
+    /// again (suggestions.rs). Additive.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) handled_suggestions: Vec<super::suggestions::Handled>,
 }
 
 fn is_zero(value: &u64) -> bool {
@@ -421,6 +432,11 @@ impl NeedsYouRecord {
                 String::new()
             },
             kind: kind.trim().to_string(),
+            suggestion_type: Some(title)
+                .filter(|_| kind.trim().eq_ignore_ascii_case("suggestion"))
+                .and_then(ghostex_gx_protocol::suggestion_types::of_title)
+                .map(|kind| kind.id.to_string())
+                .unwrap_or_default(),
             ..StatusNote::default()
         };
         self.statuses.push(note.clone());
@@ -462,6 +478,15 @@ impl NeedsYouRecord {
             return false;
         }
         note.seen_at = now;
+        if note.is_suggestion() {
+            match at {
+                Some(at) => {
+                    let handled = super::suggestions::Handled::dismissed(note, at);
+                    self.keep_handled(handled);
+                }
+                None => self.forget_handled(id),
+            }
+        }
         self.prune_seen_statuses();
         true
     }
@@ -1026,6 +1051,7 @@ pub(crate) fn frame_value(record: &NeedsYouRecord) -> Value {
                 ("details", &note.details),
                 ("review", &note.review),
                 ("reviewWhy", &note.review_why),
+                ("suggestionType", &note.suggestion_type),
             ] {
                 if !words.is_empty() {
                     value[key] = json!(words);
@@ -1040,6 +1066,10 @@ pub(crate) fn frame_value(record: &NeedsYouRecord) -> Value {
                     "label": action.label,
                     "url": action.url,
                 });
+            }
+            // How many threads sent the same suggestion, when more than one did.
+            if note.reported_by.len() > 1 {
+                value["times"] = json!(note.reported_by.len());
             }
             // This gxserver takes a suggestion's Do it and Reply (`op: "do" | "reply"`), so its
             // card offers them; an older one never says so and its card keeps Seen.
