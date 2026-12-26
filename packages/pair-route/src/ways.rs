@@ -101,7 +101,11 @@ pub(super) fn open_tls(
                 }
                 continue;
             }
-            while let Some((mut socket, patience)) = ways.door(to) {
+            // A door has two addresses at most.
+            for _ in 0..2 {
+                let Some((mut socket, patience)) = ways.door(to) else {
+                    break;
+                };
                 let opened = greet(&mut socket, pair, from, hop).and_then(|()| {
                     handshake(&config, socket, peer, route, patience.max(hub_patience()))
                 });

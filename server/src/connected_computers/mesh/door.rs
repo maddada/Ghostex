@@ -714,7 +714,7 @@ impl Ways for MeshWays {
         }
         let mut known = lock(&ANSWERED);
         let one = known.entry(end.id.clone()).or_default();
-        if !by_backup && one.backup && one.last.is_some() {
+        if another && one.backup && one.last.is_some() {
             one.first_again = Some(now + pause(one.first_failed).max(EVERY));
             one.first_failed += 1;
             return true;
@@ -802,4 +802,45 @@ pub(in crate::connected_computers) fn moved_to(address: SocketAddr, source: IpAd
     let door = member.and_then(|member| state.easy.doors().get(&member.id));
     door.and_then(|door| door.tailscale)
         .is_some_and(|at| at.ip() == source)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// It was reached at its second address, doesn't answer at the first one, and names no second
+    /// one any more: there is nothing left to try, and the call ends.
+    #[test]
+    fn a_door_without_a_second_address_is_not_tried_again() {
+        let ways = |id: &str, backup: Option<String>| MeshWays {
+            peer: End {
+                id: id.to_owned(),
+                door: Some(Door {
+                    address: format!("tc{}", "A".repeat(40)),
+                    backup,
+                    port: 40_000,
+                    keys: Vec::new(),
+                    tailscale: None,
+                    n: 1,
+                }),
+                backup: Cell::new(false),
+            },
+            hub: None,
+            round: true,
+        };
+        let another = |id: &str, backup: Option<String>| {
+            let answered = Answered {
+                last: Some(Instant::now()),
+                backup: true,
+                ..Answered::default()
+            };
+            lock(&ANSWERED).insert(id.to_owned(), answered);
+            ways(id, backup).door_answered(To::Peer, false)
+        };
+        let second = format!("tc{}", "B".repeat(40));
+        assert!(another("has-a-second-address", Some(second)));
+        assert!(!another("has-none-any-more", None));
+        let known = lock(&ANSWERED).get("has-none-any-more").copied().unwrap();
+        assert!(!known.backup && known.not_before.is_some());
+    }
 }

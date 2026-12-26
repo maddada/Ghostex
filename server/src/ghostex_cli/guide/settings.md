@@ -1095,7 +1095,7 @@ Turn it off to keep that list to the chats you started in Codex. New ones, coord
 - **Reverse trackpad scrolling** `remoteScreenReverseTrackpadScroll` (boolean, default false) [not agent-writable]: Flips two-finger scrolling while you view another computer's screen from this one. A Magic Mouse counts as a trackpad.
 ### Advanced
 
-- **Relay** `easyConnectRelay` (Settings UI row without a settings key; use `ghostex settings open`) [power user flag]: Where phones meet this computer: Ghostex's relay first with Tailscale's public relays as fallback, public relays only, or a relay you run.
+- **Relay** `easyConnectRelay` (Settings UI row without a settings key; use `ghostex settings open`) [power user flag]: How phones and your other computers reach this one: through Ghostex's relay first and Tailscale's public relays when it doesn't answer, public relays only, or a relay you run.
 - **Easy Connect served ports** `servedPorts` (Settings UI row without a settings key; use `ghostex settings open`) [power user flag]: Local ports Easy Connect exposes to paired phones.
 - **Allowed client keys** `allowedClientKeys` (Settings UI row without a settings key; use `ghostex settings open`) [power user flag]: Client keys allowed to connect. A device you pair is added by itself; empty lets no device in.
 - **Pairing address** `pairingAddress` (Settings UI row without a settings key; use `ghostex settings open`) [power user flag]: The raw Easy Connect address inside the QR, for pasting by hand.
