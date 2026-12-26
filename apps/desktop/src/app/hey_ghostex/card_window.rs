@@ -2,8 +2,8 @@
 
 use gpui::prelude::*;
 use gpui::{
-    App, Bounds, Context, FocusHandle, KeyDownEvent, Pixels, ScrollHandle, Subscription,
-    WeakEntity, Window, WindowBackgroundAppearance, canvas, div, point, px, size,
+    App, Bounds, Context, FocusHandle, KeyDownEvent, MouseButton, Pixels, ScrollHandle,
+    Subscription, WeakEntity, Window, WindowBackgroundAppearance, canvas, div, point, px, size,
 };
 
 use super::card;
@@ -201,12 +201,22 @@ impl Render for CardView {
         }
         // Taller than the window at first: the card is measured, then the window follows it.
         let keys = self.app.clone();
+        let pressed = self.app.clone();
         div()
             .track_focus(&self.keys)
             .on_key_down(move |event: &KeyDownEvent, _, cx| {
                 let key = event.keystroke.key.clone();
                 cx.stop_propagation();
                 let _ = keys.update(cx, |app, cx| app.hey_ghostex_key(&key, cx));
+            })
+            // A click on the list is for the keys too.
+            .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                let _ = pressed.update(cx, |app, cx| {
+                    let talk = app.hey_ghostex.talk.as_ref();
+                    if talk.is_some_and(|talk| matches!(talk.stage, Stage::Choosing { .. })) {
+                        app.give_hey_ghostex_keyboard(cx);
+                    }
+                });
             })
             .size_full()
             .relative()
