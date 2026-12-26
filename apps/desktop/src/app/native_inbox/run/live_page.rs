@@ -4,7 +4,7 @@
 //! not expected is loaded by the browser on screen. They all go with the Inbox. The GPUI web build
 //! has live_page_web.rs in its place.
 
-use std::{cell::RefCell, rc::Rc};
+use std::{cell::RefCell, rc::Rc, time::Instant};
 
 use ghostex_gx_core::SessionKey;
 use gpui::{
@@ -14,7 +14,7 @@ use gpui::{
 use gpui_component::v_flex;
 use serde_json::{Value, json};
 
-use super::pages_ahead::{PageOf, PagesAhead};
+use super::pages_ahead::{PageOf, PagesAhead, SAVES};
 use crate::app::element::CefSurface;
 use crate::app::helpers::{GpuiRemoteProjectReference, cef_parent_native_view};
 use crate::app::native_chat::card_deck::{CardDeck as _, PageBehind};
@@ -52,6 +52,14 @@ pub(super) struct Shown {
     pub(super) remote: Option<GpuiRemoteProjectReference>,
     /// The reader has got to the page. One that waits for that can send nothing.
     pub(super) reached: bool,
+    /// When the reader went on from it. What they sent just before still counts.
+    pub(super) left: Option<Instant>,
+}
+
+impl Shown {
+    fn may_send(&self) -> bool {
+        self.reached && self.left.is_none_or(|left| left.elapsed() < SAVES)
+    }
 }
 
 /// A page and the browser it is in.
@@ -196,6 +204,7 @@ impl InboxPage {
             url,
             remote,
             reached: true,
+            left: None,
         };
         let Some(surface) = live.view.surface.clone() else {
             live.view.load = load;
@@ -457,7 +466,7 @@ impl InboxPage {
             return;
         }
         // What the reader sent still counts when they are at the next page before it is packed.
-        if !shown.borrow().reached {
+        if !shown.borrow().may_send() {
             self.leave_page_out(shown, cx);
             return;
         }

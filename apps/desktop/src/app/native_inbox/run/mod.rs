@@ -395,7 +395,11 @@ impl InboxPage {
         if gone && self.run_view.came.is_some() {
             self.hide_live_page(cx);
             // What was written and not sent is there when its item is opened again, and the next
-            // Catch up starts with the pages that are open.
+            // Catch up starts with the pages that are open and tries again to make a browser.
+            #[cfg(not(ghostex_web))]
+            {
+                self.run_view.live.failed = false;
+            }
             self.run_view = RunView {
                 drafts: std::mem::take(&mut self.run_view.drafts),
                 secrets_aside: std::mem::take(&mut self.run_view.secrets_aside),

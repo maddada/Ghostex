@@ -39,7 +39,7 @@ const SLOW: Duration = Duration::from_millis(1500);
 const GIVEN_UP: Duration = Duration::from_secs(10);
 const LEFT_OUT: Duration = Duration::from_secs(5 * 60);
 /// A page that left the screen has this long to save what was typed on it before it is closed.
-const SAVES: Duration = Duration::from_secs(2);
+pub(super) const SAVES: Duration = Duration::from_secs(2);
 /// The pages are closed once Ghostex was not in front for this many minutes.
 const IDLE_MINUTES: u32 = 10;
 
@@ -314,6 +314,7 @@ impl InboxPage {
             url,
             remote,
             reached: false,
+            left: None,
         };
         Some((load, shown))
     }
@@ -531,11 +532,14 @@ impl InboxPage {
         }
     }
 
-    /// A page that sends answers before the reader gets to it is closed, and is not opened ahead
+    /// A page that sends answers while the reader is not at it is closed, and is not opened ahead
     /// for a while: the reader finds it as it was, with nothing sent.
     pub(super) fn leave_page_out(&mut self, shown: &Rc<RefCell<Shown>>, cx: &mut Context<Self>) {
         let ahead = &mut self.run_view.live.ahead;
         let is_it = |view: &PageView| Rc::ptr_eq(&view.shown, shown);
+        if let Some(last) = ahead.last.take_if(|last| is_it(&last.view)) {
+            cx.defer(move |_| drop(last));
+        }
         let Some(index) = ahead.next.iter().position(|page| is_it(&page.view)) else {
             return;
         };
@@ -552,6 +556,7 @@ impl InboxPage {
             return;
         };
         put_to_rest(surface, cx);
+        view.shown.borrow_mut().left = Some(Instant::now());
         let ahead = &mut self.run_view.live.ahead;
         ahead.last = Some(LastPage {
             view,
