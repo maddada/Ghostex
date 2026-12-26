@@ -23,52 +23,57 @@ pub(crate) fn read_session_fork_families(
     db: &Connection,
     server_id: &str,
 ) -> Result<Arc<SessionForkFamilies>, DomainStateError> {
-    let database = db.path().filter(|path| !path.is_empty());
-    if !db.is_autocommit() || database.is_none() {
-        return Ok(Arc::new(SessionForkFamilies::build_from_facts(
+    let build_uncached = || -> Result<Arc<SessionForkFamilies>, DomainStateError> {
+        Ok(Arc::new(SessionForkFamilies::build_from_facts(
             &DomainRepository::new(db, server_id)
                 .map_session_fork_rows(|row| SessionForkFacts::from_session(&row))?,
-        )));
-    }
+        )))
+    };
+    let Some(database) = db.path().filter(|path| !path.is_empty()) else {
+        return build_uncached();
+    };
     static CACHE: OnceLock<Mutex<VecDeque<CachedFamilies>>> = OnceLock::new();
     let cache = CACHE.get_or_init(Mutex::default);
-    let transaction = db.unchecked_transaction().map_err(sql_error)?;
-    let revision: String = transaction
-        .query_row(
-            "SELECT value FROM metadata WHERE key = 'sessionForkRevision'",
-            [],
-            |row| row.get(0),
-        )
-        .map_err(sql_error)?;
-    /*
-    CDXC:StateSync 2026-09-18 WHY:
-    Legacy registries carry the same sessionId under several projects, and the builder picks among such rows by updatedAt order, which a title write can change without touching the lineage token.
-    The cache used to refuse those registries outright, so one with 50 duplicates rebuilt the whole graph from 9,000 rows on every delta (over half of gxserver's CPU). The duplicates' own order joins the key instead; it is a few rows to read and changes exactly when the pick could.
-    */
-    let database = database.unwrap();
-    let revision = format!(
-        "{revision}|{}",
-        duplicate_session_order(&transaction, database, &revision)?
-    );
-    let lookup = || -> Result<Option<Arc<SessionForkFamilies>>, DomainStateError> {
-        let mut cache = cache
-            .lock()
-            .map_err(|_| DomainStateError::corrupt_state("Session fork cache is poisoned."))?;
-        Ok(cache
-            .iter()
-            .position(|entry| {
-                entry.database == database
-                    && entry.server_id == server_id
-                    && entry.revision == revision
-            })
-            .map(|index| {
-                let entry = cache.remove(index).unwrap();
-                let families = entry.families.clone();
-                cache.push_back(entry);
-                families
-            }))
+    let lookup = |revision: &str| -> Result<Option<Arc<SessionForkFamilies>>, DomainStateError> {
+        let cached = {
+            let mut cache = cache
+                .lock()
+                .map_err(|_| DomainStateError::corrupt_state("Session fork cache is poisoned."))?;
+            cache
+                .iter()
+                .position(|entry| {
+                    entry.database == database
+                        && entry.server_id == server_id
+                        && entry.revision == revision
+                })
+                .map(|index| {
+                    let entry = cache.remove(index).unwrap();
+                    let families = entry.families.clone();
+                    cache.push_back(entry);
+                    families
+                })
+        };
+        Ok(match cached {
+            Some(families) if families.closed_fork_uses_hold(db).map_err(sql_error)? => {
+                Some(families)
+            }
+            _ => None,
+        })
     };
-    if let Some(families) = lookup()? {
+    /*
+    CDXC:StateSync 2026-12-26 WHY:
+    A write transaction used to skip the cache, so every session edit read all lineage rows again while it held SQLite's writer and the presentation event sequencer, and all other writes waited for that scan. The token is read inside the same transaction and its triggers move it with the first lineage change there, so an unchanged token means the cached graph still fits. A transaction that did change lineage builds its own and never fills the cache.
+    */
+    if !db.is_autocommit() {
+        let revision = lineage_revision(db, database)?;
+        return match lookup(&revision)? {
+            Some(families) => Ok(families),
+            None => build_uncached(),
+        };
+    }
+    let transaction = db.unchecked_transaction().map_err(sql_error)?;
+    let revision = lineage_revision(&transaction, database)?;
+    if let Some(families) = lookup(&revision)? {
         transaction.commit().map_err(sql_error)?;
         return Ok(families);
     }
@@ -80,7 +85,7 @@ pub(crate) fn read_session_fork_families(
     let _building = BUILD
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    if let Some(families) = lookup()? {
+    if let Some(families) = lookup(&revision)? {
         transaction.commit().map_err(sql_error)?;
         return Ok(families);
     }
@@ -106,6 +111,24 @@ pub(crate) fn read_session_fork_families(
         });
     }
     Ok(families)
+}
+
+/// The key a lineage graph is cached under: the durable token, and the order of duplicated rows.
+fn lineage_revision(db: &Connection, database: &str) -> Result<String, DomainStateError> {
+    let revision: String = db
+        .query_row(
+            "SELECT value FROM metadata WHERE key = 'sessionForkRevision'",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(sql_error)?;
+    /*
+    CDXC:StateSync 2026-09-18 WHY:
+    Legacy registries carry the same sessionId under several projects, and the builder picks among such rows by updatedAt order, which a title write can change without touching the lineage token.
+    The cache used to refuse those registries outright, so one with 50 duplicates rebuilt the whole graph from 9,000 rows on every delta (over half of gxserver's CPU). The duplicates' own order joins the key instead; it is a few rows to read and changes exactly when the pick could.
+    */
+    let duplicates = duplicate_session_order(db, database, &revision)?;
+    Ok(format!("{revision}|{duplicates}"))
 }
 
 /// One database's duplicated rows as of one lineage token.
