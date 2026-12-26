@@ -7,11 +7,8 @@ use gpui::AnyElement;
 use gpui::SharedString;
 
 use crate::app::core::*;
-use crate::app::model::code_windows::*;
 use crate::app::model::titlebar_mode::*;
 use crate::app::render::view_instance_tabs::{ViewInstance, ViewInstanceRow, ViewInstanceTab};
-use crate::app::window::space_editor_modal::*;
-use crate::prelude::*;
 
 impl GhostexGpuiApp {
     /// The row, whenever VS Code windows as tabs is on: with only the project's own window it is

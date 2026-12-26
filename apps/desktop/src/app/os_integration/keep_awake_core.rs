@@ -23,8 +23,11 @@ use gpui_component::WindowExt;
 use gpui_component::notification::Notification;
 
 use crate::app::core::*;
+#[cfg(target_os = "macos")]
 use crate::app::helpers::agents_hub::keep_awake::*;
+#[cfg(target_os = "macos")]
 use crate::app::helpers::os_cli::native_event_queue::*;
+#[cfg(target_os = "macos")]
 use crate::app::helpers::os_cli::open_target::*;
 use crate::app::model::app_modal_kind::*;
 use crate::app::model::runtime_state::*;

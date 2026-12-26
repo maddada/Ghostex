@@ -25,7 +25,6 @@ use gpui_component::ElementExt as _;
 use serde_json::json;
 
 use crate::app::actions::CloudBoxMenuPicked;
-use crate::app::actions::*;
 use crate::app::consts::*;
 use crate::app::context_menu::GpuiContextMenu;
 use crate::app::core::*;
@@ -33,11 +32,7 @@ use crate::app::helpers::board_gxserver::gxserver_health_and_daemon::*;
 use crate::app::helpers::os_cli::open_target::*;
 use crate::app::helpers::titlebar::chrome_colors::*;
 use crate::app::helpers::titlebar::tooltips_and_popup_geometry::*;
-use crate::app::helpers::window_glass::*;
 use crate::app::model::agents_terminal_startup::runtime_sessions::*;
-use crate::app::window::agent_update_password_modal::*;
-use crate::app::window::hey_ghostex_setup_modal::*;
-use crate::prelude::*;
 
 const ICON_CLOUD: &str = "titlebar/cloud.svg";
 /// A row older than this is read again from home gxserver when the chip draws.

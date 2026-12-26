@@ -12,8 +12,6 @@ use gpui::{Bounds, Window, WindowBounds, px, size};
 
 use crate::app::helpers::board_gxserver::focus_state::*;
 use crate::app::helpers::project::contract_and_paths::*;
-use crate::app::window::agent_update_password_modal::*;
-use crate::prelude::*;
 
 pub(crate) const GPUI_WINDOW_FRAME_STATE_VERSION: u64 = 1;
 pub(crate) const GPUI_WINDOW_FRAME_MIN_WIDTH: f32 = 800.0;

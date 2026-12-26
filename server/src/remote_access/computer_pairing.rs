@@ -30,7 +30,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Context, Result};
 use base64::{engine::general_purpose::STANDARD, Engine};
-use ghostex_gx_protocol::pairing::{pairing_status_payload, DEVICE_KEY_ALGORITHM};
+use ghostex_gx_protocol::pairing::{is_same_pin, pairing_status_payload, DEVICE_KEY_ALGORITHM};
 use ring::rand::SystemRandom;
 use ring::signature::{EcdsaKeyPair, KeyPair, ECDSA_P256_SHA256_ASN1_SIGNING};
 use serde_json::{json, Value};
@@ -427,6 +427,7 @@ pub fn start_computer_pairing_with(
         "tailcatClientKey": tailcat_client_key,
         "deviceKey": { "algorithm": DEVICE_KEY_ALGORITHM, "publicKey": public_key },
         "supportsPin": true,
+        "supportsFullPin": true,
     });
     // This computer's own sign-in key (CDXC:RemotePairing 2026-11-14 in computer_ssh_key.rs). Without
     // one the pairing still works and this computer signs in with the saved password there.
@@ -471,7 +472,7 @@ pub fn start_computer_pairing_with(
     // Verify the PIN when the remote computer supports PINs (Q1837), and always verify the
     // matching digest against what we derived locally from the code's secret and our key.
     if let Some(pin) = &remote_pin {
-        if pin != &expected_pin {
+        if !is_same_pin(&expected_pin, pin) {
             tunnel.stop();
             bail!("The other computer showed a different PIN from this one, so pairing stopped. Show a new code there and try again.");
         }

@@ -13,7 +13,7 @@ use std::{
     collections::HashMap,
     io::{BufRead, BufReader, Read, Write},
     net::{IpAddr, Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr, TcpListener, TcpStream},
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -509,7 +509,7 @@ fn supervise_client(
     client_key: ClientKeyProvider,
     events: ForwardEventSink,
 ) {
-    let relays = relay_hosts(&spec);
+    let relays = relay_hosts(&spec.binary_path, &spec.address_blob);
     let mut backoff = CLIENT_RESTART_MIN;
     while !shared.stopping() {
         let started = Instant::now();
@@ -968,8 +968,8 @@ fn has_route_to(address: &std::net::SocketAddr) -> bool {
 
 /// The relay host names in `address_blob`, as `tailcat parse` prints them (`Region[].Nodes[].HostName`);
 /// empty for an address that names a relay region by number only, or when the helper says nothing.
-fn relay_hosts(spec: &ForwardSpec) -> Vec<String> {
-    let mut command = Command::new(&spec.binary_path);
+pub fn relay_hosts(binary_path: &Path, address_blob: &str) -> Vec<String> {
+    let mut command = Command::new(binary_path);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -977,7 +977,7 @@ fn relay_hosts(spec: &ForwardSpec) -> Vec<String> {
     }
     let Ok(output) = command
         .arg("parse")
-        .arg(&spec.address_blob)
+        .arg(address_blob)
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .output()

@@ -5,12 +5,14 @@ use gpui::App;
 use crate::app::actions::*;
 use crate::app::consts::*;
 use crate::app::core::*;
+#[cfg(target_os = "macos")]
 use crate::app::ffi::*;
 use crate::app::helpers::board_gxserver::gxserver_health_and_daemon::*;
+#[cfg(target_os = "macos")]
 use crate::app::helpers::os_cli::native_event_queue::*;
 use crate::app::model::app_modal_kind::*;
+#[cfg(target_os = "macos")]
 use crate::cef;
-use crate::prelude::*;
 
 thread_local! {
     /// The menu variant last installed, so the Window menu's list of windows can be rebuilt

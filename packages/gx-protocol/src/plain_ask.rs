@@ -60,7 +60,7 @@ pub struct PlainAsk {
     pub question: String,
     /// What Approve lets it do: "It can then open your chats and terminals on M7-Desktop."
     pub body: Option<String>,
-    /// 4-character match PIN both screens show (CDXC:Security 2026-12-17, Q1837); `None` when no
+    /// The match PIN both screens show (CDXC:Security 2026-12-26 in pairing.rs); `None` when no
     /// PIN applies or when reading a legacy pre-PIN request.
     pub pin: Option<String>,
     /// Legacy match words from older gxservers or un-updated 11.2.1+ phones; empty whenever `pin`
@@ -370,20 +370,23 @@ pub fn one_line(name: &str) -> String {
     cut
 }
 
-/// The 4-character PIN on `request`, from its structured `pin` field only.
+/// The PIN on `request`, from its structured fields only.
 /// Never parse caller-controlled text (`summary` / `detail`) for a PIN marker (CWE-451):
 /// a legacy caller could put `(PIN: K7M4)` in its device name and spoof a verification PIN.
 fn request_pin(request: &ApprovalRequest) -> Option<String> {
     request
-        .pin
-        .as_deref()
+        .shown_pin()
         .map(str::trim)
         .filter(|pin| is_valid_pin(pin))
         .map(str::to_string)
 }
 
 fn is_valid_pin(pin: &str) -> bool {
-    pin.len() == crate::pairing::PAIRING_PIN_LENGTH
+    [
+        crate::pairing::PAIRING_PIN_LENGTH,
+        crate::pairing::SHORT_PAIRING_PIN_LENGTH,
+    ]
+    .contains(&pin.len())
         && pin
             .bytes()
             .all(|byte| crate::pairing::PAIRING_PIN_ALPHABET.contains(&byte))

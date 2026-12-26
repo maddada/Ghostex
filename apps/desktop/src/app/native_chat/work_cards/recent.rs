@@ -168,6 +168,53 @@ impl NativeChatView {
                                 .text_color(p.card_muted.opacity(GROUP_ROW_TITLE_ALPHA))
                                 .child(title),
                         )
+                        // CDXC:Inbox 2026-12-26 DECISION:
+                        // User, of this button: "when we show this reply button on the items in the inbox it's making that item in the inbox grow in height pls fix". Its room, beside the title where a row at rest has space anyway, is there without the pointer too, and no taller than the line, so neither the row's height nor its title moves when it shows. The same goes for the done rows of both Catch up lists.
+                        .when(restore.is_object(), |el| {
+                            el.child(
+                                div()
+                                    .relative()
+                                    .flex_shrink_0()
+                                    .w(px(dock_trail_button() * s))
+                                    .h(px(PROSE_LINE_HEIGHT * s))
+                                    .when(restores, |slot| {
+                                        slot.child(
+                                            div()
+                                                .id(gpui::SharedString::from(format!(
+                                                    "dock-recent-restore:{key}:{idx}"
+                                                )))
+                                                .role(gpui::Role::Button)
+                                                .aria_label(restore_label)
+                                                .absolute()
+                                                .top(gpui::relative(0.5))
+                                                .mt(px(-dock_trail_button() / 2.0 * s))
+                                                .size(px(dock_trail_button() * s))
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .rounded(px(6.0 * s))
+                                                .chat_cursor_pointer()
+                                                .hover(|style| style.bg(p.foreground.opacity(0.08)))
+                                                .tooltip(move |window, cx| {
+                                                    crate::app::screenshot_mode::tooltip(
+                                                        restore_tip,
+                                                    )
+                                                    .build(window, cx)
+                                                })
+                                                .child(
+                                                    svg()
+                                                        .path("titlebar/arrow-back-up.svg")
+                                                        .size(px(14.0 * s))
+                                                        .text_color(p.card_muted),
+                                                )
+                                                .on_click(cx.listener(move |this, _, _, cx| {
+                                                    cx.stop_propagation();
+                                                    this.invoke(restore.clone(), cx);
+                                                })),
+                                        )
+                                    }),
+                            )
+                        })
                         // The answer as a quiet one-line preview, no box behind it (gx-chat-core
                         // extras/recent_answers.rs `outcome`, where the user's decision lives).
                         .when(!outcome.is_empty(), |el| {
@@ -203,38 +250,6 @@ impl NativeChatView {
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         cx.stop_propagation();
                                         this.invoke(undo.clone(), cx);
-                                    })),
-                            )
-                        })
-                        .when(restores, |el| {
-                            el.child(
-                                div()
-                                    .id(gpui::SharedString::from(format!(
-                                        "dock-recent-restore:{key}:{idx}"
-                                    )))
-                                    .role(gpui::Role::Button)
-                                    .aria_label(restore_label)
-                                    .flex_shrink_0()
-                                    .size(px(dock_trail_button() * s))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .rounded(px(6.0 * s))
-                                    .chat_cursor_pointer()
-                                    .hover(|style| style.bg(p.foreground.opacity(0.08)))
-                                    .tooltip(move |window, cx| {
-                                        crate::app::screenshot_mode::tooltip(restore_tip)
-                                            .build(window, cx)
-                                    })
-                                    .child(
-                                        svg()
-                                            .path("titlebar/arrow-back-up.svg")
-                                            .size(px(14.0 * s))
-                                            .text_color(p.card_muted),
-                                    )
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        cx.stop_propagation();
-                                        this.invoke(restore.clone(), cx);
                                     })),
                             )
                         })

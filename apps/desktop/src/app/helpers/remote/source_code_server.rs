@@ -17,7 +17,6 @@ use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64_STANDARD};
 
 use crate::app::consts::*;
 use crate::app::helpers::agents_hub::catalog_fs_scan::*;
-use crate::app::helpers::agents_hub::sync;
 use crate::app::helpers::manage_docs::docs_paths::*;
 use crate::app::helpers::manage_docs::files_bridge::*;
 use crate::app::helpers::os_cli::process_and_constants::*;

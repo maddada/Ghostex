@@ -11,6 +11,8 @@ pub(crate) struct GpuiShellLayoutState {
     pub(crate) view_panel_maximized: bool,
     pub(crate) view_panel_picker_open: bool,
     pub(crate) claude_takeover: Option<crate::app::claude_web::ClaudeTakeover>,
+    /// Read and written by app/gx_air/switch.rs.
+    pub(crate) gx_air: Option<serde_json::Value>,
     /// Read and written by app/islands/saved.rs.
     pub(crate) islands: Option<serde_json::Value>,
     pub(crate) shell_focus: ShellFocusTarget,
@@ -78,6 +80,7 @@ impl GpuiShellLayoutState {
             view_panel_maximized: false,
             view_panel_picker_open: false,
             claude_takeover: None,
+            gx_air: None,
             islands: None,
             shell_focus,
             previous_non_command_focus: Some(shell_focus),
@@ -198,6 +201,7 @@ impl GpuiShellLayoutState {
         let claude_takeover = object
             .get("claudeTakeover")
             .and_then(crate::app::claude_web::ClaudeTakeover::from_shell_state_json);
+        let gx_air = object.get("gxAir").cloned();
         let islands = object.get("islands").cloned();
         let agents_workspace = object
             .get("agentsWorkspace")
@@ -474,6 +478,7 @@ impl GpuiShellLayoutState {
             view_panel_maximized,
             view_panel_picker_open,
             claude_takeover,
+            gx_air,
             islands,
             shell_focus,
             previous_non_command_focus,

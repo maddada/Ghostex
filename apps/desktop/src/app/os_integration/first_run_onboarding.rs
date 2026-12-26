@@ -19,12 +19,17 @@ use crate::app::core::*;
 use crate::app::helpers::board_gxserver::focus_state::*;
 use crate::app::helpers::os_cli::app_state_persistence::*;
 use crate::app::helpers::sidebar::settings_messages_and_width::*;
+#[cfg(target_os = "windows")]
 use crate::app::helpers::titlebar::urls_and_sessions::*;
 use crate::app::model::app_modal_kind::*;
+#[cfg(target_os = "windows")]
 use crate::app::model::windows_first_run_setup::*;
 use crate::app::window::toast::*;
+#[cfg(target_os = "windows")]
 use crate::prelude::*;
+#[cfg(target_os = "windows")]
 use crate::shared_settings;
+#[cfg(target_os = "windows")]
 use crate::windows_terminal_backend;
 
 #[cfg(target_os = "windows")]

@@ -2,6 +2,7 @@
 
 use crate::app::core::*;
 use crate::app::helpers::agents_hub::workspace_agent_actions::*;
+#[cfg(target_os = "windows")]
 use crate::app::helpers::board_gxserver::command_terminal_sessions::*;
 use crate::app::helpers::project::attach_terminal::*;
 use crate::app::helpers::project::terminal_state_types::*;
@@ -10,9 +11,7 @@ use crate::app::model::local_workspace_attach::*;
 use crate::app::model::terminal_mount_slots::*;
 use crate::app::model::titlebar_mode::*;
 use crate::app::model::workspace_tree::*;
-use crate::prelude::*;
 use crate::support_logs;
-use crate::support_logs::*;
 
 impl GhostexGpuiApp {
     pub(crate) fn focus_existing_gpui_local_workspace_terminal(
