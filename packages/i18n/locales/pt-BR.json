@@ -9192,5 +9192,15 @@
  "Could not change the icon": "Não foi possível mudar o ícone",
  "Could not open the project": "Não foi possível abrir o projeto",
  "That computer's Ghostex is too old for this. Update it, then try again.": "O Ghostex desse computador é antigo demais para isso. Atualize-o e tente de novo.",
- "Choose Edit Project again to retry.": "Escolha Editar projeto de novo para tentar outra vez."
+ "Choose Edit Project again to retry.": "Escolha Editar projeto de novo para tentar outra vez.",
+ "Can't reach the API server": "Não foi possível alcançar o servidor da API",
+ "Can't reach the hub": "Não foi possível alcançar o hub",
+ "Can't reach {computer}": "Não foi possível alcançar {computer}",
+ "Can't connect to {computer}": "Não foi possível conectar a {computer}",
+ "{computer} isn't answering": "{computer} não está respondendo",
+ "Connecting to {computer}…": "Conectando a {computer}…",
+ "checking…": "verificando…",
+ "last seen {time} ago": "visto há {time}",
+ "last seen just now": "visto agora mesmo",
+ "just now": "agora mesmo"
 }
