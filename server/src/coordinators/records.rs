@@ -346,7 +346,7 @@ pub(super) const THREAD_COLUMNS: &str = "projectId, sessionId, coordinatorProjec
 
 /// For one row by its key: inside a write transaction its own query costs less than putting the
 /// whole table in order again around the rows written so far.
-fn kept_outside_a_write<T: KeptTable>(db: &Connection) -> Option<Arc<T>> {
+pub(super) fn kept_outside_a_write<T: KeptTable>(db: &Connection) -> Option<Arc<T>> {
     (kept_rows::view(db) == Some(View::Latest))
         .then(|| kept::<T>(db))
         .flatten()
