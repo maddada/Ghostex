@@ -27,14 +27,20 @@ impl<'a> Past<'a> {
             match super::note_status_id(id) {
                 Some(note) => names("statusId", note),
                 None => {
+                    // The dock's row of a page or a form is `dock-questions:<id>`, Recent's
+                    // `answered:questions:<id>` or `dismissed:questions:<id>`.
+                    let asker = id.strip_prefix("dock-questions:");
                     let key = text(row, "key");
-                    let of = |before: &str| {
+                    let of = |before: &str, id: &str| {
                         (key.strip_prefix(before)).is_some_and(|own| own.eq_ignore_ascii_case(id))
                     };
-                    names("pageId", id)
-                        || of("answered:")
-                        || of("answered:status:")
-                        || of("dismissed:")
+                    names("pageId", asker.unwrap_or(id))
+                        || of("answered:", id)
+                        || of("answered:status:", id)
+                        || of("dismissed:", id)
+                        || asker.is_some_and(|id| {
+                            of("answered:questions:", id) || of("dismissed:questions:", id)
+                        })
                 }
             }
         })
@@ -252,9 +258,7 @@ fn open_again(run: &mut CatchUpState, id: &str) {
 /// The reader took their answers to the page `page_id` back, here or anywhere else.
 pub(crate) fn reopened(run: &mut CatchUpState, page_id: &str) {
     let of_page: Vec<String> = (run.rows.iter())
-        .filter(|(_, row)| {
-            text(&row["open"]["page"], "pageId").eq_ignore_ascii_case(page_id)
-        })
+        .filter(|(_, row)| text(&row["open"]["page"], "pageId").eq_ignore_ascii_case(page_id))
         .map(|(id, _)| id.clone())
         .collect();
     for id in of_page {
