@@ -53,6 +53,7 @@ const OPENING_ACTIONS: &[&str] = &[
     "easyConnect.allowList",
     "easyConnectPorts",
     "easyConnect.ports",
+    PHONE_KEY_LEFT,
     // Remote screen (remote_screen/switch.rs)
     "remoteScreen.enable",
     // Connected computers (`computers.grant` only when a signed approval let it in, below)
@@ -82,6 +83,10 @@ const OPENING_ACTIONS: &[&str] = &[
     // Installing Collab: downloads a component and runs it
     "installExtensionComponent",
 ];
+
+/// A phone was removed, but its SSH key stays here until somebody clicks Delete the key
+/// (connected_computers/mesh/phone_rows.rs). Nobody may be looking at this computer.
+pub(crate) const PHONE_KEY_LEFT: &str = "computers.phoneKeyLeft";
 
 /// Actor kinds that are not you at this computer: an agent's own session token, a paired phone,
 /// another computer's agents, an extension, a Collab guest.
@@ -325,6 +330,15 @@ pub(crate) fn security_notification_session_id(seq: u64) -> String {
 
 /// The bell row's title, subtitle and body for an entry.
 pub(crate) fn notification_text(entry: &StoredEntry) -> (String, String, String) {
+    if entry.action == PHONE_KEY_LEFT {
+        // SEE-ALSO: `SENT` in packages/i18n/src/sent.rs.
+        let body = "It was removed, but its SSH key is still there. Click Delete the key in Settings › Devices on that computer.";
+        return (
+            entry.summary.clone(),
+            "Check this was you".into(),
+            body.into(),
+        );
+    }
     let outcome = match entry.outcome.as_str() {
         "pending" => "Waiting for your approval",
         "approved" => "Approved by you",

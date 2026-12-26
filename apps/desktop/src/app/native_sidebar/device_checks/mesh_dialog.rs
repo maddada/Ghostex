@@ -26,7 +26,7 @@ fn words(ask: &Ask, shown: Option<&Shown>, busy: bool) -> Option<Words> {
             .flat_map(|m| m.members())
     };
     Some(match ask {
-        Ask::Add(new, _, leaves, _) => {
+        Ask::Add(new, on, leaves, _) => {
             let others: Vec<String> = members().map(|m| m.member.end.name.clone()).collect();
             let mut line = if new.target.is_none() {
                 "It’s offline. It comes in when it’s back.".to_owned()
@@ -54,6 +54,14 @@ fn words(ask: &Ask, shown: Option<&Shown>, busy: bool) -> Option<Words> {
                         &[("names", &names(&left))],
                     )
                 };
+            }
+            let phones = shown.filter(|_| *on).map(Shown::live_phones);
+            if let Some(phones) = phones.filter(|phones| !phones.is_empty()) {
+                line += " ";
+                line += &ghostex_i18n::tr_args(
+                    "It also lets in {names}.",
+                    &[("names", &names(&phones))],
+                );
             }
             Words {
                 title: ghostex_i18n::tr_args(
@@ -113,7 +121,7 @@ fn words(ask: &Ask, shown: Option<&Shown>, busy: bool) -> Option<Words> {
             if !phones.is_empty() {
                 line += " ";
                 line += &ghostex_i18n::tr_args(
-                    "{names} was let in there and goes too. Pair it with another computer again.",
+                    "{names} was let in there and goes too, except where it was paired by itself. Pair it with another computer again.",
                     &[("names", &names(&phones))],
                 );
             }

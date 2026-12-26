@@ -10,7 +10,7 @@
 - **New session has a menu.** The arrow at its end lists everything else you can start: Terminal, Coordinator and Browser, which were in the ☰ menu, and **AI Adds a Project**. A click on New session itself still starts a chat right away.
 - **Pick your main computer, and all your computers can use each other.** Ghostex asks once, with one button for all of them. A computer you connect after that comes in by itself, whichever of yours you connect it to. One that had its own group comes over after you say so. Settings > Devices > Your computers has Change main computer.
 - **Your computers reach each other without Tailscale.** When it is off or missing on one of them, Easy Connect takes over by itself, and Tailscale again when it's back. Turn off Fall back to Easy Connect where you connect a computer or in Settings > Devices > Your computers if you don't want that.
-- **Pair your phone once and use all your computers.** Approve it on one, and it can open your chats on the others too, also ones you add later. Remove it on any of them and it is out everywhere.
+- **Pair your phone once and use all your computers.** Approve it on one, and it can open your chats on the others too, also ones you add later. Remove it on any of them and it is out on all, and you see which computers still have to follow.
 - **Menus in the browser no longer let the words behind them through.** On themes with a picture they show it blurred, as in the app. On the others they are solid.
 - **Coordinators compact in under a second too.** Quick Compact now writes a coordinator's summary before Ghostex compacts it, so you no longer wait for it.
 - **A chat keeps the record of its earlier agents** whenever its settings change.

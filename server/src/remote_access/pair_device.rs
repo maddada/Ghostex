@@ -1635,6 +1635,12 @@ fn finish_pairing(
         }
     }
 
+    if phone {
+        crate::connected_computers::mesh::phone_paired(
+            context.paths,
+            &pending.device_key.public_key,
+        );
+    }
     let replaced = super::paired_devices::retire_earlier_pairings(
         context.paths,
         context.db,

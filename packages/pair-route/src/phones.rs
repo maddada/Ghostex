@@ -12,8 +12,10 @@
 //! - A [`LetIn`] is signed by an owner's app for that very card. It counts only while the computer
 //!   of that app is in the mesh.
 //! - Taking a phone out only closes, so it needs no signature: any computer passes it on. Each
-//!   time has a mark of its own, and a [`LetIn`] names the ones its app knew. One it doesn't name
-//!   holds, in whatever order they arrive, until the phone is let in again.
+//!   time has a mark of its own, kept by the phone's device key and apart from the approvals, so
+//!   it also holds for a phone nobody here has heard of yet and after its approval is gone. A
+//!   [`LetIn`] names the marks its app knew. One it doesn't name holds, in whatever order they
+//!   arrive, until the phone is let in again. No time is compared: clocks differ.
 //! - Like Easy Connect (`easy.rs`) it travels beside the records, for copies from before it.
 use crate::{
     mesh::{can_sign, hash, hex, tailnet, MemberId, Mesh, Signed},
@@ -31,12 +33,15 @@ const LET_IN_DOMAIN: &str = "ghostex-mesh-phone-v1\n";
 const LET_IN_ID: &[u8] = b"GXMESH1-PHONE\0";
 const ROW_DOMAIN: &[u8] = b"GXMESH1-PHONE-ROW\0";
 const HOST_DOMAIN: &[u8] = b"GXMESH1-HOST\0";
+const FOLLOWED_DOMAIN: &[u8] = b"GXMESH1-FOLLOWED\0";
+const OUT_DOMAIN: &[u8] = b"GXMESH1-PHONE-OUT\0";
+const SHORT_DOMAIN: &[u8] = b"GXMESH1-PHONE-KEY\0";
 const VERSION_DOMAIN: &[u8] = b"GXMESH1-PHONES\0";
 const MAX_CARD: usize = 4 * 1024;
 const MAX_LET_IN: usize = 4 * 1024;
 /// So often one phone can be taken out. After that it stays out of this mesh.
 const MAX_OUTS: usize = 64;
-/// Those that were taken out count, too: they are what keeps them out.
+/// So many are let in, and so many taken out, by the word of the others.
 const MAX_PHONES: usize = 256;
 const INVALID: &str = "Invalid phone details.";
 
@@ -119,7 +124,7 @@ pub struct LetIn {
     /// The hash of the card, as the phone signed it.
     pub card: String,
     pub n: u64,
-    /// The times it was taken out before ([`Phone::outs`]).
+    /// The times it was taken out before ([`Phones::outs`]).
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub after: BTreeSet<String>,
 }
@@ -140,14 +145,15 @@ impl LetIn {
             mesh.member(by).is_some(),
             "This computer isn't connected to the others."
         );
-        let held = known.get(&Card::open(card)?.device_key);
-        let last = held.and_then(Phone::let_in).map_or(0, |last| last.n);
+        let key = Card::open(card)?.device_key;
+        let last = known.get(&key).and_then(Phone::let_in);
+        let last = last.map_or(0, |last| last.n);
         Ok(Self {
             mesh: mesh.id().to_owned(),
             by: by.to_owned(),
             card: hex(&hash(&[card.body.as_bytes()])),
             n: last.saturating_add(1).max(now_ms),
-            after: held.map(|held| held.outs.clone()).unwrap_or_default(),
+            after: known.outs(&key).cloned().unwrap_or_default(),
         })
     }
 
@@ -172,22 +178,11 @@ impl LetIn {
 pub struct Phone {
     pub card: Signed,
     pub let_in: Signed,
-    /// When it was taken out. What it had with one computer alone is over then, too.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub out_ms: Option<u64>,
-    /// A mark for each time it was taken out.
-    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    outs: BTreeSet<String>,
 }
 
 impl Phone {
     pub fn new(card: Signed, let_in: Signed) -> Self {
-        Self {
-            card,
-            let_in,
-            out_ms: None,
-            outs: BTreeSet::new(),
-        }
+        Self { card, let_in }
     }
 
     /// Which approval this is.
@@ -208,19 +203,6 @@ impl Phone {
         // On a tie every copy keeps the same one.
         Some((self.let_in()?.n, &self.let_in.body))
     }
-
-    /// Takes in what another copy knows of the times it was taken out, `out_ms` the last of them.
-    fn hear(&mut self, outs: &BTreeSet<String>, out_ms: Option<u64>, now_ms: u64) {
-        let mark = |mark: &&String| mark.len() == 16 && mark.bytes().all(|b| b.is_ascii_hexdigit());
-        self.outs.extend(outs.iter().filter(mark).cloned());
-        while self.outs.len() > MAX_OUTS {
-            self.outs.pop_last();
-        }
-        let after = self.let_in().map(|let_in| let_in.after).unwrap_or_default();
-        self.out_ms = (self.outs.len() == MAX_OUTS || !self.outs.is_subset(&after))
-            .then(|| self.out_ms.max(out_ms.map(|at| at.min(now_ms))))
-            .map(|at| at.unwrap_or(now_ms));
-    }
 }
 
 /// Another one each time.
@@ -230,98 +212,141 @@ fn mark() -> String {
     hex(&random)
 }
 
-/// The last approval of each phone, by its device key.
+/// A mark for each time a phone was taken out, by its device key.
+pub type Outs = BTreeMap<String, BTreeSet<String>>;
+
+/// The last approval of each phone and the times it was taken out, by its device key.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct Phones(BTreeMap<String, Phone>);
+#[serde(rename_all = "camelCase", default)]
+pub struct Phones {
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    let_in: BTreeMap<String, Phone>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    outs: Outs,
+}
 
 impl Phones {
     pub fn one(phone: Phone) -> Self {
         let key = phone.read().map(|card| card.device_key);
-        Self(key.map(|key| (key, phone)).into_iter().collect())
+        Self {
+            let_in: key.map(|key| (key, phone)).into_iter().collect(),
+            outs: Outs::new(),
+        }
     }
 
     /// Takes in what another computer or the app sent, as far as it counts in `mesh`. Returns
     /// whether anything changed.
-    pub fn merge(&mut self, offered: &Self, mesh: &Mesh, now_ms: u64) -> bool {
+    pub fn merge(&mut self, offered: &Self, mesh: &Mesh) -> bool {
         let before = self.clone();
-        // Whoever let it in may be out by now.
-        self.0.retain(|_, phone| {
+        // Whoever let it in may be out by now. The marks stay.
+        self.let_in.retain(|_, phone| {
             let by = phone.let_in().map(|let_in| let_in.by);
             by.is_some_and(|by| mesh.member(&by).is_some())
         });
-        for (key, new) in &offered.0 {
-            if let Some(held) = self
-                .0
-                .get_mut(key)
-                .filter(|held| held.let_in.body == new.let_in.body)
+        for (key, new) in &offered.let_in {
+            let higher = self.let_in.get(key).and_then(Phone::rank) < new.rank();
+            let room = self.let_in.len() < MAX_PHONES || self.let_in.contains_key(key);
+            if higher
+                && room
+                && Card::open(&new.card).is_ok_and(|card| card.device_key == *key)
+                && LetIn::open(&new.let_in, &new.card, mesh).is_some()
             {
-                held.hear(&new.outs, new.out_ms, now_ms);
-                continue;
+                self.let_in.insert(key.clone(), new.clone());
             }
-            let higher = self.0.get(key).and_then(Phone::rank) < new.rank();
-            let room = self.0.len() < MAX_PHONES || self.0.contains_key(key);
-            if !higher
-                || !room
-                || !Card::open(&new.card).is_ok_and(|card| card.device_key == *key)
-                || LetIn::open(&new.let_in, &new.card, mesh).is_none()
-            {
-                // An older approval, and maybe one it was taken out after.
-                if let Some(held) = self.0.get_mut(key) {
-                    held.hear(&new.outs, new.out_ms, now_ms);
-                }
-                continue;
-            }
-            let mut taken = Phone::new(new.card.clone(), new.let_in.clone());
-            taken.hear(&new.outs, new.out_ms, now_ms);
-            if let Some(held) = self.0.get(key) {
-                taken.hear(&held.outs, held.out_ms, now_ms);
-            }
-            self.0.insert(key.clone(), taken);
         }
+        self.hear(&offered.outs);
         *self != before
     }
 
-    /// Takes the phone with this device key out. Returns whether that is news.
-    pub fn take_out(&mut self, key: &str, now_ms: u64) -> bool {
-        let live = self.0.get_mut(key).filter(|phone| phone.out_ms.is_none());
-        let Some(phone) = live else { return false };
+    /// Takes in only the marks another copy has. Returns whether any is news.
+    pub fn hear(&mut self, outs: &Outs) -> bool {
+        let before = self.outs.clone();
+        let mark = |mark: &&String| mark.len() == 16 && mark.bytes().all(|b| b.is_ascii_hexdigit());
+        for (key, marks) in outs {
+            let known = self.outs.contains_key(key) || self.let_in.contains_key(key);
+            let room = known || self.outs.len() < MAX_PHONES;
+            if room && can_sign(key) && marks.iter().any(|one| mark(&one)) {
+                self.put(key, marks.iter().filter(mark).cloned());
+            }
+        }
+        self.outs != before
+    }
+
+    fn put(&mut self, key: &str, marks: impl Iterator<Item = String>) {
+        let held = self.outs.entry(key.to_owned()).or_default();
+        held.extend(marks);
+        while held.len() > MAX_OUTS {
+            held.pop_last();
+        }
+    }
+
+    /// Takes the phone with this device key out, let in or not. Returns the mark.
+    pub fn take_out(&mut self, key: &str) -> String {
         let mark = mark();
-        phone.hear(&BTreeSet::from([mark]), Some(now_ms), now_ms);
-        true
+        self.put(key, std::iter::once(mark.clone()));
+        mark
+    }
+
+    /// Drops marks nobody else has heard of.
+    pub fn unmark(&mut self, key: &str, marks: &BTreeSet<String>) {
+        if let Some(held) = self.outs.get_mut(key) {
+            held.retain(|mark| !marks.contains(mark));
+        }
+        self.outs.retain(|_, held| !held.is_empty());
+    }
+
+    /// For another mesh: nobody is let in there yet.
+    pub fn forget_approvals(&mut self) {
+        self.let_in.clear();
     }
 
     pub fn get(&self, key: &str) -> Option<&Phone> {
-        self.0.get(key)
+        self.let_in.get(key)
     }
 
-    pub fn iter(&self) -> impl Iterator<Item = (&str, &Phone)> {
-        self.0.iter().map(|(key, phone)| (key.as_str(), phone))
+    /// The times the phone with this device key was taken out.
+    pub fn outs(&self, key: &str) -> Option<&BTreeSet<String>> {
+        self.outs.get(key)
     }
 
-    /// Those that may use the computers now.
-    pub fn live(&self) -> impl Iterator<Item = (&Phone, Card)> {
-        let live = self.0.values().filter(|phone| phone.out_ms.is_none());
-        live.filter_map(|phone| Some((phone, phone.read()?)))
+    pub fn all_outs(&self) -> &Outs {
+        &self.outs
     }
 
-    /// Whether every approval in `offered` is one of these, and none was taken out since.
-    pub fn hold(&self, offered: &Self) -> bool {
-        offered.0.iter().all(|(key, new)| {
-            self.0.get(key).is_some_and(|held| {
-                held.let_in == new.let_in && held.card == new.card && held.out_ms.is_none()
+    /// The device keys of the phones that were let in, also of those that are out since.
+    pub fn keys(&self) -> impl Iterator<Item = &str> {
+        self.let_in.keys().map(String::as_str)
+    }
+
+    /// Whether the phone with this device key may use the computers now.
+    pub fn is_live(&self, key: &str) -> bool {
+        self.let_in.get(key).is_some_and(|phone| {
+            self.outs.get(key).is_none_or(|outs| {
+                let after = phone.let_in().map(|let_in| let_in.after);
+                outs.len() < MAX_OUTS && outs.is_subset(&after.unwrap_or_default())
             })
         })
     }
 
-    pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+    /// Those that may use the computers now.
+    pub fn live(&self) -> impl Iterator<Item = (&Phone, Card)> {
+        let live = self.let_in.iter().filter(|(key, _)| self.is_live(key));
+        live.filter_map(|(_, phone)| Some((phone, phone.read()?)))
+    }
+
+    /// Whether every approval in `offered` is one of these, and none was taken out since.
+    pub fn hold(&self, offered: &Self) -> bool {
+        offered.let_in.iter().all(|(key, new)| {
+            let held = self.let_in.get(key);
+            held.is_some_and(|held| held.let_in == new.let_in && held.card == new.card)
+                && self.is_live(key)
+        })
     }
 
     /// What a file or gxserver hands over, as far as it counts in `mesh`.
-    pub fn checked(self, mesh: &Mesh, now_ms: u64) -> Self {
+    pub fn checked(self, mesh: &Mesh) -> Self {
         let mut checked = Self::default();
-        checked.merge(&self, mesh, now_ms);
+        checked.merge(&self, mesh);
         checked
     }
 }
@@ -396,6 +421,61 @@ impl Note for Host {
 pub type SignedHost = SignedNote<Host>;
 pub type Hosts = Notes<Host>;
 
+/// What a computer says about the phones that were taken out: which it has followed, and what is
+/// left there. One from before it says nothing.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Followed {
+    /// The [`out_id`]s it has followed.
+    pub outs: BTreeSet<String>,
+    /// The [`short_key`]s of the phones that have a pairing there.
+    pub paired: BTreeSet<String>,
+    /// Those that are out while their SSH key is still there.
+    pub lines: BTreeSet<String>,
+    pub n: u64,
+}
+
+impl Followed {
+    /// The most of each it says.
+    pub const MOST: usize = 2 * MAX_PHONES;
+}
+
+impl Note for Followed {
+    const DOMAIN: &'static [u8] = FOLLOWED_DOMAIN;
+    const MOST: usize = 64 * 1024;
+    const INVALID: &'static str = "These details aren't from that computer.";
+
+    fn check(&self) -> Result<()> {
+        let id = |id: &String| id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit());
+        for ids in [&self.outs, &self.paired, &self.lines] {
+            ensure!(
+                ids.len() <= Self::MOST && ids.iter().all(id),
+                "Invalid computer details."
+            );
+        }
+        Ok(())
+    }
+
+    fn n(&self) -> u64 {
+        self.n
+    }
+}
+
+pub type SignedFollowed = SignedNote<Followed>;
+pub type AllFollowed = Notes<Followed>;
+
+/// These very times the phone with this device key was taken out.
+pub fn out_id(key: &str, marks: &BTreeSet<String>) -> String {
+    let parts = [OUT_DOMAIN, key.as_bytes()];
+    let marks = marks.iter().map(|mark| mark.as_bytes());
+    hex(&hash(&parts.into_iter().chain(marks).collect::<Vec<_>>()))[..32].to_owned()
+}
+
+/// A phone's device key in a [`Followed`] note.
+pub fn short_key(key: &str) -> String {
+    hex(&hash(&[SHORT_DOMAIN, key.as_bytes()]))[..32].to_owned()
+}
+
 /// The id a phone's pairing gets on the computer `server_id`, for the approval `id`: another one
 /// on each, so what the phone signs for one says nothing to another.
 pub fn row_id(server_id: &str, id: &str) -> String {
@@ -410,18 +490,20 @@ pub fn is_row(id: &str) -> bool {
 const ROW: &str = "mesh-";
 
 /// Two copies with the same one hold the same phones and computers' details.
-pub fn version(phones: &Phones, hosts: &Hosts, mesh: &Mesh) -> [u8; 32] {
+pub fn version(phones: &Phones, hosts: &Hosts, followed: &AllFollowed, mesh: &Mesh) -> [u8; 32] {
     let mut parts = vec![VERSION_DOMAIN.to_vec()];
-    for (key, phone) in &phones.0 {
+    for (key, phone) in &phones.let_in {
         parts.push(key.clone().into_bytes());
         parts.push(phone.let_in.body.clone().into_bytes());
-        let out = phone.out_ms.map(|at| at.to_string());
-        parts.push(out.unwrap_or_default().into_bytes());
-        for mark in &phone.outs {
-            parts.push(mark.clone().into_bytes());
-        }
+    }
+    parts.push(b"outs".to_vec());
+    for (key, marks) in &phones.outs {
+        parts.push(key.clone().into_bytes());
+        parts.extend(marks.iter().map(|mark| mark.clone().into_bytes()));
     }
     hosts.mark(mesh, &mut parts);
+    parts.push(b"followed".to_vec());
+    followed.mark(mesh, &mut parts);
     let parts: Vec<&[u8]> = parts.iter().map(Vec::as_slice).collect();
     hash(&parts)
 }

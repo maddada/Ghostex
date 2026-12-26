@@ -6,7 +6,12 @@
 //! one that no approval stands behind any more goes, also when the list of phones was lost. While
 //! this computer's Agent access is off, or it is in no mesh, no phone gets in this way, and
 //! whatever it paired with itself stays.
-use super::{mesh, sync, State, BROKEN};
+//!
+//! CDXC:RemotePairing 2026-12-26 WHY:
+//! What was taken out goes by its mark, not by the time: a mark that is new here ends every pairing
+//! of that phone, and one made by hand after that stays. That also holds while this computer is in
+//! no mesh, so one that was taken out itself still follows what it was told last.
+use super::{mesh, phone_lines, sync, State, BROKEN};
 use crate::{
     remote_access::{
         cached_remote_access_identity, cached_tailscale_status, easy_connect_addresses,
@@ -20,7 +25,7 @@ use anyhow::{Context, Result};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use ghostex_pair_route::{
     mesh::{Access, Mesh},
-    phones::{is_row, row_id, Card, EasyAddress, Host},
+    phones::{is_row, out_id, row_id, short_key, Card, EasyAddress, Followed, Host, Outs},
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -78,11 +83,14 @@ pub(super) fn with_prompt(phone: &str) -> Result<()> {
     follow(Some(phone))
 }
 
+#[derive(Default)]
 struct Wanted {
     /// By the id of its pairing here: the approval, and the phone.
     rows: BTreeMap<String, (String, Card)>,
-    /// Those that were taken out, and when.
-    out: Vec<(String, u64)>,
+    /// The marks this computer has yet to follow.
+    out: Outs,
+    /// The device keys among them that are in again by now, also here.
+    in_again: BTreeSet<String>,
     /// Other computers want to know how phones get here.
     told: bool,
 }
@@ -98,28 +106,21 @@ impl State {
 
     fn wanted(&self) -> Wanted {
         let phones = self.phones.phones();
-        let in_mesh = self.mesh().is_some();
-        let rows = if self.takes_phones() {
-            let live = phones.live();
-            live.map(|(phone, card)| {
+        let live = phones.live().filter(|_| self.takes_phones());
+        let rows: BTreeMap<_, _> = live
+            .map(|(phone, card)| {
                 let id = phone.id();
                 (row_id(&self.server_id, &id), (id, card))
             })
-            .collect()
-        } else {
-            BTreeMap::new()
-        };
-        let removed = |(key, phone): (&str, &ghostex_pair_route::phones::Phone)| {
-            Some((key.to_owned(), phone.out_ms?))
-        };
+            .collect();
         Wanted {
             told: !rows.is_empty(),
-            rows,
-            out: phones
-                .iter()
-                .filter(|_| in_mesh)
-                .filter_map(removed)
+            in_again: rows
+                .values()
+                .map(|(_, card)| card.device_key.clone())
                 .collect(),
+            rows,
+            out: self.phones.unfollowed(),
         }
     }
 }
@@ -129,21 +130,8 @@ fn follow(prompt: Option<&str>) -> Result<()> {
         return Ok(());
     };
     let _one = FOLLOWING.lock().unwrap_or_else(|e| e.into_inner());
-    let (wanted, lines) = {
-        let guard = mesh();
-        match guard.as_ref() {
-            Some(state) => (state.wanted(), state.phones.lines().clone()),
-            // No other computers, or a copy that can't be read: nobody comes in through them.
-            None => (
-                Wanted {
-                    rows: BTreeMap::new(),
-                    out: vec![],
-                    told: false,
-                },
-                BTreeMap::new(),
-            ),
-        }
-    };
+    // No other computers, or a copy that can't be read: nobody comes in through them.
+    let wanted = mesh().as_ref().map(State::wanted).unwrap_or_default();
     let db = crate::storage::open_gxserver_database(&tools.paths)?;
     let paired = RemotePairingRepository::new(&db).list_devices()?;
     let key = |device: &RemotePairedDeviceRecord| {
@@ -158,12 +146,13 @@ fn follow(prompt: Option<&str>) -> Result<()> {
         .filter(phone)
         .filter_map(|device| Some((key(device)?, device)))
         .collect();
-    // Taken out on another computer after it was paired here.
-    let mut over: Vec<&RemotePairedDeviceRecord> = wanted
-        .out
+    // Taken out on another computer. One that is in again on all of them keeps its pairing.
+    let out = |device: &RemotePairedDeviceRecord| {
+        key(device).is_some_and(|k| wanted.out.contains_key(&k) && !wanted.in_again.contains(&k))
+    };
+    let mut over: Vec<&RemotePairedDeviceRecord> = paired
         .iter()
-        .filter_map(|(key, out)| own.get(key).filter(|device| before(device, *out)))
-        .copied()
+        .filter(|device| !is_row(&device.id) && out(device))
         .collect();
     let rows = paired.iter().filter(|device| is_row(&device.id));
     // One that paired with this computer itself needs no second pairing.
@@ -177,22 +166,51 @@ fn follow(prompt: Option<&str>) -> Result<()> {
         .filter(|(_, device)| !gone.contains(device.id.as_str()))
         .map(|(key, _)| key.clone())
         .collect();
+    let (mut failed, mut still_here) = (None, BTreeSet::new());
     for device in &over {
-        let line_left = mesh_phones::remove(tools, &db, &device.id)?;
-        if let Some(state) = mesh().as_mut().filter(|_| line_left) {
-            state.phones.line_left(&device.id, &device.name);
-        }
-        note(&device.name, "can’t use this computer any more");
-    }
-    if prompt.is_some() {
-        for id in lines.keys() {
-            mesh_phones::remove_line(id)?;
-            if let Some(state) = mesh().as_mut() {
-                state.phones.line_gone(id);
+        // One that can't go now doesn't hold up the others.
+        let line_left = |id: &str| {
+            phone_lines::keep(
+                &tools.paths,
+                id,
+                phone_lines::Line {
+                    name: device.name.clone(),
+                    key: key(device).unwrap_or_default(),
+                },
+            )
+        };
+        match mesh_phones::remove(tools, &db, &device.id, line_left) {
+            Ok(()) => {
+                note(&device.name, "can’t use this computer any more");
+                if phone_lines::read(&tools.paths).contains_key(&device.id) {
+                    note_key_left(&device.name);
+                }
+            }
+            Err(error) => {
+                still_here.extend(key(device));
+                failed = Some(error);
             }
         }
     }
-    let (mut ready, mut waiting, mut failed) = (vec![], BTreeSet::new(), None);
+    let followed: Outs = wanted
+        .out
+        .iter()
+        .filter(|(key, _)| !still_here.contains(*key))
+        .map(|(key, marks)| (key.clone(), marks.clone()))
+        .collect();
+    for id in phone_lines::read(&tools.paths).keys() {
+        // Without a click only where nobody has to be asked, such as a file that couldn't be written.
+        let gone = match prompt {
+            Some(_) => mesh_phones::remove_line(id).map(|()| true)?,
+            None => mesh_phones::remove_line_without_prompt(id),
+        };
+        if gone {
+            phone_lines::gone(&tools.paths, id)?;
+        }
+    }
+    let (mut ready, mut waiting) = (vec![], BTreeSet::new());
+    let mut here = still_own.clone();
+    here.extend(still_here);
     for (row, (approval, card)) in &wanted.rows {
         if still_own.contains(&card.device_key) {
             continue;
@@ -202,6 +220,7 @@ fn follow(prompt: Option<&str>) -> Result<()> {
         match mesh_phones::add(tools, &db, row, card, asked) {
             Ok(Added::Ready) => {
                 ready.push(approval.clone());
+                here.insert(card.device_key.clone());
                 if new {
                     note(&card.name, "can use this computer, too");
                 }
@@ -215,6 +234,7 @@ fn follow(prompt: Option<&str>) -> Result<()> {
     let host = wanted
         .told
         .then(|| host(tools, ready, waiting.iter().cloned().collect()));
+    let lines = phone_lines::read(&tools.paths);
     let told = {
         let mut guard = mesh();
         let Some(state) = guard.as_mut() else {
@@ -222,8 +242,28 @@ fn follow(prompt: Option<&str>) -> Result<()> {
         };
         state.phones.waiting = waiting;
         state.phones.drop_cards(&still_own);
+        state.phones.followed(followed);
+        state.drop_closed();
+        let unfollowed = state.phones.unfollowed();
+        let outs = state.phones.phones().all_outs().iter();
+        let short = |keys: &mut dyn Iterator<Item = &String>| -> BTreeSet<String> {
+            keys.take(Followed::MOST)
+                .map(|key| short_key(key))
+                .collect()
+        };
+        let news = state.sign_followed(Followed {
+            outs: outs
+                .filter(|(key, _)| !unfollowed.contains_key(*key))
+                .map(|(key, marks)| out_id(key, marks))
+                .take(Followed::MOST)
+                .collect(),
+            paired: short(&mut here.iter()),
+            lines: short(&mut lines.values().map(|line| &line.key)),
+            n: 0,
+        });
         // Only while this is still what it says.
-        state.takes_phones() && host.transpose()?.is_some_and(|host| state.sign_host(host))
+        let host = host.transpose()?.filter(|_| state.takes_phones());
+        host.is_some_and(|host| state.sign_host(host)) | news
     };
     if told {
         sync::wake();
@@ -231,16 +271,26 @@ fn follow(prompt: Option<&str>) -> Result<()> {
     failed.map_or(Ok(()), Err)
 }
 
-/// Whether `device` was paired before it was taken out. One paired again since then stays.
-fn before(device: &RemotePairedDeviceRecord, out_ms: u64) -> bool {
-    chrono::DateTime::parse_from_rfc3339(&device.paired_at)
-        .map_or(true, |at| at.timestamp_millis() <= out_ms as i64)
-}
-
 fn note(phone: &str, what: &str) {
     crate::audit::record(
         crate::audit::Action::new("computers.phone", format!("{phone} {what}"))
             .target(phone.to_owned()),
+        crate::audit::Actor::Ghostex,
+        crate::audit::Outcome::Done,
+        None,
+    );
+}
+
+/// Its line waits for somebody at this computer, who may be anywhere: this one reaches the bell and
+/// the other phones.
+fn note_key_left(phone: &str) {
+    let here = super::super::this_computer_name();
+    crate::audit::record(
+        crate::audit::Action::new(
+            crate::audit::PHONE_KEY_LEFT,
+            format!("{phone} can still sign in to {here} over SSH"),
+        )
+        .target(phone.to_owned()),
         crate::audit::Actor::Ghostex,
         crate::audit::Outcome::Done,
         None,
@@ -309,21 +359,6 @@ pub(crate) fn phones_everywhere() -> BTreeSet<String> {
     live.filter_map(|(_, card)| STANDARD.decode(card.device_key).ok())
         .map(|key| crate::security::approver_key_id(&key))
         .collect()
-}
-
-/// Somebody removed the phone with this device key here: it is out on all of the computers.
-pub(crate) fn phone_removed(key: &str) {
-    let news = {
-        let mut guard = mesh();
-        let Some(state) = guard.as_mut().filter(|state| state.mesh().is_some()) else {
-            return;
-        };
-        state.phones.take_out(key)
-    };
-    if news {
-        wake();
-        sync::wake();
-    }
 }
 
 /// For [`State::mesh`]'s other users: which of `mesh`'s computers phones may use.

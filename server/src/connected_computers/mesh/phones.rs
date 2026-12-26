@@ -6,7 +6,9 @@ use super::{now_ms, Id, State};
 use crate::paths::GxserverPaths;
 use ghostex_pair_route::{
     mesh::{Mesh, Signed},
-    phones::{self, Card, Host, Hosts, Phones, SignedHost},
+    phones::{
+        self, AllFollowed, Card, Followed, Host, Hosts, Outs, Phones, SignedFollowed, SignedHost,
+    },
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -19,19 +21,35 @@ const MAX_CARDS: usize = 32;
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 struct Saved {
-    /// The mesh the phones and details are about.
+    /// The mesh the phones and details are about, or the last one. The marks of the phones that
+    /// were taken out outlive it.
     mesh: Option<String>,
     #[serde(default)]
     phones: Phones,
     #[serde(default)]
     hosts: Hosts,
+    /// What each computer said about the phones that were taken out.
+    #[serde(default)]
+    notes: AllFollowed,
+    /// The marks this computer has followed. A pairing made here since then stays.
+    #[serde(default)]
+    followed: Outs,
+    /// Marks from here that no other computer has heard of, because this one was in no mesh.
+    #[serde(default)]
+    alone: Outs,
+    /// The phones taken out on this computer, until all of the others have followed.
+    #[serde(default)]
+    pub(super) removed: BTreeMap<String, Removed>,
     /// What each phone paired with this computer itself showed, by its device key.
     #[serde(default)]
     cards: BTreeMap<String, Signed>,
-    /// Pairings that are over but whose key line needs an administrator to take away, with the
-    /// phone's name.
-    #[serde(default)]
-    lines: BTreeMap<String, String>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Removed {
+    pub(super) name: String,
+    pub(super) at_ms: u64,
 }
 
 pub(super) struct Book {
@@ -51,6 +69,8 @@ pub(super) struct Part {
     phones: Option<Phones>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     hosts: Option<Hosts>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    notes: Option<AllFollowed>,
 }
 
 impl Book {
@@ -94,17 +114,20 @@ impl Book {
         changed
     }
 
-    /// Follows who is in `mesh` now. Another mesh starts from nothing.
+    /// Follows who is in `mesh` now. Another mesh starts from nothing but the marks.
     pub(super) fn follow(&mut self, mesh: Option<&Mesh>) {
         let Some(mesh) = mesh else { return };
         self.change(|saved| {
             if saved.mesh.as_deref() != Some(mesh.id()) {
                 saved.mesh = Some(mesh.id().to_owned());
-                saved.phones = Phones::default();
+                saved.phones.forget_approvals();
                 saved.hosts = Hosts::default();
+                saved.notes = AllFollowed::default();
             }
-            saved.phones.merge(&Phones::default(), mesh, now());
+            saved.alone.clear();
+            saved.phones.merge(&Phones::default(), mesh);
             saved.hosts.retain(|id| mesh.member(id).is_some());
+            saved.notes.retain(|id| mesh.member(id).is_some());
         });
     }
 
@@ -120,8 +143,16 @@ impl Book {
         &self.saved.cards
     }
 
-    pub(super) fn lines(&self) -> &BTreeMap<String, String> {
-        &self.saved.lines
+    pub(super) fn notes(&self) -> &AllFollowed {
+        &self.saved.notes
+    }
+
+    pub(super) fn removed(&self) -> &BTreeMap<String, Removed> {
+        &self.saved.removed
+    }
+
+    pub(super) fn was_in_a_mesh(&self) -> bool {
+        self.saved.mesh.is_some()
     }
 
     pub(super) fn part(&self, mesh: &Mesh, whole: bool) -> Part {
@@ -129,10 +160,25 @@ impl Book {
             // As for Easy Connect: the others go on telling this computer.
             version: match self.unsaved {
                 true => rand::random(),
-                false => phones::version(&self.saved.phones, &self.saved.hosts, mesh),
+                false => {
+                    let saved = &self.saved;
+                    phones::version(&saved.phones, &saved.hosts, &saved.notes, mesh)
+                }
             },
             phones: whole.then(|| self.saved.phones.clone()),
             hosts: whole.then(|| self.saved.hosts.clone()),
+            notes: whole.then(|| self.saved.notes.clone()),
+        }
+    }
+
+    /// The last words for a computer that is out: which phones are out, too.
+    pub(super) fn last_part(&self) -> Part {
+        let mut phones = self.saved.phones.clone();
+        phones.forget_approvals();
+        Part {
+            version: rand::random(),
+            phones: Some(phones),
+            ..Part::default()
         }
     }
 
@@ -142,16 +188,77 @@ impl Book {
 
     pub(super) fn merge(&mut self, phones: &Phones, hosts: &Hosts, mesh: &Mesh) -> bool {
         self.change(|saved| {
-            saved.phones.merge(phones, mesh, now());
+            saved.phones.merge(phones, mesh);
             saved.hosts.merge(hosts, mesh);
         })
     }
 
-    /// Takes the phone with this device key out for all of them.
-    pub(super) fn take_out(&mut self, key: &str) -> bool {
+    pub(super) fn take_in_notes(&mut self, notes: &AllFollowed, mesh: &Mesh) -> bool {
         self.change(|saved| {
-            saved.phones.take_out(key, now());
+            saved.notes.merge(notes, mesh);
         })
+    }
+
+    /// Takes in which phones were taken out elsewhere.
+    pub(super) fn hear(&mut self, outs: &Outs) -> bool {
+        self.change(|saved| {
+            saved.phones.hear(outs);
+        })
+    }
+
+    /// Takes the phone with this device key out for all of them. Its pairing here is gone by now.
+    /// `alone`: this computer is in no mesh. Returns whether that is saved.
+    pub(super) fn take_out(&mut self, key: &str, name: &str, alone: bool) -> bool {
+        self.change(|saved| {
+            let mark = saved.phones.take_out(key);
+            let marks = saved.phones.outs(key).cloned().unwrap_or_default();
+            if alone {
+                saved.alone.entry(key.to_owned()).or_default().insert(mark);
+            } else {
+                let removed = Removed {
+                    name: name.to_owned(),
+                    at_ms: now(),
+                };
+                saved.removed.insert(key.to_owned(), removed);
+            }
+            saved.followed.insert(key.to_owned(), marks);
+        });
+        !self.unsaved
+    }
+
+    /// The phone with this device key was paired with this computer by hand. While it was in no
+    /// mesh, that is all there is to say about a Remove here.
+    pub(super) fn paired_again(&mut self, key: &str) {
+        self.change(|saved| {
+            saved.removed.remove(key);
+            if let Some(marks) = saved.alone.remove(key) {
+                saved.phones.unmark(key, &marks);
+            }
+        });
+    }
+
+    /// The marks this computer hasn't followed yet.
+    pub(super) fn unfollowed(&self) -> Outs {
+        let all = self.saved.phones.all_outs().iter();
+        all.filter(|(key, marks)| {
+            let followed = self.saved.followed.get(*key);
+            followed.is_none_or(|followed| !marks.is_subset(followed))
+        })
+        .map(|(key, marks)| (key.clone(), marks.clone()))
+        .collect()
+    }
+
+    pub(super) fn followed(&mut self, outs: Outs) {
+        self.change(|saved| {
+            for (key, marks) in outs {
+                saved.followed.entry(key).or_default().extend(marks);
+            }
+        });
+    }
+
+    /// Keeps only the removed phones that `keep` says are still somewhere.
+    pub(super) fn keep_removed(&mut self, keep: impl Fn(&str) -> bool) {
+        self.change(|saved| saved.removed.retain(|key, _| keep(key)));
     }
 
     /// Keeps the card a phone paired with this computer showed: what the owner's app asks about.
@@ -178,21 +285,9 @@ impl Book {
     pub(super) fn drop_cards(&mut self, paired: &BTreeSet<String>) {
         self.change(|saved| saved.cards.retain(|key, _| paired.contains(key)));
     }
-
-    pub(super) fn line_left(&mut self, id: &str, name: &str) {
-        self.change(|saved| {
-            saved.lines.insert(id.to_owned(), name.to_owned());
-        });
-    }
-
-    pub(super) fn line_gone(&mut self, id: &str) {
-        self.change(|saved| {
-            saved.lines.remove(id);
-        });
-    }
 }
 
-fn now() -> u64 {
+pub(super) fn now() -> u64 {
     now_ms().unsigned_abs()
 }
 
@@ -200,6 +295,16 @@ impl Part {
     /// What it brought, if it was sent whole.
     pub(super) fn whole(&self) -> Option<(&Phones, &Hosts)> {
         self.phones.as_ref().zip(self.hosts.as_ref())
+    }
+
+    /// The phones it says were taken out.
+    pub(super) fn outs(&self) -> Option<&Outs> {
+        let outs = self.phones.as_ref()?.all_outs();
+        (!outs.is_empty()).then_some(outs)
+    }
+
+    pub(super) fn notes(&self) -> Option<&AllFollowed> {
+        self.notes.as_ref()
     }
 }
 
@@ -230,5 +335,23 @@ impl State {
         };
         let hosts = Hosts::one(view.me.clone(), signed);
         self.phones.merge(&Phones::default(), &hosts, &joined.mesh)
+    }
+
+    /// Signs what this computer did about the phones that were taken out, as [`Self::sign_host`].
+    pub(super) fn sign_followed(&mut self, mut note: Followed) -> bool {
+        let (Some(joined), Some(view)) = (&self.saved.joined, &self.view) else {
+            return false;
+        };
+        let old = self.phones.notes().get(&view.me);
+        note.n = old.as_ref().map_or(0, |old| old.n);
+        if old.as_ref() == Some(&note) {
+            return false;
+        }
+        note.n = (note.n + 1).max(now());
+        let Ok(signed) = SignedFollowed::new(&joined.me, &note) else {
+            return false;
+        };
+        let notes = AllFollowed::one(view.me.clone(), signed);
+        self.phones.take_in_notes(&notes, &joined.mesh)
     }
 }

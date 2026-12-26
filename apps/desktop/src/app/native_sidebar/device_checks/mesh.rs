@@ -637,7 +637,7 @@ impl Change {
             return Err(CHANGED.into());
         }
         let mut params = json!({"action":"apply","bundle":bundle,"easy":easy});
-        if !phones.is_empty() {
+        if phones.keys().next().is_some() {
             params["phones"] = json!(phones);
         }
         match &self.card {

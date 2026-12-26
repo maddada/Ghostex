@@ -14,7 +14,9 @@ mod door;
 mod easy;
 mod links;
 mod manage;
+mod phone_lines;
 mod phone_page;
+mod phone_removal;
 mod phone_rows;
 mod phones;
 mod requests;
@@ -30,7 +32,10 @@ pub(super) use links::{
 };
 pub(crate) use manage::manage;
 pub(crate) use phone_page::{phone_page, ENDPOINT as PHONES_ENDPOINT};
-pub(crate) use phone_rows::{phone_removed, phones_everywhere, use_phones};
+pub(crate) use phone_removal::{
+    has_others, phone_paired, phone_removed, still_open as phones_still_open, wait_for_the_others,
+};
+pub(crate) use phone_rows::{phones_everywhere, use_phones};
 pub(crate) use requests::{
     end_stale as end_stale_requests, requests, ENDPOINT as REQUESTS_ENDPOINT,
 };
@@ -137,6 +142,8 @@ struct Heard {
     at_ms: i64,
     agreement: Id,
     route: Route,
+    /// It told of the user's phones: one from before that doesn't follow a removal.
+    phones: bool,
 }
 
 /// This computer's fresh identity while its owner lets it in.

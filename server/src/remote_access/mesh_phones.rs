@@ -160,15 +160,29 @@ fn add_approver_key(tools: &Tools, id: &str, card: &Card) {
     let _ = tools.security.add_approver_key(key, now_ms());
 }
 
-/// Ends the pairing `id`: its token, keys and approvals at once. Returns whether its key line is
-/// still there, because Windows asks for an administrator first.
-pub(crate) fn remove(tools: &Tools, db: &Connection, id: &str) -> Result<bool> {
-    let mut left = false;
+/// Ends the pairing `id`: its token, keys and approvals at once. `line_left` hears of a key line
+/// that is still there, because Windows asks for an administrator first or its file refused.
+pub(crate) fn remove(
+    tools: &Tools,
+    db: &Connection,
+    id: &str,
+    line_left: impl FnOnce(&str) -> Result<()>,
+) -> Result<()> {
     let removed =
         remove_paired_device_using(&tools.paths, db, &tools.tailcat, &tools.tokens, id, |id| {
-            let removed = remove_authorized_key_without_prompt(id)?;
-            left = removed.is_none();
-            Ok(removed.unwrap_or_default())
+            match remove_authorized_key_without_prompt(id) {
+                Ok(Some(removed)) => return Ok(removed),
+                Ok(None) => {}
+                Err(error) => {
+                    eprintln!("[gxserver] could not take a phone's SSH key away yet: {error:#}");
+                }
+            }
+            // Before the pairing goes, which is all that still names the line. The rest of what it
+            // had ends in any case.
+            if let Err(error) = line_left(id) {
+                eprintln!("[gxserver] could not remember a phone's SSH key: {error:#}");
+            }
+            Ok(false)
         })?;
     if let Some(device) = removed {
         forget_approver_key(&tools.security, &device, &Principal::Anonymous);
@@ -176,10 +190,15 @@ pub(crate) fn remove(tools: &Tools, db: &Connection, id: &str) -> Result<bool> {
             .security
             .retire_trusted_manager_keys_for_device_ids(&device.id);
     }
-    Ok(left)
+    Ok(())
 }
 
 /// Takes away the key line [`remove`] left. The owner is here and asked for it.
 pub(crate) fn remove_line(id: &str) -> Result<()> {
     remove_authorized_key(id).map(|_| ())
+}
+
+/// The same with nobody here to ask. Returns whether it is gone.
+pub(crate) fn remove_line_without_prompt(id: &str) -> bool {
+    remove_authorized_key_without_prompt(id).is_ok_and(|removed| removed.is_some())
 }

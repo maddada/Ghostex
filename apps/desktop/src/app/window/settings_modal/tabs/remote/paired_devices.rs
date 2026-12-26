@@ -161,7 +161,7 @@ pub(super) fn device_rows(
                         .text_color(hsla(t.muted))
                         .child(detail(
                             t,
-                            if device.all_computers {
+                            if device.out_everywhere {
                                 ghostex_i18n::tr_args(
                                     "Remove {name} from all your computers?",
                                     &[("name", &shown_name)],
@@ -254,6 +254,12 @@ pub(super) fn device_rows(
         }
         rows.splice(0..0, pending);
     }
+    // Said where Remove was pressed, until those computers have followed.
+    rows.extend(
+        tab.still_open
+            .iter()
+            .map(|line| remote_row(detail(t, line.clone(), true).into_any_element(), None)),
+    );
     rows_frame(t, rows)
 }
 

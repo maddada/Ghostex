@@ -27,7 +27,7 @@ use ghostex_gx_protocol::{
 };
 use ghostex_pair_route::{
     mesh::{Access, Listed, Mesh, NEW_MEMBER_ACCESS_ON},
-    phones::{is_row, Card, Phone, Phones},
+    phones::{is_row, Card, Phones},
 };
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -283,12 +283,9 @@ fn ask(
             let card = state.phones.cards().get(&key.public_key).context(CHANGED)?;
             let own = me.and_then(|me| mesh.member(me)).context(CHANGED)?;
             ensure!(!is_row(&device.id) && state.takes_phones(), ON_A_COMPUTER);
-            let known = state.phones.phones().get(&key.public_key);
+            let known = state.phones.phones().is_live(&key.public_key);
             let again = state.phones.has_new_card(&key.public_key);
-            ensure!(
-                again || known.is_none_or(|phone| phone.out_ms.is_some()),
-                CHANGED
-            );
+            ensure!(again || !known, CHANGED);
             pin = Some(pairing_match_pin(&Sha256::digest(phone_card_pin_input(
                 &card.body,
             ))));
@@ -512,14 +509,15 @@ fn does_only(before: &Mesh, after: &Mesh, asked: &MeshChange) -> bool {
 /// Whether the only phone that is let in between the two is the one that asked, if one did.
 fn lets_in_only(before: &Phones, after: &Phones, asked: &MeshChange) -> bool {
     let key = asked.phone_key.as_deref();
-    let new = |(_, phone): &(&str, &Phone)| phone.out_ms.is_none();
-    let changed = after
-        .iter()
-        .filter(|(key, phone)| before.get(key) != Some(phone));
+    if before.all_outs() != after.all_outs() {
+        return false;
+    }
+    let new = |key: &&str| after.is_live(key);
+    let changed = after.keys().filter(|key| before.get(key) != after.get(key));
     let mut changed = changed.peekable();
     match (&asked.change, key) {
         (MeshChangeKind::Phone, Some(key)) => {
-            changed.peek().is_some_and(|(who, _)| *who == key)
+            changed.peek().is_some_and(|who| *who == key)
                 && changed.next().as_ref().is_some_and(new)
                 && changed.next().is_none()
         }

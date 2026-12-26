@@ -182,7 +182,7 @@ impl Shown {
     fn phones(&self) -> Phones {
         let all = serde_json::from_value::<Phones>(self.status["phones"]["all"].clone());
         match (&self.mesh, all) {
-            (Some(mesh), Ok(all)) => all.checked(mesh, now_ms()),
+            (Some(mesh), Ok(all)) => all.checked(mesh),
             _ => Phones::default(),
         }
     }
@@ -193,6 +193,11 @@ impl Shown {
         let its = |phone: &Phone| phone.let_in().is_some_and(|let_in| let_in.by == id);
         let live = phones.live().filter(|(phone, _)| its(phone));
         live.map(|(_, card)| card.name).collect()
+    }
+
+    /// The names of the phones that may use all of the computers.
+    pub(super) fn live_phones(&self) -> Vec<String> {
+        self.phones().live().map(|(_, card)| card.name).collect()
     }
 
     /// The phones that wait for a click here, each with its approval.
@@ -230,7 +235,7 @@ impl Change {
         let mut known = Phones::default();
         for status in [&there, &self.shown.status] {
             if let Ok(phones) = serde_json::from_value(status["phones"]["all"].clone()) {
-                known.merge(&phones, &mesh, now_ms());
+                known.merge(&phones, &mesh);
             }
         }
         let let_in = LetIn::new(&mesh, &me, &card, &known, now_ms()).map_err(|e| e.to_string())?;

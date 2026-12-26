@@ -239,7 +239,7 @@ fn mesh_ask(asked: &MeshChange) -> Option<PlainAsk> {
     if name.is_empty() || phone.is_empty() {
         return None;
     }
-    let reach = "Agents there and on your other computers can then read, message and start chats on each other.";
+    let reach = "Agents there and on your other computers can then read, message and start chats on each other. Phones that use all your computers can then use that one, too.";
     let (question, then) = match (&asked.change, asked.on) {
         (MeshChangeKind::Access, Some(true)) => (
             format!("Turn on Agent access for {name}?"),
@@ -302,7 +302,7 @@ fn phone_ask(asked: &MeshChange, pin: String) -> Option<PlainAsk> {
     })
 }
 
-const PHONE_USES_ALL: &str = "It can then open your chats and terminals on all of them, and on computers you add later, without pairing with each one.";
+const PHONE_USES_ALL: &str = "It can then open your chats and terminals and approve new phones and computers on all of them, and on computers you add later, without pairing with each one.";
 
 enum ManageKind {
     Door,

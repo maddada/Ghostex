@@ -51,7 +51,10 @@ pub(crate) fn manage(
     let action = params["action"].as_str().unwrap_or_default();
     if action == "status" {
         if BROKEN.load(Ordering::SeqCst) && mesh().is_none() {
-            return Ok(json!({"version":1,"serverId":server_id,"broken":true}));
+            return Ok(json!({
+                "version":1, "serverId":server_id, "broken":true,
+                "phones":{"lines":lines(paths)},
+            }));
         }
         start(paths, server_id)?;
         let guard = mesh();
@@ -257,7 +260,7 @@ fn phones(params: &Value) -> Result<Phones> {
 
 fn take_phones(state: &mut State, phones: &Phones) -> Vec<String> {
     let mut notes = vec![];
-    for (key, _) in phones.iter() {
+    for key in phones.keys() {
         if let Some(card) = state
             .phones
             .cards()
@@ -391,7 +394,7 @@ fn apply(params: &Value, allow: impl FnOnce(Side<'_>, Side<'_>) -> Result<()>) -
     after.merge(&rules, &joined.mesh);
     ensure!(after.hold(&rules), CHANGED);
     let mut with_them = state.phones.phones().clone();
-    with_them.merge(&let_in, &joined.mesh, super::now_ms().unsigned_abs());
+    with_them.merge(&let_in, &joined.mesh);
     ensure!(with_them.hold(&let_in), CHANGED);
     let was = Side {
         mesh: &before,
@@ -507,6 +510,12 @@ fn describe(before: &Mesh, after: &Mesh) -> Vec<String> {
     notes
 }
 
+/// The names of the phones that are out while their SSH key is still here, by pairing.
+fn lines(paths: &GxserverPaths) -> std::collections::BTreeMap<String, String> {
+    let lines = super::phone_lines::read(paths).into_iter();
+    lines.map(|(id, line)| (id, line.name)).collect()
+}
+
 /// The records, for the app to check and read, and what only this gxserver knows about each
 /// computer in them.
 fn status(state: &State) -> Value {
@@ -551,7 +560,7 @@ fn status(state: &State) -> Value {
         "mesh":mesh, "blocked":blocked, "easy":about_easy(state),
         "phones":{
             "all":state.phones.phones(), "cards":state.phones.cards(),
-            "takes":state.takes_phones(), "waiting":state.phones.waiting, "lines":state.phones.lines(),
+            "takes":state.takes_phones(), "waiting":state.phones.waiting, "lines":lines(&state.paths),
         },
         "wasRemoved":state.saved.was_removed, "broken":BROKEN.load(Ordering::SeqCst),
     })
