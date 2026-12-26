@@ -147,6 +147,9 @@ pub(super) struct Motion {
     title: Swap<Title>,
     beside: Swap<Beside>,
     main: Swap<Main>,
+    /// How much the words, the pictures and the list show. Not from their height: a line more
+    /// would dim the ones that are there.
+    parts: [Spring; 3],
     main_here: Spring,
     pen: Spring,
     captions: Swap<(String, bool)>,
@@ -181,6 +184,7 @@ impl Default for Motion {
             title: Swap::default(),
             beside: Swap::default(),
             main: Swap::default(),
+            parts: std::array::from_fn(|_| Spring::unit(0.0, fades())),
             main_here: Spring::unit(0.0, fades()),
             pen: Spring::unit(0.0, moves()),
             captions: Swap::default(),
@@ -255,6 +259,15 @@ impl Motion {
         ] {
             send(spring, target, moves(), still);
         }
+        for (part, high) in self.parts.iter_mut().zip([head, pictures, list]) {
+            let here = high > 0.0;
+            send(
+                part,
+                f32::from(here),
+                if here { fades() } else { goes() },
+                still,
+            );
+        }
         if let Some(list) = &scene.list {
             let opens = self.list.value < 1.0;
             let row = super::card_list::row_top(list.picked);
@@ -327,6 +340,9 @@ impl Motion {
             &mut self.waiting,
         ] {
             moving |= spring.step(dt);
+        }
+        for part in &mut self.parts {
+            moving |= part.step(dt);
         }
         if let Some(scroll) = &mut self.scroll {
             moving |= scroll.step(dt);
@@ -966,10 +982,10 @@ impl Card<'_> {
                 .h(px(high.max(0.0)))
                 .overflow_hidden()
         };
-        let share = |spring: &Spring| {
-            let whole = spring.target.max(spring.value).max(1.0);
-            (spring.value / whole).clamp(0.0, 1.0)
-        };
+        let parts = motion
+            .parts
+            .each_ref()
+            .map(|part| part.value.clamp(0.0, 1.0));
         let pictures = TOP + motion.head.value;
         let caption = pictures + motion.pictures.value;
         let below = caption + motion.caption.value;
@@ -1000,7 +1016,7 @@ impl Card<'_> {
             .when(motion.head.value > 0.5, |card| {
                 card.child(
                     part(TOP, motion.head.value)
-                        .opacity(share(&motion.head))
+                        .opacity(parts[0])
                         .child(
                             div()
                                 .absolute()
@@ -1014,7 +1030,7 @@ impl Card<'_> {
             .when(motion.pictures.value > 0.5, |card| {
                 card.child(
                     part(pictures, motion.pictures.value)
-                        .opacity(share(&motion.pictures))
+                        .opacity(parts[1])
                         .child(self.previews(&scene.pictures)),
                 )
             })
@@ -1026,7 +1042,7 @@ impl Card<'_> {
                 let chats = Card { works, ..*self }.chats(chats, rows);
                 card.child(
                     part(below, motion.list.value)
-                        .opacity(share(&motion.list))
+                        .opacity(parts[2])
                         .child(chats),
                 )
             })
