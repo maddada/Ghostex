@@ -313,3 +313,19 @@ pub fn thread_midstep_hold_reason(
         _ => None,
     }
 }
+
+/// The work item a thread is on (`W12`): its open one, else the one it worked on last.
+pub fn item_of_thread(
+    all_items: &[WorkItem],
+    project_id: &str,
+    session_id: &str,
+) -> Option<String> {
+    let mut own: Vec<&WorkItem> = all_items
+        .iter()
+        .filter(|item| {
+            item.dropped_at.is_none() && !item.for_thread && item.has_thread(project_id, session_id)
+        })
+        .collect();
+    own.sort_by_key(|item| (is_open_item(item), item.number));
+    own.last().map(|item| item.reference())
+}

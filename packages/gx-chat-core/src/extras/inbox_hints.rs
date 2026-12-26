@@ -22,6 +22,6 @@ pub const REVIEW_APPROVE: &str =
 pub const FINISHED_CLEAR: &str =
     "They leave this list, but stay in the chat's Recent for a day. You can undo it.";
 
-/// Mark all as read on Suggestions, which unlike Pings' takes them out of the list.
-pub const SUGGESTIONS_READ: &str =
-    "They leave this list without an answer, but stay in the chat's Recent for a day. You can undo it.";
+/// Dismiss all on Suggestions (server/src/session_needs_you/suggestions.rs keeps them away).
+pub const SUGGESTIONS_DISMISS: &str =
+    "They leave this list, and agents don't send them again. You can undo it.";
