@@ -14,11 +14,7 @@ use gpui::{App, Context, Entity, Window};
 use super::page_links::Near;
 use crate::GhostexGpuiApp;
 use crate::app::claude_web::WebPlace;
-use crate::app::core::*;
-use crate::app::element::cef_surface::*;
 use crate::app::element::cef_surface::{CefSurface, PageStaysBlank};
-use crate::app::helpers::project::project_settings::*;
-use crate::app::helpers::sidebar::workspace_terminal_actions::*;
 use crate::app::helpers::{
     gpui_active_project_id_from_snapshot, gpui_project_snapshot_from_sidebar_contract_value,
 };
@@ -27,7 +23,6 @@ use crate::app::model::runtime_state::*;
 use crate::app::model::sidebar_bridge_messages::*;
 use crate::app::model::titlebar_mode::*;
 use crate::cef;
-use crate::prelude::*;
 
 type SlotPages = HashMap<ProjectWorkareaCefSurfaceSlotKey, ProjectWorkareaRuntimeCefSurface>;
 

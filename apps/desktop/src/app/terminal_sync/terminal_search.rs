@@ -21,8 +21,8 @@ use crate::app::model::terminal_input_handling::*;
 use crate::app::model::terminal_mount_slots::*;
 use crate::app::model::terminal_surface_lifecycle::*;
 use crate::app::model::workspace_tree::*;
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 use crate::cef;
-use crate::prelude::*;
 
 impl GhostexGpuiApp {
     pub(crate) fn command_terminal_slot_hovers_link(

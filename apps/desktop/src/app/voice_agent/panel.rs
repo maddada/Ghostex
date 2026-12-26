@@ -37,22 +37,12 @@ use crate::app::helpers::titlebar::tooltips_and_popup_geometry::*;
 use crate::app::helpers::window_glass::*;
 #[cfg(not(target_os = "windows"))]
 use crate::app::native_chat::child_window::move_child_window;
-use crate::app::render::workarea_header::anchor::*;
 use crate::app::render::workarea_header::workarea_header_bottom_y;
-use crate::app::screenshot_mode::*;
-use crate::app::window::agent_update_password_modal::*;
-use crate::app::window::hey_ghostex_setup_modal::*;
-use crate::app::window::native_modal_kit::scale::*;
-use crate::app::window::resources_style::*;
 use crate::app::window::resources_style::{
     RESOURCE_CONTROL_RADIUS, RESOURCE_PANEL_RADIUS, resource_glass_washes, resource_header,
 };
 use crate::app::window::settings_modal::catalog::settings_catalog;
-use crate::app::window::space_editor_modal::*;
 use crate::app::window::toast::*;
-use crate::gpui_platform_window_app_id;
-use crate::gpui_platform_window_icon;
-use crate::prelude::*;
 use ghostex_gx_protocol::mac_permissions::MacPermissionId;
 
 #[path = "panel_confirm_card.rs"]

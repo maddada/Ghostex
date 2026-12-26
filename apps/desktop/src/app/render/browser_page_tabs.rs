@@ -21,7 +21,6 @@ use crate::app::model::titlebar_mode::*;
 use crate::app::model::view_tabs::*;
 use crate::app::render::view_instance_tabs::{ViewInstance, ViewInstanceRow, ViewInstanceTab};
 use crate::app::render::view_tab_strip_browser_tabs::{BrowserPageTabParts, ViewStripBrowserTab};
-use crate::app::window::space_editor_modal::*;
 use crate::prelude::*;
 
 impl GhostexGpuiApp {

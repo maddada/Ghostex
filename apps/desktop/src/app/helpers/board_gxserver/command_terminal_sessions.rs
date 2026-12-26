@@ -22,8 +22,6 @@ use crate::app::helpers::remote::attach::*;
 use crate::app::helpers::remote::sidebar_bridge::request_allowlist::*;
 use crate::app::model::command_terminal_attach::*;
 use crate::app::model::local_workspace_attach::*;
-use crate::app::window::agent_update_password_modal::*;
-use crate::app::window::hey_ghostex_setup_modal::*;
 use crate::prelude::*;
 
 pub(crate) fn gpui_create_command_terminal_gxserver_session(

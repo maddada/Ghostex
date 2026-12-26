@@ -3,8 +3,6 @@ use crate::app::core::*;
 use crate::app::helpers::browser_favicon_cache::*;
 use crate::app::helpers::chrome_palette::*;
 use crate::app::helpers::project::terminal_state_types::*;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
-use crate::app::helpers::remote::askpass_broker::*;
 use crate::app::helpers::remote::attach::*;
 use crate::app::helpers::remote::browser_route::*;
 use crate::app::helpers::remote::browser_sites::*;

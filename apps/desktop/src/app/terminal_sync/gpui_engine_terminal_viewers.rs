@@ -7,7 +7,6 @@ use crate::app::model::runtime_state::*;
 use crate::app::model::terminal_session_state::*;
 use crate::prelude::*;
 use crate::shared_settings;
-use crate::support_logs::*;
 use crate::terminal_chat_claim;
 use crate::terminal_element;
 use crate::terminal_gpui_engine;

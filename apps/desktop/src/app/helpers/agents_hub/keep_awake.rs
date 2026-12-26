@@ -14,6 +14,7 @@ use crate::app::model::command_pane::state::*;
 use crate::app::model::command_terminal_session::*;
 use crate::app::model::terminal_session_state::*;
 use crate::app::model::workspace::defaults::*;
+#[cfg(target_os = "macos")]
 use crate::prelude::*;
 use crate::shared_settings;
 

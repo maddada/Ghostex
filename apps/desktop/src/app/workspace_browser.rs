@@ -5,13 +5,10 @@ use crate::app::model::browser_profiles::*;
 use crate::app::model::browser_tabs::types::*;
 use crate::app::model::titlebar_mode::*;
 use crate::app::window::native_modal_kit::ComputerGlyph;
-use crate::app::window::native_modal_kit::lettered_mark::*;
-use crate::app::window::space_editor_modal::*;
 use crate::cef;
 use crate::cef::WorkspaceBrowserContextState;
 use crate::prelude::*;
 use crate::support_logs;
-use crate::support_logs::*;
 use futures::FutureExt as _;
 
 const WORKSPACE_BROWSER_CONTEXT_WAIT: Duration = Duration::from_secs(10);

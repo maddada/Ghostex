@@ -29,13 +29,17 @@ use crate::app::helpers::board_gxserver::gxserver_health_and_daemon::*;
 #[cfg(not(target_os = "windows"))]
 use crate::app::helpers::board_gxserver::gxserver_start_failure::*;
 use crate::app::helpers::board_gxserver::port_conflict::*;
+#[cfg(target_os = "windows")]
 use crate::app::helpers::os_cli::app_state_persistence::*;
 use crate::app::helpers::os_cli::open_target::*;
 use crate::app::helpers::project::terminal_state_types::*;
 use crate::app::helpers::telemetry::*;
+#[cfg(target_os = "windows")]
 use crate::app::model::windows_first_run_setup::*;
+#[cfg(target_os = "windows")]
 use crate::prelude::*;
 use crate::shared_settings;
+#[cfg(target_os = "windows")]
 use crate::windows_terminal_backend;
 
 #[cfg(target_os = "windows")]
