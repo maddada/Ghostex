@@ -36,6 +36,8 @@ pub(crate) struct InboxPage {
     pub(super) finished: HashSet<String>,
     /// The rows whose whole command or details show, by [`row_key`].
     pub(super) whole: HashSet<String>,
+    /// The width of every row's age ([`super::rows::ages_width`]), measured before the rows are drawn.
+    pub(super) ages_width: gpui::Pixels,
     pub(super) snoozed_open: bool,
     pub(super) muted_open: bool,
     /// The rows as last drawn, and when they last moved.
@@ -97,6 +99,7 @@ impl InboxPage {
             folded: HashSet::new(),
             finished: HashSet::new(),
             whole: HashSet::new(),
+            ages_width: gpui::px(0.0),
             snoozed_open: false,
             muted_open: false,
             drawn: Vec::new(),

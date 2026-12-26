@@ -5,12 +5,14 @@
 
 use crate::app::consts::*;
 use crate::app::helpers::project::contract_and_paths::*;
+#[cfg(test)]
 use crate::app::model::browser_profiles::*;
 use crate::app::model::browser_tabs::types::*;
 use crate::app::model::code_windows::*;
 use crate::app::model::json_helpers::*;
 use crate::app::model::titlebar_mode::*;
 use crate::app::model::view_tabs::*;
+#[cfg(test)]
 use crate::cef;
 use crate::prelude::*;
 use crate::shared_settings;

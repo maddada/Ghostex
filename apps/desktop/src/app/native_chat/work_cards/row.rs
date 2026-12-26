@@ -633,6 +633,8 @@ impl NativeChatView {
                     .bg(pink_dot.opacity(if p.light { 0.10 } else { 0.14 }))
                     .border_l_2()
                     .border_color(pink_dot)
+                    // The line is part of the row, so its text stays where it is.
+                    .pl(px(DOCK_ROW_PAD_X * s) - px(2.0))
             })
             .when(in_dock, |press| {
                 press.on_mouse_down(

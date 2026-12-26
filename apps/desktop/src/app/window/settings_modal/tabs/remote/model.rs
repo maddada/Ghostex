@@ -295,7 +295,7 @@ pub(crate) struct PendingDevice {
     pub(super) id: String,
     pub(super) name: String,
     pub(super) platform: String,
-    /// The 4-character PIN the device must show too (`None` only from older peers).
+    /// The PIN the device must show too (`None` only from older peers).
     pub(super) pin: Option<String>,
     /// Legacy three words kept as fallback for older peers.
     pub(super) words: Vec<String>,

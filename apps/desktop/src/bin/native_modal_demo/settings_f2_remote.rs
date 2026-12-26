@@ -279,7 +279,7 @@ fn fixture_for(state: &str) -> RemoteFixture {
                 "id": "pd_story",
                 "name": "Gregg's iPhone",
                 "platform": "ios",
-                "pin": "T8R3",
+                "pin": "T8R3YE",
                 "words": ["teapot", "rabbit", "sparrow"],
                 "approvalId": "apr_story",
                 "requestedAtMs": 0,

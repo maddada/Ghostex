@@ -4,8 +4,11 @@
 //! SEE-ALSO: apps/desktop/src/app/window/onboarding/integrations.rs (CDXC:Onboarding 2026-12-10, the sheet), apps/desktop/src/app/window/onboarding/migrate.rs (the chats step), apps/desktop/src/app/window/settings_modal/tabs/theme/prompt_gallery.rs (`apply_gallery_theme`, which a theme tile runs).
 use crate::app::core::*;
 use crate::app::helpers::board_gxserver::gxserver_health_and_daemon::*;
+#[cfg(target_os = "macos")]
 use crate::app::helpers::os_cli::notifications::*;
+#[cfg(target_os = "macos")]
 use crate::app::helpers::os_cli::process_and_constants::*;
+#[cfg(target_os = "macos")]
 use crate::app::helpers::titlebar::urls_and_sessions::*;
 use crate::app::window::onboarding::{MacPermission, MacPermissionState};
 use crate::app::window::settings_modal::tabs::theme::prompt_gallery::gallery_themes;

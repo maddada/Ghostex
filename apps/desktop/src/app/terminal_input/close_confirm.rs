@@ -6,9 +6,13 @@ use gpui_component::button::ButtonVariant;
 use gpui_component::dialog::DialogButtonProps;
 
 use crate::app::core::*;
+#[cfg(target_os = "macos")]
 use crate::app::model::focus_and_keyboard::*;
+#[cfg(target_os = "macos")]
 use crate::app::model::launch_payload::*;
+#[cfg(target_os = "macos")]
 use crate::app::model::terminal_mount_slots::*;
+#[cfg(target_os = "macos")]
 use crate::app::model::terminal_surface_lifecycle::*;
 
 impl GhostexGpuiApp {

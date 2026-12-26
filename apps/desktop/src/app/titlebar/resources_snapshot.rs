@@ -29,7 +29,7 @@ use crate::app::model::browser_tabs::runtime_policy::*;
 use crate::app::model::command_pane_ids::*;
 use crate::app::model::terminal_session_state::*;
 use crate::app::model::titlebar_panels::*;
-use crate::prelude::*;
+#[cfg(target_os = "windows")]
 use crate::windows_terminal_backend;
 
 impl GhostexGpuiApp {

@@ -740,14 +740,19 @@ fn enroll_key(
                 "Too many apps asked to manage this computer recently, so this one is paused for 15 minutes. Deny any asks you don't know (in Ghostex or on your phone) and try again shortly.".to_string(),
             ));
         }
-        let supports_pin = params.get("supportsPin").and_then(Value::as_bool) == Some(true);
+        let supports = |key: &str| params.get(key).and_then(Value::as_bool) == Some(true);
+        let supports_full_pin = supports("supportsFullPin");
+        let supports_pin = supports_full_pin || supports("supportsPin");
         let nonce = security::random_b64(32);
         let (pin, check_tag, check_phrase) = {
             use sha2::{Digest, Sha256};
             if supports_pin {
-                let pin = ghostex_gx_protocol::approval::owner_key_pin(&Sha256::digest(
+                let mut pin = ghostex_gx_protocol::approval::owner_key_pin(&Sha256::digest(
                     ghostex_gx_protocol::approval::owner_key_pin_input(&nonce, &key_id),
                 ));
+                if !supports_full_pin {
+                    pin = ghostex_gx_protocol::pairing::short_pairing_pin(&pin).to_string();
+                }
                 (
                     Some(pin.clone()),
                     format!("(PIN: {pin})"),
@@ -1072,9 +1077,14 @@ fn handle(
                 key_id,
             });
             if made_here.is_some() {
-                crate::cloud_boxes::ask_approved(&state.paths, security, &request)
-                    .map_err(|error| ("internalError", error))?;
-                crate::cloud_boxes::spend_changed(state);
+                if request.action == security::SensitiveAction::AutopilotHeldStep {
+                    crate::autopilot::held::approved(security, &request)
+                        .map_err(|error| ("internalError", error))?;
+                } else {
+                    crate::cloud_boxes::ask_approved(&state.paths, security, &request)
+                        .map_err(|error| ("internalError", error))?;
+                    crate::cloud_boxes::spend_changed(state);
+                }
             }
             Ok(json!({ "request": request }))
         }

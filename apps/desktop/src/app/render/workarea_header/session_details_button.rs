@@ -15,12 +15,8 @@ use gpui_component::ElementExt as _;
 use crate::app::consts::*;
 use crate::app::core::*;
 use crate::app::helpers::titlebar::chrome_colors::*;
-use crate::app::helpers::titlebar::header_pins_look::*;
 use crate::app::model::agents_terminal_startup::runtime_sessions::*;
 use crate::app::native_chat::session_details::{session_details_ring, session_details_ring_label};
-use crate::app::window::agent_update_password_modal::*;
-use crate::app::window::hey_ghostex_setup_modal::*;
-use crate::prelude::*;
 
 impl GhostexGpuiApp {
     pub(crate) fn render_workarea_header_session_details_button(

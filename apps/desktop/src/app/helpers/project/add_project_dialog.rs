@@ -11,7 +11,7 @@ use crate::app::helpers::project::terminal_state_types::*;
 use crate::app::helpers::remote::attach::*;
 use crate::app::helpers::remote::config::*;
 use crate::app::helpers::remote::sidebar_bridge::request_allowlist::*;
-use crate::app::window::hey_ghostex_setup_modal::*;
+#[cfg(target_os = "windows")]
 use crate::prelude::*;
 
 pub(crate) fn gpui_add_project_dialog_params(

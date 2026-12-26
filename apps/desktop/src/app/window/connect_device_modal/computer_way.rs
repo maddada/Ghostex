@@ -97,7 +97,7 @@ pub(crate) struct JoinFailure {
 pub(crate) enum JoinStep {
     /// Asking the other computer to let this one in.
     Asking,
-    /// The 4-character PIN (or legacy three words); waiting for Approve there.
+    /// The PIN (or legacy three words); waiting for Approve there.
     Waiting {
         pending_id: String,
         pin: Option<String>,
@@ -1320,7 +1320,7 @@ impl GpuiConnectDeviceWindow {
             .child(self.agents_line())
             .child(self.numbered_step(
                 4,
-                "Compare the 4-character PIN on both screens, then approve: type y in its terminal while it has no owner yet; once it has one, approve in Ghostex on a computer or phone that owns it (its terminal names them).",
+                "Compare the PIN on both screens, then approve: type y in its terminal while it has no owner yet; once it has one, approve in Ghostex on a computer or phone that owns it (its terminal names them).",
             ))
             .into_any_element()
     }

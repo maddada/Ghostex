@@ -1581,6 +1581,7 @@ async fn answer_session_chat_prompt(
                     decision,
                     option_id,
                     tool_use_id.as_deref(),
+                    params.get("declinedBy").and_then(Value::as_str),
                 )
                 .await
                 {

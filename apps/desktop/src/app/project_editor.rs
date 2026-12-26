@@ -16,11 +16,11 @@ use crate::app::helpers::project::project_settings::*;
 use crate::app::helpers::project::terminal_state_types::*;
 use crate::app::helpers::remote::attach::*;
 use crate::app::helpers::remote::editor_daemon::*;
-use crate::app::helpers::window_glass::*;
 use crate::app::model::agents_terminal_startup::runtime_sessions::*;
 use crate::app::model::project_editor_shell::*;
 use crate::app::model::runtime_state::*;
 use crate::app::model::titlebar_mode::*;
+#[cfg(target_os = "windows")]
 use crate::prelude::*;
 use crate::shared_settings;
 impl GhostexGpuiApp {
