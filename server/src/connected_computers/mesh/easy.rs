@@ -76,7 +76,11 @@ pub(super) struct Part {
 }
 
 /// Something wrong in here must not stop the records beside it.
-pub(super) fn lenient<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Option<Part>, D::Error> {
+pub(super) fn lenient<'de, T, D>(from: D) -> Result<Option<T>, D::Error>
+where
+    T: serde::de::DeserializeOwned,
+    D: serde::Deserializer<'de>,
+{
     let value = Option::<serde_json::Value>::deserialize(from)?;
     Ok(value.and_then(|value| serde_json::from_value(value).ok()))
 }

@@ -43,6 +43,7 @@ const VIEWED: &str =
     "Someone is using this computer’s screen from another device. Stop sharing it, then connect.";
 const NOT_IN: &str = "Not connected. Try again.";
 const EASY_WAS_OFF: &str = "Easy Connect was off there";
+const PHONES_COME: &str = "Phones that use all your computers can use the new ones, too.";
 const ALL_YOURS: &str = "Connect only if all of these are yours.";
 
 /// The card's state for this run of the app.
@@ -406,7 +407,9 @@ async fn find(
             title,
             rows: rows.into_iter().map(|(row, _)| row).collect(),
             suggested,
-            note: unconfirmed.then_some(ALL_YOURS),
+            note: unconfirmed
+                .then_some(ALL_YOURS)
+                .or_else(|| (!shown.live_phones().is_empty()).then_some(PHONES_COME)),
             again: false,
             easy,
         },

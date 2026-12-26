@@ -112,7 +112,7 @@ function setup(root){
     changeTarget.textContent=t&&t.hint?"\u00b7 "+t.hint:"";
     var picked=questions.filter(function(q){return q.el.classList.contains("gx-has-answer");}).length;
     if(!changeHint.classList.contains("gx-error")){
-      changeHint.textContent=picked>0?"Your "+picked+(picked===1?" pick carries":" picks carry")+" over when replaced.":"The new version takes this page\u2019s place.";
+      changeHint.textContent=picked>1?"Your "+picked+" picks are kept.":picked?"Your pick is kept.":"";
     }
     var closed=!!(t&&t.canAskForChanges===false);
     changeSend.disabled=closed||!changeInput.value.trim();
