@@ -777,12 +777,19 @@ impl GhostexGpuiApp {
         project_id: &str,
         cx: &mut gpui::Context<Self>,
     ) {
+        // A stand-in isn't remembered on the other computer either (`AgentChoices::stands_in`).
+        let from = group_id_of(&draft.from_machine_id, &draft.from_project_id);
+        let from = self.gx_store_agent_choice_place(Some(&from));
+        let stands_in = self.gx_store_agent_choices().stands_in(agent_id, &from);
         self.gx_store.unified_sidebar.pending_draft_move = Some(draft);
-        let message = json!({
+        let mut message = json!({
             "type": "runSidebarAgent",
             "agentId": agent_id,
             "groupId": group_id_of(machine_id, project_id),
         });
+        if stands_in {
+            message["standsIn"] = json!(true);
+        }
         self.stage_agent_launch_placeholder(&message, cx);
         self.dispatch_gpui_sidebar_host_message(message, cx);
     }
