@@ -29,8 +29,8 @@ pub(super) struct PageClipboard {
     /// The page was told that the app has the clipboard, and whether it is shared.
     told: Option<bool>,
     asked: u64,
-    /// The copy the page has not answered for yet.
-    asking: Option<(String, Instant)>,
+    /// The copy the page has not answered for yet: its request, its number, and when.
+    asking: Option<(String, u64, Instant)>,
     not_before: Option<Instant>,
 }
 
@@ -44,10 +44,11 @@ impl PageClipboard {
                 .is_some_and(|all| all.iter().any(|able| able == what))
         };
         if !share || !can("clipboardBridgeV1") {
-            *self = Self {
-                asked: self.asked,
-                ..Self::default()
-            };
+            // A lost connection comes back, maybe with a page that was loaded anew. What was copied
+            // here before is not newer than what is there by then, so the watch goes on meanwhile.
+            self.offered = false;
+            self.asking = None;
+            self.told = None;
             return;
         }
         self.newer_page = can("clipboardHostV1");
@@ -57,17 +58,25 @@ impl PageClipboard {
 
     /// The next command for the page, and whether a copy was too large to go over.
     pub(super) fn look(&mut self) -> (Option<Value>, bool) {
+        let shared = clipboard_sync::shared();
         if !self.offered {
+            // Only the newest copy waits, however long the screen is away.
+            if let Some(sync) = self.sync.as_mut().filter(|_| shared) {
+                sync.look();
+            }
             return (None, false);
         }
-        let shared = clipboard_sync::shared();
         if !shared {
             self.sync = None;
             self.asking = None;
         }
-        if self.newer_page && self.told != Some(shared) {
+        if self.told != Some(shared) {
             self.told = Some(shared);
-            let command = json!({ "t": "clipboardHost", "on": true, "shared": shared });
+            let command = if self.newer_page {
+                json!({ "t": "clipboardHost", "on": true, "shared": shared })
+            } else {
+                json!({ "olderPageClipboard": shared })
+            };
             return (Some(command), false);
         }
         if !shared {
@@ -79,12 +88,12 @@ impl PageClipboard {
         if self
             .asking
             .as_ref()
-            .is_some_and(|(_, at)| now.duration_since(*at) < ANSWER_IN)
+            .is_some_and(|(_, _, at)| now.duration_since(*at) < ANSWER_IN)
             || self.not_before.is_some_and(|at| now < at)
         {
             return (None, too_large);
         }
-        let Some(copy) = sync.waiting() else {
+        let Some((number, copy)) = sync.waiting() else {
             return (None, too_large);
         };
         let id = format!("shared-{}", self.asked);
@@ -100,13 +109,21 @@ impl PageClipboard {
                 json!({ "t": "clipboardPicture", "id": id, "png": STANDARD.encode(png) })
             }
             Copied::Picture(_) => {
-                sync.sent();
+                sync.sent(number);
                 return (None, too_large);
             }
         };
         self.asked += 1;
-        self.asking = Some((id, now));
+        self.asking = Some((id, number, now));
         (Some(command), too_large)
+    }
+
+    /// Puts what `page_said` returned on this computer's clipboard.
+    pub(super) fn put(&self, copy: Copied, cx: &gpui::App) {
+        match &self.sync {
+            Some(sync) => sync.put(copy, cx),
+            None => copy.put(cx),
+        }
     }
 
     /// The page's answer to a copy, or what was copied there: returned when it belongs on this
@@ -116,10 +133,7 @@ impl PageClipboard {
         match message["t"].as_str()? {
             "clipboardResult" => {
                 let id = message["id"].as_str()?;
-                if self.asking.as_ref().is_none_or(|(asked, _)| asked != id) {
-                    return None;
-                }
-                self.asking = None;
+                let (_, number, _) = self.asking.take_if(|(asked, ..)| asked == id)?;
                 let again = matches!(
                     message["reason"].as_str(),
                     Some("inputPaused" | "disconnected")
@@ -127,7 +141,7 @@ impl PageClipboard {
                 if again {
                     self.not_before = Some(Instant::now() + AGAIN_AFTER);
                 } else {
-                    sync.sent();
+                    sync.sent(number);
                 }
                 None
             }

@@ -153,6 +153,8 @@ export type ServerMessage =
 	| { t: 'audio'; on: boolean }
 	/** A clipboard paste was refused because clipboard sync is disabled on the host. */
 	| { t: 'clipRefused' }
+	/** Ghostex: what was copied there is too large for the shared clipboard, and stays there. */
+	| { t: 'clipTooLarge' }
 	/** Ghostex, the direct route: open one; its answer; and whether the picture now comes over it. */
 	| { t: 'directAsk'; stun: string[] }
 	| { t: 'directAnswer'; sdp: string }

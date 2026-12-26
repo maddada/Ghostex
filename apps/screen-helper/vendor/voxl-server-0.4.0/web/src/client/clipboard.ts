@@ -26,6 +26,10 @@ export function createClipboard(app: App) {
 	let remoteHasImage = false;
 	let pending: string | Blob | null = null;
 	let suppressBrowserWrite = false;
+	/** Ghostex: the app around the page keeps the clipboards the same (`leaveToHost`). */
+	let withHost = false;
+	/** Ghostex: the text both computers have, for `isThere`. */
+	let shared: string | null = null;
 	let onRemoteChange: ((snapshot: RemoteClipboardSnapshot) => void) | null =
 		null;
 
@@ -68,14 +72,23 @@ export function createClipboard(app: App) {
 			onRemoteChange = bridge.onRemoteChange;
 		},
 		/** Ghostex: the app around the page writes and reads this computer's clipboard itself. */
-		leaveToHost(on: boolean) {
+		leaveToHost(on: boolean, shares: boolean) {
 			suppressBrowserWrite = on;
+			withHost = shares;
 			if (on) pending = null;
+		},
+		/**
+		 * Ghostex: whether a paste needs nothing sent, because the app sent that text already (with
+		 * its formatting, which the paste would take away) or the remote computer has a newer copy.
+		 */
+		isThere(text: string) {
+			return withHost && shared === text.replace(/\r\n/g, '\n');
 		},
 		onRemoteText(text: string, html?: string) {
 			if (!app.clipboardEnabled) return;
-			if (text === last && !remoteHasImage) return;
+			if (text === last && !remoteHasImage && !withHost) return;
 			last = text;
+			shared = text.replace(/\r\n/g, '\n');
 			remoteText = text.length > 0 ? text : null;
 			remoteHasImage = false;
 			onRemoteChange?.({ ...snapshot(), html });
@@ -88,6 +101,7 @@ export function createClipboard(app: App) {
 		onRemoteImage(buf: ArrayBuffer) {
 			if (!app.clipboardEnabled) return;
 			last = null;
+			shared = null;
 			remoteText = null;
 			remoteHasImage = true;
 			onRemoteChange?.({ ...snapshot(), image: new Uint8Array(buf, 1) });
@@ -99,12 +113,14 @@ export function createClipboard(app: App) {
 		/** Text sent locally, so it isn't echoed back when the desktop reports it. */
 		noteLocal(text: string) {
 			last = text;
+			shared = text.replace(/\r\n/g, '\n');
 			remoteText = text.length > 0 ? text : null;
 			remoteHasImage = false;
 		},
 		/** The same for an image. */
 		noteLocalImage() {
 			last = null;
+			shared = null;
 			remoteText = null;
 			remoteHasImage = true;
 		},

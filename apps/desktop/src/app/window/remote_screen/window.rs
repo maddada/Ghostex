@@ -1207,8 +1207,12 @@ impl RemoteScreenWindowRoot {
             }
             "clipboard" | "clipboardCopied" | "clipboardResult" => {
                 if let Some(copy) = self.clipboard.page_said(message) {
-                    copy.put(cx);
+                    self.clipboard.put(copy, cx);
                 }
+            }
+            "clipTooLarge" => {
+                self.bar
+                    .update(cx, |bar, cx| bar.show_notice(copy_too_large(), cx));
             }
             "pick" => {
                 let row = message["id"].as_u64().unwrap_or(u64::MAX) as usize;

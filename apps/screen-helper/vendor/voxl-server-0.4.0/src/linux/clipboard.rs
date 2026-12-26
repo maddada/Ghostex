@@ -3,17 +3,38 @@
 //! its successor `ext_data_control_manager_v1` (which KDE and newer ones offer). GNOME has neither
 //! (`portal_clipboard.rs`).
 
-use crate::hub::{wake_pipe, Hub, Out};
+use crate::hub::{wake_pipe, Hub, MAX_COPIED_PICTURE, MAX_COPIED_TEXT};
 use crate::linux::desktop::{ClipContent, ClipboardHandle, ClipboardMode};
-use bytes::Bytes;
 use nix::unistd::read;
 use std::collections::HashMap;
 use std::os::fd::{AsFd, AsRawFd, OwnedFd};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{mpsc, Arc};
+use std::time::{Duration, Instant};
 use wayland_client::protocol::{wl_registry, wl_seat};
 use wayland_client::{Connection, Dispatch, EventQueue, QueueHandle};
 
-const MAX: usize = 15 << 20;
+/// How long the program that made the copy may take to hand it over.
+const HAND_OVER: Duration = Duration::from_secs(5);
+
+/// Which copy is the newest: each is read on a thread of its own, and a program that is slow to
+/// hand one over must not put it over a newer one.
+#[derive(Clone, Default)]
+pub(super) struct Newest(Arc<AtomicU64>);
+
+pub(super) struct Turn(Arc<AtomicU64>, u64);
+
+impl Newest {
+    pub(super) fn next(&self) -> Turn {
+        Turn(self.0.clone(), self.0.fetch_add(1, Ordering::SeqCst) + 1)
+    }
+}
+
+impl Turn {
+    fn is_newest(&self) -> bool {
+        self.0.load(Ordering::SeqCst) == self.1
+    }
+}
 
 /// On a password manager's copy, which other programs are to leave alone.
 const HIDDEN: &str = "x-kde-passwordManagerHint";
@@ -68,20 +89,32 @@ pub(super) fn write_copy(fd: &OwnedFd, content: &ClipContent, format: &str) -> b
 
 /// Reads what was copied and tells the viewers. A copy that is too large is not sent at all: half
 /// a picture or text would be worse. `html` is the same text with its formatting.
-pub(super) fn publish(hub: &Hub, from: OwnedFd, html: Option<OwnedFd>, is_png: bool) {
-    let Some(copy) = take(from).filter(|copy| !copy.is_empty()) else {
-        return;
+pub(super) fn publish(hub: &Hub, turn: &Turn, from: OwnedFd, html: Option<OwnedFd>, is_png: bool) {
+    let most = if is_png {
+        MAX_COPIED_PICTURE
+    } else {
+        MAX_COPIED_TEXT
     };
-    if is_png {
-        let mut message = Vec::with_capacity(1 + copy.len());
-        message.push(0x04);
-        message.extend_from_slice(&copy);
-        let message = Bytes::from(message);
-        hub.broadcast(|| Out::Bin(message.clone()));
-    } else if let Ok(text) = String::from_utf8(copy) {
-        let html = html.and_then(take).map(html_text);
-        hub.send_copied_text(&text, html.as_deref());
-        *hub.last_clipboard.lock() = Some(text);
+    let copy = take(from, most);
+    let html = html
+        .filter(|_| matches!(copy, Taken::Whole(_)))
+        .map(|from| take(from, MAX_COPIED_TEXT));
+    if !turn.is_newest() {
+        return;
+    }
+    match copy {
+        Taken::Whole(png) if is_png => hub.send_copied_picture(&png),
+        Taken::Whole(text) => {
+            let html = match html {
+                Some(Taken::Whole(html)) => Some(html_text(html)),
+                _ => None,
+            };
+            if let Ok(text) = String::from_utf8(text) {
+                hub.send_copied_text(&text, html.as_deref());
+            }
+        }
+        Taken::TooLarge => hub.send_copy_too_large(),
+        Taken::Failed => {}
     }
 }
 
@@ -100,22 +133,37 @@ pub fn html_text(bytes: Vec<u8>) -> String {
     text.trim_matches(['\0', '\u{feff}']).to_string()
 }
 
-/// `None` when it could not be read or is too large.
-fn take(from: OwnedFd) -> Option<Vec<u8>> {
+enum Taken {
+    Whole(Vec<u8>),
+    TooLarge,
+    Failed,
+}
+
+fn take(from: OwnedFd, most: usize) -> Taken {
+    let until = Instant::now() + HAND_OVER;
     let mut copy = Vec::new();
     let mut chunk = vec![0u8; 64 << 10];
     loop {
+        let left = until.saturating_duration_since(Instant::now());
+        let mut ready = libc::pollfd {
+            fd: from.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        // Safe: one pollfd that outlives the call.
+        if left.is_zero() || unsafe { libc::poll(&mut ready, 1, left.as_millis() as i32) } == 0 {
+            return Taken::Failed;
+        }
         match read(&from, &mut chunk) {
-            Ok(0) => break,
+            Ok(0) => return Taken::Whole(copy),
             Ok(n) => copy.extend_from_slice(&chunk[..n]),
             Err(nix::errno::Errno::EINTR) => {}
-            Err(_) => return None,
+            Err(_) => return Taken::Failed,
         }
-        if copy.len() > MAX {
-            return None;
+        if copy.len() > most {
+            return Taken::TooLarge;
         }
     }
-    Some(copy)
 }
 
 /// Whether this desktop offers its clipboard directly.
@@ -151,6 +199,7 @@ macro_rules! data_control {
                 hub: Option<Arc<Hub>>,
                 to_client: bool,
                 pending_mimes: HashMap<u32, Vec<String>>,
+                newest: Newest,
                 /// What a viewer copied, while it is the desktop's clipboard, and its source.
                 own: Option<(Arc<ClipContent>, $Source)>,
             }
@@ -172,6 +221,7 @@ macro_rules! data_control {
                     hub: None,
                     to_client: false,
                     pending_mimes: HashMap::new(),
+                    newest: Newest::default(),
                     own: None,
                 };
                 queue.roundtrip(&mut state).ok()?;
@@ -200,7 +250,7 @@ macro_rules! data_control {
                 wake_r: OwnedFd,
             ) {
                 let Connected { connection, mut queue, mut state, manager, seat } = connected;
-                state.hub = Some(hub);
+                state.hub = Some(hub.clone());
                 state.to_client = mode.to_client;
                 let qh = queue.handle();
                 let device = manager.get_data_device(&seat, &qh, ());
@@ -214,6 +264,8 @@ macro_rules! data_control {
                             }
                             device.set_selection(Some(&source));
                             state.own = Some((Arc::new(content), source));
+                            state.newest.next();
+                            hub.viewer_copied();
                             // Round trip: a paste shortcut that follows finds the copy there.
                             let _ = queue.roundtrip(&mut state);
                         }
@@ -327,8 +379,9 @@ macro_rules! data_control {
                     let id = wayland_client::Proxy::id(&offer).protocol_id();
                     let mimes = state.pending_mimes.remove(&id).unwrap_or_default();
                     let take = copied && state.to_client && state.own.is_none();
-                    if let (true, Some((mime, is_png)), Some(hub)) =
-                        (take, wanted(&mimes), state.hub.clone())
+                    let turn = take.then(|| state.newest.next());
+                    if let (Some(turn), Some((mime, is_png)), Some(hub)) =
+                        (turn, wanted(&mimes), state.hub.clone())
                     {
                         let ask = |mime: &str| {
                             let (from, to) = nix::unistd::pipe().ok()?;
@@ -343,7 +396,7 @@ macro_rules! data_control {
                             } else {
                                 None
                             };
-                            std::thread::spawn(move || publish(&hub, from, html, is_png));
+                            std::thread::spawn(move || publish(&hub, &turn, from, html, is_png));
                         }
                     }
                     offer.destroy();

@@ -253,6 +253,7 @@ pub(crate) fn note_settings_changed(state: &AppState) {
             super::gate::remote_screen_agent_access_enabled(paths),
             super::gate::remote_screen_sound_enabled(paths),
             super::gate::remote_screen_clipboard_enabled(paths),
+            super::gate::remote_screen_shares_clipboard(paths),
             super::mic::mic_enabled(paths),
             super::gate::remote_screen_lock_on_end_enabled(paths),
         ];

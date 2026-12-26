@@ -18,6 +18,26 @@ pub(crate) struct RemoteScreenWebView {
     frame: Cell<Option<Bounds<Pixels>>>,
 }
 
+/// A page from before `clipboardHost` writes what was copied there on this computer's clipboard, and
+/// sends a paste, by itself. While this computer shares nothing, both are taken from it.
+const OLDER_PAGE_CLIPBOARD: &str = r#"shared => {
+    const w = window;
+    w.ghostexClipboardShared = shared;
+    if (w.ghostexClipboardHeld) return;
+    w.ghostexClipboardHeld = true;
+    const clipboard = navigator.clipboard;
+    for (const name of clipboard ? ["writeText", "write"] : []) {
+        const write = clipboard[name].bind(clipboard);
+        clipboard[name] = (...copy) =>
+            w.ghostexClipboardShared ? write(...copy) : Promise.resolve();
+    }
+    w.addEventListener("paste", event => {
+        if (w.ghostexClipboardShared) return;
+        event.stopImmediatePropagation();
+        event.preventDefault();
+    }, true);
+}"#;
+
 impl RemoteScreenWebView {
     pub(crate) const SUPPORTED: bool = backend::SUPPORTED;
 
@@ -36,6 +56,11 @@ impl RemoteScreenWebView {
 
     /// Gives the page a command. One whose computer has an older page ignores it.
     pub(crate) fn tell(&self, command: &serde_json::Value) {
+        if let Some(shared) = command["olderPageClipboard"].as_bool() {
+            self.backend
+                .evaluate(&format!("({OLDER_PAGE_CLIPBOARD})({shared})"));
+            return;
+        }
         self.backend
             .evaluate(&format!("window.voxlHost&&window.voxlHost({command})"));
     }

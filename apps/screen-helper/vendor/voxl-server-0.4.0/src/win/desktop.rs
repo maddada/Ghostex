@@ -42,14 +42,10 @@ pub struct ClipboardMode {
     pub to_client: bool,
 }
 
-/// Largest image moved through the clipboard.
-const MAX_IMAGE: usize = 15 << 20;
-
 #[derive(Default)]
 struct ClipState {
     /// Clipboard sequence number after our own last write (not echoed back to clients).
     own_change: u32,
-    last_image: Option<u64>,
 }
 
 /// The "PNG" clipboard format browsers and Office use for images with transparency.
@@ -170,7 +166,8 @@ impl ClipboardHandle {
             return;
         }
         let mut st = self.state.lock();
-        let Some(_open) = Open::new() else {
+        // Ghostex: a program that has it open a little longer must not cost the copy.
+        let Some(_open) = Open::new().or_else(Open::new).or_else(Open::new) else {
             log::warn!("clipboard busy; paste dropped");
             return;
         };
@@ -178,24 +175,21 @@ impl ClipboardHandle {
             let _ = EmptyClipboard();
             match content {
                 ClipContent::Text(t) => {
-                    let w: Vec<u8> = super::wide(&t)
+                    let w: Vec<u8> = super::wide(&windows_lines(&t))
                         .iter()
                         .flat_map(|u| u.to_le_bytes())
                         .collect();
                     put(CF_UNICODETEXT.0 as u32, &w);
-                    *self.hub.last_clipboard.lock() = Some(t);
                 }
                 ClipContent::Rich { text, html } => {
-                    let w: Vec<u8> = super::wide(&text)
+                    let w: Vec<u8> = super::wide(&windows_lines(&text))
                         .iter()
                         .flat_map(|u| u.to_le_bytes())
                         .collect();
                     put(CF_UNICODETEXT.0 as u32, &w);
                     put(html_format(), &to_windows_html(&html));
-                    *self.hub.last_clipboard.lock() = Some(text);
                 }
                 ClipContent::Image(png) => {
-                    st.last_image = Some(hash(&png));
                     put(png_format(), &png);
                     // Most apps read images as a DIB.
                     if let Some(dib) = png_to_dib(&png) {
@@ -205,14 +199,14 @@ impl ClipboardHandle {
             }
         }
         st.own_change = unsafe { GetClipboardSequenceNumber() };
+        self.hub.viewer_copied();
     }
 }
 
-fn hash(data: &[u8]) -> u64 {
-    use std::hash::{Hash, Hasher};
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    data.hash(&mut h);
-    h.finish()
+/// Ghostex: lines end in one character on every other system, and some Windows programs show such
+/// text as a single line.
+fn windows_lines(text: &str) -> String {
+    text.replace("\r\n", "\n").replace('\n', "\r\n")
 }
 
 /// A PNG as a bottom-up 32-bit DIB (BITMAPINFOHEADER and BGRA rows).
@@ -342,12 +336,13 @@ fn clipboard_loop(hub: Arc<Hub>, state: Arc<Mutex<ClipState>>) {
     let mut seen = unsafe { GetClipboardSequenceNumber() };
     let png = png_format();
     // Ghostex: a password manager marks its copy with one of these: "no other program", or 0 for
-    // "not to my other devices".
-    let (hidden, cloud) = unsafe {
+    // "in the history" or "to my other devices".
+    let (hidden, history, cloud) = unsafe {
         (
             RegisterClipboardFormatW(windows::core::w!(
                 "ExcludeClipboardContentFromMonitorProcessing"
             )),
+            RegisterClipboardFormatW(windows::core::w!("CanIncludeInClipboardHistory")),
             RegisterClipboardFormatW(windows::core::w!("CanUploadToCloudClipboard")),
         )
     };
@@ -357,18 +352,20 @@ fn clipboard_loop(hub: Arc<Hub>, state: Arc<Mutex<ClipState>>) {
         if n == seen {
             continue;
         }
-        seen = n;
         if state.lock().own_change == n {
+            seen = n;
             continue;
         }
+        // Ghostex: busy, so the next look tries again.
         let Some(open) = Open::new() else {
             continue;
         };
+        seen = n;
         let has = |f: u32| unsafe { IsClipboardFormatAvailable(f) }.is_ok();
-        if has(hidden)
-            || (has(cloud)
-                && unsafe { get(cloud) }.is_some_and(|v| v.len() >= 4 && v[..4] == [0; 4]))
-        {
+        let no = |f: u32| {
+            has(f) && unsafe { get(f) }.is_some_and(|v| v.len() >= 4 && v[..4] == [0; 4])
+        };
+        if has(hidden) || no(history) || no(cloud) {
             continue;
         }
         if has(CF_UNICODETEXT.0 as u32) {
@@ -385,17 +382,7 @@ fn clipboard_loop(hub: Arc<Hub>, state: Arc<Mutex<ClipState>>) {
                 .chunks_exact(2)
                 .map(|c| u16::from_le_bytes([c[0], c[1]]))
                 .collect();
-            let text = super::from_wide(&units);
-            if text.is_empty() {
-                continue;
-            }
-            {
-                let mut last = hub.last_clipboard.lock();
-                if last.as_deref() == Some(text.as_str()) {
-                    continue;
-                }
-                *last = Some(text.clone());
-            }
+            let text = super::from_wide(&units).replace("\r\n", "\n");
             hub.send_copied_text(&text, html.as_deref());
             continue;
         }
@@ -408,25 +395,9 @@ fn clipboard_loop(hub: Arc<Hub>, state: Arc<Mutex<ClipState>>) {
         } else {
             None
         };
-        let Some(data) = data else {
-            continue;
-        };
-        if data.is_empty() || data.len() > MAX_IMAGE {
-            continue;
+        if let Some(png) = data {
+            hub.send_copied_picture(&png);
         }
-        let h = hash(&data);
-        {
-            let mut st = state.lock();
-            if st.last_image == Some(h) {
-                continue;
-            }
-            st.last_image = Some(h);
-        }
-        let mut msg = Vec::with_capacity(data.len() + 1);
-        msg.push(0x04);
-        msg.extend_from_slice(&data);
-        let b = Bytes::from(msg);
-        hub.broadcast(|| Out::Bin(b.clone()));
     }
 }
 

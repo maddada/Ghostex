@@ -381,6 +381,9 @@ function main() {
 			case 'clipImage':
 				clipboard.onRemoteImage(m.buf);
 				break;
+			case 'clipTooLarge':
+				host.clipTooLarge();
+				break;
 			case 'clipRefused':
 				clipRefused();
 				break;

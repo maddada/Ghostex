@@ -15,6 +15,7 @@
 use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, channel};
+use std::time::{Duration, Instant};
 
 use super::local_clipboard::{Copied, Found, Watch};
 
@@ -39,25 +40,42 @@ pub(super) fn shared() -> bool {
 
 pub(super) struct ClipboardSync {
     found: Receiver<Found>,
-    _watch: Watch,
+    watch: Watch,
     /// This computer's clipboard was looked at once, so the other one's copies count as newer.
     opened: bool,
-    /// The newest copy here, until it went over.
-    waiting: Option<Copied>,
-    /// What came from there last. The watch sees it arrive on this clipboard too, and it must not
-    /// go back.
-    from_there: Option<u64>,
+    /// The newest copy here, until it went over, and its number.
+    waiting: Option<(u64, Copied)>,
+    number: u64,
+    from_there: Vec<Arrived>,
+    /// What both computers have, for a paste (`is_there`).
+    both: Option<u64>,
 }
+
+/// A copy from there. The watch sees it land on this clipboard too, and it must not go back.
+struct Arrived {
+    mark: u64,
+    at: Instant,
+    landed: bool,
+}
+
+/// A copy that has not landed by then was replaced before the watch looked.
+const LANDS_IN: Duration = Duration::from_secs(10);
+
+/// An 8K screen has 33 million pixels. A small file can unpack to far more than that, and the
+/// clipboard of some systems wants it unpacked.
+const MAX_PIXELS: u64 = 64 << 20;
 
 impl ClipboardSync {
     pub(super) fn start() -> Self {
         let (tell, found) = channel();
         Self {
             found,
-            _watch: Watch::start(tell),
+            watch: Watch::start(tell),
             opened: false,
             waiting: None,
-            from_there: None,
+            number: 0,
+            from_there: Vec::new(),
+            both: None,
         }
     }
 
@@ -67,42 +85,117 @@ impl ClipboardSync {
         let mut too_large = false;
         while let Ok(found) = self.found.try_recv() {
             self.opened = true;
-            too_large = matches!(found, Found::TooLarge);
+            if matches!(found, Found::Placed) {
+                for arrived in &mut self.from_there {
+                    arrived.landed = true;
+                }
+                continue;
+            }
             // Anything newer than the waiting copy takes its place, also when it stays here.
-            self.waiting = match found {
-                Found::Copied(copy) if self.from_there != Some(mark(&copy)) => Some(copy),
-                _ => None,
+            self.waiting = None;
+            too_large = matches!(found, Found::TooLarge);
+            let copy = match found {
+                Found::Copied(copy) => copy,
+                _ => {
+                    self.copied_here();
+                    continue;
+                }
             };
+            let this = mark(&copy);
+            if let Some(at) = self.from_there.iter().position(|from| from.mark == this) {
+                self.from_there.drain(..at);
+                self.from_there[0].landed = true;
+                continue;
+            }
+            self.copied_here();
+            self.number += 1;
+            self.waiting = Some((self.number, copy));
         }
         too_large
     }
 
-    pub(super) fn waiting(&self) -> Option<&Copied> {
-        self.waiting.as_ref()
+    /// What landed from there is no longer on this clipboard, so the same thing copied here
+    /// again is a new copy.
+    fn copied_here(&mut self) {
+        self.from_there
+            .retain(|from| !from.landed && from.at.elapsed() < LANDS_IN);
     }
 
-    pub(super) fn sent(&mut self) {
-        self.waiting = None;
+    pub(super) fn waiting(&self) -> Option<(u64, &Copied)> {
+        self.waiting.as_ref().map(|(number, copy)| (*number, copy))
+    }
+
+    /// Copy `number` went over. A newer one still waits.
+    pub(super) fn sent(&mut self, number: u64) {
+        if let Some((_, copy)) = self.waiting.take_if(|(waiting, _)| *waiting == number) {
+            self.both = Some(mark(&copy));
+        }
+    }
+
+    /// Whether a paste needs nothing sent: that computer has this text, with the formatting a
+    /// paste would take away, or something newer that it keeps to itself.
+    #[cfg(target_os = "linux")]
+    pub(super) fn is_there(&self, text: &str) -> bool {
+        self.both == Some(mark_text(text))
+    }
+
+    /// A paste brought `text` along.
+    #[cfg(target_os = "linux")]
+    pub(super) fn pasted(&mut self, text: &str) {
+        self.both = Some(mark_text(text));
     }
 
     /// Something was copied there: whether it belongs on this computer's clipboard. Not before
     /// this computer's own copy was looked at, which is the newer one when a screen opens.
     pub(super) fn arrived(&mut self, copy: &Copied) -> bool {
-        if !self.opened {
+        if !self.opened || matches!(copy, Copied::Picture(png) if pixels(png) > MAX_PIXELS) {
             return false;
         }
+        let mark = mark(copy);
         self.waiting = None;
-        self.from_there = Some(mark(copy));
+        self.both = Some(mark);
+        self.from_there.retain(|from| from.mark != mark);
+        self.from_there.push(Arrived {
+            mark,
+            at: Instant::now(),
+            landed: false,
+        });
         true
+    }
+
+    /// Puts what `arrived` on this computer's clipboard.
+    pub(super) fn put(&self, copy: Copied, cx: &gpui::App) {
+        if let Some(copy) = self.watch.put(copy) {
+            copy.put(cx);
+        }
     }
 }
 
+/// What a PNG says it unpacks to.
+fn pixels(png: &[u8]) -> u64 {
+    let side = |at: usize| {
+        png.get(at..at + 4)
+            .and_then(|side| side.try_into().ok())
+            .map_or(u64::MAX, |side| u64::from(u32::from_be_bytes(side)))
+    };
+    side(16).saturating_mul(side(20))
+}
+
 fn mark(copy: &Copied) -> u64 {
-    let mut hasher = DefaultHasher::new();
     match copy {
         // Programs rewrite the formatting they are given, so only the text says what it is.
-        Copied::Text(text) | Copied::Formatted { text, .. } => (0u8, text).hash(&mut hasher),
-        Copied::Picture(png) => (1u8, png).hash(&mut hasher),
+        Copied::Text(text) | Copied::Formatted { text, .. } => mark_text(text),
+        Copied::Picture(png) => {
+            let mut hasher = DefaultHasher::new();
+            (1u8, png).hash(&mut hasher);
+            hasher.finish()
+        }
     }
+}
+
+fn mark_text(text: &str) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    // Windows ends a line in two characters.
+    (0u8, text.replace("\r\n", "\n")).hash(&mut hasher);
     hasher.finish()
 }

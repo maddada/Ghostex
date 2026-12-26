@@ -1,7 +1,7 @@
 //! Ghostex: the clipboard of a GNOME desktop, through `org.freedesktop.portal.Clipboard` on the
 //! same session as the screen, so the person allows both at once.
 
-use super::clipboard::{formats, publish, wanted, write_copy, HTML};
+use super::clipboard::{formats, publish, wanted, write_copy, Newest, HTML};
 use crate::hub::Hub;
 use crate::linux::desktop::{ClipContent, ClipboardHandle, ClipboardMode};
 use parking_lot::Mutex;
@@ -37,6 +37,8 @@ pub struct PortalClipboard {
     to_server: bool,
     /// What a viewer copied last, for the programs that paste it.
     own: Arc<Mutex<Option<Arc<ClipContent>>>>,
+    newest: Newest,
+    hub: Arc<Hub>,
 }
 
 impl PortalClipboard {
@@ -46,6 +48,8 @@ impl PortalClipboard {
         }
         let mimes: Vec<&str> = formats(&content).to_vec();
         *self.own.lock() = Some(Arc::new(content));
+        self.newest.next();
+        self.hub.viewer_copied();
         let options = HashMap::from([("mime_types", Value::from(mimes))]);
         if let Err(e) = self
             .portal
@@ -70,13 +74,17 @@ impl PortalClipboard {
     }
 
     /// Something was copied on this desktop.
-    fn take(&self, hub: &Hub, details: &Details) {
+    fn take(&self, details: &Details) {
         let own = details
             .get("session_is_owner")
             .and_then(|v| bool::try_from(v.clone()).ok())
             == Some(true);
         let mimes = mime_types(details);
-        let Some((mime, is_png)) = wanted(&mimes).filter(|_| !own) else {
+        if own {
+            return;
+        }
+        let turn = self.newest.next();
+        let Some((mime, is_png)) = wanted(&mimes) else {
             return;
         };
         let ask = |mime: &str| {
@@ -91,7 +99,9 @@ impl PortalClipboard {
             } else {
                 None
             };
-            publish(hub, from, html, is_png);
+            // A program that never finishes must not hold up the copies after its own.
+            let hub = self.hub.clone();
+            std::thread::spawn(move || publish(&hub, &turn, from, html, is_png));
         }
     }
 }
@@ -118,6 +128,8 @@ pub(super) fn spawn(
         session: session.clone(),
         to_server: mode.to_server,
         own: Arc::default(),
+        newest: Newest::default(),
+        hub,
     };
     let asked = clipboard
         .portal
@@ -137,7 +149,8 @@ pub(super) fn spawn(
                     .deserialize::<(OwnedObjectPath, String, u32)>()
                 {
                     if session == giving.session {
-                        giving.hand_over(&format, serial);
+                        let giving = giving.clone();
+                        std::thread::spawn(move || giving.hand_over(&format, serial));
                     }
                 }
             }
@@ -153,7 +166,7 @@ pub(super) fn spawn(
                         signal.body().deserialize::<(OwnedObjectPath, Details)>()
                     {
                         if session == taking.session {
-                            taking.take(&hub, &details);
+                            taking.take(&details);
                         }
                     }
                 }

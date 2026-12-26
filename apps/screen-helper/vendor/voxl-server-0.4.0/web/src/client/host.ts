@@ -165,6 +165,8 @@ type HostMessage =
 	| { t: 'decoderError'; codec: string | null; message: string; displayText: string }
 	/** Host refused a clipboard paste because Clipboard is off there. */
 	| { t: 'clipRefused' }
+	/** Ghostex: what was copied on the remote computer is too large to share. */
+	| { t: 'clipTooLarge' }
 	/** Latest remote computer clipboard text/image state (pushed reactively or answering `clipboardGet`). */
 	| { t: 'clipboard'; text: string | null; html?: string; hasImage?: boolean; id?: string }
 	/** Ghostex: an image (PNG, base64) was copied on the remote computer; only after `clipboardHost`. */
@@ -374,6 +376,7 @@ export function createHost(app: App, deps: HostDeps) {
 			clipRefused() {
 				postBridge({ t: 'clipRefused' });
 			},
+			clipTooLarge() {},
 			health: (m: HealthMessage) => postBridge(m),
 			decoderError: postDecoderError,
 			sourceState: (m: SourceStateMessage) => postBridge(formatSourceState(m)),
@@ -613,7 +616,10 @@ export function createHost(app: App, deps: HostDeps) {
 				break;
 			case 'clipboardHost':
 				clipboardWithHost = c.on;
-				clipboard.leaveToHost(c.on || Boolean(window.ReactNativeWebView));
+				clipboard.leaveToHost(
+					c.on || Boolean(window.ReactNativeWebView),
+					c.on && c.shared !== false
+				);
 				app.clipboardUnshared = c.shared === false;
 				app.clipboardEnabled =
 					hello?.clipboard !== false && !app.clipboardUnshared;
@@ -850,6 +856,10 @@ export function createHost(app: App, deps: HostDeps) {
 		/** Host refused a clipboard transfer because Clipboard is off there. */
 		clipRefused() {
 			post!({ t: 'clipRefused' });
+		},
+		/** Ghostex: only the app that shares its clipboard has somewhere to say so. */
+		clipTooLarge() {
+			if (clipboardWithHost && app.clipboardEnabled) post!({ t: 'clipTooLarge' });
 		},
 		/** Live connection health & stale-frame state for desktop and phone wrappers. */
 		health: (m: HealthMessage) => postBridge(m),

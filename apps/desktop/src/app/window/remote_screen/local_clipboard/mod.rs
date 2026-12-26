@@ -42,7 +42,11 @@ pub(super) enum Copied {
 impl Copied {
     /// Puts it on this computer's clipboard.
     pub(super) fn put(self, cx: &gpui::App) {
-        let item = match self {
+        #[cfg(target_os = "windows")]
+        let this = self.with_windows_lines();
+        #[cfg(not(target_os = "windows"))]
+        let this = self;
+        let item = match this {
             Self::Text(text) => gpui::ClipboardItem::new_string(text),
             Self::Formatted { text, html } => {
                 if put_formatted(&text, &html) {
@@ -56,6 +60,20 @@ impl Copied {
             )),
         };
         cx.write_to_clipboard(item);
+    }
+
+    /// Some Windows programs show text from another system as a single line.
+    #[cfg(target_os = "windows")]
+    fn with_windows_lines(self) -> Self {
+        let lines = |text: String| text.replace("\r\n", "\n").replace('\n', "\r\n");
+        match self {
+            Self::Text(text) => Self::Text(lines(text)),
+            Self::Formatted { text, html } => Self::Formatted {
+                text: lines(text),
+                html,
+            },
+            picture => picture,
+        }
     }
 }
 
@@ -79,24 +97,49 @@ pub(super) enum Found {
     TooLarge,
     /// Empty, or something that does not go over (files).
     Nothing,
+    /// What `Watch::put` was given is there now.
+    #[cfg_attr(not(target_os = "linux"), expect(dead_code))]
+    Placed,
 }
 
 /// Watches the clipboard until it is dropped. What is on it now comes first, then every new copy.
 pub(super) struct Watch {
     stop: Arc<AtomicBool>,
+    #[cfg(target_os = "linux")]
+    puts: Arc<linux_wayland::Puts>,
 }
 
 impl Watch {
     pub(super) fn start(found: Sender<Found>) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
         let stopped = stop.clone();
+        #[cfg(target_os = "linux")]
+        let puts = Arc::<linux_wayland::Puts>::default();
+        #[cfg(target_os = "linux")]
+        let run = {
+            let puts = puts.clone();
+            move |stop: &AtomicBool, found: &Sender<Found>| run(stop, found, &puts)
+        };
         let started = std::thread::Builder::new()
             .name("remote-screen-clipboard".into())
             .spawn(move || run(&stopped, &found));
         if let Err(error) = started {
             log::warn!("remote screen: the clipboard is not shared: {error}");
         }
-        Self { stop }
+        Self {
+            stop,
+            #[cfg(target_os = "linux")]
+            puts,
+        }
+    }
+
+    /// Puts a copy on the clipboard where only the watch can: the app is an X11 program, whose
+    /// copies Hyprland and Sway refuse while its window is not in front. Gives it back elsewhere.
+    pub(super) fn put(&self, copy: Copied) -> Option<Copied> {
+        #[cfg(target_os = "linux")]
+        return self.puts.take(copy);
+        #[cfg(not(target_os = "linux"))]
+        Some(copy)
     }
 }
 
@@ -109,8 +152,8 @@ impl Drop for Watch {
 /// Hyprland, Sway and KDE tell a program of its own about every copy. GNOME does not, and there
 /// (as on an X11 desktop) the X server knows of it.
 #[cfg(target_os = "linux")]
-fn run(stop: &AtomicBool, found: &Sender<Found>) {
-    if linux_wayland::run(stop, found) == linux_wayland::Watched::NotOffered
+fn run(stop: &AtomicBool, found: &Sender<Found>, puts: &linux_wayland::Puts) {
+    if linux_wayland::run(stop, found, puts) == linux_wayland::Watched::NotOffered
         && let Err(error) = linux_x11::run(stop, found)
     {
         log::warn!("remote screen: the clipboard is not shared: {error}");

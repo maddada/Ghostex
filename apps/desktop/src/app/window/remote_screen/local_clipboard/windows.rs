@@ -69,18 +69,24 @@ impl Drop for Open {
 
 struct TooLarge;
 
-/// A password manager marks its copy with one of these. The second says "not to my other
-/// devices", which is what the shared clipboard would do with it.
+/// A password manager marks its copy with one of these. The others say "not in the history" and
+/// "not to my other devices", which is what the shared clipboard would do with it.
 fn hidden(open: &Open) -> bool {
     let named = |name| unsafe { RegisterClipboardFormatW(name) };
     if open.has(named(w!("ExcludeClipboardContentFromMonitorProcessing"))) {
         return true;
     }
-    let cloud = named(w!("CanUploadToCloudClipboard"));
-    open.has(cloud)
-        && open
-            .bytes(cloud, 64)
-            .is_ok_and(|allowed| allowed.len() >= 4 && allowed[..4] == [0; 4])
+    [
+        named(w!("CanIncludeInClipboardHistory")),
+        named(w!("CanUploadToCloudClipboard")),
+    ]
+    .into_iter()
+    .any(|allowed| {
+        open.has(allowed)
+            && open
+                .bytes(allowed, 64)
+                .is_ok_and(|allowed| allowed.len() >= 4 && allowed[..4] == [0; 4])
+    })
 }
 
 /// The HTML in a Windows copy, which follows a header that says at which bytes the document and the

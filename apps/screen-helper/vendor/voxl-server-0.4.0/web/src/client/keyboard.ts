@@ -463,8 +463,10 @@ export function setupKeyboard(
 		const dt = e.clipboardData;
 		const text = dt?.getData('text/plain');
 		if (text) {
-			clipboard.noteLocal(text);
-			send(cmd.clipboard(text));
+			if (!clipboard.isThere(text)) {
+				clipboard.noteLocal(text);
+				send(cmd.clipboard(text));
+			}
 			flushPaste();
 			return;
 		}

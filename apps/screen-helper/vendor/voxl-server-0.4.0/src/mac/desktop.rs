@@ -38,14 +38,10 @@ pub struct ClipboardMode {
     pub to_client: bool,
 }
 
-/// Largest image moved through the clipboard.
-const MAX_IMAGE: usize = 15 << 20;
-
 #[derive(Default)]
 struct ClipState {
     /// Pasteboard change count after our own last write (not echoed back to clients).
     own_change: isize,
-    last_image: Option<u64>,
 }
 
 /// Sets the Mac's clipboard; returns once it holds the new contents, so a paste
@@ -68,7 +64,6 @@ impl ClipboardHandle {
         match content {
             ClipContent::Text(t) => {
                 unsafe { pb.setString_forType(&NSString::from_str(&t), NSPasteboardTypeString) };
-                *self.hub.last_clipboard.lock() = Some(t);
             }
             ClipContent::Rich { text, html } => {
                 unsafe {
@@ -77,10 +72,8 @@ impl ClipboardHandle {
                     let html = format!("<meta charset=\"utf-8\">{html}");
                     pb.setString_forType(&NSString::from_str(&html), NSPasteboardTypeHTML);
                 }
-                *self.hub.last_clipboard.lock() = Some(text);
             }
             ClipContent::Image(png) => {
-                st.last_image = Some(hash(&png));
                 let data = NSData::with_bytes(&png);
                 unsafe { pb.setData_forType(Some(&data), NSPasteboardTypePNG) };
                 // Many Mac apps only read TIFF images from the pasteboard.
@@ -92,6 +85,7 @@ impl ClipboardHandle {
             }
         }
         st.own_change = pb.changeCount();
+        self.hub.viewer_copied();
     }
 }
 
@@ -193,14 +187,11 @@ fn clipboard_loop(hub: Arc<Hub>, state: Arc<Mutex<ClipState>>) {
                 if text.is_empty() {
                     return;
                 }
-                {
-                    let mut last = hub.last_clipboard.lock();
-                    if last.as_deref() == Some(text.as_str()) {
-                        return;
-                    }
-                    *last = Some(text.clone());
+                let html = formatted(&pb);
+                // Something else was copied meanwhile, a password maybe: the next look takes it.
+                if pb.changeCount() == n {
+                    hub.send_copied_text(&text, html.as_deref());
                 }
-                hub.send_copied_text(&text, formatted(&pb).as_deref());
                 return;
             }
             let png = pb.dataForType(NSPasteboardTypePNG).or_else(|| {
@@ -214,22 +205,9 @@ fn clipboard_loop(hub: Arc<Hub>, state: Arc<Mutex<ClipState>>) {
                 return;
             };
             let data = png.to_vec();
-            if data.is_empty() || data.len() > MAX_IMAGE {
-                return;
+            if pb.changeCount() == n {
+                hub.send_copied_picture(&data);
             }
-            let h = hash(&data);
-            {
-                let mut st = state.lock();
-                if st.last_image == Some(h) {
-                    return;
-                }
-                st.last_image = Some(h);
-            }
-            let mut msg = Vec::with_capacity(data.len() + 1);
-            msg.push(0x04);
-            msg.extend_from_slice(&data);
-            let b = Bytes::from(msg);
-            hub.broadcast(|| Out::Bin(b.clone()));
         });
     }
 }

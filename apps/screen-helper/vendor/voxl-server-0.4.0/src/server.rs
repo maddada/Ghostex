@@ -979,6 +979,8 @@ async fn stats(State(s): State<AppState>) -> Response {
 
 async fn ws_handler(ws: WebSocketUpgrade, State(s): State<AppState>) -> Response {
     ws.max_message_size(64 << 20)
+        // Ghostex: a large paste comes in one frame, and the default of 16 MB ended the connection.
+        .max_frame_size(64 << 20)
         .on_upgrade(move |socket| handle_socket(socket, s))
 }
 

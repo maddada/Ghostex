@@ -535,7 +535,7 @@ fn filter_server_text(
             *last_hello = Some(value.clone());
             Some(rewrite_hello(&value, signal, *helper_mic_offered))
         }
-        Some("clip") if !signal.clipboard_enabled => None,
+        Some("clip" | "clipTooLarge") if !signal.clipboard_enabled => None,
         Some("audio") => {
             let raw_on = value.get("on").and_then(Value::as_bool).unwrap_or(false);
             // A `hello` sent again later must offer the sound as it is now.
@@ -1105,6 +1105,7 @@ mod tests {
         assert!(allow_client_text("m,10,20", sig));
         assert!(allow_client_text("k,65,1", sig));
         assert!(!allow_client_text("c,secret", sig));
+        assert!(!allow_client_text("cf,{\"text\":\"secret\"}", sig));
         assert!(!allow_client_text("mi,1", sig));
         assert!(allow_client_text("mi,0", sig));
         assert!(allow_client_text("mi,0,ptt", sig));
@@ -1134,6 +1135,7 @@ mod tests {
         sig.clipboard_enabled = true;
         sig.mic_enabled = true;
         assert!(allow_client_text("c,ok", sig));
+        assert!(allow_client_text("cf,{\"text\":\"ok\"}", sig));
         assert!(allow_client_text("mi,1", sig));
         assert!(allow_client_text("ma,1", sig));
         assert!(allow_server_binary(&[BIN_SERVER_CLIP_IMAGE, 1], sig));

@@ -55,7 +55,10 @@ pub(super) fn run(stop: &AtomicBool, found: &Sender<Found>) -> Result<(), Error>
         &CreateWindowAux::new().event_mask(EventMask::PROPERTY_CHANGE),
     )?;
     let atom = |name: &str| -> Result<Atom, Error> {
-        Ok(connection.intern_atom(false, name.as_bytes())?.reply()?.atom)
+        Ok(connection
+            .intern_atom(false, name.as_bytes())?
+            .reply()?
+            .atom)
     };
     let selection = atom("CLIPBOARD")?;
     let here = atom("GHOSTEX_REMOTE_SCREEN_CLIPBOARD")?;
@@ -162,8 +165,8 @@ impl Clipboard {
         if !asked {
             return Err(NotTaken::Failed);
         }
-        let answer =
-            self.wait_for(|event| matches!(event, Event::SelectionNotify(e) if e.target == format))?;
+        let answer = self
+            .wait_for(|event| matches!(event, Event::SelectionNotify(e) if e.target == format))?;
         let Event::SelectionNotify(answer) = answer else {
             return Err(NotTaken::Failed);
         };

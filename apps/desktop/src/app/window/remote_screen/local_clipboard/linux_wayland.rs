@@ -1,14 +1,15 @@
 //! The clipboard of a Wayland desktop, through the data-control protocols: a program without the
 //! keyboard hears of every copy. Hyprland, Sway and KDE offer one or both of them.
 
-use std::io::Read as _;
-use std::os::fd::{AsFd as _, AsRawFd as _, RawFd};
+use std::io::{Read as _, Write as _};
+use std::os::fd::{AsFd as _, AsRawFd as _, OwnedFd, RawFd};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use super::offered::{self, NotTaken};
-use super::{Found, LOOK_EVERY, MAX_PICTURE};
+use super::{Copied, Found, LOOK_EVERY, MAX_PICTURE};
 
 /// How long the program that made the copy may take to hand it over.
 const HAND_OVER: Duration = Duration::from_secs(5);
@@ -21,14 +22,77 @@ pub(super) enum Watched {
     NotOffered,
 }
 
-pub(super) fn run(stop: &AtomicBool, found: &Sender<Found>) -> Watched {
-    if std::env::var_os("WAYLAND_DISPLAY").is_none() {
-        return Watched::NotOffered;
+/// What the watch is to put on the clipboard.
+#[derive(Default)]
+pub(super) struct Puts {
+    /// The watch runs, and takes them.
+    open: AtomicBool,
+    next: Mutex<Option<Copied>>,
+}
+
+impl Puts {
+    pub(super) fn take(&self, copy: Copied) -> Option<Copied> {
+        if !self.open.load(Ordering::Relaxed) {
+            return Some(copy);
+        }
+        *self.next.lock().unwrap_or_else(|e| e.into_inner()) = Some(copy);
+        None
     }
-    if ext::run(stop, found) == Watched::Done {
-        return Watched::Done;
+
+    fn next(&self) -> Option<Copied> {
+        self.next.lock().unwrap_or_else(|e| e.into_inner()).take()
     }
-    wlr::run(stop, found)
+}
+
+pub(super) fn run(stop: &AtomicBool, found: &Sender<Found>, puts: &Puts) -> Watched {
+    let watched = if ext::run(stop, found, puts) == Watched::Done {
+        Watched::Done
+    } else {
+        wlr::run(stop, found, puts)
+    };
+    puts.open.store(false, Ordering::Relaxed);
+    watched
+}
+
+/// CDXC:RemoteScreen 2026-12-27 WHY: the app removes `WAYLAND_DISPLAY` from its own environment to
+/// run as an X11 program, so asking the environment always said "no Wayland" and every desktop got
+/// the X11 way, which Hyprland and Sway refuse to a program that is not in front.
+fn connect() -> Option<wayland_client::Connection> {
+    let display = std::path::Path::new(crate::linux_inherited_wayland_display()?);
+    let socket = if display.is_absolute() {
+        display.to_path_buf()
+    } else {
+        std::path::PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR")?).join(display)
+    };
+    let socket = std::os::unix::net::UnixStream::connect(socket).ok()?;
+    wayland_client::Connection::from_socket(socket).ok()
+}
+
+fn formats(copy: &Copied) -> &'static [&'static str] {
+    const TEXT: [&str; 4] = [
+        "text/plain;charset=utf-8",
+        "text/plain",
+        "UTF8_STRING",
+        "text/html",
+    ];
+    match copy {
+        Copied::Text(_) => &TEXT[..3],
+        Copied::Formatted { .. } => &TEXT,
+        Copied::Picture(_) => &["image/png"],
+    }
+}
+
+/// Hands the copy to the program that pastes it, which may take its time.
+fn hand_over(copy: Arc<Copied>, format: String, to: OwnedFd) {
+    std::thread::spawn(move || {
+        let bytes = match &*copy {
+            Copied::Formatted { html, .. } if format == "text/html" => html.as_bytes(),
+            Copied::Text(text) | Copied::Formatted { text, .. } => text.as_bytes(),
+            Copied::Picture(png) => png,
+        };
+        // It may stop reading at any time.
+        let _ = std::fs::File::from(to).write_all(bytes);
+    });
 }
 
 /// Waits until `fd` can be read, and says whether it can.
@@ -67,7 +131,7 @@ fn take(mut from: std::io::PipeReader) -> Result<Vec<u8>, NotTaken> {
 /// The two protocols are the same but for their names: `ext` is the newer, shared one, `wlr` the
 /// one older desktops have.
 macro_rules! data_control {
-    ($name:ident, $($path:ident)::+, $manager_mod:ident::$Manager:ident, $device_mod:ident::$Device:ident, $offer_mod:ident::$Offer:ident) => {
+    ($name:ident, $($path:ident)::+, $manager_mod:ident::$Manager:ident, $device_mod:ident::$Device:ident, $offer_mod:ident::$Offer:ident, $source_mod:ident::$Source:ident) => {
         mod $name {
             use super::*;
             use wayland_client::globals::{GlobalListContents, registry_queue_init};
@@ -77,6 +141,7 @@ macro_rules! data_control {
                 $device_mod::{self, $Device},
                 $manager_mod::$Manager,
                 $offer_mod::{self, $Offer},
+                $source_mod::{self, $Source},
             };
 
             #[derive(Default)]
@@ -85,11 +150,13 @@ macro_rules! data_control {
                 offers: Vec<($Offer, Vec<String>)>,
                 /// The newest copy, not read yet (none: the clipboard was emptied).
                 newest: Option<Option<$Offer>>,
+                /// What came from the other computer, while it is this desktop's clipboard.
+                own: Option<(Arc<Copied>, $Source)>,
                 ended: bool,
             }
 
-            pub(super) fn run(stop: &AtomicBool, found: &Sender<Found>) -> Watched {
-                let Ok(connection) = Connection::connect_to_env() else {
+            pub(super) fn run(stop: &AtomicBool, found: &Sender<Found>, puts: &Puts) -> Watched {
+                let Some(connection) = connect() else {
                     return Watched::NotOffered;
                 };
                 let Ok((globals, mut queue)) = registry_queue_init::<Copies>(&connection) else {
@@ -102,13 +169,31 @@ macro_rules! data_control {
                 ) else {
                     return Watched::NotOffered;
                 };
-                let _device = manager.get_data_device(&seat, &handle, ());
+                let device = manager.get_data_device(&seat, &handle, ());
                 let mut copies = Copies::default();
-                while !stop.load(Ordering::Relaxed) && !copies.ended {
+                puts.open.store(true, Ordering::Relaxed);
+                // A copy that came from there stays after the screen was closed, until the next one.
+                while !copies.ended && (copies.own.is_some() || !stop.load(Ordering::Relaxed)) {
+                    if let Some(copy) = puts.next() {
+                        let source = manager.create_data_source(&handle, ());
+                        for format in formats(&copy) {
+                            source.offer((*format).to_string());
+                        }
+                        device.set_selection(Some(&source));
+                        copies.own = Some((Arc::new(copy), source));
+                        let _ = found.send(Found::Placed);
+                    }
                     if queue.dispatch_pending(&mut copies).is_err() || connection.flush().is_err() {
                         break;
                     }
                     if let Some(newest) = copies.newest.take() {
+                        // Its own copy, which it would wait for in vain.
+                        if copies.own.is_some() {
+                            for (offer, _) in copies.offers.drain(..) {
+                                offer.destroy();
+                            }
+                            continue;
+                        }
                         let copy = read(&connection, &mut copies, newest);
                         if found.send(copy).is_err() {
                             break;
@@ -210,6 +295,33 @@ macro_rules! data_control {
                 }
             }
 
+            impl Dispatch<$Source, ()> for Copies {
+                fn event(
+                    copies: &mut Self,
+                    source: &$Source,
+                    event: $source_mod::Event,
+                    _: &(),
+                    _: &Connection,
+                    _: &QueueHandle<Self>,
+                ) {
+                    let own = copies.own.as_ref().filter(|(_, own)| own == source);
+                    match event {
+                        $source_mod::Event::Send { mime_type, fd } => {
+                            if let Some((copy, _)) = own {
+                                hand_over(copy.clone(), mime_type, fd);
+                            }
+                        }
+                        $source_mod::Event::Cancelled => {
+                            if own.is_some() {
+                                copies.own = None;
+                            }
+                            source.destroy();
+                        }
+                        _ => {}
+                    }
+                }
+            }
+
             delegate_noop!(Copies: ignore wl_seat::WlSeat);
             delegate_noop!(Copies: $Manager);
         }
@@ -221,12 +333,14 @@ data_control!(
     wayland_protocols::ext::data_control::v1::client,
     ext_data_control_manager_v1::ExtDataControlManagerV1,
     ext_data_control_device_v1::ExtDataControlDeviceV1,
-    ext_data_control_offer_v1::ExtDataControlOfferV1
+    ext_data_control_offer_v1::ExtDataControlOfferV1,
+    ext_data_control_source_v1::ExtDataControlSourceV1
 );
 data_control!(
     wlr,
     wayland_protocols_wlr::data_control::v1::client,
     zwlr_data_control_manager_v1::ZwlrDataControlManagerV1,
     zwlr_data_control_device_v1::ZwlrDataControlDeviceV1,
-    zwlr_data_control_offer_v1::ZwlrDataControlOfferV1
+    zwlr_data_control_offer_v1::ZwlrDataControlOfferV1,
+    zwlr_data_control_source_v1::ZwlrDataControlSourceV1
 );

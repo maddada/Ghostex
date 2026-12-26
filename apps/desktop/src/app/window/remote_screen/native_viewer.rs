@@ -26,7 +26,7 @@ use tungstenite::Message;
 use super::clipboard_sync::{self, ClipboardSync};
 use super::decoder::{Decoder, Unpacked};
 use super::key_map::{self, System};
-use super::local_clipboard::Copied;
+use super::local_clipboard::{Copied, MAX_TEXT};
 use super::native_keys::{HeldKeys, KeyboardGrab};
 use super::native_sound::{SoundPlayer, SoundSwitch};
 use super::picture::{Decoded, Picture};
@@ -55,6 +55,7 @@ struct ViewerShared {
     info: ScreenInfo,
     status: ViewerStatus,
     incoming_clipboard: VecDeque<Copied>,
+    copy_too_large_there: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -118,6 +119,7 @@ impl NativeRemoteScreenViewer {
             info: ScreenInfo::default(),
             status: ViewerStatus::Connecting,
             incoming_clipboard: VecDeque::new(),
+            copy_too_large_there: false,
         }));
         let (cmd_tx, cmd_rx) = mpsc::channel::<Message>();
         let stop = Arc::new(AtomicBool::new(false));
@@ -168,6 +170,7 @@ impl NativeRemoteScreenViewer {
                         let mut sh = view.shared.lock().unwrap_or_else(|e| e.into_inner());
                         let mut changed = false;
                         let arrived: Vec<Copied> = sh.incoming_clipboard.drain(..).collect();
+                        let too_large_there = std::mem::take(&mut sh.copy_too_large_there);
                         if let Some(size) = sh.new_picture.take() {
                             view.remote_size = size;
                             changed = true;
@@ -182,6 +185,9 @@ impl NativeRemoteScreenViewer {
                             cx.emit(ViewerEvent::SoundFailed);
                         }
                         view.share_clipboard(&info, arrived, cx);
+                        if too_large_there && view.clipboard.is_some() {
+                            cx.emit(ViewerEvent::CopyTooLarge);
+                        }
                         info.sound = view.sound.offered.load(Ordering::Relaxed);
                         if view.info.sound || info.sound {
                             info.sound_on = view.sound.on.load(Ordering::Relaxed);
@@ -264,10 +270,10 @@ impl NativeRemoteScreenViewer {
         }
         for copy in arrived {
             if clipboard.arrived(&copy) {
-                copy.put(cx);
+                clipboard.put(copy, cx);
             }
         }
-        if let Some(copy) = clipboard.waiting() {
+        if let Some((number, copy)) = clipboard.waiting() {
             let message = match copy {
                 Copied::Formatted { text, html } if info.formatted_clipboard => Message::Text(
                     format!("cf,{}", serde_json::json!({ "text": text, "html": html })).into(),
@@ -283,7 +289,7 @@ impl NativeRemoteScreenViewer {
                     Message::Binary(picture.into())
                 }
             };
-            clipboard.sent();
+            clipboard.sent(number);
             let _ = self.cmd_tx.send(message);
         }
     }
@@ -503,17 +509,36 @@ impl NativeRemoteScreenViewer {
     }
 
     fn key_down(&mut self, keystroke: &gpui::Keystroke, cx: &mut Context<Self>) {
-        // A password manager's copy is not shared by itself, so a paste brings it along.
+        // Super+V pastes everywhere on Omarchy.
         if (keystroke.modifiers.control || keystroke.modifiers.platform)
             && keystroke.key.eq_ignore_ascii_case("v")
-            && self.info.clipboard
-            && clipboard_sync::shared()
-            && let Some(text) = cx.read_from_clipboard().and_then(|item| item.text())
         {
-            self.send(format!("c,{text}"));
+            self.bring_along(cx);
         }
         self.modifiers_now(keystroke.modifiers);
         self.with_keys(|keys, send| keys.down(keystroke, send));
+    }
+
+    /// A password manager's copy is not shared by itself, so a paste brings it along.
+    fn bring_along(&mut self, cx: &mut Context<Self>) {
+        // Copied just now: it goes over before the paste.
+        let info = self.info.clone();
+        self.share_clipboard(&info, Vec::new(), cx);
+        if self.clipboard.is_none() {
+            return;
+        }
+        let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
+            return;
+        };
+        let Some(clipboard) = self.clipboard.as_mut().filter(|c| !c.is_there(&text)) else {
+            return;
+        };
+        if text.len() > MAX_TEXT {
+            cx.emit(ViewerEvent::CopyTooLarge);
+            return;
+        }
+        clipboard.pasted(&text);
+        self.send(format!("c,{text}"));
     }
 
     fn handle_key_up(&mut self, event: &KeyUpEvent, _: &mut Window, _: &mut Context<Self>) {
@@ -711,13 +736,18 @@ fn run_viewer_loop(
     let _ = stream.set_nodelay(true);
     // A computer further away answers the opening later than one picture takes to arrive.
     let _ = stream.set_read_timeout(Some(Duration::from_secs(15)));
-    let (mut socket, _resp) = match tungstenite::client(ws_url.as_str(), stream) {
-        Ok(v) => v,
-        Err(e) => {
-            set_closed(&shared, format!("WebSocket handshake failed: {e}"));
-            return;
-        }
-    };
+    // A large picture comes in one frame, and the usual 16 MB limit would end the connection.
+    let limits = tungstenite::protocol::WebSocketConfig::default()
+        .max_message_size(Some(64 << 20))
+        .max_frame_size(Some(64 << 20));
+    let (mut socket, _resp) =
+        match tungstenite::client::client_with_config(ws_url.as_str(), stream, Some(limits)) {
+            Ok(v) => v,
+            Err(e) => {
+                set_closed(&shared, format!("WebSocket handshake failed: {e}"));
+                return;
+            }
+        };
     // Also the longest a click or key waits before it is sent.
     let _ = socket
         .get_ref()
@@ -842,6 +872,10 @@ fn run_viewer_loop(
                                     },
                                 );
                             }
+                        }
+                        Some("clipTooLarge") => {
+                            let mut sh = shared.lock().unwrap_or_else(|e| e.into_inner());
+                            sh.copy_too_large_there = true;
                         }
                         Some("close") => {
                             set_closed(&shared, "Remote screen session ended.".into());
