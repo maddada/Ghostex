@@ -1776,8 +1776,10 @@ fn launch(server: &Server) -> Res {
         .create(true)
         .append(true)
         .open(server.log_file())?;
-    let mut command = server.command(server.bin().join("gxserver"));
+    // It execs gxserver, so the pid stays this child's.
+    let mut command = server.command(root().join("tooling/agent-run.sh"));
     command
+        .arg(server.bin().join("gxserver"))
         .arg("--foreground")
         .arg("--network-status-file")
         .arg(network_file(server))

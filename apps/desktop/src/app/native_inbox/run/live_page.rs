@@ -156,6 +156,7 @@ impl InboxPage {
             self.hide_live_page(cx);
             return None;
         };
+        self.catch_up_page_back(cx);
         let live = &mut self.run_view.live;
         live.hidden = false;
         live.change_box.keep_for(page_id(&url).as_deref());

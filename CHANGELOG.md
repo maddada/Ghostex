@@ -5,6 +5,7 @@
 - **Agents suggest things as they finish, sorted by type.** Save time, Bug, Risk, Save usage, Clean up or Idea, each with its own icon, under Suggestions in the Inbox. They make no sound, the same one from several threads is one card, and one you dismiss doesn't come back. **Later** hides one until tomorrow, and **Do it** starts the work.
 - **One search for everything.** Cmd+K (Ctrl+K on Windows and Linux) finds chats by their name or by what was said in them, and your projects, files, Inbox, commands, settings and saved prompts, on every connected computer. Press Space to preview a chat. It lists your own chats and top-level coordinators, never the workers they start. The phone's search works the same way.
 - **Hey Ghostex sends in 5 seconds and gets out of your way.** It waits as long as your Unsend setting, counted from your last word. It took about 15 seconds before. Click the countdown to send at once. The card is gone as soon as the message is sent, and comes back only if it couldn't be. The button that picks another chat before it is sent is now called Change. To get a sent message back, say "Hey Ghostex, undo".
+- **Hey Ghostex already knows which chat you mean.** Say a project's name, even when it's misheard, and it goes to that project's coordinator. Name nobody, and its best guess is picked: say "send it", or say or click another one. Your recently used and running chats are at the top of the list. Before a message goes out you can say "change" or "wrong one", and "Writing" is gone.
 - **Hey Ghostex never sends to a worker.** Its list shows only the chats you started and your coordinators. What you say to a worker goes to its coordinator.
 - **Ask an agent for a project.** In Add Project, press **Ask an agent** and say which one you want, such as "Get the pricing site". It looks on your computers, then on GitHub, clones it if needed, adds it to the sidebar and goes on with you in it. It asks when it isn't sure and never overwrites a folder.
 - **New session has a menu.** The arrow at its end lists everything else you can start: Terminal, Coordinator and Browser, which were in the ☰ menu, and **AI Adds a Project**. A click on New session itself still starts a chat right away.
@@ -35,6 +36,7 @@
 - **Settings > Accounts opened from a chat in Ghostex Flow** shows which account that chat uses, and can switch it.
 - **The sidebar marks the right chat after a restart.** With a page or a view in front in Ghostex Flow, it marked a chat of another project.
 - **Notes in Ghostex Flow go to the chat beside them.** Notes on files, changes and web pages, and Reference in Session, went to the chat you last used in Ghostex Classic, also one of another project. With no chat of the project open, Ghostex says so.
+- **Annotate works in Ghostex Flow.** Start it with the pen in a website's bar, its shortcut or a row in Storybook's menu, as in Classic. Notes on a page from another project go to a chat of that project, and a card names the chat when you can't see it.
 - **Shortcuts pressed in a popup are for its own chat.** Close After Done, Full Reload, Park, Rename, Dictate, Stash Prompt, Attach and the other chat shortcuts went to the chat in the main window.
 - **A popup comes back to the front after Rename, Delayed Send and Note.** Closing one of these windows, opened from a popup, left the popup behind the main window.
 - **The sidebar gets its width back.** After the window was small with a view open, the sidebar stayed narrow when the window grew again. It returns to the width you chose.
@@ -74,8 +76,15 @@
 - **Catch up stays where you are.** After Seen, Approve, Later or an answer, the next item is the one below it in the list, in a chat's Catch up and in the full Inbox. It used to go back to the top when you had opened an item further down. At the end of the list it says what still waits above.
 - **What finished has its own Catch up.** The main one goes through what needs you: Urgent first, then each project's pings and reviews, suggestions last. Then it offers what finished, which you can also start from the play button beside **N finished**. The same in the full Inbox, in a chat's Inbox and on the phone.
 - **Clear whole sections of the Inbox at once.** **Clear all** for what finished, **Approve all** for reviews and **Dismiss all** for suggestions, with Undo, for one project or for all of them. Answers that could not be sent can now be removed too.
+- **New items show up while you catch up.** They stand at the top of their section at once, marked **New**, in a chat's Catch up and in the full Inbox. The item you are at stays where it is, and the new ones come after the last one, before Catch up ends.
+- **A computer that drops off for a moment keeps its items in Catch up.** They used to count as answered somewhere else.
+- **Undo stays while you catch up.** What you did last shows in the app's own notice over the buttons of Catch up and of the full Inbox, with **Undo** (Z). It no longer goes away after a few seconds, and Undo goes back step by step. An answer that already went out has no Undo.
+- **Done items open again, and can be restored.** In the list beside a chat's Catch up and the full Inbox, click a done item to look at it: it stays done. **Restore**, on the row under your mouse and on the opened item, makes it unread again on every computer and the phone. Recent has the same button.
+- **Reply no longer pops in late.** A finished item you bring back with Undo has all its buttons at once, also from another computer.
 - **Live pages in the Inbox open at full size.** A page you click is there at once, with no small card first. It still grows out of its card when it comes after a question or another card.
 - On Linux, a Live page in a chat’s Catch up is the page itself again, to scroll and answer, not a picture of it.
+- **A tooltip waits until you move the mouse.** When a click changed what is under your mouse, the new button's tooltip opened by itself. In Catch up it covered Undo after a Dismiss.
+- **Dismiss on a suggestion can be taken back** as long as Catch up is open, with Undo or with Restore in the list, as Dismiss in the three dots could.
 
 ## 14.2.0 - 2026-12-25
 

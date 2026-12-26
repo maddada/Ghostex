@@ -659,6 +659,14 @@ pub(crate) fn project_presentation_session_with_local_lookups(
         "sidebarOrderAt",
         read_runtime_text(session, crate::domain::repository::SIDEBAR_ORDER_AT_KEY),
     );
+    insert_optional_string(
+        &mut output,
+        "lastUserMessageAt",
+        read_runtime_text(
+            session,
+            crate::session_chat_send::sender_mark::LAST_USER_MESSAGE_AT_KEY,
+        ),
+    );
     insert_optional_string(&mut output, "snoozedAt", string_field(session, "snoozedAt"));
     insert_optional_string(
         &mut output,

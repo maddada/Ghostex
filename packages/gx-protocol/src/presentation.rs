@@ -1217,6 +1217,9 @@ pub struct PresentationSession {
     /// newest first, else by `createdAt`. Absent from older gxservers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sidebar_order_at: Option<String>,
+    /// When the user last wrote to it, from any of their apps. Absent from older gxservers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_user_message_at: Option<String>,
     /// `surface == workspace` and running or sleeping.
     #[serde(default, deserialize_with = "crate::de::null_as_default")]
     pub visible_in_sidebar_by_default: bool,

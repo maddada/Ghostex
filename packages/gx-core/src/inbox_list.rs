@@ -98,6 +98,8 @@ pub struct InboxList {
     pub projects: Vec<InboxProject>,
     /// The offline computers that had something waiting when last read.
     pub offline: Vec<String>,
+    /// Every computer whose rows are left out while it is offline.
+    pub away: Vec<MachineId>,
     /// Whether any computer has answered yet.
     pub loaded: bool,
 }
@@ -260,6 +262,7 @@ pub fn joined_inbox(machines: &[MachineInbox<'_>]) -> InboxList {
             })
             .collect();
         if !computer.online {
+            joined.away.push(computer.machine.clone());
             let waits = projects
                 .iter()
                 .any(|project| !project.muted && !project.left_out && project.open() > 0);
