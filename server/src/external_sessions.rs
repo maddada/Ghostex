@@ -220,7 +220,9 @@ pub(crate) fn discover(
                 project
             }
         };
-        repository.import_external_session(json!({
+        let opened_by_agent =
+            crate::agents::subworker_links::transcript_opened_by_agent(&conversation.path);
+        let mut imported = json!({
             "projectId": project["projectId"], "kind": "terminal", "surface": "workspace",
             "agentId": conversation.agent, "title": conversation.title, "cwd": cwd,
             "lifecycleState": "stopped", "lastActiveAt": conversation.updated,
@@ -229,7 +231,12 @@ pub(crate) fn discover(
                 "agentSessionId": conversation.id, "agentSessionPath": conversation.path,
                 "externalSession": true, "externalAgentHome": conversation.agent_home, "titleSource": "user", "agentActivity": "idle"
             }
-        }).as_object().unwrap())?;
+        });
+        if opened_by_agent {
+            imported["runtimeSettings"][crate::agents::subworker_links::OPENED_BY_AGENT_KEY] =
+                json!(true);
+        }
+        repository.import_external_session(imported.as_object().unwrap())?;
     }
     cache.save(&transaction)?;
     transaction.commit().map_err(error)?;

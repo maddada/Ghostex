@@ -2887,6 +2887,7 @@
  "After yield": "После передачи хода",
  "After you switch to another project or Space, keep the terminals, chats, and view that were open in the previous project running for this many minutes so switching back is instant. 0 releases them right away. Keep views loaded (Auto Sleep) keeps every side panel view until its Auto Sleep time instead.": "После переключения на другой проект или зону оставляйте терминалы, чаты и вид, открытые в предыдущем проекте, работающими столько минут, чтобы возврат был мгновенным. 0 освобождает их сразу. «Держать виды загруженными (Автосон)» сохраняет каждый вид панели видов до истечения его времени автосна.",
  "Agent": "Агент",
+ "AI Adds a Project": "ИИ добавляет проект",
  "Agent CLI": "CLI агента",
  "Agent CLIs installed with Ghostex's Node.js stop working until it's installed again.": "CLI агентов, установленные с Node.js от Ghostex, перестанут работать, пока их не установят снова.",
  "Agent Hooks": "Хуки агентов",
@@ -8612,6 +8613,7 @@
  "Windows Hello or password": "Windows Hello или пароль",
  "Fix it": "Исправить",
  "Start fresh": "Начать заново",
+ "Start something else": "Запустить что-то другое",
  "Terminal view": "Вид терминала",
  "Not sent": "Не отправлено",
  "Still not sent": "Всё ещё не отправлено",
@@ -9205,5 +9207,9 @@
  "checking…": "проверка…",
  "last seen {time} ago": "на связи {time} назад",
  "last seen just now": "на связи только что",
- "just now": "только что"
+ "just now": "только что",
+ "Save time": "Экономия времени",
+ "Risk": "Риск",
+ "Save usage": "Экономия лимита",
+ "Do it": "Сделать"
 }

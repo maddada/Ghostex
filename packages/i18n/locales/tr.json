@@ -2887,6 +2887,7 @@
  "After yield": "Tur bitince",
  "After you switch to another project or Space, keep the terminals, chats, and view that were open in the previous project running for this many minutes so switching back is instant. 0 releases them right away. Keep views loaded (Auto Sleep) keeps every side panel view until its Auto Sleep time instead.": "Başka bir projeye veya Alana geçtikten sonra, önceki projede açık olan terminalleri, sohbetleri ve görünümü bu kadar dakika çalışır durumda tutun; böylece geri dönmek anında olur. 0 bunları hemen serbest bırakır. Görünümleri yüklü tut (Otomatik uyku) ise bunun yerine her yan panel görünümünü Otomatik uyku süresine kadar tutar.",
  "Agent": "Ajan",
+ "AI Adds a Project": "Yapay zekâ proje ekler",
  "Agent CLI": "Ajan CLI",
  "Agent CLIs installed with Ghostex's Node.js stop working until it's installed again.": "Ghostex'in Node.js'i ile kurulan ajan CLI'ları, yeniden kurulana kadar çalışmaz.",
  "Agent Hooks": "Ajan kancaları",
@@ -8609,6 +8610,7 @@
  "Windows Hello or password": "Windows Hello veya parola",
  "Fix it": "Düzelt",
  "Start fresh": "Baştan başlat",
+ "Start something else": "Başka bir şey başlat",
  "Terminal view": "Terminal görünümü",
  "Not sent": "Gönderilmedi",
  "Still not sent": "Hâlâ gönderilmedi",
@@ -9203,5 +9205,9 @@
  "checking…": "denetleniyor…",
  "last seen {time} ago": "son görülme: {time} önce",
  "last seen just now": "son görülme: az önce",
- "just now": "az önce"
+ "just now": "az önce",
+ "Save time": "Zaman kazan",
+ "Risk": "Risk",
+ "Save usage": "Kullanımı azalt",
+ "Do it": "Yap"
 }

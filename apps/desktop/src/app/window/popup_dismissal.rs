@@ -167,7 +167,9 @@ pub(crate) const APP_SWITCH_SETTLE: std::time::Duration = std::time::Duration::f
 /// Set each time a workspace window becomes the active window (macOS, Windows).
 #[cfg(any(target_os = "windows", target_os = "macos"))]
 #[derive(Clone, Copy)]
-struct WorkspaceWindowActivation;
+struct WorkspaceWindowActivation {
+    at: std::time::Instant,
+}
 
 #[cfg(any(target_os = "windows", target_os = "macos"))]
 impl gpui::Global for WorkspaceWindowActivation {}
@@ -177,9 +179,28 @@ impl gpui::Global for WorkspaceWindowActivation {}
 pub(crate) fn note_workspace_window_activation(window: gpui::WindowId, cx: &mut gpui::App) {
     let _ = window;
     #[cfg(any(target_os = "windows", target_os = "macos"))]
-    cx.set_global(WorkspaceWindowActivation);
+    cx.set_global(WorkspaceWindowActivation {
+        at: std::time::Instant::now(),
+    });
     #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     let _ = cx;
+}
+
+/// Whether the user went to a workspace window after `since`: one became active, or on Linux,
+/// where the pointer alone can do that, was pressed. A press in `except` does not count.
+pub(crate) fn workspace_window_used_since(
+    since: std::time::Instant,
+    except: gpui::WindowId,
+    cx: &gpui::App,
+) -> bool {
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
+    {
+        let _ = except;
+        cx.try_global::<WorkspaceWindowActivation>()
+            .is_some_and(|activation| activation.at > since)
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    latest_main_window_press(cx).is_some_and(|press| press.at > since && press.window != except)
 }
 
 /// Makes an app modal close on a click away, the way its Escape or corner X closes it

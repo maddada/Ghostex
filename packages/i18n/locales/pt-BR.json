@@ -2915,6 +2915,7 @@
  "After yield": "Após ceder",
  "After you switch to another project or Space, keep the terminals, chats, and view that were open in the previous project running for this many minutes so switching back is instant. 0 releases them right away. Keep views loaded (Auto Sleep) keeps every side panel view until its Auto Sleep time instead.": "Depois que você muda para outro projeto ou Espaço, mantém rodando por este número de minutos os terminais, chats e a visualização que estavam abertos no projeto anterior, para voltar ser instantâneo. 0 os libera na hora. Manter visualizações carregadas (Suspensão automática) mantém cada visualização de painel lateral até o tempo de Suspensão automática dela.",
  "Agent": "Agente",
+ "AI Adds a Project": "A IA adiciona um projeto",
  "Agent CLI": "CLI do agente",
  "Agent CLIs installed with Ghostex's Node.js stop working until it's installed again.": "As CLIs de agentes instaladas com o Node.js do Ghostex param de funcionar até serem instaladas de novo.",
  "Agent Hooks": "Hooks de agente",
@@ -8609,6 +8610,7 @@
  "Windows Hello or password": "Windows Hello ou senha",
  "Fix it": "Corrigir",
  "Start fresh": "Começar do zero",
+ "Start something else": "Iniciar outra coisa",
  "Terminal view": "Visão do terminal",
  "Not sent": "Não enviada",
  "Still not sent": "Ainda não enviada",
@@ -9202,5 +9204,9 @@
  "checking…": "verificando…",
  "last seen {time} ago": "visto há {time}",
  "last seen just now": "visto agora mesmo",
- "just now": "agora mesmo"
+ "just now": "agora mesmo",
+ "Save time": "Economizar tempo",
+ "Risk": "Risco",
+ "Save usage": "Economizar uso",
+ "Do it": "Fazer"
 }

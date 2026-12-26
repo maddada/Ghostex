@@ -12,7 +12,7 @@ use gpui::{
 use gpui_component::ElementExt as _;
 
 use super::bar_project;
-use super::page_bar::{PAGE_CONTROLS_LEAST, PageAsked, PageFace, PageWish};
+use super::page_bar::{OUTSIDE, PAGE_CONTROLS_LEAST, PageAsked, PageFace, PageWish};
 use super::stage::{AddTabAsked, CloseAsked, Face, Favicon, IslandsStage};
 use super::tabs::{BETWEEN, readable};
 use crate::app::consts::{TITLEBAR_ICON_DOTS, TITLEBAR_ICON_TERMINAL};
@@ -229,6 +229,16 @@ impl IslandsStage {
             None => NAME_LEAST,
         };
         let spare = room - own_buttons - GAP - add_tab_room - name;
+        let outside = page.is_some_and(|page| page.web) && spare >= OUTSIDE;
+        // Its menu has it then.
+        let mut with_button = self.outside_buttons.borrow_mut();
+        match outside {
+            true => with_button.insert(id),
+            false => with_button.remove(&id),
+        };
+        drop(with_button);
+        let outside_room = if outside { OUTSIDE } else { 0.0 };
+        let spare = spare - outside_room;
         let project = self.project_buttons(tile, spare, window, cx);
         let buttons = own_buttons + bar_project::width(project.len());
         let add_tab_btn = has_view.then(|| {
@@ -257,7 +267,8 @@ impl IslandsStage {
                     let shows = page.is_none_or(|page| {
                         // It has the space left of a page's buttons and address, which are in the
                         // middle, and a fifth of the bar at least.
-                        let controls = self.page_controls_width(content, page, window);
+                        let controls =
+                            self.page_controls_width(content, page, window) + outside_room;
                         let side = (room - controls) / 2.0 - GAP;
                         let side = side.min(room - controls - buttons - 2.0 * GAP);
                         let title = side.max(room * LEAST) - ICON - 9.0;
@@ -270,7 +281,7 @@ impl IslandsStage {
                         .children(self.speaker(content, face, cx))
                         .children(add_tab_btn)
                 } else {
-                    let page = page.map_or(0.0, |_| PAGE_CONTROLS_LEAST + GAP);
+                    let page = page.map_or(0.0, |_| PAGE_CONTROLS_LEAST + outside_room + GAP);
                     let room = (room - buttons - GAP - page - add_tab_room).max(0.0);
                     what.gap(px(BETWEEN))
                         .children(self.tabs(tile, room, window, cx))
@@ -300,7 +311,7 @@ impl IslandsStage {
             )
             .child(what)
             .children(page.map(|page| {
-                let controls = self.page_controls(id, content, page, cx);
+                let controls = self.page_controls(id, content, page, outside, cx);
                 let middle = div().min_w_0().flex().justify_center().child(controls);
                 middle.when(!alone, |middle| middle.flex_1())
             }))

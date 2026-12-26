@@ -2959,6 +2959,7 @@
  "After yield": "Setelah yield",
  "After you switch to another project or Space, keep the terminals, chats, and view that were open in the previous project running for this many minutes so switching back is instant. 0 releases them right away. Keep views loaded (Auto Sleep) keeps every side panel view until its Auto Sleep time instead.": "Setelah Anda beralih ke proyek atau Space lain, biarkan terminal, chat, dan tampilan yang terbuka di proyek sebelumnya tetap berjalan selama sekian menit agar kembali ke sana instan. 0 melepaskannya segera. Pertahankan tampilan dimuat (Tidur Otomatis) mempertahankan setiap tampilan panel samping sampai waktu Tidur Otomatisnya.",
  "Agent": "Agen",
+ "AI Adds a Project": "AI menambahkan proyek",
  "Agent CLI": "CLI Agen",
  "Agent CLIs installed with Ghostex's Node.js stop working until it's installed again.": "CLI agen yang dipasang dengan Node.js milik Ghostex berhenti bekerja sampai dipasang lagi.",
  "Agent Hooks": "Hook Agen",
@@ -8607,6 +8608,7 @@
  "Windows Hello or password": "Windows Hello atau kata sandi",
  "Fix it": "Perbaiki",
  "Start fresh": "Mulai dari awal",
+ "Start something else": "Mulai yang lain",
  "Terminal view": "Tampilan terminal",
  "Not sent": "Tidak terkirim",
  "Still not sent": "Masih belum terkirim",
@@ -9201,5 +9203,9 @@
  "checking…": "memeriksa…",
  "last seen {time} ago": "terakhir terlihat {time} lalu",
  "last seen just now": "baru saja terlihat",
- "just now": "baru saja"
+ "just now": "baru saja",
+ "Save time": "Hemat waktu",
+ "Risk": "Risiko",
+ "Save usage": "Hemat pemakaian",
+ "Do it": "Lakukan"
 }
