@@ -102,6 +102,7 @@ pub fn carry_coordinator_to_restored_session(
     crate::secret_requests::carry_lines_to_restored_session(&transaction, from, to)
         .map_err(sql_error)?;
     transaction.commit().map_err(sql_error)?;
+    super::remote_threads::note_remote_threads_written();
     crate::session_chat_resources::invalidate_session(&from.0, &from.1);
     crate::session_chat_resources::invalidate_session(&to.0, &to.1);
     crate::secret_requests::repoint_coordinator(&from.0, &from.1, &to.0, &to.1);

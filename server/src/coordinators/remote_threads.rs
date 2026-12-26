@@ -2,11 +2,56 @@
 //! the supervisor's bookkeeping, the endpoints the CLI calls, and the coordinator field the
 //! sidebar nests them by. The supervisor's clock is `server/coordinator_remote_runtime.rs`.
 
+use std::collections::{HashMap, VecDeque};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde_json::{json, Map, Value};
 
 use super::records::{now_iso, read_coordinator, sql_error, SessionKey};
 use crate::domain::DomainStateError;
+
+static REMOTE_THREADS_WRITE_GEN: AtomicU64 = AtomicU64::new(1);
+static REMOTE_THREADS_ACTIVE_WRITERS: AtomicUsize = AtomicUsize::new(0);
+
+const REMOTE_THREADS_CACHE_MAX_DATABASES: usize = 4;
+const REMOTE_THREADS_CACHE_REVERIFY_EVERY: Duration = Duration::from_secs(30);
+
+pub(crate) fn note_remote_threads_write_started() {
+    REMOTE_THREADS_ACTIVE_WRITERS.fetch_add(1, Ordering::AcqRel);
+    REMOTE_THREADS_WRITE_GEN.fetch_add(1, Ordering::Release);
+}
+
+pub(crate) fn note_remote_threads_write_finished() {
+    REMOTE_THREADS_WRITE_GEN.fetch_add(1, Ordering::Release);
+    REMOTE_THREADS_ACTIVE_WRITERS.fetch_sub(1, Ordering::AcqRel);
+}
+
+pub(crate) fn note_remote_threads_written() {
+    REMOTE_THREADS_WRITE_GEN.fetch_add(1, Ordering::AcqRel);
+}
+
+pub(crate) fn remote_threads_write_generation() -> u64 {
+    REMOTE_THREADS_WRITE_GEN.load(Ordering::Acquire)
+}
+
+pub(crate) fn remote_threads_active_writers() -> usize {
+    REMOTE_THREADS_ACTIVE_WRITERS.load(Ordering::Acquire)
+}
+
+struct CachedRemoteThreadPresentation {
+    db_path: String,
+    write_gen: u64,
+    cached_at: Instant,
+    by_coordinator: Arc<HashMap<SessionKey, Value>>,
+}
+
+fn remote_threads_presentation_cache() -> &'static Mutex<VecDeque<CachedRemoteThreadPresentation>> {
+    static CACHE: OnceLock<Mutex<VecDeque<CachedRemoteThreadPresentation>>> = OnceLock::new();
+    CACHE.get_or_init(Default::default)
+}
 
 /// A thread's computer, project and session.
 pub type RemoteThreadKey = (String, String, String);
@@ -170,10 +215,120 @@ pub fn list_remote_threads_for(
     db: &Connection,
     coordinator: &SessionKey,
 ) -> Result<Vec<RemoteThreadRecord>, DomainStateError> {
-    Ok(list_remote_threads(db)?
-        .into_iter()
-        .filter(|thread| thread.coordinator_key() == *coordinator)
-        .collect())
+    // CDXC:Coordinators 2026-12-26 WHY:
+    // Previously called `list_remote_threads(db)` (full-table scan over all `lastReport` blobs)
+    // and filtered in Rust, so a snapshot with 25 coordinators scanned the whole table 25 times
+    // (~33.5 MB per snapshot on a busy host). Filtering in SQL uses the existing
+    // `idx_coordinator_remote_threads_coordinator` index (migration 0051).
+    let mut statement = db
+        .prepare_cached(&format!(
+            "SELECT {COLUMNS} FROM coordinator_remote_threads \
+             WHERE coordinatorProjectId = ?1 AND coordinatorSessionId = ?2 \
+             ORDER BY createdAt"
+        ))
+        .map_err(sql_error)?;
+    let rows = statement
+        .query_map(params![&coordinator.0, &coordinator.1], from_row)
+        .map_err(sql_error)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(sql_error)?;
+    Ok(rows)
+}
+
+/// Every coordinator's `coordinatorRemoteThreads` presentation array, cached across snapshots
+/// while `coordinator_remote_threads` is unchanged.
+pub(crate) fn cached_remote_threads_presentation_by_coordinator(
+    db: &Connection,
+) -> Arc<HashMap<SessionKey, Value>> {
+    let db_path = db
+        .path()
+        .filter(|path| !path.is_empty())
+        .map(str::to_string);
+    let active_before = remote_threads_active_writers();
+    let write_gen = remote_threads_write_generation();
+    if let (Some(path), true, 0) = (db_path.as_deref(), db.is_autocommit(), active_before) {
+        if let Ok(cache) = remote_threads_presentation_cache().lock() {
+            if let Some(entry) = cache.iter().find(|entry| {
+                entry.db_path == path
+                    && entry.write_gen == write_gen
+                    && entry.cached_at.elapsed() < REMOTE_THREADS_CACHE_REVERIFY_EVERY
+            }) {
+                return Arc::clone(&entry.by_coordinator);
+            }
+        }
+    }
+    let mut grouped: HashMap<SessionKey, Vec<Value>> = HashMap::new();
+    if let Ok(mut statement) = db.prepare_cached(
+        "SELECT serverId, projectId, sessionId, coordinatorProjectId, coordinatorSessionId, \
+                resolvedAt, lastState \
+         FROM coordinator_remote_threads ORDER BY createdAt",
+    ) {
+        if let Ok(rows) = statement.query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
+                row.get::<_, String>(4)?,
+                row.get::<_, Option<String>>(5)?,
+                row.get::<_, Option<String>>(6)?,
+            ))
+        }) {
+            for (
+                server_id,
+                project_id,
+                session_id,
+                coordinator_project_id,
+                coordinator_session_id,
+                resolved_at,
+                last_state,
+            ) in rows.flatten()
+            {
+                let state = if resolved_at.is_some() {
+                    "done"
+                } else {
+                    match last_state.as_deref() {
+                        Some("unreachable") => "sleeping",
+                        Some(state) => state,
+                        None => "working",
+                    }
+                };
+                grouped
+                    .entry((coordinator_project_id, coordinator_session_id))
+                    .or_default()
+                    .push(json!({
+                        "serverId": server_id,
+                        "projectId": project_id,
+                        "sessionId": session_id,
+                        "threadState": state,
+                    }));
+            }
+        }
+    }
+    let by_coordinator = Arc::new(
+        grouped
+            .into_iter()
+            .filter(|(_, threads)| !threads.is_empty())
+            .map(|(key, threads)| (key, Value::Array(threads)))
+            .collect::<HashMap<SessionKey, Value>>(),
+    );
+    if let (Some(path), true, 0) = (db_path, db.is_autocommit(), active_before) {
+        if remote_threads_active_writers() == 0 && remote_threads_write_generation() == write_gen {
+            if let Ok(mut cache) = remote_threads_presentation_cache().lock() {
+                cache.retain(|entry| entry.db_path != path);
+                while cache.len() >= REMOTE_THREADS_CACHE_MAX_DATABASES {
+                    cache.pop_front();
+                }
+                cache.push_back(CachedRemoteThreadPresentation {
+                    db_path: path,
+                    write_gen,
+                    cached_at: Instant::now(),
+                    by_coordinator: Arc::clone(&by_coordinator),
+                });
+            }
+        }
+    }
+    by_coordinator
 }
 
 pub fn read_remote_thread(
@@ -231,6 +386,7 @@ pub fn link_remote_thread(
         params![key.0, key.1, key.2, coordinator.0, coordinator.1, task, title, timestamp],
     )
     .map_err(sql_error)?;
+    note_remote_threads_written();
     Ok(())
 }
 
@@ -238,12 +394,17 @@ pub fn unlink_remote_thread(
     db: &Connection,
     key: &RemoteThreadKey,
 ) -> Result<bool, DomainStateError> {
-    db.execute(
-        "DELETE FROM coordinator_remote_threads WHERE serverId = ?1 AND projectId = ?2 AND sessionId = ?3",
-        params![key.0, key.1, key.2],
-    )
-    .map(|changed| changed > 0)
-    .map_err(sql_error)
+    let changed = db
+        .execute(
+            "DELETE FROM coordinator_remote_threads WHERE serverId = ?1 AND projectId = ?2 AND sessionId = ?3",
+            params![key.0, key.1, key.2],
+        )
+        .map_err(sql_error)?
+        > 0;
+    if changed {
+        note_remote_threads_written();
+    }
+    Ok(changed)
 }
 
 pub fn set_remote_thread_resolved(
@@ -252,12 +413,17 @@ pub fn set_remote_thread_resolved(
     resolved: bool,
 ) -> Result<bool, DomainStateError> {
     let timestamp = now_iso();
-    db.execute(
-        "UPDATE coordinator_remote_threads SET resolvedAt = CASE WHEN ?4 THEN COALESCE(resolvedAt, ?5) ELSE NULL END, observedWorking = CASE WHEN ?4 THEN observedWorking ELSE 0 END, updatedAt = ?5 WHERE serverId = ?1 AND projectId = ?2 AND sessionId = ?3",
-        params![key.0, key.1, key.2, resolved, timestamp],
-    )
-    .map(|changed| changed > 0)
-    .map_err(sql_error)
+    let changed = db
+        .execute(
+            "UPDATE coordinator_remote_threads SET resolvedAt = CASE WHEN ?4 THEN COALESCE(resolvedAt, ?5) ELSE NULL END, observedWorking = CASE WHEN ?4 THEN observedWorking ELSE 0 END, updatedAt = ?5 WHERE serverId = ?1 AND projectId = ?2 AND sessionId = ?3",
+            params![key.0, key.1, key.2, resolved, timestamp],
+        )
+        .map_err(sql_error)?
+        > 0;
+    if changed {
+        note_remote_threads_written();
+    }
+    Ok(changed)
 }
 
 /*
@@ -291,12 +457,17 @@ pub fn reopen_messaged_remote_thread(
     if !may || thread.resolved_at.is_none() {
         return Ok(false);
     }
-    db.execute(
-        "UPDATE coordinator_remote_threads SET resolvedAt = NULL, observedWorking = 0, updatedAt = ?5 WHERE serverId = ?1 AND projectId = ?2 AND sessionId = ?3 AND resolvedAt IS NOT NULL AND resolvedAt <= ?4",
-        params![key.0, key.1, key.2, sent_at, now_iso()],
-    )
-    .map(|changed| changed > 0)
-    .map_err(sql_error)
+    let changed = db
+        .execute(
+            "UPDATE coordinator_remote_threads SET resolvedAt = NULL, observedWorking = 0, updatedAt = ?5 WHERE serverId = ?1 AND projectId = ?2 AND sessionId = ?3 AND resolvedAt IS NOT NULL AND resolvedAt <= ?4",
+            params![key.0, key.1, key.2, sent_at, now_iso()],
+        )
+        .map_err(sql_error)?
+        > 0;
+    if changed {
+        note_remote_threads_written();
+    }
+    Ok(changed)
 }
 
 /// What the supervisor saw this pass. Returns whether the state clients show changed.
@@ -321,6 +492,7 @@ pub fn record_remote_thread_progress(
         params![key.0, key.1, key.2, observed_working, last_state, now_iso()],
     )
     .map_err(sql_error)?;
+    note_remote_threads_written();
     Ok(changed)
 }
 
@@ -331,12 +503,17 @@ pub fn set_remote_thread_title(
     key: &RemoteThreadKey,
     title: &str,
 ) -> Result<bool, DomainStateError> {
-    db.execute(
-        "UPDATE coordinator_remote_threads SET title = ?4, updatedAt = ?5 WHERE serverId = ?1 AND projectId = ?2 AND sessionId = ?3 AND title != ?4",
-        params![key.0, key.1, key.2, title, now_iso()],
-    )
-    .map(|changed| changed > 0)
-    .map_err(sql_error)
+    let changed = db
+        .execute(
+            "UPDATE coordinator_remote_threads SET title = ?4, updatedAt = ?5 WHERE serverId = ?1 AND projectId = ?2 AND sessionId = ?3 AND title != ?4",
+            params![key.0, key.1, key.2, title, now_iso()],
+        )
+        .map_err(sql_error)?
+        > 0;
+    if changed {
+        note_remote_threads_written();
+    }
+    Ok(changed)
 }
 
 /// The other computer's activity time a finished check covered (whether it reported or not), so
@@ -351,6 +528,7 @@ pub fn record_remote_thread_checked(
         params![key.0, key.1, key.2, activity_ms],
     )
     .map_err(sql_error)?;
+    note_remote_threads_written();
     Ok(())
 }
 
@@ -379,6 +557,7 @@ pub fn record_remote_thread_report(
         ),
     }
     .map_err(sql_error)?;
+    note_remote_threads_written();
     Ok(())
 }
 

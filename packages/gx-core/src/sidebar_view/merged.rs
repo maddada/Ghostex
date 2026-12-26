@@ -261,11 +261,15 @@ pub(super) fn merge_machines(
     // repository) joins the first.
     let mut index = 0;
     while index < plans.len() {
-        let Some(project) = mergeable(plans[index].kind, plans[index].project.as_deref()) else {
+        let Some(project) = plans[index]
+            .project
+            .as_ref()
+            .filter(|project| mergeable(plans[index].kind, Some(project.as_ref())).is_some())
+            .cloned()
+        else {
             index += 1;
             continue;
         };
-        let project = Arc::new(project.clone());
         let key = key_of(&MachineId::Local, &project);
         let subgroups = subgroups_after(plans, index);
         let copy = Copy {
@@ -948,15 +952,26 @@ fn refresh_guest(
 ) -> GuestMachine {
     let parked = inputs.host.parked_project_ids(machine);
     let ours = |project: &ProjectKey| project.machine == *machine;
-    let meta_dirty = previous
+    let reloaded = previous
         .as_ref()
         .is_none_or(|previous| previous.parked != *parked)
-        || changes.machines_reloaded.contains(machine)
+        || changes.machines_reloaded.contains(machine);
+    let meta_dirty = reloaded
         || changes.project_order_changed.contains(machine)
         || changes.projects_changed.iter().any(ours)
         || changes.projects_removed.iter().any(ours)
         || changes.side_state.workspace_groups;
-    let previous = previous.filter(|_| !meta_dirty);
+    let dirty_context_projects: BTreeSet<&str> = if reloaded {
+        BTreeSet::new()
+    } else {
+        changes
+            .projects_changed
+            .iter()
+            .chain(&changes.projects_removed)
+            .filter(|project| ours(project))
+            .map(|project| project.project_id.as_str())
+            .collect()
+    };
     let Some(entry) = store.machine(machine) else {
         return GuestMachine {
             meta: Arc::new(ProjectMeta::default()),
@@ -966,9 +981,9 @@ fn refresh_guest(
         };
     };
     let meta = match &previous {
-        Some(previous) => previous.meta.clone(),
+        Some(previous) if !meta_dirty => previous.meta.clone(),
         // The machine's own order document, as its tab reads it.
-        None => Arc::new(build_project_meta(
+        _ => Arc::new(build_project_meta(
             entry,
             entry
                 .side_state()
@@ -979,6 +994,20 @@ fn refresh_guest(
             parked,
         )),
     };
+    // CDXC:RemoteMachines 2026-12-26 WHY:
+    // Previously any single guest project delta dropped the entire `GuestMachine` (rebuilding and
+    // synchronously freeing 590+ `Arc<ProjectContextInput>`s with ~5.6 MB of icon strings on the
+    // UI main thread, causing multi-second window freezes under memory pressure). When only a
+    // subset of projects changed (and neither `machines_reloaded` nor `parked` changed), retain
+    // untouched `Arc<ProjectContextInput>` and `Arc<ProjectMembers>` entries whose overlay and
+    // worktree count stayed identical.
+    let prev_wt_counts = previous
+        .as_ref()
+        .filter(|_| !reloaded && meta_dirty)
+        .map(|prev| worktree_counts_by_parent(&prev.meta));
+    let cur_wt_counts = prev_wt_counts
+        .as_ref()
+        .map(|_| worktree_counts_by_parent(&meta));
     let dirty_projects: BTreeSet<&str> = changes
         .session_order_changed
         .iter()
@@ -992,6 +1021,7 @@ fn refresh_guest(
                 .filter(|session| session.machine == *machine)
                 .map(|session| session.project_id.as_str()),
         )
+        .chain(dirty_context_projects.iter().copied())
         .collect();
     let mut membership = BTreeMap::new();
     let mut contexts = BTreeMap::new();
@@ -1000,12 +1030,31 @@ fn refresh_guest(
     for project_id in meta.project_order.iter().chain(&meta.gbot_order) {
         let members = previous
             .as_ref()
-            .filter(|_| !dirty_projects.contains(project_id.as_str()))
+            .filter(|_| !reloaded && !dirty_projects.contains(project_id.as_str()))
             .and_then(|previous| previous.membership.get(project_id).cloned())
             .unwrap_or_else(|| Arc::new(project_members(store, entry, machine, project_id)));
         membership.insert(project_id.clone(), members);
+        let context_reusable = !reloaded
+            && !dirty_context_projects.contains(project_id.as_str())
+            && (!meta_dirty
+                || (previous.as_ref().is_some_and(|prev| {
+                    prev.meta.overlay(project_id) == meta.overlay(project_id)
+                }) && {
+                    let owner_id = ProjectKey {
+                        machine: machine.clone(),
+                        project_id: project_id.clone(),
+                    }
+                    .to_workspace_project_id();
+                    prev_wt_counts
+                        .as_ref()
+                        .and_then(|counts| counts.get(owner_id.as_str()).copied())
+                        == cur_wt_counts
+                            .as_ref()
+                            .and_then(|counts| counts.get(owner_id.as_str()).copied())
+                }));
         let context = previous
             .as_ref()
+            .filter(|_| context_reusable)
             .and_then(|previous| previous.contexts.get(project_id).cloned())
             .or_else(|| {
                 super::model::project_context(store, machine, &meta, project_id, inputs).map(
@@ -1026,6 +1075,20 @@ fn refresh_guest(
         membership,
         contexts,
     }
+}
+
+fn worktree_counts_by_parent(meta: &ProjectMeta) -> HashMap<&str, usize> {
+    let mut counts = HashMap::new();
+    for candidate in &meta.project_order {
+        if let Some(parent) = meta
+            .overlay(candidate)
+            .and_then(|overlay| overlay.worktree.as_ref())
+            .map(|worktree| worktree.parent_project_id.as_str())
+        {
+            *counts.entry(parent).or_insert(0) += 1;
+        }
+    }
+    counts
 }
 
 /// The project a plan stands for, when it may share an entry with another copy: a project group

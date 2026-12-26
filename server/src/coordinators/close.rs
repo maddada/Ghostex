@@ -170,14 +170,18 @@ pub fn mark_remote_thread_closed_with_coordinator(
     db: &Connection,
     thread: &RemoteThreadKey,
 ) -> Result<(), DomainStateError> {
-    db.execute(
-        r#"
+    let changed = db
+        .execute(
+            r#"
         UPDATE coordinator_remote_threads SET closedWithCoordinatorAt = ?4
         WHERE serverId = ?1 AND projectId = ?2 AND sessionId = ?3
         "#,
-        params![thread.0, thread.1, thread.2, now_iso()],
-    )
-    .map_err(sql_error)?;
+            params![thread.0, thread.1, thread.2, now_iso()],
+        )
+        .map_err(sql_error)?;
+    if changed > 0 {
+        super::remote_threads::note_remote_threads_written();
+    }
     Ok(())
 }
 
@@ -203,14 +207,18 @@ pub fn take_remote_threads_closed_with_coordinator(
         .map_err(sql_error)?
         .collect::<Result<Vec<RemoteThreadKey>, _>>()
         .map_err(sql_error)?;
-    db.execute(
-        r#"
+    let cleared = db
+        .execute(
+            r#"
         UPDATE coordinator_remote_threads SET closedWithCoordinatorAt = NULL
         WHERE coordinatorProjectId = ?1 AND coordinatorSessionId = ?2
           AND closedWithCoordinatorAt IS NOT NULL
         "#,
-        params![coordinator.0, coordinator.1],
-    )
-    .map_err(sql_error)?;
+            params![coordinator.0, coordinator.1],
+        )
+        .map_err(sql_error)?;
+    if cleared > 0 {
+        super::remote_threads::note_remote_threads_written();
+    }
     Ok(threads)
 }
