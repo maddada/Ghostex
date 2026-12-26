@@ -197,6 +197,10 @@ impl NativeChatView {
         if height > 0.0 && height < MIN_PANE_HEIGHT * s {
             return None;
         }
+        // They name places of Gx Max's window.
+        if self.in_gx_air {
+            return None;
+        }
         let snapshot = crate::shared_settings::shared_sidebar_settings_snapshot();
         let settings = snapshot.object();
         if tips_turned_off(settings) {

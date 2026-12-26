@@ -1,7 +1,9 @@
 // The gxserver half of the app-modal hydrate, held between opens so an open does not wait on gxserver.
 
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::sidebar::settings_messages_and_width::*;
+use crate::prelude::*;
+use crate::shared_settings;
 
 impl GhostexGpuiApp {
     /// CDXC:AppModal 2026-09-26 WHY:

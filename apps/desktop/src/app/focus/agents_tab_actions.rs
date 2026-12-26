@@ -1,9 +1,14 @@
 //! Agents tab actions: select, close and sleep from actions and scopes, focus mode, and closing running surfaces.
 
 use crate::app::actions::*;
-use crate::app::helpers::*;
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::project::terminal_state_types::*;
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
+use crate::app::model::focus_and_keyboard::*;
+use crate::app::model::local_workspace_attach::*;
+use crate::app::model::terminal_mount_slots::*;
+use crate::app::model::workspace_tree::*;
+use crate::prelude::*;
 
 impl GhostexGpuiApp {
     pub(crate) fn select_agents_tab_from_action(

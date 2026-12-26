@@ -1,7 +1,17 @@
 use std::{collections::HashMap, sync::atomic::Ordering};
 
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::consts::*;
+use crate::app::core::*;
+use crate::app::ffi::*;
+use crate::app::helpers::manage_docs::terminal_host_shims::*;
+use crate::app::helpers::project::terminal_state_types::*;
+use crate::app::hotkeys::*;
+use crate::app::model::app_modal_kind::*;
+use crate::app::model::focus_and_keyboard::*;
+use crate::app::model::hotkeys_and_palette::*;
+use crate::app::model::runtime_state::*;
+use crate::ghostty_vt;
+use crate::support_logs;
 
 #[cfg(target_os = "macos")]
 pub(crate) fn register_gpui_keyboard_router_target(

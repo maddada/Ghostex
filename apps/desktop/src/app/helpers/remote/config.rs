@@ -4,8 +4,12 @@
 // remote sidebar command/repo-clone param builders. See
 // docs/2026-08-22/repo-restructure/SPLITS.md C1.
 
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::consts::*;
+use crate::app::helpers::remote::connect::*;
+use crate::app::helpers::remote::easy_connect_forward::*;
+use crate::app::helpers::remote::tunnel_and_auth::*;
+use crate::app::helpers::remote::types::*;
+use crate::shared_settings;
 
 pub(crate) fn gpui_remote_machine_config_from_settings(
     object: &serde_json::Map<String, serde_json::Value>,

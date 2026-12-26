@@ -18,10 +18,17 @@
 use gpui::Window;
 
 use crate::app::consts::*;
-use crate::app::helpers::*;
-use crate::app::model::*;
-use crate::app::window::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::board_gxserver::projects_and_previous_sessions::*;
+use crate::app::helpers::remote::attach::*;
+use crate::app::helpers::remote::sidebar_hud::*;
+use crate::app::helpers::sidebar::native_action_exec::*;
+use crate::app::helpers::titlebar::project_and_tips::*;
+use crate::app::helpers::titlebar::titlebar_actions::*;
+use crate::app::model::app_modal_kind::*;
+use crate::app::model::command_pane_action_run::*;
+use crate::app::window::toast::*;
+use crate::shared_settings;
 
 impl GhostexGpuiApp {
     pub(crate) fn open_gpui_settings_actions_modal_from_titlebar(

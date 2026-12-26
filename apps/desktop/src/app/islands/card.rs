@@ -7,7 +7,7 @@ use super::bar::{face_icon, text_width};
 use super::body::Body;
 use super::stage::Face;
 use super::tabs::readable;
-use crate::app::helpers::*;
+use crate::app::helpers::titlebar::chrome_colors::*;
 
 const TEXT: f32 = 12.0;
 const ICON: f32 = 22.0;

@@ -620,6 +620,24 @@ A file is one page. Both refuse a file that holds a second copy of the page or
 anything after its closing `</html>`, which a script patching the built file
 easily leaves behind. Change the spec and build again instead.
 
+### Section numbers
+
+Ghostex numbers a page's section headings (1, 2, 3) and the headings under
+them (1.1, 2.4), so the reader can write "make 2.4 smaller". Write headings
+without numbers (`<h2>Where it sits</h2>`, `<h3>On a phone</h3>`). Only
+headings have numbers: never type one in front of a bullet, a paragraph, a
+table row or a card, and give a part the reader may want to name a heading.
+
+- `ghostex show` prints the numbers when it publishes, and
+  `ghostex page numbers <page> 2.4` says what one stands for. In a published
+  page's HTML it is the element's `data-gx-n`.
+- A new version of a page (the same file, or `--replaces`) keeps the number of
+  every heading that stayed, also when you reorder sections; new ones get the
+  next free number, and a removed one's number is not used again.
+- Numbers you wrote yourself stay when they count the page's own sections
+  (1. 2. 3., or 1.1 1.2). `data-gx-no-number` on a mockup keeps its headings
+  out of the numbering.
+
 ### No page chrome of your own
 
 Ghostex injects the page's look, so a page that styles itself fights it:
@@ -859,7 +877,8 @@ carry over automatically). To take back a page that is out of date, with its
 open questions, run `ghostex page retire <page>` (newer Ghostex;
 `ghostex page --help` says how). When the reader asks for edits from a Live
 page's menu or send bar, Ghostex sends `<ghostex-page-change>` with their
-note, picks so far, and the exact `--replaces` command; when they withdraw a
+note, what the section numbers in it stand for, picks so far, and the exact
+`--replaces` command; when they withdraw a
 page, Ghostex delivers `<ghostex-page-withdrawn>` so you stop waiting for its
 answers.
 

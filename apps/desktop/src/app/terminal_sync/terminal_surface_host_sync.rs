@@ -8,8 +8,12 @@ use gpui::Bounds;
 use gpui::Pixels;
 
 use crate::app::consts::*;
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::model::agents_terminal_startup::derive::*;
+use crate::app::model::agents_terminal_startup::startup_types::*;
+use crate::app::model::focus_and_keyboard::*;
+use crate::app::model::terminal_mount_slots::*;
+use crate::app::model::workspace_tree::*;
 
 impl GhostexGpuiApp {
     pub(crate) fn record_workspace_leaf_layout_bounds(

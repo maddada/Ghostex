@@ -155,7 +155,7 @@ pub(crate) fn handle_publish_visual_page_http(
     // coordinator, which is not another page. Only the `ghostex` CLI calls this route.
     crate::telemetry::feature_used("live_page", "published", Some("cli"));
     let mut payload = json!({
-        "id": id,
+        "id": &id,
         "title": title,
         "path": format!("{VISUAL_PAGE_ROUTE_PREFIX}{id}"),
     });
@@ -178,6 +178,15 @@ pub(crate) fn handle_publish_visual_page_http(
         payload["assignedTags"] = json!(outcome.assigned_tags);
         // Every tag the page asks now, the author's own included, for the block `show` prints.
         payload["questionTags"] = json!(outcome.question_tags);
+    }
+    if let Some(html) = super::store::read_page(&state.paths.root_dir, &id) {
+        let numbers = super::source::section_numbers_json(&String::from_utf8_lossy(&html));
+        if numbers
+            .as_array()
+            .is_some_and(|numbers| !numbers.is_empty())
+        {
+            payload["numbers"] = numbers;
+        }
     }
     if !outcome.retired.is_empty() {
         payload["retired"] = Value::Array(outcome.retired);
@@ -392,6 +401,10 @@ fn publish_page_detailed(
             return Err(PublishError::Refused(refusal));
         }
     }
+    let final_html = super::section_numbers::number_sections(
+        &final_html,
+        replaced_html(state, publisher.as_ref(), source, replaces).as_deref(),
+    );
     let id = write_page(
         &state.paths.root_dir,
         title,
@@ -660,6 +673,43 @@ fn publish_page_detailed(
         retire_not_found,
         retire_forbidden,
     })
+}
+
+/// The page a new one takes the place of, whose section numbers it keeps: the one the agent names
+/// with `--replaces`, else the newest its chat has from the same file.
+fn replaced_html(
+    state: &AppState,
+    publisher: Option<&(String, String)>,
+    source: Option<&std::path::Path>,
+    replaces: &[String],
+) -> Option<String> {
+    let root = &state.paths.root_dir;
+    let read = |id: &str| {
+        super::store::read_page(root, id).and_then(|bytes| String::from_utf8(bytes).ok())
+    };
+    let named = replaces.iter().find_map(|text| {
+        super::retire::page_id_of(text)
+            .and_then(|id| read(&id))
+            .or_else(|| {
+                from_file(state, publisher, std::path::Path::new(text)).and_then(|id| read(&id))
+            })
+    });
+    named.or_else(|| read(&from_file(state, publisher, source?)?))
+}
+
+/// The newest page `publisher` published from `file`.
+fn from_file(
+    state: &AppState,
+    publisher: Option<&(String, String)>,
+    file: &std::path::Path,
+) -> Option<String> {
+    let (project_id, session_id) = publisher?;
+    let db = crate::storage::open_gxserver_database(&state.paths).ok()?;
+    let root = &state.paths.root_dir;
+    crate::session_chat_open_questions::read_published_page_ids(&db, project_id, session_id)
+        .into_iter()
+        .rev()
+        .find(|id| same_source_file(Some(file), page_source_path(root, id).as_deref()))
 }
 
 /// Replaces placeholder tags (`tag="auto"`, `tag="Q?"`, `tag=""`) on `<gx-question>` elements and,

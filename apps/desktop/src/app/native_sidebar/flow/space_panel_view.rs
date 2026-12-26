@@ -14,7 +14,10 @@ use ghostex_i18n::tr;
 
 use super::space_panel::{PanelPart, PanelRow, SpacePanel, browser_row};
 use crate::GhostexGpuiApp;
-use crate::app::helpers::*;
+use crate::app::helpers::agents_hub::workspace_tab_visuals::*;
+use crate::app::helpers::floating_glass::*;
+use crate::app::helpers::titlebar::chrome_colors::*;
+use crate::app::helpers::titlebar::tooltips_and_popup_geometry::*;
 use crate::app::native_sidebar::appearance::{SIDEBAR_NOTE_TEXT_SIZE, SidebarAppearance};
 use crate::app::native_sidebar::session_list::SESSION_INSET_X;
 use crate::app::titlebar::account_usage::account_display_text;

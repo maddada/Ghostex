@@ -22,7 +22,7 @@ use gpui::px;
 #[cfg(not(target_os = "macos"))]
 use super::model::FLOATING_REVEAL_EDGE_WIDTH;
 use super::model::FloatingRevealContent;
-use crate::*;
+use crate::app::core::*;
 
 impl GhostexGpuiApp {
     /// CDXC:Sidebar 2026-09-23 DECISION:

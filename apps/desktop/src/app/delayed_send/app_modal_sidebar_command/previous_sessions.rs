@@ -1,8 +1,15 @@
 //! Previous Sessions commands: the list and transcript sizes, restoring and deleting a previous session, and the retired search-by-text row.
 
-use crate::app::helpers::*;
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::project::attach_terminal::*;
+use crate::app::helpers::project::terminal_state_types::*;
+use crate::app::helpers::remote::attach::*;
+use crate::app::helpers::remote::command_action::*;
+use crate::app::helpers::remote::previous_sessions::*;
+use crate::app::helpers::remote::types::*;
+use crate::app::helpers::sidebar::native_action_types::*;
+use crate::app::model::local_workspace_attach::*;
+use crate::app::model::sidebar_bridge_messages::*;
 
 impl GhostexGpuiApp {
     pub(super) fn handle_gpui_app_modal_previous_sessions_command(

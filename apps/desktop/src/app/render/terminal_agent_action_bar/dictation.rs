@@ -13,9 +13,12 @@
 // while one listens stops that one first, and its words still go to its own terminal.
 // CDXC:VoiceMode 2026-10-20 WHY: Escape is not a cancel here: the terminal owns its keys (a native terminal surface takes them before the app sees them) and Escape belongs to the agent, so pressing the button again while it transcribes is the terminal bar's cancel.
 
-use crate::app::model::*;
+use crate::app::core::*;
+use crate::app::helpers::project::terminal_state_types::*;
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
 use crate::app::voice_agent::{Dictate, DictateEvent, DictatePhase};
-use crate::*;
+use crate::app::window::agent_update_password_modal::*;
+use crate::prelude::*;
 use ghostex_gx_protocol::mac_permissions::MacPermissionId;
 use gpui::{AppContext as _, Entity, Subscription, Window};
 

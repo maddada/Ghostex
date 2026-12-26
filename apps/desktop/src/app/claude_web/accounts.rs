@@ -21,10 +21,19 @@ use super::view::claude_web_view_id;
 use crate::app::claude_cloud_page::{
     claude_account_browser_profile, claude_account_signin_email, note_claude_account_signin,
 };
+use crate::app::consts::*;
 use crate::app::context_menu::GpuiContextMenu;
-use crate::app::helpers::*;
+use crate::app::core::*;
+use crate::app::element::cef_surface::*;
+use crate::app::helpers::board_gxserver::gxserver_health_and_daemon::*;
+use crate::app::helpers::browser::*;
+use crate::app::helpers::chrome_palette::*;
+use crate::app::helpers::titlebar::chrome_colors::*;
+use crate::app::helpers::titlebar::tooltips_and_popup_geometry::*;
+use crate::app::model::runtime_state::*;
+use crate::app::model::titlebar_mode::*;
 use crate::app::titlebar::account_usage::account_display_text;
-use crate::*;
+use crate::prelude::*;
 
 const SELECTION_FILE: &str = "claude-web-account.json";
 

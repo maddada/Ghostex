@@ -44,6 +44,7 @@ mod question_numbers;
 mod questions;
 mod retire;
 mod scroll;
+mod section_numbers;
 mod serve;
 mod serve_lane;
 mod shared;
@@ -133,6 +134,7 @@ pub(crate) use retire::{
     retire_pages, take_back_retired_pages,
 };
 pub(crate) use scroll::{handle as page_scroll, is_scroll_route};
+pub(crate) use section_numbers::{section_numbers, SectionNumber};
 pub(crate) use serve::{serve, PAGE_SCRIPT_QUERY, VISUAL_PAGE_ROUTE_PREFIX};
 pub(crate) use shared::{shared_page, SHARED_PAGE_CONTENT_SECURITY_POLICY};
 pub(crate) use size_report::size_report;

@@ -1,7 +1,9 @@
 //! Open and close plumbing for the native Ghostex Update dialog.
 //! SEE-ALSO: apps/desktop/src/app/window/update_available_modal.rs (the window entity and its decision record), apps/desktop/src/app/os_integration/updater.rs (the Windows updater that opens it and runs its two actions), apps/desktop/src/app/native_app_modal_lifecycle.rs (the shared window path).
-use crate::app::window::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::model::app_modal_kind::*;
+use crate::app::window::update_available_modal::*;
+use crate::prelude::*;
 
 impl GhostexGpuiApp {
     /// Opens the native dialog for the `updateAvailable` open message the
