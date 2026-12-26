@@ -304,6 +304,17 @@ impl<'a> RemotePairingRepository<'a> {
         Ok(updated > 0)
     }
 
+    /// The Easy Connect key of a phone that came in while Easy Connect was off here.
+    pub(crate) fn set_tailcat_client_key(&self, id: &str, client_key: &str) -> Result<()> {
+        self.db
+            .execute(
+                "UPDATE remote_paired_devices SET tailcatClientKey = ?2 WHERE id = ?1",
+                params![id, client_key],
+            )
+            .with_context(|| "save a paired phone's Easy Connect key")?;
+        Ok(())
+    }
+
     /// Marks a legacy row's SSH key line as gone.
     pub fn mark_legacy_key_line_removed(&self, id: &str) -> Result<()> {
         self.db

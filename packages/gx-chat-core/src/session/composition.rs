@@ -509,8 +509,11 @@ fn compose_after(
             && part.key.published_pages == key.published_pages
             && part.key.forked_from == key.forked_from
             && part.key.worktree_ready == key.worktree_ready
-            // The ready line also waits for the first rows.
-            && (key.worktree_ready.is_none() || part.len > 0)
+            // The ready line waits for the user's first message.
+            && (key.worktree_ready.is_none()
+                || previous[..part.len]
+                    .iter()
+                    .any(|row| crate::transcript::turns::opens_turn(row)))
             // An empty head drew no line, which the first rows must bring.
             && (key.forked_from.is_none() || part.len > 0)
             // The line sits by time too, so a new row older than the fork is placed by a full build.

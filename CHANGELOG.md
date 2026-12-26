@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Your first message stays in view when a chat starts in a new worktree.** It used to vanish for about 8 seconds while the chat moved. Now it stays in place until the agent answers, with its pictures, and comes back to the message box if the worktree can't be made. The "Worktree ready" line sits under your message instead of above it.
 - **Change an answer you already sent.** An answered page has **Take back answer** in its three dots, in Recent, the Inbox, Catch up and on the page itself. It opens the page again with everything you picked, wrote and attached, and the agent isn't told. Send it again and the same agent hears what you changed and adjusts its work. If you changed nothing, nothing is sent.
 - **A page's row has the same menu as the page.** Share link, Open in browser, Star, Export page and Import answers no longer need the page open, in Recent, the Inbox and Catch up.
 - **A chat you open again keeps its pages.** Its open questions said Withdrawn after you closed the chat and opened it again.
@@ -17,6 +18,7 @@
 - **Questions about cloud boxes wait in your Inbox.** When an agent needs a higher daily limit, or a project's first cloud box, the question stands first as Blocked and stays until you answer, in the coordinator's Inbox or the chat's own. One answer, on the computer or the phone, lets every waiting thread go on. It was a card that went away after 10 minutes.
 - **Pick your main computer, and all your computers can use each other.** Ghostex asks once, with one button for all of them. A computer you connect after that comes in by itself, whichever of yours you connect it to. One that had its own group comes over after you say so. Settings > Devices > Your computers has Change main computer.
 - **Your computers reach each other without Tailscale.** When it is off or missing on one of them, Easy Connect takes over by itself, and Tailscale again when it's back. Turn off Fall back to Easy Connect where you connect a computer or in Settings > Devices > Your computers if you don't want that.
+- **Pair your phone once and use all your computers.** Approve it on one, and it can open your chats on the others too, also ones you add later. Remove it on any of them and it is out on all, and you see which computers still have to follow.
 - **Menus in the browser no longer let the words behind them through.** On themes with a picture they show it blurred, as in the app. On the others they are solid.
 - **Coordinators compact in under a second too.** Quick Compact now writes a coordinator's summary before Ghostex compacts it, so you no longer wait for it.
 - **A chat keeps the record of its earlier agents** whenever its settings change.

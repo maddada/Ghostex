@@ -134,8 +134,11 @@ fn has_optimistic_send(state: &crate::state::ChatState) -> bool {
         .leaving
         .as_ref()
         .and_then(|leaving| leaving.pending_id.as_deref());
+    // Nor is the message a chat takes along into a worktree: no agent has it yet.
+    let moving = state.menus.draft_worktree.moving_echo();
     state.pending.sends.iter().any(|entry| {
         entry.queued_prompt_id.is_none()
+            && moving != Some(entry.id.as_str())
             && leaving != Some(entry.id.as_str())
             && !state.composer.unsend.holds_echo(&entry.id)
             && !super::sends::native_antigravity_follow_up(state, entry)

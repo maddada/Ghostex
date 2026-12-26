@@ -2,6 +2,14 @@
 //! Q2061, direct with the main computer as backup. Each computer's owner
 //! authorizes the same pair. The main computer copies encrypted bytes only.
 //! A pair never turns into an SSH login, an owner token or a chain of relays.
+//!
+//! CDXC:RemotePairing 2026-12-26 DECISION:
+//! User, of their phone (W928, "Yes, one approval for all"): "i want my phone to access all the
+//! machines without needing to pair with each machine. just pairing with one of those in the mesh
+//! should be enough." So a phone the owner's app let in gets on every computer of the mesh what a
+//! paired phone has, a sign-in over SSH included (packages/pair-route/src/phones.rs). The rule
+//! above stays as it is for the computers: they still get no sign-in and no owner token on each
+//! other.
 use super::{registry, relay};
 use crate::{
     paths::GxserverPaths,
