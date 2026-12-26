@@ -20,6 +20,7 @@ use rusqlite::{
 
 use crate::agent::{Agent, ALL_AGENTS};
 use crate::favorites;
+use crate::scan::added_answers::{self, ReadSoFar};
 use crate::scan::answers::{
     discover_transcript_sources, extract_answers_from_file, TranscriptSource,
 };
@@ -262,6 +263,15 @@ fn ensure_extra_indexes(conn: &mut Connection) -> Result<(), InitError> {
     tx.execute_batch(EXTRA_INDEXES_SQL)?;
     tx.commit()?;
     Ok(())
+}
+
+/// The key of an answer in the store: the same words from the same agent are one answer.
+fn answer_key(answer: &Record) -> u64 {
+    favorites::key_for_kind(answer.agent.label(), RecordKind::AgentAnswer, &answer.text)
+}
+
+fn item_key(key: u64) -> String {
+    format!("{key:016x}")
 }
 
 impl SearchStore {
@@ -572,21 +582,31 @@ impl SearchStore {
     }
 
     fn write_source_answers(&mut self, source: &TranscriptSource, answers: &[Record]) -> usize {
+        self.write_answers(source, answers, &HashSet::new())
+            .unwrap_or(0)
+    }
+
+    /// Stores the answers of a transcript: `answers`, and the ones with a key in `stored`, which an
+    /// earlier call wrote. `None`, with nothing written, when one of those is no longer this
+    /// transcript's (another one with the same answer took it, or the store was emptied).
+    fn write_answers(
+        &mut self,
+        source: &TranscriptSource,
+        answers: &[Record],
+        stored: &HashSet<u64>,
+    ) -> Option<usize> {
         let path_str = source.path.to_string_lossy().to_string();
         let now = now_unix();
         let prepared_answers: Vec<(String, &Record)> = answers
             .iter()
-            .map(|rec| {
-                let item_key = format!(
-                    "{:016x}",
-                    favorites::key_for_kind(rec.agent.label(), RecordKind::AgentAnswer, &rec.text)
-                );
-                (item_key, rec)
-            })
+            .map(|rec| (item_key(answer_key(rec)), rec))
             .collect();
+        let stored: HashSet<String> = stored.iter().map(|key| item_key(*key)).collect();
         let new_keys: HashSet<&str> = prepared_answers
             .iter()
-            .map(|(key, _)| key.as_str())
+            .map(|(key, _)| key)
+            .chain(&stored)
+            .map(String::as_str)
             .collect();
 
         let _guard = write_lock();
@@ -594,7 +614,7 @@ impl SearchStore {
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
         else {
-            return 0;
+            return None;
         };
         if new_keys.is_empty() {
             let _ = tx.execute(
@@ -603,6 +623,7 @@ impl SearchStore {
             );
         } else {
             let mut stale_keys = Vec::new();
+            let mut found = 0;
             if let Ok(mut select_stmt) = tx.prepare_cached(
                 "SELECT item_key FROM search_items WHERE source_path = ?1 AND kind = 'agent_answer'",
             ) {
@@ -610,11 +631,15 @@ impl SearchStore {
                     select_stmt.query_map([&path_str], |row| row.get::<_, String>(0))
                 {
                     for key in rows.flatten() {
+                        found += usize::from(stored.contains(&key));
                         if !new_keys.contains(key.as_str()) {
                             stale_keys.push(key);
                         }
                     }
                 }
+            }
+            if found != stored.len() {
+                return None;
             }
             if !stale_keys.is_empty() {
                 if let Ok(mut delete_stmt) = tx.prepare_cached(
@@ -649,7 +674,7 @@ impl SearchStore {
                     OR (excluded.session_id <> '' AND excluded.session_id <> search_items.session_id)
                 "#,
             ) else {
-                return 0;
+                return None;
             };
             for (item_key, rec) in &prepared_answers {
                 let meta_json =
@@ -688,14 +713,11 @@ impl SearchStore {
                 now,
             ],
         );
-        if tx.commit().is_ok() {
-            if written > 0 {
-                self.write_gen = self.write_gen.wrapping_add(1);
-            }
-            written
-        } else {
-            0
+        tx.commit().ok()?;
+        if written > 0 {
+            self.write_gen = self.write_gen.wrapping_add(1);
         }
+        Some(written)
     }
 
     fn load_indexed_file_stamps(&self) -> HashMap<String, (u64, i64)> {
@@ -801,8 +823,21 @@ impl SearchStore {
             mtime_ns,
             mtime_sec,
         };
-        let answers = extract_answers_from_file(&source);
-        self.write_source_answers(&source, &answers)
+        let added =
+            added_answers::take(&self.db_path, path).and_then(|so_far| so_far.added(&source));
+        if let Some(added) = added {
+            let written = self.write_answers(&source, &added.records, &added.so_far.stored);
+            if let Some(written) = written {
+                added_answers::remember(&self.db_path, path, added.stored(answer_key));
+                return written;
+            }
+        }
+        let Some(whole) = ReadSoFar::whole(&source) else {
+            return self.write_source_answers(&source, &extract_answers_from_file(&source));
+        };
+        let written = self.write_source_answers(&source, &whole.records);
+        added_answers::remember(&self.db_path, path, whole.stored(answer_key));
+        written
     }
 
     /// Build a safe FTS5 trigram query expression for queries that contain at least one >= 3-char token.
