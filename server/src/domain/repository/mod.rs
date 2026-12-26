@@ -1,4 +1,5 @@
 pub mod agent_usage;
+pub(crate) mod kept_session;
 pub mod project;
 mod project_cache;
 pub(crate) use project_cache::ListProjectsResult;

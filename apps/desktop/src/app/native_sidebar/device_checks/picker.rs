@@ -1,6 +1,10 @@
 //! Two-picker "Connect two computers" bar above the Devices graph (W593, Q1835).
 //! Lets the user pick any two computers and connect them headlessly in one click.
 use super::*;
+use crate::app::window::settings_modal::fields::{
+    ComputerDropdownLook, ComputerOption, computer_dropdown,
+};
+use crate::app::window::settings_modal::palette::SettingsPalette;
 
 impl GhostexGpuiApp {
     /// Opens or closes the Connect devices bar, picking a sensible default pair when opened.
@@ -8,7 +12,6 @@ impl GhostexGpuiApp {
         if self.native_sidebar.checks.picker_open {
             let c = &mut self.native_sidebar.checks;
             c.picker_open = false;
-            c.picker_menu = None;
             cx.notify();
             return;
         }
@@ -56,20 +59,19 @@ impl GhostexGpuiApp {
         let (from, to) = best
             .map(|(_, a, b)| (a, b))
             .unwrap_or_else(|| (pc[0].id.clone(), pc[1].id.clone()));
-        let slot_focus = [
-            Some(cx.focus_handle().tab_stop(true)),
-            Some(cx.focus_handle().tab_stop(true)),
-        ];
         let c = &mut self.native_sidebar.checks;
         c.picker_open = true;
         c.picker_from = Some(from);
         c.picker_to = Some(to);
-        c.picker_menu = None;
-        c.picker_slot_focus = slot_focus;
         cx.notify();
     }
 
-    pub(super) fn connect_picker_bar(&self, c: &Checks, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn connect_picker_bar(
+        &self,
+        c: &Checks,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let pc = computers(c);
         if pc.len() < 2 {
             return div().into_any_element();
@@ -86,67 +88,6 @@ impl GhostexGpuiApp {
             .as_deref()
             .filter(|id| from.is_none_or(|f| f.id != *id))
             .and_then(|id| pc.iter().find(|m| m.id == id));
-
-        let picker_btn = |slot: u8,
-                          name: String,
-                          machine: Option<&str>,
-                          active: bool,
-                          focus: Option<&gpui::FocusHandle>| {
-            // The picked computer's own icon, as the network map draws it.
-            let icon = machine
-                .map(crate::app::gx_chat::session_directory::machine_icon)
-                .unwrap_or(crate::app::window::native_modal_kit::ComputerGlyph::PLAIN);
-            h_flex()
-                .id(("picker-slot", slot as usize))
-                .role(gpui::Role::Button)
-                .aria_label(if slot == 0 {
-                    format!("First computer: {name}")
-                } else {
-                    format!("Second computer: {name}")
-                })
-                .aria_expanded(active)
-                .focusable()
-                .tab_stop(true)
-                .when_some(focus, |v, f| v.track_focus(f))
-                .cursor_pointer()
-                .items_center()
-                .gap(px(6.))
-                .px(px(11.))
-                .py(px(6.))
-                .rounded(px(8.))
-                .border_1()
-                .border_color(if active { ink } else { border })
-                .bg(card_fill())
-                .hover(move |s| s.border_color(ink))
-                .focus_visible(move |s| s.border_color(ink))
-                .on_key_down(|event: &gpui::KeyDownEvent, _window, cx| {
-                    if matches!(event.keystroke.key.as_str(), "enter" | "space")
-                        && !event.keystroke.modifiers.modified()
-                    {
-                        cx.stop_propagation();
-                    }
-                })
-                .child(icon.element(14., 1., ink.into()))
-                .child(div().font_weight(FontWeight::MEDIUM).child(name))
-                .child(titlebar_svg_icon(
-                    if active {
-                        "titlebar/chevron-up.svg"
-                    } else {
-                        "titlebar/chevron-down.svg"
-                    },
-                    13.,
-                    ink.opacity(0.7),
-                ))
-                .on_click(cx.listener(move |app, _, _, cx| {
-                    let c = &mut app.native_sidebar.checks;
-                    c.picker_menu = if c.picker_menu == Some(slot) {
-                        None
-                    } else {
-                        Some(slot)
-                    };
-                    cx.notify();
-                }))
-        };
 
         let (badge_text, badge_color, action_el, footer_note): (
             &'static str,
@@ -214,7 +155,6 @@ impl GhostexGpuiApp {
                 )
                 .when(!disabled, |btn| {
                     btn.on_click(cx.listener(|app, _, _, cx| {
-                        app.native_sidebar.checks.picker_menu = None;
                         app.request_device_checks(true, cx);
                     }))
                 })
@@ -243,7 +183,6 @@ impl GhostexGpuiApp {
                 button(action_label, 91, Look::Primary, None)
                     .when(!action_disabled, |btn| {
                         btn.on_click(cx.listener(move |app, _, _, cx| {
-                            app.native_sidebar.checks.picker_menu = None;
                             app.start_link_pair_directions(
                                 (from_clone.id.clone(), to_clone.id.clone()),
                                 from_clone.clone(),
@@ -304,6 +243,8 @@ impl GhostexGpuiApp {
             )
         };
 
+        let from_picker = self.connect_picker(0, &pc, from, window, cx);
+        let to_picker = self.connect_picker(1, &pc, to, window, cx);
         let mut card = v_flex()
             .id("connect-devices-picker")
             .w_full()
@@ -344,7 +285,6 @@ impl GhostexGpuiApp {
                             .aria_label("Close connect computers")
                             .on_click(cx.listener(|app, _, _, cx| {
                                 app.native_sidebar.checks.picker_open = false;
-                                app.native_sidebar.checks.picker_menu = None;
                                 cx.notify();
                             })),
                     ),
@@ -355,94 +295,16 @@ impl GhostexGpuiApp {
                     .flex_wrap()
                     .items_center()
                     .gap(px(8.))
-                    .child(picker_btn(
-                        0,
-                        from.map(|m| m.name.clone())
-                            .unwrap_or_else(|| "Choose computer…".to_string()),
-                        from.map(|m| m.id.as_str()),
-                        c.picker_menu == Some(0),
-                        c.picker_slot_focus[0].as_ref(),
-                    ))
+                    .child(from_picker)
                     .child(titlebar_svg_icon(
                         "titlebar/switch-horizontal.svg",
                         15.,
                         ink.opacity(0.65),
                     ))
-                    .child(picker_btn(
-                        1,
-                        to.map(|m| m.name.clone())
-                            .unwrap_or_else(|| "Choose computer…".to_string()),
-                        to.map(|m| m.id.as_str()),
-                        c.picker_menu == Some(1),
-                        c.picker_slot_focus[1].as_ref(),
-                    ))
+                    .child(to_picker)
                     .child(div().flex_1())
                     .child(action_el),
             );
-
-        if let Some(slot) = c.picker_menu {
-            let current = if slot == 0 {
-                from.map(|m| m.id.as_str())
-            } else {
-                to.map(|m| m.id.as_str())
-            };
-            let mut choices = h_flex().w_full().flex_wrap().gap(px(6.)).pt(px(2.));
-            for (idx, m) in pc.iter().enumerate() {
-                let picked = current == Some(m.id.as_str());
-                let picked_id = m.id.clone();
-                choices = choices.child(
-                    h_flex()
-                        .id(("picker-choice", slot as usize * 100 + idx))
-                        .role(gpui::Role::Button)
-                        .aria_label(m.name.clone())
-                        .focusable()
-                        .tab_stop(true)
-                        .cursor_pointer()
-                        .items_center()
-                        .gap(px(6.))
-                        .px(px(10.))
-                        .py(px(5.))
-                        .rounded(px(7.))
-                        .border_1()
-                        .border_color(if picked { ink } else { border })
-                        .bg(if picked {
-                            ink.opacity(0.12)
-                        } else {
-                            gpui::transparent_black()
-                        })
-                        .hover(move |s| s.border_color(ink))
-                        .focus_visible(move |s| s.border_color(ink))
-                        .on_key_down(|event: &gpui::KeyDownEvent, _window, cx| {
-                            if matches!(event.keystroke.key.as_str(), "enter" | "space")
-                                && !event.keystroke.modifiers.modified()
-                            {
-                                cx.stop_propagation();
-                            }
-                        })
-                        .child(div().text_size(px(13.)).child(m.name.clone()))
-                        .on_click(cx.listener(move |app, _, window, cx| {
-                            let c = &mut app.native_sidebar.checks;
-                            if slot == 0 {
-                                if c.picker_to.as_deref() == Some(picked_id.as_str()) {
-                                    c.picker_to = c.picker_from.clone();
-                                }
-                                c.picker_from = Some(picked_id.clone());
-                            } else {
-                                if c.picker_from.as_deref() == Some(picked_id.as_str()) {
-                                    c.picker_from = c.picker_to.clone();
-                                }
-                                c.picker_to = Some(picked_id.clone());
-                            }
-                            c.picker_menu = None;
-                            if let Some(handle) = c.picker_slot_focus[slot as usize].clone() {
-                                window.focus(&handle, cx);
-                            }
-                            cx.notify();
-                        })),
-                );
-            }
-            card = card.child(choices);
-        }
 
         if let Some((line, color)) = footer_note {
             card = card.child(match color {
@@ -454,5 +316,56 @@ impl GhostexGpuiApp {
             });
         }
         card.into_any_element()
+    }
+
+    /// One of the two computers. Picking the one the other side has swaps them.
+    fn connect_picker(
+        &self,
+        slot: u8,
+        computers: &[Computer],
+        picked: Option<&Computer>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let options = computers
+            .iter()
+            .map(|computer| ComputerOption {
+                id: computer.id.clone(),
+                name: computer.name.clone(),
+                icon: Some(crate::app::gx_chat::session_directory::machine_icon(
+                    &computer.id,
+                )),
+                this_computer: local_id(&computer.id),
+                unavailable: None,
+            })
+            .collect();
+        computer_dropdown(
+            &SettingsPalette::resolve(&self.gpui_native_dialog_palette()),
+            if slot == 0 {
+                "connect-first-computer"
+            } else {
+                "connect-second-computer"
+            },
+            options,
+            picked
+                .map(|computer| computer.id.as_str())
+                .unwrap_or_default(),
+            ComputerDropdownLook::default(),
+            move |app: &mut Self, id, _, cx| {
+                let c = &mut app.native_sidebar.checks;
+                let (this, other) = if slot == 0 {
+                    (&mut c.picker_from, &mut c.picker_to)
+                } else {
+                    (&mut c.picker_to, &mut c.picker_from)
+                };
+                if other.as_deref() == Some(id.as_str()) {
+                    *other = this.take();
+                }
+                *this = Some(id);
+                cx.notify();
+            },
+            window,
+            cx,
+        )
     }
 }

@@ -8,13 +8,15 @@
 //!
 //! CDXC:RemoteMachines 2026-10-26 DECISION:
 //! User: "we need to show a dropdown at the top on agents page showing all the machines in settings and allowing us to update different remote machines. also same for integrations page (all should go through gxserver on that remote machine basically)". One pick serves both pages and lasts until Settings closes; the picker shows only once a remote machine is saved.
+//! Since 2026-12-27 it is the app's one computer dropdown (CDXC:RemoteMachines 2026-12-27 in fields/computer_dropdown.rs).
 //! SEE-ALSO: apps/desktop/src/app/remote_conn/settings_rpc.rs, server/src/machine_integrations.rs.
-use super::super::catalog::SettingOption;
 use super::super::fields::{
-    RowSpec, SettingsPage, setting_row, settings_section, settings_select_with_footer,
+    ComputerDropdownLook, ComputerOption, RowSpec, SettingsPage, computer_dropdown, setting_row,
+    settings_section,
 };
 use super::super::palette::SettingsPalette;
 use super::super::store::{SettingsStore, post_store_message};
+use crate::app::gx_chat::session_directory::machine_icon;
 use gpui::{AnyElement, Context, Entity, IntoElement, Window};
 use serde_json::{Value, json};
 
@@ -32,6 +34,22 @@ pub(crate) struct MachineChoice {
     pub(crate) name: String,
     /// Why it can't be picked (not connected, turned off), shown after its name.
     pub(crate) unavailable: Option<String>,
+}
+
+impl MachineChoice {
+    /// The choice as the computer dropdown lists it; this computer's id is [`THIS_COMPUTER`].
+    pub(crate) fn option(&self) -> ComputerOption {
+        let machine = self.machine_id.as_deref();
+        ComputerOption {
+            id: machine.unwrap_or(THIS_COMPUTER).to_string(),
+            name: self.name.clone(),
+            icon: Some(machine_icon(
+                machine.unwrap_or(ghostex_gx_core::LOCAL_MACHINE_ID),
+            )),
+            this_computer: machine.is_none(),
+            unavailable: self.unavailable.clone(),
+        }
+    }
 }
 
 /// The words for a machine that is not connected, from its wire state (`remoteMachineConnectStates`).
@@ -244,35 +262,22 @@ fn picker_card<V: SettingsPage>(
             false
         }
     });
-    if open_now {
-        page.field_states().pending_open_select = Some(PICKER_ID.into());
-    }
-    let value = picked.clone().unwrap_or_else(|| THIS_COMPUTER.to_string());
-    let options: Vec<SettingOption> = choices
-        .iter()
-        .map(|choice| SettingOption {
-            label: choice.name.clone(),
-            value: choice
-                .machine_id
-                .clone()
-                .unwrap_or_else(|| THIS_COMPUTER.to_string()),
-        })
-        .collect();
+    let options = choices.iter().map(MachineChoice::option).collect();
     let store_for_change = store.clone();
-    let on_change =
-        move |_page: &mut V, value: String, _window: &mut Window, cx: &mut Context<V>| {
-            let machine = (value != THIS_COMPUTER).then_some(value);
-            store_for_change.update(cx, |store, cx| store.set_picked_machine(machine, cx));
-        };
-    let select = settings_select_with_footer(
-        page,
+    let select = computer_dropdown(
         p,
         PICKER_ID,
-        &options,
-        "Only connected computers shown".into(),
-        &value,
-        Some(PICKER_WIDTH),
-        on_change,
+        options,
+        picked.as_deref().unwrap_or(THIS_COMPUTER),
+        ComputerDropdownLook {
+            footer: Some("Only connected computers shown".into()),
+            open_now,
+            ..ComputerDropdownLook::fixed(PICKER_WIDTH)
+        },
+        move |_page: &mut V, value: String, _window, cx| {
+            let machine = (value != THIS_COMPUTER).then_some(value);
+            store_for_change.update(cx, |store, cx| store.set_picked_machine(machine, cx));
+        },
         window,
         cx,
     );

@@ -1087,12 +1087,10 @@ fn record_background_kill_error(
     let Some(db_path) = context.db_path.as_deref() else {
         return;
     };
-    let Ok(mut db) =
-        rusqlite::Connection::open_with_flags(db_path, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)
+    let Ok(mut db) = crate::storage::open_state_db_file(db_path, std::time::Duration::from_secs(2))
     else {
         return;
     };
-    let _ = db.busy_timeout(std::time::Duration::from_secs(2));
     let Ok(transaction) = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
     else {
         return;
@@ -1120,8 +1118,8 @@ fn record_background_kill_error(
     update.insert("projectId".to_string(), json!(context.project_id));
     update.insert("sessionId".to_string(), json!(context.session_id));
     update.insert("providerState".to_string(), Value::Object(provider_state));
-    if repository.update_session_for_lifecycle(&update).is_ok() && transaction.commit().is_ok() {
-        crate::domain::note_sessions_written();
+    if repository.update_session_for_lifecycle(&update).is_ok() {
+        let _ = transaction.commit();
     }
 }
 
@@ -1137,12 +1135,10 @@ fn record_background_kill_success(
     let Some(db_path) = context.db_path.as_deref() else {
         return;
     };
-    let Ok(mut db) =
-        rusqlite::Connection::open_with_flags(db_path, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)
+    let Ok(mut db) = crate::storage::open_state_db_file(db_path, std::time::Duration::from_secs(2))
     else {
         return;
     };
-    let _ = db.busy_timeout(std::time::Duration::from_secs(2));
     let Ok(transaction) = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
     else {
         return;
@@ -1176,8 +1172,8 @@ fn record_background_kill_success(
     update.insert("projectId".to_string(), json!(context.project_id));
     update.insert("sessionId".to_string(), json!(context.session_id));
     update.insert("providerState".to_string(), Value::Object(provider_state));
-    if repository.update_session_for_lifecycle(&update).is_ok() && transaction.commit().is_ok() {
-        crate::domain::note_sessions_written();
+    if repository.update_session_for_lifecycle(&update).is_ok() {
+        let _ = transaction.commit();
     }
 }
 
@@ -2065,4 +2061,61 @@ fn parse_zmx_list_pid_raw(line: &str) -> Option<i64> {
 
 fn parse_zmx_list_pid(line: &str) -> Option<i64> {
     parse_zmx_list_pid_raw(line).filter(|&pid| pid > 0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_failed_kill_is_seen_by_the_next_reader_and_outlives_the_next_edit() {
+        let folder = tempfile::tempdir().unwrap();
+        let paths = crate::paths::get_gxserver_paths(Some(folder.path().to_path_buf()));
+        crate::storage::initialize_gxserver_storage(&paths).unwrap();
+        let open = || crate::storage::open_gxserver_database(&paths).unwrap();
+        open()
+            .execute_batch(
+                "INSERT INTO projects (projectId, name, createdAt, updatedAt) VALUES ('P1', 'One', '1', '1');
+                 INSERT INTO sessions (projectId, sessionId, kind, title, lifecycleState, providerStateJson, zmxName, runtimeSettingsJson, createdAt, updatedAt)
+                 VALUES ('P1', 'G1', 'agent', 'Chat', 'stopped', '{\"lifecycleState\":\"missing\"}', 'z1', '{}', '1', '1');",
+            )
+            .unwrap();
+        let kill_error = || {
+            let db = open();
+            let session = DomainRepository::new(&db, "S1")
+                .get_session("P1", "G1")
+                .unwrap()
+                .unwrap();
+            session.pointer("/providerState/killError").cloned()
+        };
+        assert_eq!(kill_error(), None);
+
+        let (guard, _) = begin_background_teardown("kill-error-test-z1");
+        let context = BackgroundTeardownContext {
+            project_id: "P1".to_string(),
+            session_id: "G1".to_string(),
+            lifecycle_state: "stopped".to_string(),
+            db_path: Some(PathBuf::from(&paths.state_db_file)),
+            server_id: "S1".to_string(),
+        };
+        let kill = ProviderKill {
+            error: Some("the agent did not stop".to_string()),
+            exit_code: 1,
+            killed: false,
+            stderr: String::new(),
+            stdout: String::new(),
+            zmx_name: "z1".to_string(),
+        };
+        record_background_kill_error(&context, &guard, &kill);
+        assert_eq!(kill_error(), Some(json!("the agent did not stop")));
+
+        let edit = json!({ "projectId": "P1", "sessionId": "G1", "title": "Renamed" });
+        DomainRepository::new(&open(), "S1")
+            .update_session(edit.as_object().unwrap())
+            .unwrap();
+        assert_eq!(kill_error(), Some(json!("the agent did not stop")));
+
+        record_background_kill_success(&context, &guard);
+        assert_eq!(kill_error(), None);
+    }
 }
