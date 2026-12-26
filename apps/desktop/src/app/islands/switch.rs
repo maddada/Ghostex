@@ -82,8 +82,9 @@ pub(crate) struct Islands {
     pub(super) focused: Option<ContentId>,
     /// The last island that had the focus: it is nobody's while the overview has the keyboard.
     pub(super) last_focused: Option<ContentId>,
-    /// The chat or terminal each lane had the focus on last.
-    pub(super) last_chats: HashMap<LaneId, ContentId>,
+    /// The chat or terminal each lane had the focus on last, of those that count for its strip
+    /// (`islands_counts_for`), and its project, which is still known once it is closed.
+    pub(super) last_chats: HashMap<LaneId, (ContentId, ProjectKey)>,
     /// The agent of each project the user was with last, in whichever strip it is.
     pub(super) last_agents: HashMap<ProjectKey, ContentId>,
     /// Where words from the strip on screen go (words.rs).
