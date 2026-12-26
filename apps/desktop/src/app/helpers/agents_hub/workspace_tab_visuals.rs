@@ -67,9 +67,9 @@ pub(crate) const COORDINATOR_AGENT_ICON: &str = "coordinator";
 
 pub(crate) fn workspace_tab_agent_icon_path(agent_icon: &str) -> Option<&'static str> {
     match agent_icon {
-        COORDINATOR_AGENT_ICON => {
-            Some(ghostex_gx_core::protocol::coordinator_icon::COORDINATOR_ICON_PATH)
-        }
+        // `COORDINATOR_AGENT_ICON`, spelled out: the web build copies this function without the
+        // constant, and the bare name would then match every agent.
+        "coordinator" => Some(ghostex_gx_core::protocol::coordinator_icon::COORDINATOR_ICON_PATH),
         "amp-cli" => Some("agent-icons/amp-cli.svg"),
         "antigravity-cli" => Some("agent-icons/antigravity-cli.svg"),
         "browser" => Some("agent-icons/browser.svg"),
