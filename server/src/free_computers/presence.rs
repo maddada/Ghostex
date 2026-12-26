@@ -213,6 +213,14 @@ pub(super) fn tracker() -> MutexGuard<'static, Tracker> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
+/// Whether the program at `path` is the Ghostex app, in any of its builds.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(super) fn is_ghostex_program(path: &str) -> bool {
+    path.rsplit('/')
+        .next()
+        .is_some_and(|name| name.to_ascii_lowercase().starts_with("ghostex"))
+}
+
 pub(crate) fn now_ms() -> i64 {
     chrono::Utc::now().timestamp_millis()
 }

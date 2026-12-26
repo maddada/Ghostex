@@ -215,7 +215,7 @@ impl GhostexGpuiApp {
             Some(mode) => (self.island_view_title(id, view, mode), mode.tab_icon()),
             None => (
                 SharedString::from(ghostex_i18n::tr("New pane").to_string()),
-                "titlebar/layout-board-split.svg",
+                "titlebar/column-insert-right.svg",
             ),
         };
         Face {

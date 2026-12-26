@@ -3,6 +3,7 @@
 //!
 //! - [`start`]: `/api/startProjectChat` makes the chat, in No project, with the user's words and
 //!   what the agent has to know about it (note.md).
+//! - [`name`]: what the chat is called until it has a name of its own.
 //! - [`folder`]: where projects go on this computer.
 //! - The agent looks with `ghostex projects find` and opens what it found with `ghostex projects
 //!   open` (ghostex_cli/projects/), which moves the chat when its turn ends
@@ -21,9 +22,11 @@
 //! These chats run at the level the user set, like any chat, although the search asks more often then. Starting Codex at Full, as Ghostex AI does, took Full along into the project.
 
 mod folder;
+mod name;
 mod start;
 
 pub use folder::{is_users, projects_folder};
+pub(crate) use name::named_after;
 #[cfg(test)]
 pub(crate) use start::launch_settings;
 pub(crate) use start::{
