@@ -5,19 +5,17 @@ use ghostex_gx_core::{ProjectKey, project_sidebar_icon_tile};
 use gpui::AnyElement;
 use gpui::FontWeight;
 use gpui::IntoElement;
-use gpui::ObjectFit;
 use gpui::ParentElement as _;
 use gpui::Styled as _;
 use gpui::StyledImage as _;
 use gpui::div;
-use gpui::img;
 use gpui::prelude::FluentBuilder as _;
 use gpui::px;
 use gpui_component::h_flex;
 
 use crate::app::consts::*;
 use crate::app::helpers::*;
-use crate::app::native_sidebar::project_tile::glass_tile;
+use crate::app::native_sidebar::project_tile::{glass_tile, project_picture};
 use crate::*;
 
 impl GhostexGpuiApp {
@@ -264,19 +262,13 @@ impl GhostexGpuiApp {
             let machine = self.gx_store.core.presentation().machine(&key.machine)?;
             project_sidebar_icon_tile(machine, &key.project_id)
         });
+        let light = chrome_uses_light_appearance();
         if tile.is_some() {
             let name = crate::app::screenshot_mode::masked_string(self.project_name.clone());
-            let light = chrome_uses_light_appearance();
             return Some(glass_tile(tile.as_ref(), &name, light, 16.0));
         }
         let image = gpui_project_icon_image_from_data_url(project.project_icon_data_url.as_ref()?)?;
-        Some(
-            img(image)
-                .size(px(16.0))
-                .rounded(px(4.0))
-                .object_fit(ObjectFit::Fill)
-                .into_any_element(),
-        )
+        Some(project_picture(image, light, 16.0))
     }
 
     /// The sidebar's bell, drawn in the header right of Toggle sidebar while the sidebar is hidden

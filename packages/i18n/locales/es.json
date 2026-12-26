@@ -2904,6 +2904,7 @@
  "After yield": "Después de ceder",
  "After you switch to another project or Space, keep the terminals, chats, and view that were open in the previous project running for this many minutes so switching back is instant. 0 releases them right away. Keep views loaded (Auto Sleep) keeps every side panel view until its Auto Sleep time instead.": "Después de cambiar a otro proyecto o Espacio, mantén en ejecución durante este número de minutos las terminales, chats y vistas que estaban abiertos en el proyecto anterior, para que volver sea instantáneo. 0 los libera de inmediato. Mantener vistas cargadas (Suspensión automática) conserva cada vista de panel lateral hasta su tiempo de Suspensión automática.",
  "Agent": "Agente",
+ "AI Adds a Project": "La IA añade un proyecto",
  "Agent CLI": "CLI del agente",
  "Agent CLIs installed with Ghostex's Node.js stop working until it's installed again.": "Las CLI de agentes instaladas con el Node.js de Ghostex dejan de funcionar hasta que se vuelva a instalar.",
  "Agent Hooks": "Hooks de agentes",
@@ -8609,6 +8610,7 @@
  "Windows Hello or password": "Windows Hello o contraseña",
  "Fix it": "Arreglar",
  "Start fresh": "Empezar de nuevo",
+ "Start something else": "Iniciar otra cosa",
  "Terminal view": "Vista de terminal",
  "Not sent": "No enviado",
  "Still not sent": "Sigue sin enviarse",
@@ -9193,5 +9195,15 @@
  "Could not change the icon": "No se pudo cambiar el icono",
  "Could not open the project": "No se pudo abrir el proyecto",
  "That computer's Ghostex is too old for this. Update it, then try again.": "El Ghostex de ese ordenador es demasiado antiguo para esto. Actualízalo e inténtalo de nuevo.",
- "Choose Edit Project again to retry.": "Elige Editar proyecto otra vez para reintentarlo."
+ "Choose Edit Project again to retry.": "Elige Editar proyecto otra vez para reintentarlo.",
+ "Can't reach the API server": "No se puede contactar con el servidor de la API",
+ "Can't reach the hub": "No se puede contactar con el hub",
+ "Can't reach {computer}": "No se puede contactar con {computer}",
+ "Can't connect to {computer}": "No se puede conectar con {computer}",
+ "{computer} isn't answering": "{computer} no responde",
+ "Connecting to {computer}…": "Conectando con {computer}…",
+ "checking…": "comprobando…",
+ "last seen {time} ago": "visto hace {time}",
+ "last seen just now": "visto ahora mismo",
+ "just now": "ahora mismo"
 }
