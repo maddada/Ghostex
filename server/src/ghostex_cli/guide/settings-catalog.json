@@ -17683,7 +17683,7 @@
     {
       "key": "heyGhostexEnabled",
       "title": "Listen for “Hey Ghostex”",
-      "subtitle": "Say the name in any app, talk, circle things on the screen and end with “over”. It goes to the right coordinator, with a picture of each circle. Your microphone stays on, and only this computer listens.",
+      "subtitle": "Say the name in any app, talk, point at things on the screen with arrows and boxes, and end with “over”. It goes to the right coordinator, with your pictures. Your microphone stays on, and only this computer listens.",
       "tab": "dictation",
       "tabTitle": "Dictation",
       "section": "heyGhostex",
