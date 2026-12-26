@@ -48,6 +48,9 @@ pub struct InboxProject {
     pub finished: Vec<Value>,
     /// What its agents suggest. A gxserver from before 2026-12-26 lists none.
     pub suggestions: Vec<Value>,
+    /// The suggestions the reader queued, until they go to the agent (gx-chat-core
+    /// `suggestion_queue`).
+    pub queued: Vec<Value>,
     pub snoozed: Vec<Value>,
     /// Whether its gxserver can mark its pings read.
     pub marks_pings_read: bool,
@@ -173,6 +176,13 @@ impl InboxList {
             .flat_map(|project| project.snoozed.iter().map(move |row| (project, row)))
     }
 
+    /// What the reader queued in the projects shown, with their project.
+    pub fn queued(&self) -> impl Iterator<Item = (&InboxProject, &Value)> {
+        self.choices()
+            .filter(|project| !project.left_out)
+            .flat_map(|project| project.queued.iter().map(move |row| (project, row)))
+    }
+
     /// "8 need you, 2 to review, 1 suggestion, 5 finished".
     pub fn summary(&self) -> String {
         let (pings, review, finished) = (self.pings(), self.review(), self.finished());
@@ -256,6 +266,7 @@ pub fn joined_inbox(machines: &[MachineInbox<'_>]) -> InboxList {
                     review,
                     finished,
                     suggestions: rows(project, "suggestions"),
+                    queued: rows(project, "queued"),
                     snoozed: rows(project, "snoozed"),
                     marks_pings_read: project["marksPingsRead"] == true,
                 }

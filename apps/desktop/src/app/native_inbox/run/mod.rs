@@ -29,6 +29,7 @@ use ghostex_gx_chat_core::extras::inbox_hints;
 use ghostex_gx_core::{
     InboxMark, InboxPart, InboxRun, InboxRunEntry, InboxRunKind, InboxRunPhase, InboxStepId,
 };
+use ghostex_gx_protocol::suggestion_types::QUEUED;
 use ghostex_islands_core::spring::Spring;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -40,6 +41,8 @@ use gpui_component::input::TextareaState;
 use gpui_component::{h_flex, v_flex};
 use serde_json::{Value, json};
 use web_time::{Duration, Instant};
+
+pub(super) use bar::run_dismiss;
 
 use super::motion::{Side, SplitFrame, finished_name, row_name};
 use super::page::InboxPage;
@@ -815,9 +818,12 @@ impl InboxPage {
             });
             return true;
         }
-        let (mark, said) = match answer["approves"] == true {
-            true => (InboxMark::Approved, "Approved".to_string()),
-            false => (InboxMark::Answered, format!("Sent: {label}")),
+        let (mark, said) = if answer["approves"] == true {
+            (InboxMark::Approved, "Approved".to_string())
+        } else if answer["queues"] == true {
+            (InboxMark::Answered, QUEUED.to_string())
+        } else {
+            (InboxMark::Answered, format!("Sent: {label}"))
         };
         self.run_answer(on, mark, said, command, cx);
         true

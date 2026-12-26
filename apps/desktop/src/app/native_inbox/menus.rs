@@ -416,16 +416,17 @@ fn sweep_command(sweep: InboxSweep) -> Value {
 
 /// The ⋯ of Suggestions, which are every project's.
 pub(super) fn suggestions_menu<'a>(
-    mut projects: impl Iterator<Item = &'a InboxProject>,
+    projects: impl Iterator<Item = &'a InboxProject> + Clone,
 ) -> Vec<Value> {
-    let sweep = InboxSweep::DismissSuggestions;
-    if !projects.any(|project| can_sweep(project, sweep)) {
-        return Vec::new();
-    }
-    let (label, icon) = sweep.menu_row();
-    let mut command = sweep_command(sweep);
-    command["all"] = json!(true);
-    vec![json!({ "label": label, "icon": icon, "tooltip": sweep.hint(), "command": command })]
+    (InboxSweep::FOR_SUGGESTIONS.into_iter())
+        .filter(|sweep| projects.clone().any(|project| can_sweep(project, *sweep)))
+        .map(|sweep| {
+            let (label, icon) = sweep.menu_row();
+            let mut command = sweep_command(sweep);
+            command["all"] = json!(true);
+            json!({ "label": label, "icon": icon, "tooltip": sweep.hint(), "command": command })
+        })
+        .collect()
 }
 
 /// The top bar's ⋯: what goes for every project shown.

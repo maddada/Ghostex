@@ -204,7 +204,9 @@ impl IslandsStage {
             let does = json!({ "do": "slot", "slot": slot.key(), "content": content.0 });
             let icon = slot.icon().trim_start_matches("titlebar/");
             let mut row = row(slot.label(), icon.trim_end_matches(".svg"), does);
-            if let Some(status) = state.status {
+            if let Some((added, removed)) = state.lines {
+                row["lines"] = json!([added, removed]);
+            } else if let Some(status) = state.status {
                 row["suffix"] = json!(status);
             } else if slot == HeaderSlot::Popout
                 && let Some(popout) = ghostex_gx_core::session_menu_layout::entry("popout")

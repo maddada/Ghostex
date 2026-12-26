@@ -31,6 +31,9 @@ pub struct PendingState {
     /// The counter behind a pending send's id. Monotonic, never reused, so the ids are
     /// deterministic and the core needs no random source.
     pub send_counter: u64,
+    /// Since when the agent has been idle with an accepted send still not in the transcript
+    /// (`session/unrecorded.rs`).
+    pub unrecorded_idle_since_ms: Option<i64>,
 }
 
 /// One accepted send with no transcript row yet.

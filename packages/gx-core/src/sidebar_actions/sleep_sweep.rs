@@ -21,19 +21,22 @@ use ghostex_gx_protocol::{LifecycleState, PresentationSession};
 use crate::core::Core;
 use crate::keys::{MachineId, SessionKey};
 
-use super::bulk::is_inactive;
+use super::bulk::{has_busy_threads, is_inactive};
 
 /// Sidebar session ids of every inactive awake session: this computer's first, then each remote
 /// machine this run's stream delivered. A machine drawn from its last-seen copy has no tunnel to
 /// sleep through and is skipped, as the runtime's `remotePresentations` skipped it.
 pub fn titlebar_sleep_inactive_ids(core: &Core) -> Vec<String> {
     // Native chats release themselves (CDXC:SessionSleep 2026-11-27 in sidebar_menu/capabilities.rs).
-    let keep =
-        |row: &ghostex_gx_protocol::PresentationSession| is_inactive(row) && !row.non_cli_mode;
-    let mut ids = machine_rows(core, &MachineId::Local, keep);
+    let inactive = |machine: &MachineId| {
+        machine_rows(core, machine, |row| {
+            is_inactive(row) && !row.non_cli_mode && !has_busy_threads(core, machine, row)
+        })
+    };
+    let mut ids = inactive(&MachineId::Local);
     for (machine, _) in core.presentation().machines() {
         if !machine.is_local() {
-            ids.extend(machine_rows(core, machine, keep));
+            ids.extend(inactive(machine));
         }
     }
     ids

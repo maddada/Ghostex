@@ -109,6 +109,8 @@ pub(crate) struct HeaderSlotState {
     pub(crate) status: Option<String>,
     /// The status is a live state (drawn with the green dot).
     pub(crate) live: bool,
+    /// Commit's lines added and removed, in place of a status.
+    pub(crate) lines: Option<(u64, u64)>,
 }
 
 /// This window's ⋯ menu: kept on the window's app, so two windows never share rows or anchors.
@@ -270,15 +272,10 @@ impl GhostexGpuiApp {
                         "gitActions",
                     );
                 if let Some(git) = self.titlebar_git_menu_state.as_ref() {
-                    use crate::app::native_sidebar::project_status::compact_count;
                     let summary = super::git_summary::WorkareaHeaderGitSummary::from_state(git);
-                    if summary.has_diff() {
-                        state.status = Some(format!(
-                            "+{} \u{2212}{}",
-                            compact_count(summary.additions),
-                            compact_count(summary.deletions)
-                        ));
-                    }
+                    state.lines = summary
+                        .has_diff()
+                        .then_some((summary.additions, summary.deletions));
                 }
             }
             HeaderSlot::Voice => {
@@ -324,6 +321,7 @@ impl GhostexGpuiApp {
                         slot,
                         status: state.status,
                         live: state.live,
+                        lines: state.lines,
                     })
                 })
                 .collect();
