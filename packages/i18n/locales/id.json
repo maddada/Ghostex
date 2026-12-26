@@ -4196,7 +4196,7 @@
  "Easy Connect is on. Only the devices in this list get in.": "Easy Connect aktif. Hanya perangkat di daftar ini yang masuk.",
  "Easy Connect is still being set up on {name}. It comes in by itself then.": "Easy Connect masih disiapkan di {name}. Setelah itu komputer tersebut masuk sendiri.",
  "Easy Connect served ports": "Port yang dilayani Easy Connect",
- "Easy Connect uses Tailscale's official Tailcat package. We also host our own relay, so you get a better connection when Tailscale's free relays are congested. Ghostex uses ours unless you pick another one in Settings on your computer.": "Easy Connect memakai paket resmi Tailcat dari Tailscale. Kami juga menjalankan relay sendiri, agar koneksi Anda lebih baik saat relay gratis Tailscale sedang padat. Ghostex memakai relay kami, kecuali Anda memilih yang lain di Pengaturan pada komputer Anda.",
+ "Easy Connect uses Tailscale's official Tailcat package. We host our own relay because Tailscale's free relays were sometimes under load or not as fast. Ghostex uses ours unless you pick another one in Settings on your computer.": "Easy Connect memakai paket resmi Tailcat dari Tailscale. Kami menjalankan relay sendiri karena relay gratis Tailscale kadang padat atau tidak secepat itu. Ghostex memakai relay kami, kecuali Anda memilih yang lain di Pengaturan pada komputer Anda.",
  "Edit Delayed Send": "Edit Kirim Tertunda",
  "Edit Machine": "Edit Mesin",
  "Edit config": "Edit konfigurasi",

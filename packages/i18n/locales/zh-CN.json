@@ -4128,7 +4128,7 @@
  "Easy Connect is on. Only the devices in this list get in.": "Easy Connect 已开启。只有此列表中的设备可以接入。",
  "Easy Connect is still being set up on {name}. It comes in by itself then.": "{name} 上的 Easy Connect 仍在设置中。完成后它会自动加入。",
  "Easy Connect served ports": "Easy Connect 提供的端口",
- "Easy Connect uses Tailscale's official Tailcat package. We also host our own relay, so you get a better connection when Tailscale's free relays are congested. Ghostex uses ours unless you pick another one in Settings on your computer.": "Easy Connect 使用 Tailscale 官方的 Tailcat 软件包。我们也运营自己的中继，在 Tailscale 的免费中继拥堵时让你的连接更好。除非你在电脑的设置中选择其他中继，否则 Ghostex 会使用我们的中继。",
+ "Easy Connect uses Tailscale's official Tailcat package. We host our own relay because Tailscale's free relays were sometimes under load or not as fast. Ghostex uses ours unless you pick another one in Settings on your computer.": "Easy Connect 使用 Tailscale 官方的 Tailcat 软件包。Tailscale 的免费中继有时负载较高或不够快，所以我们运营自己的中继。除非你在电脑的设置中选择其他中继，否则 Ghostex 会使用我们的中继。",
  "Edit": "编辑",
  "Edit Delayed Send": "编辑延迟发送",
  "Edit Machine": "编辑机器",

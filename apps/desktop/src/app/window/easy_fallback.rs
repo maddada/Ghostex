@@ -19,9 +19,9 @@ pub(crate) const EASY_FALLBACK_INFO: &str = "When Tailscale is off, your compute
 /// The second paragraph of the (i).
 ///
 /// CDXC:RemotePairing 2026-12-26 DECISION:
-/// User, of this (i): "we have to say in 2nd paragraph that Easy Connect uses Tailscale's official Tailcat package and relays, and that we host a relay to help people get better connections when using ghostex in case the official free tailcat relays are congested." It also says which relay is used, because Ghostex's is the default and not only a stand-in (`TailcatRelayMode`).
+/// User, of this (i): "we have to say in 2nd paragraph that Easy Connect uses Tailscale's official Tailcat package and relays, and that we host a relay to help people get better connections when using ghostex in case the official free tailcat relays are congested." and "please say we have our own relay because the tailscale relays were sometimes under load or not as fast". It also says which relay is used, because Ghostex's is the default and not only a stand-in (`TailcatRelayMode`).
 /// SEE-ALSO: `easyInfoMore` in apps/mobile/app/src/copy/mesh.ts says the same.
-const EASY_FALLBACK_INFO_MORE: &str = "Easy Connect uses Tailscale's official Tailcat package. We also host our own relay, so you get a better connection when Tailscale's free relays are congested. Ghostex uses ours unless you pick another one in Settings on your computer.";
+const EASY_FALLBACK_INFO_MORE: &str = "Easy Connect uses Tailscale's official Tailcat package. We host our own relay because Tailscale's free relays were sometimes under load or not as fast. Ghostex uses ours unless you pick another one in Settings on your computer.";
 
 /// What the switch says on a screen, and how it is on the user's computers now.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
