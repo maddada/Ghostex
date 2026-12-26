@@ -783,6 +783,9 @@ pub(crate) struct NativeChatView {
     pub(crate) under_workarea_header: bool,
     /// Gx Air shows this chat: its box has no strip of pills (`set_in_gx_air`).
     pub(crate) in_gx_air: bool,
+    /// The solid middle of the panel behind the transcript over a dotted or ASCII artwork, as last
+    /// drawn: its width and colour (`art_reading_panel`).
+    pub(crate) art_panel: std::cell::Cell<Option<(f32, gpui::Hsla)>>,
     /// How far a resize rail's grab strip on the pane's right reaches into it; the pane keeps
     /// that much room so the strip never covers the scrollbar (`set_right_rail_reach`).
     pub(crate) right_rail_reach: f32,
@@ -1248,6 +1251,7 @@ impl NativeChatView {
             tool_clock_tick: std::cell::Cell::new(false),
             under_workarea_header: false,
             in_gx_air: false,
+            art_panel: Default::default(),
             right_rail_reach: 0.0,
             where_pill_shows_project: false,
             where_copied: None,

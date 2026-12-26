@@ -115,7 +115,7 @@ impl NativeChatView {
             .border_l_1()
             .border_color(p.border)
             .when(self.under_workarea_header, |column| {
-                column.pt(px(crate::app::consts::WORKAREA_HEADER_HEIGHT))
+                column.pt(px(self.header_over_chat()))
             })
             .child(
                 div()

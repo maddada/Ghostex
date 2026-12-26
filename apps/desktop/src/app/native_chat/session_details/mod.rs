@@ -593,7 +593,7 @@ impl NativeChatView {
             .border_color(p.border)
             .when(self.under_workarea_header, |column| {
                 // The header floats over the pane's top: the column starts below it.
-                column.pt(px(crate::app::consts::WORKAREA_HEADER_HEIGHT))
+                column.pt(px(self.header_over_chat()))
             })
             .child(
                 div()

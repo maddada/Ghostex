@@ -44,7 +44,7 @@ impl GhostexGpuiApp {
         if self.workarea_header_hosts_view_tab_strip() && self.view_panel_maximized() {
             WORKAREA_VIEW_TAB_STRIP_HEIGHT
         } else {
-            WORKAREA_HEADER_HEIGHT
+            self.workarea_header_height()
         }
     }
 

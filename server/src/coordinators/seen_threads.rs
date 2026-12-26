@@ -1,4 +1,5 @@
-//! `/api/acknowledgeCoordinatorThreads`: viewing an orchestrator marks its finished threads seen.
+//! `/api/acknowledgeCoordinatorThreads`: viewing an orchestrator, or any chat that opened subworkers,
+//! marks the finished sessions under it seen.
 
 use std::collections::BTreeSet;
 
@@ -10,13 +11,13 @@ use crate::server::AppState;
 use crate::storage::open_gxserver_database;
 
 /// A thread's own finished turn the user has not seen yet: the blue dot, never a needs-you state.
-fn is_finished_unseen(session: &Value) -> bool {
+pub(crate) fn is_finished_unseen(session: &Value) -> bool {
     crate::session_status::is_turn_complete_attention(
         session.pointer("/runtimeSettings/agentActivity"),
     ) && !crate::session_approval::session_has_question(session)
 }
 
-/// Every thread under the orchestrator (its threads' threads too) whose finished turn is unseen.
+/// Every thread and subworker under the session (at any depth) whose finished turn is unseen.
 fn finished_unseen_threads(
     db: &rusqlite::Connection,
     repository: &DomainRepository<'_>,
@@ -25,9 +26,17 @@ fn finished_unseen_threads(
     let mut seen: BTreeSet<SessionKey> = BTreeSet::from([coordinator.clone()]);
     let mut pending = vec![coordinator.clone()];
     let mut finished = Vec::new();
-    while let Some((project_id, session_id)) = pending.pop() {
-        for thread in list_threads_for(db, &project_id, &session_id)? {
-            let key = thread.key();
+    let subworkers = crate::agents::subworker_links::list_subworker_links(db);
+    while let Some(parent) = pending.pop() {
+        let threads = list_threads_for(db, &parent.0, &parent.1)?;
+        let opened = subworkers
+            .iter()
+            .filter(|link| !link.is_remote() && link.opener_key() == parent);
+        for key in threads
+            .iter()
+            .map(|thread| thread.key())
+            .chain(opened.map(|link| link.key()))
+        {
             if !seen.insert(key.clone()) {
                 continue;
             }
@@ -47,7 +56,7 @@ fn finished_unseen_threads(
 /// so their blue dot clears on every client. Runs on the blocking pool.
 ///
 /// CDXC:Coordinators 2026-10-24 DECISION:
-/// User: "also when i see the main thread itself then that should clear the blue dot on all the sub threads below it :)". Viewing an orchestrator (every client's "saw this session" door: gx-core `attention::acknowledge` on the desktop and the web build, the phone's row tap through `ghostex orchestrator acknowledge-threads`) acknowledges every thread under it, at any depth, whose finished turn is unseen. Only that blue finished-unseen state clears: a thread that waits on the user (a question, an approval, or any attention that is not a finished turn) keeps its dot. gxserver decides which threads qualify because only it knows why a session is in attention.
+/// User: "also when i see the main thread itself then that should clear the blue dot on all the sub threads below it :)". Viewing an orchestrator (every client's "saw this session" door: gx-core `attention::acknowledge` on the desktop and the web build, the phone's row tap through `ghostex orchestrator acknowledge-threads`) acknowledges every thread under it, at any depth, whose finished turn is unseen. Only that blue finished-unseen state clears: a thread that waits on the user (a question, an approval, or any attention that is not a finished turn) keeps its dot. gxserver decides which threads qualify because only it knows why a session is in attention. Since 2026-12-26 the same holds for the subworkers of any chat: finished ones are folded away, so nothing else could clear the dot they put on its row (CDXC:SubworkerSessions 2026-12-26 in server/src/agents/subworker_links/seen.rs).
 pub(crate) fn acknowledge_coordinator_threads(
     state: &AppState,
     params: &Map<String, Value>,
@@ -72,17 +81,8 @@ pub(crate) fn acknowledge_coordinator_threads(
     let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
     let threads = finished_unseen_threads(&db, &repository, &(project_id, session_id))?;
     drop(db);
-    for (project_id, session_id) in &threads {
-        let mut params = Map::new();
-        params.insert("projectId".to_string(), json!(project_id));
-        params.insert("sessionId".to_string(), json!(session_id));
-        params.insert("event".to_string(), json!("acknowledge"));
-        let _ = crate::server::dispatch_agent_http_blocking(
-            state,
-            "/api/updateAgentActivity".to_string(),
-            format!("coordinator-seen-{}", uuid::Uuid::new_v4()),
-            params,
-        );
+    for thread in &threads {
+        mark_finished_turn_seen(state, thread);
     }
     Ok(json!({
         "ok": true,
@@ -91,6 +91,20 @@ pub(crate) fn acknowledge_coordinator_threads(
             .map(|(project_id, session_id)| json!({ "projectId": project_id, "sessionId": session_id }))
             .collect::<Vec<_>>(),
     }))
+}
+
+/// Acknowledges one session the way a click on its row would. Runs on the blocking pool.
+pub(crate) fn mark_finished_turn_seen(state: &AppState, (project_id, session_id): &SessionKey) {
+    let mut params = Map::new();
+    params.insert("projectId".to_string(), json!(project_id));
+    params.insert("sessionId".to_string(), json!(session_id));
+    params.insert("event".to_string(), json!("acknowledge"));
+    let _ = crate::server::dispatch_agent_http_blocking(
+        state,
+        "/api/updateAgentActivity".to_string(),
+        format!("coordinator-seen-{}", uuid::Uuid::new_v4()),
+        params,
+    );
 }
 
 #[cfg(test)]

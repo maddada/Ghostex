@@ -30,7 +30,7 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
-use ghostex_gx_protocol::{PresentationSession, SessionActivity};
+use ghostex_gx_protocol::{AttentionKind, PresentationSession, SessionActivity};
 
 use crate::change::ChangeSummary;
 use crate::core::{Effect, Output};
@@ -367,6 +367,7 @@ pub(crate) fn acknowledge(
     let Some(session) = effective(store, key) else {
         return;
     };
+    acknowledge_remote_subworkers(tracker, store, &session, now_ms, output);
     if has_finished_thread(store, key, &session) {
         output.effects.push(Effect::AcknowledgeCoordinatorThreads {
             session: key.clone(),
@@ -394,7 +395,67 @@ pub(crate) fn acknowledge(
     complete(tracker, store, key, entered, now_ms, output);
 }
 
-/// Whether the session is an orchestrator with a thread under it (at any depth) that may hold a
+/// The session `session` nests under: a thread's coordinator, or the session that opened a
+/// subworker. A session merely linked to a lead keeps its own row and dot, so it has none here.
+fn parent_ids(session: &PresentationSession) -> (Option<&str>, Option<&str>) {
+    let coordinator = (
+        session.coordinator_project_id.as_deref(),
+        session.coordinator_session_id.as_deref(),
+    );
+    if coordinator.1.is_some() || !session.is_subworker {
+        return coordinator;
+    }
+    (
+        session.lead_project_id.as_deref(),
+        session.lead_session_id.as_deref(),
+    )
+}
+
+/// The subworkers `session` opened on other computers whose finished turn is unseen.
+fn unseen_remote_subworkers(
+    store: &PresentationStore,
+    session: &PresentationSession,
+) -> Vec<SessionKey> {
+    session
+        .coordinator_remote_threads
+        .iter()
+        .flatten()
+        .filter(|thread| thread.is_subworker)
+        .filter_map(|thread| {
+            let key = SessionKey {
+                machine: store.machine_for_server_session(
+                    &thread.server_id,
+                    &thread.project_id,
+                    &thread.session_id,
+                )?,
+                project_id: thread.project_id.clone(),
+                session_id: thread.session_id.clone(),
+            };
+            let row = effective(store, &key)?;
+            let needs_input = row
+                .attention
+                .as_ref()
+                .is_some_and(|attention| attention.kind == Some(AttentionKind::NeedsInput));
+            (is_finished_unseen(&row) && !needs_input).then_some(key)
+        })
+        .collect()
+}
+
+/// Viewing a session marks the finished turns of its subworkers on other computers seen, each on
+/// its own computer: the session's computer only knows the ones that run there.
+fn acknowledge_remote_subworkers(
+    tracker: &mut AttentionTracker,
+    store: &mut PresentationStore,
+    session: &PresentationSession,
+    now_ms: u64,
+    output: &mut Output,
+) {
+    for key in unseen_remote_subworkers(store, session) {
+        complete(tracker, store, &key, None, now_ms, output);
+    }
+}
+
+/// Whether the session is an orchestrator, or a chat that opened subworkers, with one under it (at any depth) that may hold a
 /// finished turn the user has not seen (`is_finished_unseen`). gxserver decides
 /// which of them really finished (`/api/acknowledgeCoordinatorThreads`), since only it knows why a
 /// session is in attention.
@@ -405,7 +466,7 @@ fn has_finished_thread(
     key: &SessionKey,
     session: &PresentationSession,
 ) -> bool {
-    if session.coordinator_role.as_deref() != Some("coordinator") {
+    if session.coordinator_role.as_deref() != Some("coordinator") && !session.is_lead {
         return false;
     }
     let (Some(machine), Some(loaded)) = (store.machine(&key.machine), store.loaded(&key.machine))
@@ -417,8 +478,7 @@ fn has_finished_thread(
     let mut pending = vec![(key.project_id.clone(), key.session_id.clone())];
     while let Some(parent) = pending.pop() {
         for thread in loaded.server_sessions().filter(|thread| {
-            thread.coordinator_project_id.as_deref() == Some(parent.0.as_str())
-                && thread.coordinator_session_id.as_deref() == Some(parent.1.as_str())
+            parent_ids(thread) == (Some(parent.0.as_str()), Some(parent.1.as_str()))
         }) {
             let thread_key = (thread.project_id.clone(), thread.session_id.clone());
             if !parents.insert(thread_key.clone()) {
@@ -481,16 +541,20 @@ fn is_finished_unseen(thread: &PresentationSession) -> bool {
         && thread.coordinator_thread_state.as_deref() != Some("waiting")
 }
 
-/// Whether `session` is a thread of `coordinator`, directly or through its threads.
+/// Whether `session` is a thread or subworker of `coordinator`, directly or through its threads.
 fn is_under(
     machine: &crate::presentation_store::MachinePresentation,
     session: &PresentationSession,
     coordinator: &SessionKey,
 ) -> bool {
-    let mut parent = (
-        session.coordinator_project_id.clone(),
-        session.coordinator_session_id.clone(),
-    );
+    let owned = |session: &PresentationSession| {
+        let (project_id, session_id) = parent_ids(session);
+        (
+            project_id.map(str::to_string),
+            session_id.map(str::to_string),
+        )
+    };
+    let mut parent = owned(session);
     // Bounded, so a cycle (two orchestrators that are each other's thread) ends.
     for _ in 0..16 {
         let (Some(project_id), Some(session_id)) = parent else {
@@ -502,10 +566,7 @@ fn is_under(
         let Some(next) = machine.effective_session(&project_id, &session_id) else {
             return false;
         };
-        parent = (
-            next.coordinator_project_id.clone(),
-            next.coordinator_session_id.clone(),
-        );
+        parent = owned(&next);
     }
     false
 }

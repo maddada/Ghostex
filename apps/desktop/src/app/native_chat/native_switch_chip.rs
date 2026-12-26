@@ -82,6 +82,17 @@ impl NativeChatView {
             format!("Hide Switch to Native for {agent_name}")
         };
 
+        let shown_label = self.band_label(
+            super::pills_strip::SQUEEZE_CHIPS,
+            &label,
+            FontWeight::MEDIUM,
+            12.5,
+            p,
+            cx,
+        );
+        // Without its label a tooltip names it.
+        let unnamed = shown_label.is_none() && !queued;
+
         Some(
             div()
                 .id("chat-native-switch-chip")
@@ -112,6 +123,11 @@ impl NativeChatView {
                         crate::app::screenshot_mode::tooltip(tooltip_text.clone()).build(window, cx)
                     })
                 })
+                .when(unnamed, |chip| {
+                    chip.tooltip(move |window, cx| {
+                        crate::app::screenshot_mode::tooltip(label.clone()).build(window, cx)
+                    })
+                })
                 .child(
                     svg()
                         .path(icon_path)
@@ -119,7 +135,7 @@ impl NativeChatView {
                         .flex_shrink_0()
                         .text_color(p.foreground.opacity(0.9)),
                 )
-                .child(label)
+                .children(shown_label)
                 .when(queued, |chip| {
                     chip.child(
                         svg()
