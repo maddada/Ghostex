@@ -145,6 +145,7 @@ pub(super) fn page_state(record: &Value) -> Option<Value> {
     Some(json!({
         "answers": shown["answers"],
         "answeredAt": shown["answeredAt"],
+        "atMs": kept["atMs"],
         "reached": known.is_some(),
         "moved": shown["from"].is_string(),
     }))
