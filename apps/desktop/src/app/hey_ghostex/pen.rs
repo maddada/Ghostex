@@ -186,9 +186,13 @@ impl GhostexGpuiApp {
             .filter_map(|entry| entry.window)
             .collect();
         self.show_hey_ghostex_card(cx);
-        cx.spawn(async move |_, cx| {
+        cx.spawn(async move |this, cx| {
             cx.background_executor().timer(CARD_OPENS).await;
-            cx.update(|cx| windows.into_iter().for_each(|window| window.close(cx)));
+            let _ = this.update(cx, |app, cx| {
+                windows.into_iter().for_each(|window| window.close(cx));
+                // Change was clicked in one of them, and it takes the keyboard along.
+                app.keep_hey_ghostex_keyboard(cx);
+            });
         })
         .detach();
     }

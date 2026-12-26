@@ -313,6 +313,7 @@ impl GhostexGpuiApp {
         };
         self.listen_for_hey_ghostex_choice();
         self.show_hey_ghostex_card(cx);
+        self.keep_hey_ghostex_keyboard(cx);
         let small = cx.background_executor().spawn(async move {
             pictures
                 .into_iter()

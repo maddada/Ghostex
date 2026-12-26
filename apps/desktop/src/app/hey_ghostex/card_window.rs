@@ -134,6 +134,14 @@ impl GhostexGpuiApp {
         });
     }
 
+    /// The card shows something else or moved: the keyboard it was given stays with it.
+    pub(super) fn keep_hey_ghostex_keyboard(&mut self, cx: &mut Context<Self>) {
+        let talk = self.hey_ghostex.talk.as_ref();
+        if talk.is_some_and(|talk| talk.window.keyboard) {
+            self.give_hey_ghostex_keyboard(cx);
+        }
+    }
+
     fn hey_ghostex_key(&mut self, key: &str, cx: &mut Context<Self>) {
         let Some(talk) = self.hey_ghostex.talk.as_mut() else {
             return;
