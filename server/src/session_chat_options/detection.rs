@@ -438,34 +438,6 @@ fn acp_terminal_notice(
         }
     }
 
-    if let Some(ext_url) = acp_state
-        .and_then(|s| s.get("externalFormUrl"))
-        .and_then(Value::as_str)
-    {
-        let detail = if ext_url.trim().is_empty() {
-            "This form includes an external sign-in step. Switch to Terminal to finish it."
-                .to_string()
-        } else {
-            format!(
-                "It includes a sign-in step: open {}, then switch to Terminal to finish the form.",
-                ext_url.trim()
-            )
-        };
-        return Some(
-            SessionChatTerminalNotice::new(
-                crate::session_chat_notice::SESSION_CHAT_NOTICE_AGENT_ERROR,
-                SessionChatTerminalNoticeSeverity::Warning,
-                SessionChatTerminalNoticeSource::Watchdog,
-                "Complete this OpenCode form",
-            )
-            .with_detail(detail)
-            .with_actions(vec![SessionChatTerminalNoticeAction::switch_to_terminal(
-                "Switch to Terminal",
-            )])
-            .with_input_blocking(false),
-        );
-    }
-
     // What the Native host kept from the agent's own notifications (driver_codex_notices.rs),
     // the first one it lists.
     if let Some(note) = acp_state
