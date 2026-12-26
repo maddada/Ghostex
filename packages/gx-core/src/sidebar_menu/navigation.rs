@@ -3,6 +3,8 @@
 //! Ported from the TypeScript sidebar page (frozen in the deleted
 //! `tooling/gx-core/sidebar-page-frozen/navigation.ts`; see git history).
 
+use ghostex_gx_protocol::coordinator_icon::COORDINATOR_ICON;
+
 use crate::app_lifecycle::APP_LIFECYCLE_ACTIONS;
 use crate::sidebar_actions::{
     GROUP_SESSIONS_BY_TAGS_ACTION, GROUP_WORKING_SESSIONS_ACTION,
@@ -534,7 +536,7 @@ pub fn new_session_menu(settings: &SidebarSettings) -> Vec<MenuItem> {
             MenuCommand::command(message::create_session()),
         )
         .with_hotkey("createSession"),
-        intent("Coordinator", "coordinator-crown", NEW_COORDINATOR_ACTION),
+        intent("Coordinator", COORDINATOR_ICON, NEW_COORDINATOR_ACTION),
     ];
     if !settings.browser_view_tab_hidden {
         rows.push(

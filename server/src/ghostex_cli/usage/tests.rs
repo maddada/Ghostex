@@ -22,27 +22,35 @@ fn usage_contains_expected_sections_and_tab_indented_usage_lines() {
     assert!(text.starts_with("Ghostex CLI - manage running Ghostex terminal sessions\n"));
     assert!(text.contains("\n\t  ghostex\n\t  gx\n\t  ghostex <path...>\n"));
     for section in [
-        "\nCommands:\n",
-        "\nWorkspace:\n",
-        "\nAutomations:\n",
-        "\nInput:\n",
-        "\nUI:\n",
-        "\nServer:\n",
-        "\nEvidence:\n",
+        "\nSettings & Features:\n",
+        "\nDocs & Guides:\n",
+        "\nSessions & Agents:\n",
+        "\nCoordinators & Board:\n",
+        "\nComputers & Remote:\n",
+        "\nVisuals & Browser:\n",
         "\nSelectors:\n",
-        "\nSessions:\n",
-        "\nAttach:\n",
         "\nGlobal flags:\n",
     ] {
         assert!(text.contains(section), "missing section {section:?}");
     }
     assert!(text.contains("automations --help"));
-    assert!(text.contains("cli --help"));
     assert!(!text.contains("tui"));
     assert!(text.contains("no subcommand launches or activates the Ghostex desktop app"));
     assert!(!text.contains("gx 2"));
-    assert!(text.contains("automation-mark-run-read --run-id id --path path"));
-    assert!(text.ends_with("  -h, --help            Show this help\n"));
+    assert!(!text.contains("client-hello"));
+    assert!(!text.contains("session-chat-rpc"));
+    assert!(!text.contains("hold-sessions-awake"));
+    assert!(!text.contains("paired-device-seen"));
+    assert!(text.contains("--help --all"));
+
+    let full = usage_all();
+    assert!(full.contains("client-hello"));
+    assert!(full.contains("session-chat-rpc"));
+    assert!(full.contains("hold-sessions-awake"));
+    assert!(full.contains("paired-device-seen"));
+    assert!(full.contains("automation-mark-run-read --run-id id --path path"));
+    assert!(command_usage("client-hello").contains("client-hello --client mobile"));
+    assert!(command_usage("hold-sessions-awake").contains("hold-sessions-awake --sessions-json"));
 }
 
 #[test]

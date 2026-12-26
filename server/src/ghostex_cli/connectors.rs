@@ -304,15 +304,10 @@ fn cli_command(
     }
 }
 
-/// The `connectors` lines of `ghostex --help`, so an agent asked to set up a connector finds
+/// The `connectors` lines of the CLI catalog, so an agent asked to set up a connector finds
 /// every verb from `ghostex connectors help`.
 fn print_help() {
-    let lines: Vec<String> = super::usage::usage()
-        .lines()
-        .filter(|line| line.trim_start().starts_with("connectors"))
-        .map(str::to_string)
-        .collect();
-    println!("{}", lines.join("\n"));
+    println!("{}", super::usage::connectors_help_rows().join("\n"));
     println!(
         "\nFor workspace commands, --workspace name|id selects a workspace. The default is the chat’s own workspace or Personal outside a chat. Executor setup applies to every workspace on the selected computer. See ghostex connectors guide for details."
     );
