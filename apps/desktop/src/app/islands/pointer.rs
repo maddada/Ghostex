@@ -287,6 +287,9 @@ impl IslandsStage {
                 true
             }
             Hit::Gap(_) => true,
+            // A tab closes on it, also in an island that is only partly in view, and nothing comes
+            // forward first.
+            Hit::Island { bar: true, .. } if event.button == MouseButton::Middle => false,
             Hit::Island { tile, .. } => {
                 let focused = |stage: &Self| stage.scene.focused().map(|tile| tile.id);
                 let before = focused(self);

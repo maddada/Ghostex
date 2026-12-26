@@ -3,9 +3,9 @@
 
 use ghostex_islands_core::{Action, DragSource, Tile};
 use gpui::{
-    AnyElement, Context, InteractiveElement as _, IntoElement as _, MouseButton, MouseDownEvent,
-    ParentElement as _, Role, StatefulInteractiveElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _, px,
+    AnyElement, ClickEvent, Context, InteractiveElement as _, IntoElement as _, MouseButton,
+    MouseDownEvent, ParentElement as _, Role, StatefulInteractiveElement as _, Styled as _, Window,
+    div, prelude::FluentBuilder as _, px,
 };
 
 use super::bar::{DOT, RADIUS, SPEAKER, TEXT, button, dot, face_icon, sound, text_width, title};
@@ -99,6 +99,9 @@ impl IslandsStage {
     }
 
     /// `title` is the room for it, if there is any, and how wide all of it would be.
+    ///
+    /// CDXC:Workarea 2026-12-26 DECISION:
+    /// User: "pls make middle click on a tab always close it". So in every tab row of the app a middle click anywhere on a tab does what its own Close does, also on one too narrow for a close button and on a pinned one, which until then closed from its menu only.
     fn tab(
         &self,
         tile: &Tile,
@@ -169,6 +172,13 @@ impl IslandsStage {
                     stage.show_menu(DragSource::Tab(island, i), event.position, window, cx);
                 }),
             )
+            .on_aux_click(cx.listener(move |_, event: &ClickEvent, window, cx| {
+                if event.is_middle_click() {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                    cx.emit(CloseAsked(Action::CloseTab(island, i)));
+                }
+            }))
             .tooltip(move |window, cx| titlebar_tooltip(tip.clone(), window, cx))
             .children(face_icon(face, ICON))
             .children(room.map(|_| title(face, TEXT).flex_1()))
