@@ -33,6 +33,10 @@ const READ_AGAIN_AFTER: Duration = Duration::from_secs(30);
 const WATCH_EVERY: Duration = Duration::from_secs(2);
 /// A tick waits up to 12 seconds for the other computer (server/src/accounts/long_token/send.rs).
 const TIMEOUT: Duration = Duration::from_secs(40);
+/// CDXC:AgentProviders 2026-12-27 WHY:
+/// The next step's button takes the place of the one just pressed ("End token…" becomes "End token",
+/// "Make a token" becomes "Cancel"), so without this a double-click ended a token unasked.
+const DOUBLE_CLICK: Duration = Duration::from_millis(500);
 
 #[derive(Default)]
 pub(crate) struct LongTokens {
@@ -44,6 +48,8 @@ pub(crate) struct LongTokens {
     watching: bool,
     /// The account whose End token waits for its second click.
     ending: Option<String>,
+    /// The last press on a token's buttons.
+    pressed_at: Option<Instant>,
     /// Why the last change didn't work, and on which account.
     failed: Option<(String, String)>,
 }
@@ -105,6 +111,12 @@ impl AccountsTab {
             cx,
         );
         cx.notify();
+    }
+
+    /// This press is the second half of a double-click on a button that has changed since.
+    fn token_double_click(&mut self) -> bool {
+        let last = self.long_tokens.pressed_at.replace(Instant::now());
+        last.is_some_and(|at| at.elapsed() < DOUBLE_CLICK)
     }
 
     /// The preview binary's `accounts-token-ending`.
@@ -312,7 +324,11 @@ impl AccountsTab {
                 SizedButtonSize::Sm,
                 busy,
                 None,
-                move |page: &mut Self, _window, cx| press(page, cx),
+                move |page: &mut Self, _window, cx| {
+                    if !page.token_double_click() {
+                        press(page, cx)
+                    }
+                },
                 cx,
             ));
         };
