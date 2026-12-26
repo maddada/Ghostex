@@ -37,7 +37,7 @@ pub struct CoordinatorRelease {
 /// stop updating coordinator v1 fully and act as if they are deprecated for now. We only keep
 /// code about migrating from them to coordinator v2, nothing else".
 /// Frozen at 1.4: do not add new v1 releases or edit `playbook_v1.md` / `playbook_chapters_v1.md`;
-/// `version_upgrades.rs` and `playbook.rs` no longer wake or push instruction updates to v1.
+/// `version_upgrades.rs` and `playbook/` no longer wake or push instruction updates to v1.
 pub const V1_RELEASES: &[CoordinatorRelease] = &[
     CoordinatorRelease {
         version: "1.0",

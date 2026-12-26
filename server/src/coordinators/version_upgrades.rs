@@ -3,7 +3,7 @@
 //! user's decision and the notes).
 //!
 //! CDXC:Coordinators 2026-12-07 WHY:
-//! Before versions, a coordinator only learned of new instructions from the "playbook changed" line added under the next message someone sent it (playbook.rs `playbook_update_note`), and v1 was frozen on purpose, so fixes reached old coordinators late or never. The note goes out from the supervisor tick (server/coordinator_runtime/) once the coordinator is running and idle, the same delivery a thread report uses; a sleeping coordinator is not woken for it and gets it once it is awake and idle.
+//! Before versions, a coordinator only learned of new instructions from the "playbook changed" line added under the next message someone sent it (playbook/guide_reads.rs `playbook_update_note`), and v1 was frozen on purpose, so fixes reached old coordinators late or never. The note goes out from the supervisor tick (server/coordinator_runtime/) once the coordinator is running and idle, the same delivery a thread report uses; a sleeping coordinator is not woken for it and gets it once it is awake and idle.
 //!
 //! CDXC:Coordinators 2026-12-09 DECISION:
 //! User (W187): "make sure that all of the updates that I'm telling you to implement in the
@@ -15,7 +15,7 @@
 //! got modified get sent to the agent as per every update (to inform them of what changed in the
 //! Coordinator V2 playbook). We should do this, and also later, whenever the context compacts or
 //! whatever, when they request the playbook, they should get the newer one."
-//! Four gaps fixed here and in `playbook.rs` / `session_chat_queue_runtime/send.rs`:
+//! Four gaps fixed here and in `playbook/` / `session_chat_queue_runtime/send.rs`:
 //! 1. Never skip sending the version note just because `guide_read_is_current` is true: chapter-only
 //!    releases (such as 2.13 and 2.15, which edited `playbook_chapters.md` without touching
 //!    `playbook.md`) left the core guide digest unchanged and were previously silently skipped.
@@ -27,7 +27,7 @@
 //!    version-upgrade message itself (`send.rs`). Once delivered, `record_shipped_guide_read` also
 //!    advances `coordinatorGuideReads` when the user's overrides/reply-format suffix did not change.
 //! 4. Reading the full current guide via `ghostex coordinator guide` (e.g. after compaction)
-//!    immediately advances `coordinatorV2Rollout.releases` to the newest release (`playbook.rs`).
+//!    immediately advances `coordinatorV2Rollout.releases` to the newest release (`playbook/`).
 
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex, OnceLock};
