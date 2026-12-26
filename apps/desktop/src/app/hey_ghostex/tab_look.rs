@@ -129,6 +129,7 @@ pub(super) struct TabView {
     /// The pill as the system knows it: what it blurs, and what takes clicks.
     blurred: Vec<(Bounds<Pixels>, Pixels)>,
     clicked: Option<Bounds<Pixels>>,
+    drawn: Option<Bounds<Pixels>>,
     see_through: bool,
     _observe: Subscription,
 }
@@ -143,13 +144,24 @@ impl TabView {
             background: WindowBackgroundAppearance::Transparent,
             blurred: Vec::new(),
             clicked: None,
+            drawn: None,
             see_through: own_window::see_through_windows(),
         }
     }
 
     /// The system blurs behind the pill and nowhere else in its window (as the capture button's
     /// `sync_glass`). Linux has the picture (`Tab::glass`).
+    ///
+    /// CDXC:HeyGhostex 2026-12-27 WHY: macOS shows a new blur region a frame before the pill drawn with it, a pale patch beside a pill that opens. So there the blur never gets bigger than the pill of the frame before.
     fn blur(&mut self, pill: Bounds<Pixels>, on_left: bool, window: &Window) {
+        let before = self.drawn.replace(pill).unwrap_or(pill);
+        let pill =
+            if cfg!(target_os = "macos") && before != pill && pill.intersect(&before) == before {
+                window.request_animation_frame();
+                before
+            } else {
+                pill
+            };
         let glass = window_glass_active() && !cfg!(target_os = "linux");
         // Windows cuts the window to it, so there it also says what takes clicks.
         if glass || cfg!(target_os = "windows") {
