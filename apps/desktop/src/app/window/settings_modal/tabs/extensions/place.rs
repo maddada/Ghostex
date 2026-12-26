@@ -10,7 +10,7 @@ use super::super::super::fields::{
     SettingsPage, SizedButtonSize, SizedButtonVariant, settings_sized_button,
 };
 use super::super::super::palette::SettingsPalette;
-use super::super::super::store::SettingsModalCommand;
+use super::super::super::model::SettingsModalCommand;
 
 /// An installed extension's line: the menu's Extensions lists every one that is on.
 pub(crate) const INSTALLED_PLACE_LINE: &str = "Also under Extensions in the rail's ⋯ menu.";
