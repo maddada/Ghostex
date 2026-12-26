@@ -193,7 +193,7 @@ pub(super) fn pill_icon(id: &str) -> &'static str {
         return super::minimized_pages::PAGE_ICON;
     }
     match id {
-        CONTROL_PANEL => "titlebar/coordinator-crown.svg",
+        CONTROL_PANEL => ghostex_gx_core::protocol::coordinator_icon::COORDINATOR_ICON_PATH,
         "threads" => "titlebar/users-group.svg",
         super::coordinator_board::BOARD_MENU => "titlebar/layout-board-split.svg",
         ghostex_gx_chat_core::extras::coordinator_board::BLOCKED_PILL => {
