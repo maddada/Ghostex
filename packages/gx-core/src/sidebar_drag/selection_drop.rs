@@ -229,6 +229,19 @@ pub fn plan_selection_drop(
         landing.before_session_id = next[from..].iter().find(drawn).cloned();
     }
 
+    // Each back at a place of its own in the section: no one line is right for all.
+    let spots = || drops().filter_map(|drop| drop.landing.as_ref());
+    if let (Order::None, Some(landing)) = (&order, &mut landing) {
+        let same = |other: &DropLanding| {
+            other.after_session_id == landing.after_session_id
+                && other.before_session_id == landing.before_session_id
+        };
+        if !spots().all(same) {
+            landing.after_session_id = None;
+            landing.before_session_id = None;
+        }
+    }
+
     let places: Vec<&SessionPlace> = rows
         .iter()
         .filter_map(|(_, _, drop)| drop.as_ref()?.place.as_ref())
