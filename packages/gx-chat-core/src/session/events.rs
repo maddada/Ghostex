@@ -920,6 +920,13 @@ fn light_seed_settled(
     {
         crate::extras::saved_copy::confirmed(state);
     }
+    if read.epoch == 0 && !state.messages.position.frame_arrived {
+        state.core.timers.arm(
+            crate::session::constants::TIMER_LIGHT_SEED_FALLBACK,
+            context.now_ms,
+            crate::session::constants::LIGHT_SEED_UNFOLLOWED_GRACE_MS as f64,
+        );
+    }
     let before = FrameIdentity::capture(state);
     let moved = carries_new_agents(read);
     apply_draft_agent_carriage(state, read);
