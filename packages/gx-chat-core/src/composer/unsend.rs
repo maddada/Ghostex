@@ -321,6 +321,9 @@ pub fn intercept(
     if wait.is_none() && state.composer.unsend.waiting.is_empty() && !moves_whole && !asks_where {
         return None;
     }
+    if asks_where {
+        crate::menus::draft_worktree_ask::begin_wait(state, context);
+    }
     let id = match named {
         Some(named) => named.to_string(),
         None if context.random_ids[0] != 0 => context.random_id(0),
@@ -687,6 +690,14 @@ pub fn send_now(
         return Vec::new();
     };
     let now = context.now_millis();
+    // Its time is over and it only waits to know where the chat runs: that wait ends too.
+    if state.composer.unsend.waiting[..=at]
+        .iter()
+        .all(|waiting| waiting.due_ms <= now)
+        && crate::menus::draft_worktree_ask::waits(state)
+    {
+        crate::menus::draft_worktree_ask::end_wait(state);
+    }
     for waiting in &mut state.composer.unsend.waiting[..=at] {
         waiting.due_ms = waiting.due_ms.min(now);
     }

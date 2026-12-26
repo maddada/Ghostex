@@ -7,17 +7,28 @@
 //! project's own folder although the user had picked New worktree. So the choice travels in the
 //! message itself (`worktree` on the send: a repeat of the send carries it too), the message waits
 //! for the read, and a choice the project cannot give brings the message back with the reason.
+//! The wait always ends: a read that failed lets a message go that picked nothing, and one that
+//! picked a place comes back after [`READ_TRIES`] or [`WAIT_MS`]. A read can keep failing where
+//! sends work (a huge repository on a slow drive, a proxy in between).
 //! SEE-ALSO: `draft_worktree.rs` (the tray and the move), `composer/unsend.rs` (where the message
 //! waits), apps/desktop/src/app/native_chat/draft_project_picker.rs (what a host sends).
 
 use serde_json::Value;
 
 use crate::action::UserAction;
+use crate::menus::draft_worktree::DraftWorktreeState;
 use crate::menus::draft_worktree::{
     box_picked, has_sent, is_draft, moving, worktrees, MODE_CLOUD_BOX, MODE_EXISTING, MODE_FOLDER,
     MODE_NEW,
 };
 use crate::state::ChatState;
+use crate::ChatContext;
+
+const WAIT_TIMER: &str = "menus.draftWorktreeWait";
+/// The longest the first message waits for the choices.
+const WAIT_MS: f64 = 30_000.0;
+/// How many failed reads in a row a picked place waits through.
+const READ_TRIES: u32 = 4;
 
 /// Takes the choice a send carries: `worktree: {mode?, baseBranch?, worktreeKey?}`, empty when the
 /// draft moved here and nothing was picked for this project.
@@ -49,6 +60,36 @@ pub fn take(state: &mut ChatState, action: &UserAction) {
         && asks_for_more_than_the_folder(tray.mode.as_deref())
     {
         tray.read_done = false;
+        tray.failed_reads = 0;
+    }
+}
+
+/// Whether a read nobody answered is made again: only for a place that was picked.
+pub(super) fn reads_again(tray: &mut DraftWorktreeState) -> bool {
+    tray.failed_reads += 1;
+    asks_for_more_than_the_folder(tray.mode.as_deref()) && tray.failed_reads < READ_TRIES
+}
+
+/// A message starts to wait here: from now it has [`WAIT_MS`].
+pub fn begin_wait(state: &mut ChatState, context: &ChatContext) {
+    state
+        .core
+        .timers
+        .arm_once(WAIT_TIMER, context.now_ms, WAIT_MS);
+}
+
+/// Ends the wait: what picked nothing goes, and what picked a place comes back ([`refusal`]). An
+/// answer that still arrives is taken.
+pub fn end_wait(state: &mut ChatState) {
+    state.menus.draft_worktree.read_done = true;
+}
+
+pub(super) fn settle(state: &mut ChatState) {
+    if state.core.timer_fired(WAIT_TIMER) && waits(state) {
+        end_wait(state);
+    }
+    if !waits(state) {
+        state.core.timers.cancel(WAIT_TIMER);
     }
 }
 
@@ -80,9 +121,10 @@ pub fn refusal(state: &mut ChatState) -> Option<String> {
         return None;
     }
     let draft = is_draft(state);
+    let maybe_draft = draft || !state.session.agent_fields_known;
     let tray = &mut state.menus.draft_worktree;
     let Some(answer) = tray.answer.as_ref().filter(|_| draft) else {
-        if draft && !tray.unsupported {
+        if maybe_draft && !tray.unsupported {
             return Some("Couldn't read this project's branches. Send again to retry.".to_string());
         }
         tray.mode = None;

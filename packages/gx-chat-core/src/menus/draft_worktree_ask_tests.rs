@@ -124,6 +124,12 @@ impl Host {
         self.drive(Event::Action(Box::new(action)));
     }
 
+    fn send_now(&mut self) {
+        let action: UserAction =
+            serde_json::from_value(json!({ "type": "sendWaitingNow" })).expect("the action parses");
+        self.drive(Event::Action(Box::new(action)));
+    }
+
     fn answer(&mut self, outcome: RpcOutcome) {
         let request_id = self.reads.remove(0);
         self.drive(Event::RpcSettled {
@@ -273,4 +279,72 @@ fn a_read_that_fails_never_starts_in_the_folder() {
     host.project(git("folder"));
     assert_eq!(host.starts.len(), 1);
     assert!(host.delivered.is_empty());
+}
+
+#[test]
+fn the_wait_for_a_read_that_keeps_failing_ends() {
+    // Nothing picked: the first failed read lets the message go.
+    let mut host = Host::moved();
+    host.send("bake", "s1", json!({}));
+    host.fails(None);
+    assert_eq!(host.delivered.len(), 1);
+
+    // New worktree: after a few tries it comes back, and the next Send tries again.
+    let mut host = Host::moved();
+    host.send("bake", "s1", json!({ "mode": "newWorktree" }));
+    let mut tries = 0;
+    while host.returned.is_empty() {
+        tries += 1;
+        assert!(tries < 10, "it never came back");
+        host.fails(None);
+        host.wait(2_500.0);
+    }
+    assert!(tries > 1 && host.starts.is_empty() && host.delivered.is_empty());
+    host.send("bake", "s2", Value::Null);
+    host.project(git("folder"));
+    assert_eq!(host.starts.len(), 1);
+}
+
+#[test]
+fn the_wait_for_a_read_nobody_answers_ends() {
+    let mut host = Host::moved();
+    host.send("bake", "s1", json!({ "mode": "newWorktree" }));
+    host.wait(29_000.0);
+    assert!(host.nothing_went());
+    host.wait(2_000.0);
+    assert_eq!(host.returned, vec!["bake"]);
+    assert!(host.starts.is_empty() && host.delivered.is_empty());
+
+    let mut host = Host::moved();
+    host.send("bake", "s1", json!({}));
+    host.wait(31_000.0);
+    assert_eq!(host.delivered.len(), 1);
+}
+
+#[test]
+fn send_now_ends_the_wait() {
+    for (worktree, returned, delivered) in
+        [(json!({}), 0, 1), (json!({ "mode": "newWorktree" }), 1, 0)]
+    {
+        let mut host = Host::moved();
+        host.send_with("bake", "s1", worktree, 5_000);
+        host.wait(6_000.0);
+        assert!(host.nothing_went());
+        host.send_now();
+        assert_eq!(
+            (host.returned.len(), host.delivered.len()),
+            (returned, delivered)
+        );
+        assert!(host.starts.is_empty());
+    }
+}
+
+#[test]
+fn an_older_gxserver_without_worktrees_lets_the_next_send_go() {
+    let mut host = Host::moved();
+    host.send("bake", "s1", json!({ "mode": "newWorktree" }));
+    host.fails(Some("notFound"));
+    assert_eq!(host.returned, vec!["bake"]);
+    host.send("bake", "s2", Value::Null);
+    assert_eq!(host.delivered.len(), 1);
 }

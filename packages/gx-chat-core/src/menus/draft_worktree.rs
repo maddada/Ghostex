@@ -64,6 +64,8 @@ pub struct DraftWorktreeState {
     pub moved_here: bool,
     /// This gxserver has no worktree choices to read.
     pub unsupported: bool,
+    /// How many reads in a row failed while the message waits for a place that was picked.
+    pub failed_reads: u32,
     /// The move's own calls in flight: its start, then its progress reads.
     pub start_request: Option<u64>,
     pub poll_request: Option<u64>,
@@ -413,9 +415,13 @@ pub fn settle(state: &mut ChatState, event: &Event, context: &ChatContext) -> Ve
             tray.read_done = true;
             // An older gxserver without the endpoint leaves no answer, so no tray.
             match outcome.as_ref() {
-                RpcOutcome::Ok { result } => tray.answer = Some(result.clone()),
+                RpcOutcome::Ok { result } => {
+                    tray.answer = Some(result.clone());
+                    tray.failed_reads = 0;
+                }
                 RpcOutcome::Err { code, .. }
-                    if crate::session::reads::is_unreachable(code.as_deref()) =>
+                    if crate::session::reads::is_unreachable(code.as_deref())
+                        && crate::menus::draft_worktree_ask::reads_again(tray) =>
                 {
                     tray.read_done = false;
                     state
@@ -426,7 +432,12 @@ pub fn settle(state: &mut ChatState, event: &Event, context: &ChatContext) -> Ve
                 RpcOutcome::Err { code, .. } => {
                     tray.unsupported = matches!(
                         code.as_deref(),
-                        Some("unknownEndpoint" | "unsupportedOperation" | "unsupportedClient")
+                        Some(
+                            "notFound"
+                                | "unknownEndpoint"
+                                | "unsupportedOperation"
+                                | "unsupportedClient"
+                        )
                     );
                 }
             }
@@ -458,6 +469,7 @@ pub fn settle(state: &mut ChatState, event: &Event, context: &ChatContext) -> Ve
             params: Box::new(json!({ "light": true })),
         });
     }
+    crate::menus::draft_worktree_ask::settle(state);
     effects.extend(observe(state));
     effects
 }
