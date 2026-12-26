@@ -107,7 +107,7 @@ pub(super) fn item_menu(
     let done = |rows: Vec<Value>| {
         let rows = headed(rows);
         if page_on_screen && on_this_client(PageAction::Reload) {
-            add_reload(rows)
+            add_page_on_screen_rows(rows)
         } else {
             rows
         }
@@ -288,27 +288,33 @@ fn page_rows(entries: &[Value], session: &SessionKey, row: &Value) -> Vec<Value>
         .collect()
 }
 
-/// Puts Reload last under More, as the open page's own menu has it (`page_menu::more`).
-fn add_reload(mut rows: Vec<Value>) -> Vec<Value> {
-    let action = PageAction::Reload;
-    let more = (rows.iter_mut()).find(|row| row["label"] == PageAction::More.label());
-    if let Some(more) = more.and_then(|more| more["children"].as_array_mut()) {
-        more.push(json!({
+/// Puts Export as PDF and Reload under More where the open page's own menu has them
+/// (`page_menu::more`).
+fn add_page_on_screen_rows(mut rows: Vec<Value>) -> Vec<Value> {
+    let entry = |action: PageAction, op: &str| {
+        json!({
             "label": action.label(),
             "iconPath": action.icon(),
             "tooltip": action.hint(),
-            "command": { "type": "inboxMenu", "op": "reloadPage" },
-        }));
+            "command": { "type": "inboxMenu", "op": op },
+        })
+    };
+    let more = (rows.iter_mut()).find(|row| row["label"] == PageAction::More.label());
+    if let Some(more) = more.and_then(|more| more["children"].as_array_mut()) {
+        let export = (more.iter()).position(|row| row["label"] == PageAction::Export.label());
+        let at = export.map_or(more.len(), |at| at + 1);
+        more.insert(at, entry(PageAction::ExportPdf, "exportPagePdf"));
+        more.push(entry(PageAction::Reload, "reloadPage"));
     }
     rows
 }
 
-/// Share link, Import answers and Reload need the app.
+/// Share link, Import answers, Export as PDF and Reload need the app.
 pub(crate) fn on_this_client(action: PageAction) -> bool {
     !cfg!(ghostex_web)
         || !matches!(
             action,
-            PageAction::ShareLink | PageAction::Import | PageAction::Reload
+            PageAction::ShareLink | PageAction::Import | PageAction::ExportPdf | PageAction::Reload
         )
 }
 
@@ -620,6 +626,14 @@ impl GhostexGpuiApp {
                 let inbox = self.islands_inbox().or(self.inbox_takeover.as_ref());
                 if let Some(inbox) = inbox.cloned() {
                     inbox.update(cx, |inbox, cx| inbox.reload_live_page(cx));
+                }
+            }
+            #[cfg(not(ghostex_web))]
+            "exportPagePdf" => {
+                let inbox = self.islands_inbox().or(self.inbox_takeover.as_ref());
+                if let Some(surface) = inbox.and_then(|inbox| inbox.read(cx).live_page_on_screen())
+                {
+                    self.export_page_as_pdf(surface, cx);
                 }
             }
             "restore" => self.inbox_run_restore(text(command, "key"), cx),

@@ -402,6 +402,11 @@ impl GpuiVisualPageModalWindow {
                 let url = self.url[..end].trim_end_matches('/').to_string();
                 (self.host)(VisualPageModalCommand::ExportPage { url }, cx);
             }
+            PageAction::ExportPdf => {
+                if let Some(surface) = self.surface.clone() {
+                    (self.host)(VisualPageModalCommand::ExportPdf { surface }, cx);
+                }
+            }
             PageAction::OpenInBrowser => {
                 let url = self.url.clone();
                 (self.host)(VisualPageModalCommand::OpenInBrowser { url }, cx);
