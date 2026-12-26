@@ -69,12 +69,25 @@ pub fn plan_selection_drop(
     commands: &[Value],
     now_ms: u64,
 ) -> Option<SelectionDrop> {
+    // A coordinator's threads have an order of their own under it, which only a selection of
+    // nothing else changes.
+    let coordinator_of = |id: &str| {
+        let (_, row) = model.group_of_row(id)?;
+        let parent = row.coordinator_parent.as_ref();
+        parent.filter(|_| row.stays_under_coordinator())
+    };
+    let mut parents = commands
+        .iter()
+        .filter_map(|command| Some(coordinator_of(command.get("sessionId")?.as_str()?)));
+    let first_parent = parents.next().flatten();
+    let siblings = first_parent.is_some() && parents.all(|parent| parent == first_parent);
+    let stays_under = |id: &str| !siblings && coordinator_of(id).is_some();
     let rows: Vec<(&str, &Value, Option<SessionDrop>)> = commands
         .iter()
         .filter_map(|command| {
             let id = command.get("sessionId")?.as_str()?;
             let drop = plan_session_drop(core, inputs, model, command, now_ms);
-            Some((id, command, drop.filter(moves)))
+            Some((id, command, drop.filter(moves).filter(|_| !stays_under(id))))
         })
         .collect();
     let selected: HashSet<&str> = rows.iter().map(|(id, ..)| *id).collect();
@@ -111,7 +124,7 @@ pub fn plan_selection_drop(
         match drop {
             Some(_) => moved.push(id.to_string()),
             // Next to the place already: it still takes its turn in the new order.
-            None if stands_there(id) => {
+            None if stands_there(id) && !stays_under(id) => {
                 if !matches!(order, Order::None) {
                     moved.push(id.to_string());
                 }
