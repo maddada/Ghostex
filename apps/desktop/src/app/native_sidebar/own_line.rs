@@ -13,7 +13,9 @@ use ghostex_gx_core::ProjectTooltip;
 
 use super::appearance::SidebarAppearance;
 use super::model::NativeSidebarGroup;
-use super::project_header::{LaneHeader, PROJECT_HEADER_CHEVRON_GUTTER};
+use super::project_header::{
+    LaneHeader, PROJECT_HEADER_CHEVRON_GUTTER, PROJECT_HEADER_CHEVRON_LEFT,
+};
 use super::threads;
 use crate::GhostexGpuiApp;
 use crate::app::helpers::*;
@@ -124,7 +126,7 @@ fn lane_mark_slot(group_id: &str, scale: f32) -> gpui::Stateful<gpui::Div> {
     div()
         .id(gpui::SharedString::from(format!("lane-crown-{group_id}")))
         .absolute()
-        .left(px(1.0 * scale))
+        .left(px((PROJECT_HEADER_CHEVRON_LEFT - 1.0) * scale))
         .top(px(6.0 * scale))
         .size(px(PROJECT_HEADER_CHEVRON_GUTTER * scale))
         .flex()
