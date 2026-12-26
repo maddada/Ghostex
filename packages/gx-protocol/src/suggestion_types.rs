@@ -55,7 +55,16 @@ pub const SUGGESTION_TYPES: [SuggestionType; 6] = [
     },
 ];
 
-/// The words on a suggestion's buttons (Reply is every card's own).
+/// The words on a suggestion's buttons (Reply is every card's own). Queue it took Do it's place
+/// (CDXC:Coordinators 2026-12-26 in server/src/session_needs_you/suggestion_queue.rs), which stays
+/// for a gxserver from before the queue.
+pub const QUEUE_IT: &str = "Queue it";
+/// What the queue's own line says ([`QUEUE_IT`]), and its two buttons.
+pub const QUEUED: &str = "Queued";
+pub const TAKE_BACK: &str = "Take back";
+pub const SEND_NOW: &str = "Send now";
+pub const QUEUE_HINT: &str =
+    "They go out as one message about a minute after the last one, once the agent isn't busy.";
 pub const DISMISS: &str = "Dismiss";
 pub const LATER: &str = "Later";
 pub const DO_IT: &str = "Do it";

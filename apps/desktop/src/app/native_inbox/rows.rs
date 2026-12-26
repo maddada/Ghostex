@@ -529,6 +529,21 @@ impl InboxPage {
         let answers = row["answers"]
             .as_array()
             .filter(|_| row["multiple"] != true);
+        let queue_it = (answers.into_iter().flatten()).find(|answer| answer["queues"] == true);
+        // Dismiss is in its menu; Reply and the rest of it are on its card.
+        if let Some(queue_it) = queue_it {
+            let row = row.clone();
+            let command = queue_it["command"].clone();
+            let label = text(queue_it, "label").to_string();
+            buttons.push(
+                small_button(id("queue"), None, label, false, p)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.queue(session.clone(), &row, command.clone(), cx)
+                    }))
+                    .into_any_element(),
+            );
+            return buttons;
+        }
         match answers.map(Vec::as_slice) {
             // Few enough to stand on the row: Done.
             Some(few @ [_]) => {

@@ -20,6 +20,8 @@ const MAX_ABOUT_CHARS: usize = 160;
 pub(super) enum Place {
     /// Open in `owner`'s Inbox.
     Card { owner: SessionKey, id: String },
+    /// The user queued it and the agent has not got it yet (suggestion_queue.rs).
+    Queued { owner: SessionKey, id: String },
     /// The user is done with it.
     Done(Handled),
     Work {
@@ -193,7 +195,7 @@ pub(super) fn gather(
     for Holder { key, record } in &holders {
         for note in &record.statuses {
             if !note.is_suggestion()
-                || !note.seen_at.is_empty()
+                || !(note.seen_at.is_empty() || note.is_queued())
                 || (key == target && note.id.eq_ignore_ascii_case(leave_out))
             {
                 continue;
@@ -217,13 +219,27 @@ pub(super) fn gather(
                 at: note.sent_at.clone(),
                 texts,
                 titles,
-                place: Place::Card {
-                    owner: key.clone(),
-                    id: note.id.clone(),
+                place: if note.is_queued() {
+                    Place::Queued {
+                        owner: key.clone(),
+                        id: note.id.clone(),
+                    }
+                } else {
+                    Place::Card {
+                        owner: key.clone(),
+                        id: note.id.clone(),
+                    }
                 },
             });
         }
+        let queued = |id: &str| {
+            (record.statuses.iter())
+                .any(|note| note.is_queued() && note.id.eq_ignore_ascii_case(id))
+        };
         for handled in &record.handled_suggestions {
+            if queued(&handled.id) {
+                continue;
+            }
             let reference = named(key, &handled.id);
             let mut titles = vec![handled.title.clone()];
             titles.extend(handled.others.iter().cloned());
@@ -233,10 +249,26 @@ pub(super) fn gather(
             let became = handled
                 .answered
                 .then(|| {
-                    items
-                        .iter()
+                    let from: Vec<&(SessionKey, WorkItem)> = (items.iter())
                         .filter(|(_, item)| came_from(item, &handled.title))
-                        .max_by_key(|(_, item)| (finished_at(item).is_none(), item.number))
+                        .collect();
+                    // One message can queue several, each of them its own work.
+                    let texts: Vec<String> = (from.iter())
+                        .map(|(_, item)| format!("{}\n{}", item.title, item.now))
+                        .collect();
+                    let texts: Vec<&str> = texts.iter().map(String::as_str).collect();
+                    let near = closeness(&format!("{}\n{}", handled.title, handled.about), &texts);
+                    (from.into_iter().zip(near))
+                        .max_by(|((_, one), near), ((_, other), nearer)| {
+                            near.total_cmp(nearer)
+                                .then(
+                                    finished_at(one)
+                                        .is_none()
+                                        .cmp(&finished_at(other).is_none()),
+                                )
+                                .then(one.number.cmp(&other.number))
+                        })
+                        .map(|(item, _)| item)
                 })
                 .flatten();
             if let Some((coordinator, item)) = became {

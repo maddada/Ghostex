@@ -237,7 +237,9 @@ struct DockAskPanel {
 impl DockAskPanel {
     /// Trailing prepaint hook that runs after all three measured sections have laid out: resizes
     /// the window if needed, and reveals a held panel once its window matches its measured height.
-    fn fit_tracker(&self) -> AnyElement {
+    /// `moved_on`: Queue it put the next suggestion in the panel, which then only grows, keeping its
+    /// bottom edge where the system lets it, so the button stays under the pointer.
+    fn fit_tracker(&self, moved_on: bool) -> AnyElement {
         let measured = self.measured.clone();
         let hold = self.hold.clone();
         let fitted = self.fitted.clone();
@@ -262,6 +264,7 @@ impl DockAskPanel {
                 }
                 let want = fitted_height(head + text + foot, main_height);
                 let is_held = current_hold == crate::app::window::popup_frame::PopupHold::Held;
+                let want = if moved_on { want.max(current) } else { want };
                 if (want - current).abs() > 1.0 && (!is_held || fit_attempts.get() < 2) {
                     if resizing_to.get().is_some_and(|t| (t - want).abs() <= 0.5) {
                         return;
@@ -283,8 +286,13 @@ impl DockAskPanel {
                         let frame =
                             crate::app::window::visual_page_modal::frame::shared_frame(window);
                         // About the centre it opened at, over the chat.
+                        let top = if moved_on {
+                            frame.bottom() - px(want)
+                        } else {
+                            frame.center().y - px(want / 2.0)
+                        };
                         let to = gpui::Bounds::new(
-                            gpui::point(frame.origin.x, frame.center().y - px(want / 2.0)),
+                            gpui::point(frame.origin.x, top),
                             gpui::size(width, px(want)),
                         );
                         let scale = window.scale_factor();
@@ -397,6 +405,7 @@ impl Render for DockAskPanel {
         };
         let chat = self.chat.clone();
         let press = self.chat.read(cx).board.dock_modal_press.clone();
+        let moved_on = self.chat.read(cx).board.dock_modal_moved_on;
         let focus = self.focus.clone();
         let panel = div()
             .id("dock-ask-panel")
@@ -469,7 +478,7 @@ impl Render for DockAskPanel {
                     )
                 },
             )
-            .child(self.fit_tracker())
+            .child(self.fit_tracker(moved_on))
             .into_any_element()
     }
 }
@@ -605,6 +614,7 @@ impl NativeChatView {
     }
 
     pub(super) fn open_dock_ask_modal_cx(&mut self, key: &str, cx: &mut Context<Self>) {
+        self.board.dock_modal_moved_on = false;
         // A notice opens its floating card (gx-chat-core extras/notice_rows.rs), whichever way its
         // row was opened.
         let notice = self.snapshot["workDock"]["rows"]
@@ -853,6 +863,7 @@ impl NativeChatView {
         self.board.recent_search = None;
         self.board.recent_back = false;
         self.board.dock_modal_for_agents = false;
+        self.board.dock_modal_moved_on = false;
         self.board.dock_modal_closed = None;
         let Some(handle) = self.board.dock_modal_window.take() else {
             if shown {

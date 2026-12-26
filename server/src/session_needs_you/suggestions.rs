@@ -7,7 +7,7 @@
 //! those suggestions or optimizations, as we said, those complaints, to the inbox of the user so he
 //! can just action on them very quickly." A thread sends at most two for a task, straight to its
 //! coordinator's Inbox and without waking the coordinator, and nothing starts until the user
-//! presses Do it (no nightly run). Then, of agents "suggesting the same thing or sharing the same
+//! presses Do it (Queue it since the same day, suggestion_queue.rs), so there is no nightly run. Then, of agents "suggesting the same thing or sharing the same
 //! risk multiple times", the recommended way on the page (Q3036): the project has one list of
 //! suggestions, and the agent is shown the closest earlier ones and says whether its own is the
 //! same, belongs with one, or is new. The same thing is one card (suggestion_cards.rs); what the
@@ -279,7 +279,7 @@ impl Placing<'_> {
 
     fn same(&mut self, one: &Known) -> Result<Outcome, DomainStateError> {
         match &one.place {
-            Place::Card { owner, id } => {
+            Place::Card { owner, id } | Place::Queued { owner, id } => {
                 let note = self.join(owner, id, false)?;
                 Ok(Outcome::Joined {
                     note,
@@ -347,6 +347,13 @@ impl Placing<'_> {
                 });
             }
             Place::Line(id) => return self.with_line(*id, true).map(Outcome::Added),
+            // The user has decided on that one, so what comes with it is a decision of its own.
+            Place::Queued { .. } => {
+                format!(
+                    "Belongs with \u{201c}{}\u{201d}, which you queued.",
+                    one.title
+                )
+            }
             Place::Done(handled) => format!(
                 "Belongs with \u{201c}{}\u{201d}, which you {} on {}.",
                 handled.title,
@@ -622,7 +629,8 @@ pub(super) fn post(
     let outcome = match answer {
         Answer::Same(reference) => {
             let one = find(reference)?;
-            if placing.report.title.is_empty() && !matches!(one.place, Place::Card { .. }) {
+            let has_card = matches!(one.place, Place::Card { .. } | Place::Queued { .. });
+            if placing.report.title.is_empty() && !has_card {
                 placing.report.title = one.title.clone();
             }
             placing.same(one)?
@@ -685,7 +693,7 @@ fn room_for(pool: &pool::Pool, report: &Report) -> Result<(), DomainStateError> 
     Ok(())
 }
 
-/// What the CLI prints from. The coordinator hears of it only through Do it or a reply. It is also
+/// What the CLI prints from. The coordinator hears of it only once the user queues it or replies. It is also
 /// not the thread's report: counted as one (`note_thread_status_posted`), it held back what the
 /// thread says next.
 fn outcome_json(outcome: Outcome, from_thread: bool) -> Value {
@@ -761,6 +769,7 @@ fn outcome_json(outcome: Outcome, from_thread: bool) -> Value {
 fn where_of(one: &Known) -> String {
     match &one.place {
         Place::Card { .. } => "in the Inbox".to_string(),
+        Place::Queued { .. } => "queued by the user, not started yet".to_string(),
         Place::Done(handled) => {
             let word = if handled.answered {
                 "answered"

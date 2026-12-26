@@ -183,11 +183,14 @@ impl NativeChatView {
         // The pages that ask nothing, in their own section under the asks (inbox_statuses.rs),
         // `null` for none or from a core before it.
         let statuses = dock["statuses"].clone();
+        // What the user queued from the suggestions, on one line (suggestion_queue.rs).
+        let queued = dock["queued"].clone();
         let has_dock_content = !rows.is_empty()
             || statuses.is_object()
             || !snoozed.is_empty()
             || !recent.is_empty()
             || being_built.is_object()
+            || queued.is_object()
             || dock["catchUp"].is_object();
         // Beside the docked Work panel a dock with nothing of its own left goes away: its bar's
         // counts are the panel's.
@@ -267,6 +270,9 @@ impl NativeChatView {
                 .id("work-dock-rows")
                 .w_full()
                 .min_w_0()
+                .when_some(self.kept_inbox_height(), |list, height| {
+                    list.min_h(px(height))
+                })
                 .max_h(px(
                     (DOCK_MAX_HEIGHT * s).min(window_height * DOCK_WINDOW_SHARE)
                 ))
@@ -436,6 +442,11 @@ impl NativeChatView {
                 }
             }
             let rows_above = rows_above || statuses.is_object();
+            if queued.is_object() {
+                let parts = self.work_dock_queued(&queued, rows_above, &mut open_above, p, cx);
+                list = list.child(self.dock_sticky(parts, p));
+            }
+            let rows_above = rows_above || queued.is_object();
             if being_built.is_object() {
                 let parts =
                     self.work_dock_being_built(&being_built, rows_above, &mut open_above, p, cx);
@@ -451,6 +462,7 @@ impl NativeChatView {
                 let parts = self.work_dock_recent(&recent, above, &mut open_above, p, cx);
                 list = list.child(self.dock_sticky(parts, p));
             }
+            let list_height = self.board.inbox_list_height.clone();
             let held = div()
                 .id("work-dock-list-hold")
                 .relative()
@@ -460,6 +472,14 @@ impl NativeChatView {
                     this.hold_inbox(*hovered, cx);
                 }))
                 .child(list)
+                .child(
+                    gpui::canvas(
+                        move |bounds, _, _| list_height.set(bounds.size.height.as_f32()),
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .inset_0(),
+                )
                 .children(self.inbox_new_pill(waiting_rows + waiting_statuses, p, cx));
             surface = surface.child(self.disclosure_body_motion(
                 DOCK_MOTION_KEY,

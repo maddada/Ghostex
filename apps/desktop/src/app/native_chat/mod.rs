@@ -153,6 +153,7 @@ mod sticky_section;
 mod strip_overflow;
 mod subagent_view;
 mod suggestion_card;
+mod suggestion_queue;
 mod suggestion_reports;
 mod system_cards;
 mod terminal_ready;

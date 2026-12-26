@@ -19,6 +19,8 @@ use serde_json::Value;
 pub(super) struct InboxHold {
     rows: Vec<String>,
     statuses: Vec<String>,
+    /// The least height the list keeps meanwhile (`keep_inbox_height`).
+    height: Option<f32>,
 }
 
 impl NativeChatView {
@@ -87,8 +89,25 @@ impl NativeChatView {
         self.board.inbox_hold = hold.then(|| InboxHold {
             rows: inbox_hold::held_keys(&self.live_inbox_rows()),
             statuses: inbox_hold::held_keys(&self.live_inbox_statuses()),
+            height: None,
         });
         self.notify_composer(cx);
+    }
+
+    /// Keeps the list as tall as it is until the pointer leaves it.
+    ///
+    /// CDXC:Coordinators 2026-12-26 WHY: the list stands on the chat box, so a row that leaves
+    /// moved the ones above it down: after Queue it the pointer was on the row before it, or on
+    /// the section's header. With the height kept the rows below move up under the pointer.
+    pub(super) fn keep_inbox_height(&mut self) {
+        let height = self.board.inbox_list_height.get();
+        if let Some(hold) = &mut self.board.inbox_hold {
+            hold.height.get_or_insert(height);
+        }
+    }
+
+    pub(super) fn kept_inbox_height(&self) -> Option<f32> {
+        self.board.inbox_hold.as_ref()?.height
     }
 
     /// The pill's click: shows the waiting rows and holds again from there.

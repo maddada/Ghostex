@@ -28,6 +28,7 @@ mod suggestion_cards;
 mod suggestion_likeness;
 mod suggestion_lines;
 mod suggestion_pool;
+mod suggestion_queue;
 mod suggestions;
 mod thread;
 pub(crate) mod window;

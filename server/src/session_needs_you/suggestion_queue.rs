@@ -1,0 +1,261 @@
+//! Queue it on a suggestion: it leaves the Inbox at once and waits with the others the user queued,
+//! and all of them go to the agent as one message.
+//!
+//! CDXC:Coordinators 2026-12-26 DECISION:
+//! User, of a suggestion's Do it: "please for these ones let's please say 'Queue it' instead of Do
+//! it so it doesn't go to agent right away instead it's queued so i can click queue it on a bunch
+//! of these fine". So a click never wakes or interrupts the agent. The queued ones are one line in
+//! the Inbox, where each can be taken back and Send now sends them all, and they go by themselves
+//! once the user has queued none for a minute and the agent is not in the middle of a turn.
+//! Supersedes the 2026-12-07 Do it, which sent each one at once.
+//!
+//! CDXC:Coordinators 2026-12-26 WHY:
+//! The chat box's own queue (session_chat_queue.rs) can't hold these: it sends every row as a
+//! message of its own as soon as the agent is idle. Here they wait on their own cards (`queuedAt`),
+//! so a restart keeps them, and they leave the queue in the same write that saves the one message,
+//! so none can go twice. That message then travels as any answer does (suggestion_answers.rs).
+
+use std::{
+    collections::HashSet,
+    sync::{Arc, Mutex, OnceLock},
+    time::Duration,
+};
+
+use serde_json::{json, Map, Value};
+use tokio::sync::Notify;
+
+use super::api::{bad, changed, session_of};
+use super::store::{self, AnswerDelivery, NeedsYouRecord, StatusNote, RUNTIME_KEY};
+use super::suggestion_answers::{self, about, found_by};
+use crate::coordinators::SessionKey;
+use crate::domain::{DomainRepository, DomainStateError};
+use crate::server::AppState;
+
+pub(super) const REQUEST_PREFIX: &str = "suggestion-queue-";
+/// They go this long after the last one the user queued.
+const QUIET_SECONDS: i64 = 60;
+/// How often a busy agent is looked at again, should the end of its turn go unnoticed.
+const BUSY_CHECK: Duration = Duration::from_secs(30);
+/// What a queued card's answer reads, and once it went.
+pub(super) const QUEUED: &str = "Queued";
+const SENT: &str = "Sent";
+/// How much one message says about its suggestions, all together and at most for one.
+const MAX_MESSAGE_CHARS: usize = 30_000;
+const MAX_ONE_CHARS: usize = 4_000;
+
+/// The queued ones of `record`, the first one queued first.
+fn queued(record: &NeedsYouRecord) -> Vec<&StatusNote> {
+    let mut notes: Vec<&StatusNote> = (record.statuses.iter())
+        .filter(|note| note.is_queued())
+        .collect();
+    notes.sort_by(|left, right| left.queued_at.cmp(&right.queued_at));
+    notes
+}
+
+/// The message with all of `notes`, for the agent of chat `owner`.
+fn message(notes: &[&StatusNote], owner: &str, coordinator: bool) -> String {
+    let most = (MAX_MESSAGE_CHARS / notes.len().max(1)).min(MAX_ONE_CHARS);
+    let one = |note: &StatusNote| {
+        let detail: String = note.whole_detail().chars().take(most).collect();
+        let mut words = about(note);
+        if !detail.is_empty() {
+            words.push_str(&format!("\n\n{detail}"));
+        }
+        words + &found_by(note, owner)
+    };
+    if let [note] = notes {
+        let item = if coordinator {
+            " It gets its own work item."
+        } else {
+            ""
+        };
+        return format!(
+            "The user queued a suggestion for you to do.{item}\n\n{}",
+            one(note)
+        );
+    }
+    let how = if coordinator {
+        "Each one gets its own work item. Group what belongs together, use one thread for things in the same place, and start them in a sensible order."
+    } else {
+        "Do together what belongs together, in a sensible order."
+    };
+    let list: Vec<String> = (notes.iter().enumerate())
+        .map(|(index, note)| format!("## {}. {}", index + 1, one(note)))
+        .collect();
+    format!(
+        "The user queued {} suggestions for you to do. {how}\n\n{}",
+        notes.len(),
+        list.join("\n\n")
+    )
+}
+
+/// Takes everything out of the queue into one message, saved with the first of them. Returns that
+/// one's id, or `None` when nothing waits.
+fn take_all(record: &mut NeedsYouRecord, owner: &str, coordinator: bool) -> Option<String> {
+    let notes = queued(record);
+    let ids: Vec<String> = notes.iter().map(|note| note.id.clone()).collect();
+    let (first, others) = ids.split_first()?;
+    let delivery = AnswerDelivery {
+        message: message(&notes, owner, coordinator),
+        // One taken back and queued again is a new message.
+        request_id: format!(
+            "{REQUEST_PREFIX}{}-{first}-{}",
+            owner.replace(':', "-"),
+            chrono::Utc::now().timestamp_millis()
+        ),
+        others: others.to_vec(),
+        ..AnswerDelivery::default()
+    };
+    for note in (record.statuses.iter_mut()).filter(|note| note.is_queued()) {
+        note.queued_at.clear();
+        note.answer = SENT.to_string();
+        if note.id == *first {
+            note.answer_delivery = Some(delivery.clone());
+        }
+    }
+    Some(first.clone())
+}
+
+enum Next {
+    /// Nothing is queued.
+    Done,
+    Wait(Duration),
+    Busy,
+}
+
+/// Sends what `key` has queued if it is time (`now`: the user's Send now, whatever the agent does).
+fn send_if_due(state: &AppState, key: &SessionKey, now: bool) -> Next {
+    let Ok(db) = crate::storage::open_gxserver_database(&state.paths) else {
+        return Next::Wait(BUSY_CHECK);
+    };
+    let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
+    let _lock = store::write_lock();
+    let Ok(session) = session_of(&repository, &key.0, &key.1) else {
+        return Next::Done;
+    };
+    let mut record = NeedsYouRecord::of(&session);
+    let Some(last) = queued(&record).last().map(|note| note.queued_at.clone()) else {
+        return Next::Done;
+    };
+    if !now {
+        let since = chrono::DateTime::parse_from_rfc3339(&last).map_or(QUIET_SECONDS, |last| {
+            chrono::Utc::now().signed_duration_since(last).num_seconds()
+        });
+        // A clock that was set back never holds them longer than the minute.
+        let left = (QUIET_SECONDS - since).clamp(0, QUIET_SECONDS);
+        if left > 0 {
+            return Next::Wait(Duration::from_secs(left as u64));
+        }
+        if crate::session_chat_follower::session_chat_hook_working(&session) {
+            return Next::Busy;
+        }
+    }
+    let coordinator = crate::coordinators::read_coordinator(&db, &key.0, &key.1)
+        .is_ok_and(|coordinator| coordinator.is_some());
+    let Some(first) = take_all(&mut record, &format!("{}:{}", key.0, key.1), coordinator) else {
+        return Next::Done;
+    };
+    if store::write(&db, &key.0, &key.1, &record).is_err() {
+        return Next::Wait(BUSY_CHECK);
+    }
+    changed(state, &db, &repository, &key.0, &key.1, &record);
+    suggestion_answers::start(key.0.clone(), key.1.clone(), first);
+    Next::Done
+}
+
+fn turn_end() -> &'static Notify {
+    static TURN_END: OnceLock<Notify> = OnceLock::new();
+    TURN_END.get_or_init(Notify::new)
+}
+
+/// A turn ended somewhere: what waited for it can go.
+pub(super) fn turn_ended() {
+    turn_end().notify_waiters();
+}
+
+fn waiting() -> std::sync::MutexGuard<'static, HashSet<SessionKey>> {
+    static WAITING: OnceLock<Mutex<HashSet<SessionKey>>> = OnceLock::new();
+    WAITING
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Sends what `key` has queued once it is time. One task per chat does the waiting.
+pub(super) fn send_later(key: SessionKey) {
+    if !waiting().insert(key.clone()) {
+        return;
+    }
+    suggestion_answers::spawn(move |state| async move {
+        loop {
+            let (looking, of) = (state.clone(), key.clone());
+            let next = tokio::task::spawn_blocking(move || {
+                let next = send_if_due(&looking, &of, false);
+                if matches!(next, Next::Done) {
+                    waiting().remove(&of);
+                    // One queued just before that line saw a task still waiting.
+                    if matches!(
+                        send_if_due(&looking, &of, false),
+                        Next::Wait(_) | Next::Busy
+                    ) && waiting().insert(of)
+                    {
+                        return Next::Wait(Duration::from_secs(1));
+                    }
+                }
+                next
+            })
+            .await
+            .unwrap_or(Next::Wait(BUSY_CHECK));
+            match next {
+                Next::Done => return,
+                Next::Wait(time) => tokio::time::sleep(time).await,
+                Next::Busy => {
+                    let _ = tokio::time::timeout(BUSY_CHECK, turn_end().notified()).await;
+                }
+            }
+        }
+    });
+}
+
+/// `op: "sendQueued"`: the user's Send now.
+pub(super) fn send_now(
+    state: &AppState,
+    params: &Map<String, Value>,
+) -> Result<Value, DomainStateError> {
+    let of = |key: &str| {
+        (params.get(key).and_then(Value::as_str))
+            .unwrap_or_default()
+            .to_string()
+    };
+    let key = (of("projectId"), of("sessionId"));
+    match send_if_due(state, &key, true) {
+        Next::Wait(_) => Err(bad("The queued suggestions could not be sent. Try again.")),
+        // Nothing queued any more: they went by themselves meanwhile.
+        _ => Ok(json!({ "sent": true })),
+    }
+}
+
+/// The message with `ids` never reached the agent: they are open suggestions again.
+pub(super) fn bring_back(record: &mut NeedsYouRecord, ids: &[String]) {
+    for id in ids {
+        record.set_status_seen(id, None, "");
+    }
+}
+
+/// At gxserver start: the chats with something queued.
+pub(super) fn resume(state: &Arc<AppState>) {
+    let Ok(db) = crate::storage::open_gxserver_database(&state.paths) else {
+        return;
+    };
+    let Ok(mut statement) = db.prepare(&format!(
+        "SELECT projectId, sessionId FROM sessions WHERE instr(json_extract(runtimeSettingsJson, '$.{RUNTIME_KEY}'), '\"queuedAt\":') > 0"
+    )) else {
+        return;
+    };
+    let rows = statement.query_map([], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+    });
+    for key in rows.into_iter().flatten().flatten() {
+        send_later(key);
+    }
+}

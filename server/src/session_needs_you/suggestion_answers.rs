@@ -1,18 +1,19 @@
-//! A coordinator suggestion's answer from its Inbox card (a to-do style status whose kind is
-//! `suggestion`): Do it and Reply send the coordinator the user's answer and mark the card seen;
-//! Dismiss is the status's own Seen and sends nothing (api.rs `status_seen`).
+//! A suggestion's answer from its Inbox card (a to-do style status whose kind is `suggestion`), and
+//! the way every answer takes to the agent. Queue it puts the suggestion in the queue
+//! (suggestion_queue.rs), Reply sends the user's words at once, and Dismiss is the status's own Seen
+//! and sends nothing (api.rs `status_seen`).
 //!
 //! CDXC:Coordinators 2026-12-07 DECISION:
 //! User, of a "Suggestion: Failing tests" card that only had Seen: "how to tell it i wanna apply
 //! this or reply to this suggestion?????", then design B on the options page (Q786): the card's
 //! foot reads Not now at the left (Dismiss and Later since 2026-12-26, gx-protocol
-//! suggestion_types.rs), Reply and Do it at the right; Reply opens a box in the card
-//! whose Send (or Enter) sends the words. Do it sends `The user said Do it to your suggestion
-//! "<title>": <detail>`, Reply sends `The user replied to your suggestion "<title>": <words>`, and
-//! both mark the card done. The send feels instant (the user's rule for answers, CDXC:SessionChat
-//! 2026-12-05 in server/src/visual_pages/delivery.rs): the card is marked at once, the message
-//! goes in the background with the same request id on each retry, and only a send that finally
-//! fails reaches the user, as a ping saying why.
+//! suggestion_types.rs), Reply and Do it at the right (Queue it since 2026-12-26,
+//! suggestion_queue.rs); Reply opens a box in the card whose Send (or Enter) sends the words:
+//! `The user replied to your suggestion "<title>": <words>`, and the card is done. The send feels
+//! instant (the user's rule for answers, CDXC:SessionChat 2026-12-05 in
+//! server/src/visual_pages/delivery.rs): the card is marked at once, the message goes in the
+//! background with the same request id on each retry, and only a send that finally fails reaches
+//! the user, as a ping saying why.
 //!
 //! CDXC:Coordinators 2026-12-08 DECISION:
 //! User, of a "Done: …" status card with only Seen: "i really wanna be able to reply here. need a
@@ -20,7 +21,7 @@
 //! reply to it in chat etc just like we have to todo cards". Every unseen status takes Reply
 //! (`replyable`): the words go to the coordinator as `The user replied to the status "<title>"
 //! (S3, W6, from thread "<name>"): <words>`, the card is marked seen, and the coordinator decides
-//! whether to reopen the work. Do it stays a suggestion's alone.
+//! whether to reopen the work. Queue it stays a suggestion's alone.
 //! SEE-ALSO: packages/gx-chat-core/src/extras/inbox_statuses.rs (the card's buttons),
 //! apps/desktop/src/app/native_chat/dock_ask_modal.rs (the desktop and web card),
 //! apps/mobile/app/src/chat/native/cards/InboxStatuses.tsx (the phone's card).
@@ -39,13 +40,13 @@ use crate::server::AppState;
 
 use super::api::{bad, changed, session_of};
 use super::store::{self, AnswerDelivery, NeedsYouRecord, StatusNote, RUNTIME_KEY};
+use super::suggestion_queue;
 
 /// Seconds before each retry, as a Live page's answers wait (visual_pages/delivery.rs).
 const RETRY_DELAYS: [i64; 5] = [5, 10, 20, 40, 60];
 const REQUEST_PREFIX: &str = "suggestion-answer-";
 const NOTICE_TITLE: &str = "Reply not sent";
-/// How much of a suggestion's detail the Do it message repeats.
-const MAX_DETAIL_CHARS: usize = 4_000;
+const QUEUE_NOTICE_TITLE: &str = "Suggestions not sent";
 
 fn text(params: &Map<String, Value>, key: &str) -> String {
     params
@@ -77,20 +78,36 @@ fn now_ms() -> i64 {
 /// handler, and its delivery runs on.
 static STATE: OnceLock<(Weak<AppState>, tokio::runtime::Handle)> = OnceLock::new();
 
+fn type_of(note: &StatusNote) -> &'static str {
+    suggestion_types::parse(&note.suggestion_type).map_or("", |kind| kind.word)
+}
+
 /// How an answer names the suggestion: the agent's own, or one a thread sent it did not see.
 fn named(note: &StatusNote, title: &str) -> String {
-    let kind = suggestion_types::parse(&note.suggestion_type)
-        .map(|kind| format!(" ({})", kind.word))
-        .unwrap_or_default();
-    if note.thread.is_empty() {
-        format!("your suggestion \"{title}\"{kind}")
+    let whose = if note.thread.is_empty() {
+        "your"
     } else {
-        format!("a thread's suggestion \"{title}\"{kind}")
-    }
+        "a thread's"
+    };
+    let kind = Some(type_of(note))
+        .filter(|kind| !kind.is_empty())
+        .map(|kind| format!(" ({kind})"))
+        .unwrap_or_default();
+    format!("{whose} suggestion \"{title}\"{kind}")
+}
+
+/// `"The list is cut off" (Bug, S12)`: how the queue's message names one. The title in quotes is
+/// how a later suggestion finds the work this became (suggestion_pool.rs `came_from`).
+pub(super) fn about(note: &StatusNote) -> String {
+    let kind = Some(type_of(note))
+        .filter(|kind| !kind.is_empty())
+        .map(|kind| format!("{kind}, "))
+        .unwrap_or_default();
+    format!("\"{}\" ({kind}{})", note.plain_title(), note.id)
 }
 
 /// The other agents that came across it, for whoever starts the work in chat `owner`.
-fn seen_by(note: &StatusNote, owner: &str) -> String {
+pub(super) fn found_by(note: &StatusNote, owner: &str) -> String {
     let threads: Vec<String> = note
         .reported_by
         .iter()
@@ -108,8 +125,8 @@ fn seen_by(note: &StatusNote, owner: &str) -> String {
     }
 }
 
-/// `op: "do" | "reply"` on a suggestion status (`/api/coordinatorBoard {item: "S3", text}`):
-/// marks it seen with its answer, saves the message, and starts its delivery.
+/// `op: "do" | "reply"` on a suggestion status (`/api/coordinatorBoard {item: "S3", text}`): marks
+/// it seen with its answer. `do` queues it; a reply's message is saved and its delivery starts.
 pub(super) fn answer(
     state: &AppState,
     db: &rusqlite::Connection,
@@ -142,6 +159,18 @@ pub(super) fn answer(
     if !note.seen_at.is_empty() {
         return Err(bad("This suggestion was already answered."));
     }
+    if op == "do" {
+        note.seen_at = crate::coordinators::now_iso();
+        note.queued_at = note.seen_at.clone();
+        note.answer = suggestion_queue::QUEUED.to_string();
+        let handled = super::suggestion_cards::Handled::answered(note, "", &note.seen_at);
+        record.keep_handled(handled);
+        store::write(db, &project_id, &session_id, &record)?;
+        changed(state, db, repository, &project_id, &session_id, &record);
+        drop(_lock);
+        suggestion_queue::send_later((project_id, session_id));
+        return Ok(json!({ "item": id, "seen": true, "answer": suggestion_queue::QUEUED }));
+    }
     let title = note.plain_title().to_string();
     let owner = format!("{project_id}:{session_id}");
     let (label, message) = if !suggestion {
@@ -161,25 +190,13 @@ pub(super) fn answer(
                 about.join(", ")
             ),
         )
-    } else if op == "do" {
-        let detail: String = (note.whole_detail().chars())
-            .take(MAX_DETAIL_CHARS)
-            .collect();
-        let mut message = format!("The user said Do it to {}", named(note, &title));
-        if detail.is_empty() {
-            message.push('.');
-        } else {
-            message.push_str(&format!(": {detail}"));
-        }
-        message.push_str(&seen_by(note, &owner));
-        ("Do it".to_string(), message)
     } else {
         (
             format!("Replied: {words}"),
             format!(
                 "The user replied to {}: {words}{}",
                 named(note, &title),
-                seen_by(note, &owner)
+                found_by(note, &owner)
             ),
         )
     };
@@ -218,7 +235,7 @@ impl Drop for Active {
     }
 }
 
-fn start(project_id: String, session_id: String, id: String) {
+pub(super) fn start(project_id: String, session_id: String, id: String) {
     let Some((state, runtime)) = STATE
         .get()
         .and_then(|(state, runtime)| Some((state.upgrade()?, runtime.clone())))
@@ -240,7 +257,10 @@ fn start(project_id: String, session_id: String, id: String) {
 pub(crate) fn resume(state: Arc<AppState>) {
     let _ = STATE.set((Arc::downgrade(&state), tokio::runtime::Handle::current()));
     let held = state.clone();
-    tokio::task::spawn_blocking(move || super::suggestions::resume(&held));
+    tokio::task::spawn_blocking(move || {
+        super::suggestions::resume(&held);
+        suggestion_queue::resume(&held);
+    });
     tokio::spawn(async move {
         let paths = state.paths.clone();
         let jobs = tokio::task::spawn_blocking(move || pending_jobs(&paths))
@@ -337,6 +357,15 @@ fn settle(
             return false;
         };
         job.attempts += 1;
+        // The queue's message, whose suggestions are open again when it never arrives.
+        let batch = job
+            .request_id
+            .starts_with(suggestion_queue::REQUEST_PREFIX)
+            .then(|| {
+                let mut ids = vec![id.to_string()];
+                ids.extend(job.others.iter().cloned());
+                ids
+            });
         let failure = match result {
             Ok(()) => {
                 note.answer_delivery = None;
@@ -357,29 +386,51 @@ fn settle(
             .answer_delivery
             .as_ref()
             .is_some_and(|job| job.failure.is_none());
+        let title = note.plain_title().to_string();
+        let batch = batch.filter(|_| failure.is_some());
+        if let Some(ids) = &batch {
+            note.answer_delivery = None;
+            suggestion_queue::bring_back(&mut record, ids);
+        }
         if store::write(&db, project_id, session_id, &record).is_err() {
             return false;
         }
         if failure.is_none() {
             return retry;
         }
-        record
-            .statuses
-            .iter()
-            .find(|note| note.id.eq_ignore_ascii_case(id))
-            .map(|note| (note.plain_title().to_string(), failure.unwrap_or_default()))
+        if batch.is_some() {
+            changed(state, &db, &repository, project_id, session_id, &record);
+        }
+        failure.map(|reason| (title, reason, batch.map_or(0, |ids| ids.len())))
     };
-    if let Some((title, reason)) = failure {
-        let detail = format!(
-            "Your reply to \"{title}\" did not reach the coordinator. {reason} Send it again in the chat."
-        );
+    if let Some((title, reason, queued)) = failure {
+        let (notice, detail) = match queued {
+            0 => (
+                NOTICE_TITLE,
+                format!(
+                    "Your reply to \"{title}\" did not reach the agent. {reason} Send it again in the chat."
+                ),
+            ),
+            1 => (
+                QUEUE_NOTICE_TITLE,
+                format!(
+                    "\"{title}\" did not reach the agent. {reason} It is under Suggestions again."
+                ),
+            ),
+            _ => (
+                QUEUE_NOTICE_TITLE,
+                format!(
+                    "{queued} queued suggestions did not reach the agent. {reason} They are under Suggestions again."
+                ),
+            ),
+        };
         let _ = super::api::add_ghostex_item(
             state,
             &db,
             &repository,
             project_id,
             session_id,
-            NOTICE_TITLE,
+            notice,
             &detail,
         );
     }

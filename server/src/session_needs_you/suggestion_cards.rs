@@ -78,7 +78,7 @@ pub(crate) struct Handled {
     /// The titles of what had joined it.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(crate) others: Vec<String>,
-    /// Do it or a reply, else dismissed.
+    /// Queue it or a reply, else dismissed.
     pub(crate) answered: bool,
     /// The user's words: why they dismissed it, or their reply.
     #[serde(skip_serializing_if = "String::is_empty")]
@@ -322,6 +322,15 @@ impl NeedsYouRecord {
         })
     }
 
+    /// One something can join: open, or queued and not sent yet.
+    fn joinable(&mut self, id: &str) -> Option<&mut StatusNote> {
+        self.statuses.iter_mut().find(|note| {
+            note.is_suggestion()
+                && (note.seen_at.is_empty() || note.is_queued())
+                && note.id.eq_ignore_ascii_case(id)
+        })
+    }
+
     /// Takes suggestion `id` off the Inbox, to put it on another card.
     pub(super) fn take_suggestion(&mut self, id: &str) -> Option<Vec<Report>> {
         let index = self
@@ -339,7 +348,7 @@ impl NeedsYouRecord {
         related: bool,
         at: &str,
     ) -> Option<StatusNote> {
-        let note = self.open_suggestion(id)?;
+        let note = self.joinable(id)?;
         if note.reported_by.is_empty() {
             note.reported_by.push(Report {
                 name: note.thread.clone(),

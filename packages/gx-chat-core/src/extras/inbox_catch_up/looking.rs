@@ -13,10 +13,12 @@ use super::{held, started_row, text, CatchUpState, Now, Took};
 use crate::effect::Effect;
 use crate::state::{ChatContext, ChatState};
 
-/// What this chat has behind it: Recent's rows and the snoozed ones, as the dock lists them.
+/// What this chat has behind it: Recent's rows, the snoozed ones and the suggestions in the queue,
+/// as the dock lists them.
 pub struct Past<'a> {
     pub recent: &'a [Value],
     pub snoozed: &'a [Value],
+    pub queued: &'a [Value],
 }
 
 impl<'a> Past<'a> {
@@ -57,7 +59,16 @@ impl<'a> Past<'a> {
         if let Some(row) = snoozed {
             return Some(row["unsnooze"].clone()).filter(Value::is_object);
         }
+        if let Some(command) = self.unqueue(id) {
+            return Some(command);
+        }
         reopens(self.recent_of(id)?)
+    }
+
+    /// The command that takes the suggestion `id` out of the queue, which has not gone out yet.
+    fn unqueue(&self, id: &str) -> Option<Value> {
+        let row = (self.queued.iter()).find(|row| text(row, "id").eq_ignore_ascii_case(id))?;
+        Some(row["takeBack"]["command"].clone())
     }
 
     /// The command that takes the reader's answer to the page `id` back (`page_menu`).
@@ -95,7 +106,7 @@ fn way_back_of(run: &CatchUpState, id: &str, state: &str, past: &Past) -> Option
     if run.held.as_ref().is_some_and(|held| held.item == id) || is_approved(run, id) {
         return None;
     }
-    if let Some(command) = past.take_back(id) {
+    if let Some(command) = past.take_back(id).or_else(|| past.unqueue(id)) {
         return Some(command);
     }
     if run.settled_as(id) == Some("answered") {
@@ -302,6 +313,7 @@ pub(super) fn restore(state: &mut ChatState, context: &ChatContext, id: &str) ->
     let past = Past {
         recent: &recent,
         snoozed: &snoozed,
+        queued: crate::extras::suggestion_queue::rows_of(&dock),
     };
     // An answer goes back at gxserver first, which can refuse; the item is open again here when the
     // page says so (`reopened`).

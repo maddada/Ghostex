@@ -1,5 +1,6 @@
 //! A suggestion's floating card foot (dock_ask_modal.rs): Dismiss and Later as plain text at the
-//! left, Reply and Do it at the right in the card's neutral button look. Reply is every ping's
+//! left, Reply and Queue it at the right in the card's neutral button look. Queue it shows the next
+//! suggestion in the same card (suggestion_queue.rs). Reply is every ping's
 //! Reply button (work_actions.rs `reply_answer`): it opens the floating reply box
 //! (reply_popover.rs), which sends the words through the suggestion's own `send`. The buttons and
 //! what they send are the chat core's (gx-chat-core extras/inbox_statuses.rs `suggestion_actions`,
@@ -66,8 +67,11 @@ impl NativeChatView {
             p,
             cx,
         );
-        let do_it = actions["doIt"]["command"].clone();
-        let do_it_button = self
+        // An older gxserver has no queue: there it sends the answer at once and the card closes.
+        let queues = actions["doIt"]["queues"] == true;
+        let queue_it = actions["doIt"]["command"].clone();
+        let own_key = key.to_string();
+        let button = self
             .dock_tone_button(
                 gpui::SharedString::from(format!("suggestion-do-it:{key}")),
                 ghostex_i18n::tr(&text(&actions["doIt"], "label")),
@@ -77,12 +81,19 @@ impl NativeChatView {
                 busy,
                 p,
             )
-            .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
+            .on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
                 cx.stop_propagation();
-                this.invoke(do_it.clone(), cx);
+                if queues {
+                    this.show_next_suggestion(&own_key, window, cx);
+                }
+                this.invoke(queue_it.clone(), cx);
             }))
             .into_any_element();
-        right.push(self.closes_panel(do_it_button, cx));
+        right.push(if queues {
+            button
+        } else {
+            self.closes_panel(button, cx)
+        });
         (left, right)
     }
 }

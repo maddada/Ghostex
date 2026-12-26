@@ -1134,7 +1134,7 @@ is not merged go there by themselves, so leave the flag out for those. The user'
 a message and means go ahead: merge what was waiting. Leave it out for plain news.
 suggest: something you came across that is worth fixing but is not your task. It goes quietly under
 Suggestions in the Inbox (from a thread, its coordinator's Inbox) and nothing starts until the user
-presses Do it, so don't fix it yourself. When a task is done, two at most, the worst ones; most
+presses Queue it, so don't fix it yourself. When a task is done, two at most, the worst ones; most
 tasks have none. No praise, no guesses, nothing your report already says. --type: save time (it
 slowed the work: a flaky test, a broken script, a wrong instruction), bug, risk (works today but could break or lose
 something), save usage (tokens or money for nothing), clean up (old, unused or doubled), idea.

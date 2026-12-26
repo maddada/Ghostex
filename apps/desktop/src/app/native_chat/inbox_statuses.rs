@@ -433,6 +433,13 @@ impl NativeChatView {
         };
         let whole =
             dock_rows_width(self) - 2.0 * DOCK_ROW_PAD_X - 13.0 - DOCK_GAP - end_room - word_room;
+        // Queue it beside the Seen check, with its room kept free so nothing moves or is covered
+        // when it shows (suggestion_queue.rs).
+        let (queue_room, queue_it) = match self.row_queue_it(row, whole, p, cx) {
+            Some((room, button)) => (room + DOCK_GAP, Some(button)),
+            None => (0.0, None),
+        };
+        let whole = whole - queue_room;
         let thread_room = thread_room(
             whole,
             dock_text_width(&title, 14.0, p, cx),
@@ -546,7 +553,7 @@ impl NativeChatView {
             .id(gpui::SharedString::from(format!(
                 "dock-status:{key}:{index}"
             )))
-            .group(hover)
+            .group(hover.clone())
             .role(gpui::Role::Button)
             .aria_label(if word.is_empty() {
                 text(row, "title")
@@ -578,6 +585,11 @@ impl NativeChatView {
             })
             .child(label)
             .children(thread)
+            .children(queue_it.map(|button| {
+                button
+                    .opacity(0.0)
+                    .group_hover(hover.clone(), |style| style.opacity(1.0))
+            }))
             .child(end)
             .on_click(cx.listener(move |this, _, window, cx| {
                 if note {

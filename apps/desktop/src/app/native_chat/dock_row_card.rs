@@ -482,9 +482,9 @@ impl NativeChatView {
                 lead.push(action_btn);
             }
         }
-        // A suggestion: Dismiss and Later at the left, Reply and Do it at the right
+        // A suggestion: Dismiss and Later at the left, Reply and Queue it at the right
         // (suggestion_card.rs). Catch up has all four itself: its bar's own Later, Dismiss and
-        // Reply, and Do it in the numbered list over it.
+        // Reply, and Queue it in the numbered list over it.
         if row["suggestion"].is_object() && !look.in_catch_up {
             (lead, buttons) = self.suggestion_foot(&key, &row["suggestion"], busy, p, cx);
         }

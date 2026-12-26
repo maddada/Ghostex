@@ -255,7 +255,7 @@ pub(super) fn print_suggestion(answer: &Value) -> CliResult<()> {
         "related" => println!("Joined {id} \"{title}\": yours is inside that card, under \"Belongs with it\"."),
         _ => {
             println!(
-                "{id} is in the Inbox under Suggestions: \"{title}\". Silent; nothing starts until the user presses Do it."
+                "{id} is in the Inbox under Suggestions: \"{title}\". Silent; nothing starts until the user presses Queue it."
             );
             if text(answer, "suggestionType").is_empty() {
                 println!(
