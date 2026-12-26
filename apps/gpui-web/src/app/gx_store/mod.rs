@@ -16,6 +16,7 @@ mod custom_tags_sync;
 mod default_agent;
 mod diagnostics;
 mod draft_arrivals;
+mod draft_send_move;
 /// Items of desktop store files the page does not compile whole (`extracted-items.txt`).
 #[allow(dead_code, unused_imports)]
 mod gx_store_lifted {
