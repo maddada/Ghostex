@@ -225,6 +225,10 @@ pub(crate) fn settings_icon(path: &'static str, size: f32, color: gpui::Rgba) ->
     modal_icon(path, size, color)
 }
 
+/// The most lines a setting's explanation runs in its tooltip: it is written help shown nowhere
+/// else, and the longest take ten.
+const HELP_MAX_LINES: usize = 12;
+
 /// Settings' tooltip: the app's plain tooltip bubble (`titlebar_tooltip`, CDXC:Tooltips 2026-10-29
 /// DECISION in helpers/titlebar/tooltips_and_popup_geometry.rs), replacing the near-black React
 /// `TooltipContent` port. `center` centres its text, `max_width` caps its width, and the
@@ -238,6 +242,7 @@ fn settings_tooltip_bubble(
     cx: &mut gpui::App,
 ) -> gpui::AnyView {
     crate::app::screenshot_mode::tooltip(text)
+        .max_lines(HELP_MAX_LINES)
         .when_some(max_width, |this, width| this.max_w(px(width)))
         .when(center, |this| this.text_center())
         .when_some(placement, |this, (placement, offset)| match placement {
