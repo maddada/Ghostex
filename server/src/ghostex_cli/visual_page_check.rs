@@ -11,6 +11,7 @@
 //! SEE-ALSO: server/src/visual_pages/fit.rs (`window.__ghostexFit`), server/src/visual_pages/kit.rs (the safe layout defaults), server/src/ghostex_cli/visual_guide.md (tells agents to run the check).
 
 mod browser;
+mod card_picture;
 mod gate;
 mod limits;
 #[cfg(unix)]
@@ -27,6 +28,7 @@ use std::{
 use base64::{engine::general_purpose::STANDARD as BASE64_STANDARD, Engine as _};
 use serde_json::{json, Value};
 
+pub(crate) use self::card_picture::{can_picture_cards, card_pictures};
 pub(crate) use self::request::{
     handle_check_visual_page_http, CHECK_VISUAL_PAGE_BODY_LIMIT_BYTES, CHECK_VISUAL_PAGE_ENDPOINT,
 };
