@@ -472,9 +472,11 @@ Code: `server/src/remote_access/pair_device.rs`, `packages/gx-protocol/src/pairi
   phone's `approverKey`, consumes the code, and answers `{ status: "pending", pendingId, words }`.
   It creates a `pairingApproveDevice` approval request (target: the pending id; the detail names
   the PIN) with `Principal::Anonymous` as requester. Nothing is granted yet.
-- PIN: SHA-256 of `ghostex-pairing-pin-v1\n<nonce>\n<deviceKey.publicKey>`, four characters of
+- PIN: SHA-256 of `ghostex-pairing-pin-v1\n<nonce>\n<deviceKey.publicKey>`, six characters of
   `PAIRING_PIN_ALPHABET` (31, no 0, O, 1, I or L), worked out on both sides. The asker sends
-  `supportsPin: true`; only then the request carries `pin` and every screen shows it, with
+  `supportsPin: true` and `supportsFullPin: true`; from a Ghostex that sends only the first (13.7.0
+  until the PIN of six) both sides show its first four. An approval request carries those four as
+  `pin`, which older apps read, and all six as `fullPin`. Every screen shows it with
   `native_modal_kit/pairing_code.rs` (desktop, browser), `PairingCode.tsx` (phone) and
   `ghostex_cli/code_boxes.rs` (terminal). Without it (a Ghostex older than 13.7.0) both sides show
   the words below and say to update the older one. Never show a PIN on one side and words on the other.
