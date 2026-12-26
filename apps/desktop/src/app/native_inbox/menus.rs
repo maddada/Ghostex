@@ -173,6 +173,21 @@ pub(super) fn item_menu(
     headed(rows.chain(own_page).collect())
 }
 
+/// The right-click menu of a done row in Catch up's list. `restore` names the item when it can be
+/// open again.
+pub(super) fn done_menu(session: &SessionKey, row: &Value, restore: Option<&str>) -> Vec<Value> {
+    let restore = restore.map(|key| {
+        json!({
+            "label": "Restore",
+            "icon": "arrow-back-up",
+            "command": { "type": "inboxMenu", "op": "restore", "key": key },
+        })
+    });
+    (restore.into_iter())
+        .chain(item_menu(session, row, "", false, true))
+        .collect()
+}
+
 /// Leaves out a heading with nothing under it, and the only one there is.
 fn headed(rows: Vec<Value>) -> Vec<Value> {
     fn heads(row: &Value) -> bool {
@@ -449,6 +464,7 @@ impl GhostexGpuiApp {
                 };
                 self.write_in_inbox_run(text(command, "key"), write, cx);
             }
+            "restore" => self.inbox_run_restore(text(command, "key"), cx),
             "copy" => {
                 let words = text(command, "text").to_string();
                 cx.write_to_clipboard(gpui::ClipboardItem::new_string(words));

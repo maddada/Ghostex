@@ -1,6 +1,7 @@
 //! The bar under an item, in the same place for all of them: Later, Snooze, Reply and the item's own
 //! next step. Over it, the last thing done with its Undo.
 
+use ghostex_gx_chat_core::extras::inbox_hints;
 use ghostex_gx_core::{InboxRun, InboxRunStep, InboxStepId};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -54,6 +55,7 @@ impl InboxPage {
 
     pub(super) fn render_run_bar(
         &self,
+        run: &InboxRun,
         step: &InboxRunStep<'_>,
         gone: bool,
         p: &ModalPalette,
@@ -73,6 +75,39 @@ impl InboxPage {
                 .pb(at(14.0))
                 .gap(at(8.0))
         };
+        if run.looking() {
+            let entry = step.entry;
+            let restores = self.run_restores(run, entry, cx).is_ok();
+            let key = entry.key.clone();
+            return bar()
+                .child(
+                    RunButton::new("Back")
+                        .key(key_of(if restores {
+                            "catchUpLater"
+                        } else {
+                            "catchUpRead"
+                        }))
+                        .look(if restores { Look::Plain } else { Look::Primary })
+                        .tip("Go back to where you were")
+                        .draw("inbox-run-back", p)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.run_step(cx, InboxRun::look_back);
+                        })),
+                )
+                .when(restores, |bar| {
+                    bar.child(
+                        RunButton::new("Restore")
+                            .key(key_of("catchUpRead"))
+                            .look(Look::Primary)
+                            .tip(inbox_hints::RESTORE)
+                            .draw("inbox-run-restore", p)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.restore_run_item(key.clone(), cx)
+                            })),
+                    )
+                })
+                .into_any_element();
+        }
         if gone {
             return bar()
                 .child(

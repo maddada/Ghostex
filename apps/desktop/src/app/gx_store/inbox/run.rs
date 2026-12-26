@@ -277,7 +277,13 @@ impl GhostexGpuiApp {
             cx,
         );
         if let Some(sent) = sent {
-            self.send_for_inbox_run(sent, answers, cx);
+            self.send_for_inbox_run(sent.clone(), answers, cx);
+            if matches!(mark, InboxMark::Snoozed | InboxMark::NotNeeded) {
+                let held = &mut self.gx_store.inbox.held;
+                if let Some(held) = held.iter_mut().find(|held| held.id == sent) {
+                    held.way_back = Some("restoresClosed");
+                }
+            }
         }
     }
 
@@ -305,7 +311,7 @@ impl GhostexGpuiApp {
                 let host = &mut app.gx_store.inbox;
                 let restores = (host.held.iter())
                     .find(|held| held.id == sent)
-                    .is_some_and(|held| held.seen && host.restores(held));
+                    .is_some_and(|held| host.restores(held));
                 if let Some(open) = &mut host.run {
                     open.change().undo_over(&sent, restores);
                     cx.notify();
@@ -321,6 +327,50 @@ impl GhostexGpuiApp {
         self.with_inbox_run(|run| sent = run.undo(), cx);
         if let Some(sent) = sent {
             self.gx_store_undo_inbox_answers(&sent, cx);
+        }
+    }
+
+    /// Whether the done entry can be open again: what was only seen, snoozed or dismissed, where
+    /// its computer can take that back. An answer or an approval has reached its agent.
+    pub(crate) fn inbox_run_can_restore(&self, run: &InboxRun, entry: &InboxRunEntry) -> bool {
+        let field = match entry.mark {
+            Some(InboxMark::Later) => return true,
+            Some(InboxMark::Read) => "restores",
+            Some(InboxMark::Snoozed | InboxMark::NotNeeded) => "restoresClosed",
+            _ => return false,
+        };
+        let Some(session) = run.session(entry) else {
+            return false;
+        };
+        let host = &self.gx_store.inbox;
+        (host.lists.get(&session.machine)).is_some_and(|list| list[field] == true)
+    }
+
+    /// Restore on a done item (CDXC:Coordinators 2026-12-26, W1073, in gx-chat-core
+    /// `inbox_catch_up/looking.rs`).
+    pub(crate) fn inbox_run_restore(&mut self, key: &str, cx: &mut gpui::Context<Self>) {
+        let Some(run) = self.inbox_run() else { return };
+        let Some(entry) = run.entry(key) else { return };
+        let (Some(mark), Some(session)) = (entry.mark, run.session(entry)) else {
+            return;
+        };
+        if !self.inbox_run_can_restore(&run, entry) {
+            return;
+        }
+        let item = InboxItemRef {
+            session,
+            item: entry.row["id"].as_str().unwrap_or_default().to_string(),
+        };
+        let mut sends = false;
+        self.with_inbox_run(|run| sends = run.restore(key), cx);
+        if sends {
+            self.gx_store_restore_inbox_item(item, key.to_string(), mark, cx);
+        }
+    }
+
+    pub(super) fn inbox_run_restore_failed(&mut self, key: &str, mark: InboxMark) {
+        if let Some(open) = &mut self.gx_store.inbox.run {
+            open.change().restore_failed(key, mark);
         }
     }
 
