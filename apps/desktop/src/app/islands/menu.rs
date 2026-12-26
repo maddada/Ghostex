@@ -51,6 +51,10 @@ impl IslandsStage {
         cx: &mut Context<Self>,
     ) {
         self.put_cards_away(DragSource::Tile(id), cx);
+        // The control's own menu, which a press on its button leaves to that button.
+        let _ = self.app.update(cx, |app, cx| {
+            app.close_gpui_titlebar_popup(None, window, cx);
+        });
         let (Some(app), Some(tile)) = (self.app.upgrade(), self.scene.lanes.tile(id)) else {
             return;
         };
