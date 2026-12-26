@@ -1,0 +1,171 @@
+//! The rows under the sidebar's top row (New session, New pane, Inbox): one drawing for all of
+//! them, so their edges, icons and words are the same by construction.
+//!
+//! CDXC:Sidebar 2026-12-26 DECISION:
+//! User, of New session, New pane and Inbox in Ghostex Flow: "these buttons here at the top are abysmal please fix this. They aren't aligned with each other and don't look alike at all", and of the three filled alike: "but please only new session has the bg". So in Flow they share New session's text, icon place, hover and press, with the second buttons at their ends on one line (New session's arrow, Inbox's play), and New pane and Inbox have no fill until the pointer is there. Classic, which has no New pane, keeps its Inbox as it was.
+//! SEE-ALSO: new_session_row.rs, flow/new_pane_row.rs, inbox_row.rs.
+
+use gpui::prelude::FluentBuilder as _;
+use gpui::{
+    Div, ElementId, FontWeight, InteractiveElement, ParentElement, Stateful,
+    StatefulInteractiveElement, Styled, div, px,
+};
+use gpui_component::h_flex;
+
+use super::appearance::SidebarAppearance;
+use super::navigation::{
+    SIDEBAR_TOP_ROW_BUTTON_HEIGHT, SIDEBAR_TOP_ROW_BUTTON_RADIUS, SIDEBAR_TOP_ROW_BUTTON_WIDTH,
+    SidebarSideInsets,
+};
+use crate::GhostexGpuiApp;
+use crate::app::helpers::*;
+
+/// The sizes of a row before the zoom.
+pub(super) const TOP_ROW_PADDING: f32 = 10.0;
+pub(super) const TOP_ROW_ICON: f32 = 15.0;
+pub(super) const TOP_ROW_ICON_GAP: f32 = 8.0;
+pub(super) const TOP_ROW_TEXT: f32 = 13.0;
+/// The line between a row's own button and the one at its end.
+pub(super) const TOP_ROW_END_GAP: f32 = 1.0;
+
+/// One of the rows, for as long as it is being drawn.
+#[derive(Clone, Copy)]
+pub(super) struct TopRow<'a> {
+    appearance: &'a SidebarAppearance,
+    /// New session's fill, also without the pointer.
+    filled: bool,
+    flow: bool,
+}
+
+impl TopRow<'_> {
+    /// The width of the button at the row's end, before the zoom. In Flow it is the menu button's
+    /// above (navigation.rs), so the icons at the rows' ends stand under each other.
+    pub(super) fn end_width(self) -> f32 {
+        match self.filled {
+            _ if self.flow => SIDEBAR_TOP_ROW_BUTTON_WIDTH,
+            true => 26.0,
+            false => SIDEBAR_TOP_ROW_BUTTON_HEIGHT,
+        }
+    }
+
+    /// The row's own button, with its icon. `end` when an `end_button` follows it.
+    pub(super) fn button(
+        self,
+        id: impl Into<ElementId>,
+        icon: &'static str,
+        end: bool,
+    ) -> Stateful<Div> {
+        let scale = self.appearance.scale;
+        let radius = px(SIDEBAR_TOP_ROW_BUTTON_RADIUS * scale);
+        self.fill(h_flex().id(id), false)
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .px(px(TOP_ROW_PADDING * scale))
+            .gap(px(TOP_ROW_ICON_GAP * scale))
+            .rounded_l(radius)
+            .when(!end || !self.filled, |row| row.rounded_r(radius))
+            .child(titlebar_svg_icon(
+                icon,
+                TOP_ROW_ICON * scale,
+                self.appearance.chrome_icon,
+            ))
+    }
+
+    /// The words of the row's own button.
+    pub(super) fn label(self, label: &'static str) -> Div {
+        div()
+            .min_w_0()
+            .overflow_hidden()
+            .whitespace_nowrap()
+            .when(self.flow, |label| label.text_ellipsis())
+            .text_color(titlebar_project_text_color())
+            .child(label)
+    }
+
+    /// The second button at the row's end. `open` while what it opened shows.
+    pub(super) fn end_button(
+        self,
+        id: impl Into<ElementId>,
+        icon: &'static str,
+        icon_size: f32,
+        open: bool,
+    ) -> Stateful<Div> {
+        let scale = self.appearance.scale;
+        let radius = px(SIDEBAR_TOP_ROW_BUTTON_RADIUS * scale);
+        self.fill(h_flex().id(id), open)
+            .flex_shrink_0()
+            .justify_center()
+            .w(px(self.end_width() * scale))
+            .h_full()
+            .rounded_r(radius)
+            .when(!self.filled, |button| button.rounded_l(radius))
+            .child(titlebar_svg_icon(
+                icon,
+                icon_size * scale,
+                self.appearance.chrome_icon,
+            ))
+    }
+
+    /// The line the buttons stand on.
+    pub(super) fn line(self) -> Div {
+        let scale = self.appearance.scale;
+        h_flex()
+            .relative()
+            .flex_1()
+            .min_w_0()
+            .h(px(SIDEBAR_TOP_ROW_BUTTON_HEIGHT * scale))
+            .when(self.filled, |line| line.gap(px(TOP_ROW_END_GAP * scale)))
+            .rounded(px(SIDEBAR_TOP_ROW_BUTTON_RADIUS * scale))
+            .text_size(px(TOP_ROW_TEXT * scale))
+            .font_weight(if self.filled || self.flow {
+                FontWeight::NORMAL
+            } else {
+                FontWeight::LIGHT
+            })
+    }
+
+    fn fill(self, button: Stateful<Div>, open: bool) -> Stateful<Div> {
+        if !self.filled && !self.flow {
+            let hover = self.appearance.session_hover;
+            return button.hover(move |button| button.bg(hover));
+        }
+        // The usage section's own card fills (usage.rs), so the button is the same neutral surface
+        // as those cards in light and dark, with glass on or off.
+        let fills = super::usage::usage_card_fills(self.appearance.light);
+        button
+            .when(self.filled, |button| button.bg(fills.rest))
+            .when(open, |button| button.bg(fills.open))
+            .hover(move |button| button.bg(fills.hover))
+            .active(move |button| button.bg(fills.open))
+    }
+}
+
+/// A row's line between the sidebar's side insets.
+pub(super) fn top_row_in_sidebar(insets: SidebarSideInsets, line: Div) -> Div {
+    h_flex()
+        .w_full()
+        .flex_shrink_0()
+        .pl(px(insets.left))
+        .pr(px(insets.right))
+        .child(line)
+}
+
+impl GhostexGpuiApp {
+    /// A row of the sidebar. `filled` is New session's.
+    pub(super) fn top_row<'a>(
+        &self,
+        appearance: &'a SidebarAppearance,
+        filled: bool,
+    ) -> TopRow<'a> {
+        #[cfg(not(ghostex_web))]
+        let flow = self.islands_on();
+        #[cfg(ghostex_web)]
+        let flow = false;
+        TopRow {
+            appearance,
+            filled,
+            flow,
+        }
+    }
+}

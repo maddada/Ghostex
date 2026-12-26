@@ -1204,15 +1204,16 @@ impl NativeChatView {
         // CDXC:SessionChat 2026-09-18 WHY: React's inline composer had a zero-height notification section before its field, contributing one grid gap even while idle. Reserve that same gap here when nothing stacks above the box.
         // The chat's pills ride in a strip along the box's top edge, inside its border
         // (pills_strip.rs); what the box holds under it is unchanged.
-        let pills_strip = if maximized || self.collab_guest() || self.is_page_box() {
-            self.set_where_pill_shows_project(false, cx);
-            None
-        } else {
-            let strip = self.render_pills_strip(p, cx);
-            let shows = self.where_pill_project_in_strip();
-            self.set_where_pill_shows_project(shows, cx);
-            strip
-        };
+        let pills_strip =
+            if maximized || self.collab_guest() || self.is_page_box() || self.in_gx_air {
+                self.set_where_pill_shows_project(false, cx);
+                None
+            } else {
+                let strip = self.render_pills_strip(p, cx);
+                let shows = self.where_pill_project_in_strip();
+                self.set_where_pill_shows_project(shows, cx);
+                strip
+            };
         footer = footer.child(
             div()
                 .relative()
@@ -1235,6 +1236,17 @@ impl NativeChatView {
                     this.border_color(p.ring).shadow(vec![
                         gpui::BoxShadow::new(px(0.0), px(0.0), p.ring.opacity(0.2))
                             .spread_radius(px(3.0 * s)),
+                    ])
+                })
+                // A Live page's box floats at the page's end (page_box.rs).
+                .when(self.is_page_box() && !self.composer_drop_hover, |this| {
+                    this.shadow(vec![
+                        gpui::BoxShadow::new(
+                            px(0.0),
+                            px(6.0 * s),
+                            gpui::black().opacity(if p.light { 0.14 } else { 0.35 }),
+                        )
+                        .blur_radius(px(18.0 * s)),
                     ])
                 })
                 .bg(p.composer_background)

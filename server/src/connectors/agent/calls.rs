@@ -3,10 +3,10 @@
 //! waits for Ghostex's card (`cards.rs`).
 //!
 //! CDXC:Connectors 2026-10-16 DECISION:
-//! User (Q12): agents also get Executor's `execute` programs, and a step inside a program asks only when its app declares approval. So Ghostex asks before each `executor_call` (through the Executor CLI it can't tell which only read, connectors/executor/agent.rs), but a program can change things its apps don't guard. Ghostex answers Executor's approval pauses itself after its card, and agents never get `resume`.
+//! User (Q12): agents also get Executor's `execute` programs, and a step inside a program asks only when its app declares approval. A program can change things its apps don't guard. Since 2026-12-26 (Q3017) a tool Executor lists as only reading never asks (connectors/executor/tool_list.rs); every other `executor_call` follows the workspace's rules. Ghostex answers Executor's approval pauses itself after its card, and agents never get `resume`.
 //!
 //! CDXC:Connectors 2026-11-27 WHY:
-//! Since every `executor_call` asks, a program was the easy way round the rules: Executor pauses only for tools whose app declares approval, so Never and Ask held only there. A program now follows the workspace's rules for every app and tool it names (connectors/executor/paths.rs reads them as Executor does): refused under a Never default or a Never for one of them, a card showing the code under Ask. Inside a call, an Approve answers one pause only, and an Executor card gives up before Executor's own 15-minute pause does.
+//! Since an `executor_call` asks, a program was the easy way round the rules: Executor pauses only for tools whose app declares approval, so Never and Ask held only there. A program now follows the workspace's rules for every app and tool it names (connectors/executor/paths.rs reads them as Executor does): refused under a Never default or a Never for one of them, a card showing the code under Ask. Inside a call, an Approve answers one pause only, and an Executor card gives up before Executor's own 15-minute pause does.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -20,8 +20,9 @@ use super::super::main_computer::source::composio::{self, ComposioDecision};
 use super::super::main_computer::source::executor::{self, Step};
 use super::super::space_apps::Reach;
 use super::cards::{self, Answer, CARD_TIMEOUT};
-use super::rules::{self, Rule};
+use super::rules::{self, Decision, Rule};
 use super::session::AgentSession;
+use super::whole_app::{self, AppRef, ToolFacts};
 
 /// How much of a call's input a card shows.
 const CARD_INPUT_LIMIT: usize = 1_500;
@@ -147,25 +148,38 @@ fn program_question(labels: &[String], code: &str) -> String {
 
 /// What happens to a call that would change something.
 pub(super) enum Permission {
-    Run,
+    /// With the tools the user allowed: on this call's card, or by a rule that names them or every
+    /// call.
+    Run(Vec<String>),
     Refused(String),
 }
 
-/// A rule's answer, with the card when it says ask; Always allow writes an Allow rule for
-/// `allow_keys`.
+/// The app a card offers to allow as a whole: the one all of a call's tools are of, when a rule
+/// for it would cover them. Tools that only read run anyway.
+fn whole_app(tools: &[ToolFacts]) -> Option<AppRef> {
+    let mut asking = tools.iter().filter(|tool| !tool.read_only);
+    let app = asking.next()?.app.clone()?;
+    asking
+        .all(|tool| tool.app.as_ref().is_some_and(|other| other.key == app.key))
+        .then_some(app)
+}
+
+/// A rule's answer, with the card when it says ask. Always allow writes an Allow rule for each of
+/// `tools` that doesn't only read; the card's app button writes one for `app`.
 #[allow(clippy::too_many_arguments)]
 async fn settle_rule(
     state: &Arc<AppState>,
     session: &AgentSession,
     call_id: Option<&str>,
-    rule: Rule,
+    decision: Decision,
     named: &str,
-    allow_keys: Vec<String>,
+    tools: Vec<ToolFacts>,
+    app: Option<AppRef>,
     question: String,
     timeout: Duration,
 ) -> Permission {
-    let answer = match rule {
-        Rule::Allow => return Permission::Run,
+    let answer = match decision.rule {
+        Rule::Allow => return Permission::Run(decision.allowed_by_name),
         Rule::Never => {
             return Permission::Refused(format!(
                 "This workspace's Connectors rules never let agents run {named}."
@@ -179,22 +193,32 @@ async fn settle_rule(
                 call_id,
                 question,
                 cards::CONNECTOR_CARD,
+                app.as_ref().map(|app| app.name.clone()),
                 timeout,
             )
             .await
         }
     };
+    let approved: Vec<String> = tools.iter().map(|tool| tool.key.clone()).collect();
     match answer {
-        Answer::Approve => Permission::Run,
-        Answer::Always => {
+        Answer::Approve => Permission::Run(approved),
+        Answer::Always | Answer::AlwaysApp => {
             let (paths, workspace) = (state.paths.clone(), session.workspace.clone());
-            let _ = blocking(move || {
-                for key in &allow_keys {
-                    let _ = rules::set(&paths, &workspace, Some(key), Some(Rule::Allow));
+            let app = app.filter(|_| answer == Answer::AlwaysApp);
+            let _ = blocking(move || match app {
+                Some(app) => {
+                    let _ = rules::allow_app(&paths, &workspace, app);
+                }
+                None => {
+                    for tool in tools.iter().filter(|tool| !tool.read_only) {
+                        let _ = rules::set(&paths, &workspace, Some(&tool.key), Some(Rule::Allow));
+                    }
                 }
             })
             .await;
-            Permission::Run
+            // Settings shows the rule at once when it is open.
+            super::super::broadcast_connectors_changed(state, &session.workspace);
+            Permission::Run(approved)
         }
         Answer::Deny => Permission::Refused(format!("The user said no, so {named} didn't run.")),
         Answer::Expired => Permission::Refused(format!(
@@ -217,25 +241,30 @@ pub(super) async fn permission(
     session: &AgentSession,
     call_id: Option<&str>,
     provider: &str,
-    keys: Vec<String>,
+    tools: Vec<ToolFacts>,
     labels: Vec<String>,
     inputs: Vec<Value>,
     timeout: Duration,
 ) -> Permission {
     let named = labels.join(", ");
-    if session.reads_only {
+    let only_reads = !tools.is_empty() && tools.iter().all(|tool| tool.read_only);
+    if session.reads_only && !only_reads {
         return Permission::Refused(crate::gbots::read_only_refusal(&named));
     }
-    let rule = {
-        let (paths, workspace, keys) =
-            (state.paths.clone(), session.workspace.clone(), keys.clone());
-        blocking(move || rules::decide(&paths, &workspace, &keys))
+    let decision = {
+        let (paths, workspace, tools) = (
+            state.paths.clone(),
+            session.workspace.clone(),
+            tools.clone(),
+        );
+        blocking(move || rules::decide(&paths, &workspace, &tools))
             .await
-            .unwrap_or(Rule::Ask)
+            .unwrap_or_else(Decision::ask)
     };
+    let app = whole_app(&tools);
     let question = card_question(provider, &labels, &inputs);
     settle_rule(
-        state, session, call_id, rule, &named, keys, question, timeout,
+        state, session, call_id, decision, &named, tools, app, question, timeout,
     )
     .await
 }
@@ -261,7 +290,9 @@ async fn composio_call(
             session,
             call_id,
             "Composio",
-            keys.iter().map(|key| rules::rule_key(key)).collect(),
+            keys.iter()
+                .map(|key| whole_app::composio_facts(key))
+                .collect(),
             keys,
             inputs,
             CARD_TIMEOUT,
@@ -315,19 +346,25 @@ async fn program_permission(
     };
     let rule = {
         let (paths, workspace) = (state.paths.clone(), session.workspace.clone());
-        let (keys, apps) = (program.keys.clone(), program.whole_apps.clone());
-        blocking(move || rules::decide_program(&paths, &workspace, &keys, &apps))
+        let (tools, apps) = (program.tools.clone(), program.whole_apps.clone());
+        blocking(move || rules::decide_program(&paths, &workspace, &tools, &apps))
             .await
             .unwrap_or(Rule::Ask)
     };
     let question = program_question(&program.labels, &program.code);
+    // A program that may use any tool of an app can use the ones that keep asking.
+    let app = whole_app(&program.tools).filter(|_| program.whole_apps.is_empty());
     settle_rule(
         state,
         session,
         call_id,
-        rule,
+        Decision {
+            rule,
+            allowed_by_name: Vec::new(),
+        },
         "this program",
-        program.keys,
+        program.tools,
+        app,
         question,
         EXECUTOR_CARD_TIMEOUT,
     )
@@ -356,21 +393,20 @@ async fn executor_call(
                 Ok(planned) => planned,
                 Err(error) => return text_result(error, true),
             };
-            // Nothing says which Executor tools only read, so every call follows the rules.
-            let keys: Vec<String> = planned.iter().map(|call| call.key.clone()).collect();
             let permission = permission(
                 state,
                 session,
                 call_id,
                 "Executor",
-                keys.clone(),
+                planned.iter().map(|call| call.facts.clone()).collect(),
                 planned.iter().map(|call| call.label.clone()).collect(),
                 planned.iter().map(|call| call.input.clone()).collect(),
                 EXECUTOR_CARD_TIMEOUT,
             )
             .await;
             match permission {
-                Permission::Run => approved = keys,
+                // Not a tool that ran only because it reads or its app is allowed: its app says it needs approval, so its pause asks.
+                Permission::Run(tools) => approved = tools,
                 Permission::Refused(text) => return text_result(text, true),
             }
         }
@@ -413,13 +449,13 @@ async fn executor_call(
                     session,
                     call_id,
                     "Executor",
-                    vec![key],
+                    vec![ToolFacts::unknown(key)],
                     vec![label],
                     vec![input],
                     EXECUTOR_CARD_TIMEOUT,
                 )
                 .await,
-                Permission::Run
+                Permission::Run(_)
             ),
         };
         step = executor_step(move || executor::resume(&request_id, approve)).await;

@@ -19,9 +19,11 @@ use gpui::div;
 use gpui::px;
 
 use crate::app::consts::*;
-use crate::app::helpers::*;
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::element::window_corner_pane::*;
+use crate::app::helpers::sidebar::env_and_bridge::*;
+use crate::app::model::workspace_tree::*;
+use crate::prelude::*;
 
 /// Which side of its rail a grab strip covers, named in layout order: `Leading` is the left or top
 /// neighbour, `Trailing` the right or bottom one.

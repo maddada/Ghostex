@@ -10,8 +10,9 @@ use ghostex_gx_core::custom_links::{
 };
 use serde_json::{Value, json};
 
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::helpers::browser_favicon_cache::*;
+use crate::app::model::browser_profiles::*;
+use crate::shared_settings;
 
 const PAGE_FILE: &str = "custom-link-page.json";
 

@@ -3,7 +3,7 @@
 // C1) into this descriptively named module per its FOLLOW-UPS.md note (pure
 // move, no logic changes).
 
-use crate::*;
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
 
 /*
 CDXC:Terminal 2026-06-22-23:50:

@@ -10,10 +10,11 @@
 //! CDXC:SessionChat 2026-11-12 DECISION:
 //! User, of the hidden page's tab squeezed and cut off in the chat's header between the back and forward buttons and the agent's buttons: "when we minimize the page there's no space for the minimized page here at the top. please move them to the pills bar above the composer instead, make the pill have preset width not too wide and make sure it makes sense in terms turning to icon with qs answered only on narrow screen". The button is a pill in the pills bar above the chat box, no longer a tab in the header: a preset width with the page's icon, its title cut short and its answered count ("3/16"), dropping the title on a narrow chat and the count on the narrowest, where a dot says questions are unanswered (native_chat/minimized_pages.rs). Supersedes the header tab (option C) and its count-less dot (option C) of 2026-11-11.
 
+use crate::app::core::*;
+use crate::app::model::app_modal_kind::*;
 use crate::app::native_app_modal_lifecycle::NativeAppModal;
 use crate::app::native_chat::minimized_pages::{MinimizedPage, PageOwnerChat};
 use crate::app::window::visual_page_modal::GpuiVisualPageModalWindow;
-use crate::*;
 use gpui::{Entity, WindowHandle};
 use gpui_component::Root;
 

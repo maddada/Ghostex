@@ -12,8 +12,19 @@ use windows_sys::Win32::Security::Cryptography::{
     BCRYPT_USE_SYSTEM_PREFERRED_RNG, BCryptGenRandom,
 };
 
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::consts::*;
+use crate::app::helpers::board_gxserver::gxserver_health_and_daemon::*;
+use crate::app::helpers::board_gxserver::projects_and_previous_sessions::*;
+use crate::app::helpers::board_gxserver::typed_operations::*;
+use crate::app::helpers::os_cli::process_and_constants::*;
+use crate::app::helpers::project::attach_terminal::*;
+use crate::app::helpers::remote::attach::*;
+use crate::app::helpers::remote::sidebar_bridge::request_allowlist::*;
+use crate::app::model::command_terminal_attach::*;
+use crate::app::model::local_workspace_attach::*;
+use crate::app::window::agent_update_password_modal::*;
+use crate::app::window::hey_ghostex_setup_modal::*;
+use crate::prelude::*;
 
 pub(crate) fn gpui_create_command_terminal_gxserver_session(
     input: &GpuiCommandTerminalCreateInput,

@@ -509,6 +509,13 @@ impl ControlPanel {
         })
         .detach();
     }
+    /// CDXC:Coordinators 2026-12-26 WHY:
+    /// Call it only inside a spawned task, never while asking. It reads `GhostexGpuiApp`, and the panel's first read starts in `new`, while the app is being updated to open the window: reading it there panics and ends Ghostex.
+    fn read_details_gen(&self) -> Option<Rc<dyn Fn(&App) -> u64>> {
+        self.cache_hooks
+            .as_ref()
+            .map(|hooks| hooks.read_details_gen.clone())
+    }
     fn missing_revision(&self) -> bool {
         !self.fresh()
             && self.data["revision"]
@@ -524,11 +531,9 @@ impl ControlPanel {
         let mut ask = self.ids.clone();
         ask["op"] = json!("read");
         let seen = self.data["stamp"].clone();
-        let started_details_gen = self
-            .cache_hooks
-            .as_ref()
-            .map(|hooks| (hooks.read_details_gen)(cx));
+        let read_details_gen = self.read_details_gen();
         cx.spawn(async move |view, cx| {
+            let started_details_gen = read_details_gen.map(|read| cx.update(|cx| read(cx)));
             let answer = gx_rpc(remote, "/api/coordinatorControlPanel", ask).await;
             let _ = view.update(cx, |this, cx| {
                 // If another user request (e.g. Preview) is in flight, defer a fresh read until
@@ -619,11 +624,9 @@ impl ControlPanel {
             self.schedule_loading_indicator(cx);
         }
         let remote = self.remote.clone();
-        let started_details_gen = self
-            .cache_hooks
-            .as_ref()
-            .map(|hooks| (hooks.read_details_gen)(cx));
+        let read_details_gen = self.read_details_gen();
         cx.spawn(async move |view, cx| {
+            let started_details_gen = read_details_gen.map(|read| cx.update(|cx| read(cx)));
             let res = gx_rpc(remote, "/api/coordinatorControlPanel", q).await;
             let _ = view.update(cx, |this, cx| {
                 this.busy = false;
@@ -2144,5 +2147,68 @@ impl Render for ControlPanel {
                 }
             }))
             .child(shell::settings_layout(nav, fixed.child(body).child(bottom)))
+    }
+}
+
+#[cfg(all(test, feature = "modal-demo-snapshot"))]
+mod tests {
+    use super::*;
+    use gpui::TestAppContext;
+    use std::cell::Cell;
+
+    /// Stands in for `GhostexGpuiApp`, which owns the counter the panel reads.
+    struct Owner {
+        details_gen: u64,
+    }
+
+    /// Opens the panel the way the app does, inside its own update, and returns what the panel's
+    /// first read saw. Without a snapshot it reads through `request`, with one through `refresh`.
+    fn open_from_inside_an_update(cached: Option<Value>, cx: &mut TestAppContext) -> Option<u64> {
+        cx.update(gpui_component::init);
+        let owner = cx.new(|_| Owner { details_gen: 7 });
+        let seen: Rc<Cell<Option<u64>>> = Rc::default();
+        let hooks = ControlPanelCacheHooks {
+            read_details_gen: {
+                let (owner, seen) = (owner.clone(), seen.clone());
+                Rc::new(move |cx| {
+                    let details_gen = owner.read(cx).details_gen;
+                    seen.set(Some(details_gen));
+                    details_gen
+                })
+            },
+            on_cache: Rc::new(|_, _, _, _| {}),
+        };
+        owner.update(cx, |_, cx| {
+            cx.open_window(Default::default(), |window, cx| {
+                cx.new(|cx| {
+                    ControlPanel::new(
+                        ModalPalette::resolve(false, None),
+                        Rc::new(|_, _| {}),
+                        None,
+                        json!({ "projectId": "Ptest", "sessionId": "Gtest" }),
+                        None,
+                        cached,
+                        Some(hooks),
+                        window,
+                        cx,
+                    )
+                })
+            })
+            .expect("the panel's window");
+        });
+        // One step at a time: the read itself needs a gxserver, which a test does not have.
+        while seen.get().is_none() && cx.executor().tick() {}
+        seen.get()
+    }
+
+    #[gpui::test]
+    fn the_first_open_reads_the_app_only_after_its_update(cx: &mut TestAppContext) {
+        assert_eq!(open_from_inside_an_update(None, cx), Some(7));
+    }
+
+    #[gpui::test]
+    fn a_second_open_reads_the_app_only_after_its_update(cx: &mut TestAppContext) {
+        let snapshot = json!({ "draft": {}, "revision": "1", "stamp": "1" });
+        assert_eq!(open_from_inside_an_update(Some(snapshot), cx), Some(7));
     }
 }

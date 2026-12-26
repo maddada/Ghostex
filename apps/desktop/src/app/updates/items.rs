@@ -4,10 +4,12 @@
 //! when this release seals a newer version than the one on disk (an app update left the old one).
 use serde_json::{Map, Value, json};
 
-use crate::app::helpers::*;
+use crate::app::helpers::remote::config::*;
+use crate::app::helpers::titlebar::mode_switcher::*;
 use crate::app::remote_conn::app_update::{
     remote_app_update, remote_app_update_machine_ids, remote_app_update_view,
 };
+use crate::prelude::*;
 use crate::{GhostexGpuiApp, SourceCodeServerRuntimeLaunchState, TitlebarMode};
 
 /// This app's release version, which a server-only machine's gxserver is compared with.

@@ -8,8 +8,9 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::helpers::os_cli::open_target::*;
+use crate::prelude::*;
+use crate::shared_settings;
 
 pub(crate) fn gpui_open_path(path: &Path) -> Result<(), String> {
     gpui_spawn_os_open(path.as_os_str())

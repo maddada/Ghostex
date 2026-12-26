@@ -1,4 +1,4 @@
-use crate::*;
+use crate::app::model::json_helpers::*;
 
 pub(crate) fn gpui_remote_sidebar_recent_projects_value(
     result: &serde_json::Value,

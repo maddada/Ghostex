@@ -16,6 +16,10 @@ use super::deck::{GONE, deck_colors, gone_note};
 use super::kind_label;
 use super::parts::{Look, RunButton, key_cap, key_of, tick_box};
 use crate::app::native_chat::card_deck::{CARD_WIDTH, CardDeck as _, PageCard};
+use crate::app::native_chat::fonts::label_width;
+use crate::app::native_chat::low_room::{
+    ANSWERS_SHARE, AnswerWords, answer_lines, answers_per_line, key_over,
+};
 use crate::app::native_chat::zoom::chat_scale;
 use crate::app::native_inbox::menus::item_menu;
 use crate::app::native_inbox::page::InboxPage;
@@ -32,6 +36,13 @@ use crate::app::window::native_modal_kit::{
 
 /// The narrowest room beside the list whose card has a line for all of its head.
 const WAITS_FROM: f32 = 540.0;
+/// What is over and under the card and its answers: the page's top row, and the bar.
+const AROUND_ITEM: f32 = 112.0;
+const ANSWERS_GAP: f32 = 6.0;
+/// What of an answer's line is not its words: its key, its gaps and its edges.
+const AROUND_WORDS: f32 = 54.0;
+const ANSWER_TEXT: f32 = 14.0;
+const ANSWER_MORE: f32 = 12.5;
 
 impl InboxPage {
     pub(super) fn render_run_item(
@@ -325,6 +336,11 @@ impl InboxPage {
         let body = text(row, "body");
         let command = text(row, "command").to_string();
         let from = text(row, "from");
+        // The whole answer stands below it, so the row's words are not said twice.
+        let title = match text(row, "kind") {
+            "savedAnswer" => ghostex_i18n::tr("Answer not sent"),
+            _ => text(row, "title"),
+        };
         let why = &row["why"];
         // Its links and numbers, once picked in its ⋯ menu.
         let for_agents = Some(text(row, "forAgents"))
@@ -345,7 +361,7 @@ impl InboxPage {
                             .line_height(at(28.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(hsla(p.foreground))
-                            .child(masked_string(text(row, "title"))),
+                            .child(masked_string(title)),
                     )
                     .when(!from.is_empty(), |head| {
                         head.child(small(masked_string(from)))
@@ -427,7 +443,8 @@ impl InboxPage {
             .into_any_element()
     }
 
-    /// The answers, one per line with its key; what an item without any can do instead.
+    /// The answers, one per line with its key or side by side on a low page; what an item without
+    /// any can do instead.
     fn run_answers(
         &self,
         entry: &InboxRunEntry,
@@ -442,31 +459,43 @@ impl InboxPage {
             None if row["multiple"] == true => None,
             None => row["answers"].as_array().filter(|list| !list.is_empty()),
         };
-        let mut lines: Vec<AnyElement> = answers
+        let words = |answer: &Value| {
+            let label = masked_string(text(answer, "label"));
+            let more = match text(answer, "description") {
+                "" => text(answer, "tooltip"),
+                words => words,
+            };
+            let more = masked_string(more);
+            let more = if more == label { String::new() } else { more };
+            (label, more)
+        };
+        let per_line = match answers {
+            Some(answers) if self.look().low => {
+                let words = answers.iter().map(|answer| {
+                    let (label, more) = words(answer);
+                    (label, more, answer["recommended"] == true)
+                });
+                self.answers_per_line(words, several.is_some(), cx)
+            }
+            _ => 1,
+        };
+        let lines: Vec<AnyElement> = answers
             .into_iter()
             .flatten()
             .enumerate()
             .map(|(place, answer)| {
-                let label = masked_string(text(answer, "label"));
-                let more = match text(answer, "description") {
-                    "" => text(answer, "tooltip"),
-                    words => words,
-                };
-                let more = masked_string(more);
-                let key = match ANSWER_KEYS.get(place) {
-                    Some(id) => key_of(id),
-                    None if place < 9 => (place + 1).to_string(),
-                    None => String::new(),
-                };
+                let (label, more) = words(answer);
+                let key = answer_key(place);
                 let on = on.clone();
                 let row = row.clone();
                 self.run_answer_line(
                     place,
                     key,
                     several.map(|_| self.run_view.ticks.contains(&place)),
-                    label.clone(),
-                    if more == label { String::new() } else { more },
+                    label,
+                    more,
                     answer["recommended"] == true && several.is_none_or(|list| list.len() > 1),
+                    per_line > 1,
                     p,
                 )
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -475,6 +504,7 @@ impl InboxPage {
                 .into_any_element()
             })
             .collect();
+        let mut lines = answer_lines(lines, per_line, at(ANSWERS_GAP));
         if several.is_some() {
             let ready = !self.run_view.ticks.is_empty();
             let row = row.clone();
@@ -515,6 +545,7 @@ impl InboxPage {
                     "Open chat".to_string(),
                     "Answer it there, then come back to the Inbox to go on".to_string(),
                     false,
+                    false,
                     p,
                 )
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -527,24 +558,53 @@ impl InboxPage {
         if lines.is_empty() && refused.is_none() {
             return div().into_any_element();
         }
-        div()
-            .id("inbox-run-answers")
-            .flex_shrink_0()
-            .w_full()
-            .max_h(at(330.0))
-            .overflow_y_scroll()
-            .px(at(24.0))
-            .pb(at(16.0))
-            .child(
-                v_flex()
-                    .w_full()
-                    .max_w(at(CARD_WIDTH))
-                    .mx_auto()
-                    .gap(at(6.0))
-                    .children(refused)
-                    .children(lines),
-            )
-            .into_any_element()
+        // Nothing stands between them and the bar on a low page.
+        let foot = if self.look().low { 6.0 } else { 16.0 };
+        let list = div().px(at(24.0)).pb(at(foot)).child(
+            v_flex()
+                .w_full()
+                .max_w(at(CARD_WIDTH))
+                .mx_auto()
+                .gap(at(ANSWERS_GAP))
+                .children(refused)
+                .children(lines),
+        );
+        let most = 330.0_f32.min((self.page_height() - AROUND_ITEM) * ANSWERS_SHARE);
+        self.catch_up_answers_room(list, foot, at(most), &deck_colors(p), cx)
+    }
+
+    /// How many of a low page's answers share a line, by how wide their words are.
+    fn answers_per_line(
+        &self,
+        answers: impl Iterator<Item = (String, String, bool)>,
+        ticks: bool,
+        cx: &gpui::App,
+    ) -> usize {
+        let wide = |words: &str, weight: FontWeight, size: f32| {
+            let scale = chat_scale();
+            label_width(words, crate::ui_fonts::UI_FONT, weight, size * scale, cx) / scale
+        };
+        let mark = wide("Recommended", FontWeight::NORMAL, PILL_TEXT);
+        let answers: Vec<AnswerWords> = answers
+            .enumerate()
+            .map(|(place, (label, more, recommended))| {
+                let label = wide(&label, FontWeight::MEDIUM, ANSWER_TEXT);
+                let key = crate::hotkey_label::key_cap_label(&answer_key(place));
+                AnswerWords {
+                    label: if recommended { label.max(mark) } else { label },
+                    more: wide(&more, FontWeight::NORMAL, ANSWER_MORE),
+                    key: key_over(wide(&key, FontWeight::MEDIUM, 11.0)),
+                }
+            })
+            .collect();
+        let list = if self.has_run_list() {
+            self.run_list_width()
+        } else {
+            0.0
+        };
+        let column = (self.page_width() - list - 48.0).min(CARD_WIDTH);
+        let box_width = if ticks { 27.0 } else { 0.0 };
+        answers_per_line(&answers, column, ANSWERS_GAP, AROUND_WORDS + box_width)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -556,8 +616,17 @@ impl InboxPage {
         label: String,
         more: String,
         recommended: bool,
+        // It shares its line with others.
+        beside: bool,
         p: &ModalPalette,
     ) -> gpui::Stateful<gpui::Div> {
+        let mark = || {
+            div()
+                .flex_shrink_0()
+                .text_size(at(PILL_TEXT))
+                .text_color(hsla(p.muted))
+                .child("Recommended")
+        };
         let fills = neutral_button_fills(p.light);
         let ring = p.focus_border;
         h_flex()
@@ -572,6 +641,7 @@ impl InboxPage {
             .focus_visible(move |line| line.shadow(ui_focus_ring_inset(ring)))
             .flex_shrink_0()
             .w_full()
+            .when(beside, |line| line.flex_1().min_w_0())
             .min_h(at(44.0))
             .px(at(12.0))
             .py(at(7.0))
@@ -581,7 +651,7 @@ impl InboxPage {
             .hover(move |line| line.bg(hsla(fills.hover)))
             .active(move |line| line.bg(hsla(fills.pressed)))
             .cursor_pointer()
-            .text_size(at(14.0))
+            .text_size(at(ANSWER_TEXT))
             .line_height(at(20.0))
             .text_color(hsla(p.foreground))
             .when(!key.is_empty(), |line| line.child(key_cap(&key, p)))
@@ -594,22 +664,24 @@ impl InboxPage {
                     .when(!more.is_empty(), |words| {
                         words.child(
                             div()
-                                .text_size(at(12.5))
+                                .text_size(at(ANSWER_MORE))
                                 .line_height(at(17.0))
                                 .text_color(hsla(p.muted))
                                 .child(more),
                         )
-                    }),
+                    })
+                    .when(recommended && beside, |words| words.child(mark())),
             )
-            .when(recommended, |line| {
-                line.child(
-                    div()
-                        .flex_shrink_0()
-                        .text_size(at(PILL_TEXT))
-                        .text_color(hsla(p.muted))
-                        .child("Recommended"),
-                )
-            })
+            .when(recommended && !beside, |line| line.child(mark()))
+    }
+}
+
+/// The key an answer's place has: one of the four hotkeys, then its number.
+fn answer_key(place: usize) -> String {
+    match ANSWER_KEYS.get(place) {
+        Some(id) => key_of(id),
+        None if place < 9 => (place + 1).to_string(),
+        None => String::new(),
     }
 }
 

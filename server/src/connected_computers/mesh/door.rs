@@ -9,12 +9,23 @@
 //!   door that didn't answer is left alone for a while.
 //! - Two clients on one key push each other off the relay, so each door is dialled with one of a
 //!   few keys of this computer's own.
+//!
+//! CDXC:RemotePairing 2026-12-26 WHY:
+//! The door is on the relay picked in Settings, and Tailscale's public relays are the fallback
+//! here too (the 2026-11-06 DECISION in tailcat/types.rs). Everybody knows the second address
+//! beforehand, because while the relay is down there may be no way left to say it. The helper
+//! behind it runs only while it can be needed: while the relay doesn't answer this computer, or
+//! another one was reached only that way, and a while longer, until all have found back. The
+//! picked relay is always tried first, and the check-in every minute goes back to it.
 use super::{easy::Owed, mesh, sync, Id, State, BROKEN};
 use crate::{
     connected_computers::pairs,
     paths::GxserverPaths,
     tailcat::{
-        group::{group_dir, group_helper, relay_host, GroupHelper},
+        group::{
+            group_dir, group_helper, group_key, known_group_key, relay_host, GroupHelper, GroupKey,
+        },
+        relay_probe::{read_key_relay_node, relay_answers, KeyRelayNode},
         TailcatRuntime,
     },
 };
@@ -24,8 +35,9 @@ use ghostex_pair_route::{
     mesh::MemberId,
     Handler, Pair, Permit, RevokeKind, Route, To, Ways,
 };
-use ghostex_paths::tailcat_forward::{ForwardProbe, ForwardSpec, TailcatForward};
+use ghostex_paths::tailcat_forward::{relay_hosts, ForwardProbe, ForwardSpec, TailcatForward};
 use std::{
+    cell::Cell,
     collections::BTreeMap,
     net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream},
     sync::{
@@ -44,11 +56,21 @@ const FIRST_ANSWER: Duration = Duration::from_secs(20);
 const NEXT_ANSWER: Duration = Duration::from_secs(8);
 /// While a door answered this recently, calls go there before Tailscale is tried.
 const LATELY: Duration = Duration::from_secs(60);
+/// The main computer's door answered in the check-in every minute, or the one before.
+const HUB_ANSWERED: Duration = Duration::from_secs(130);
 const IDLE: Duration = Duration::from_secs(3 * 60);
 const TAILSCALE_READ_FOR: Duration = Duration::from_secs(20);
 const INSTALLS_AGAIN: Duration = Duration::from_secs(60 * 60);
 /// How long a door that didn't answer is left alone, longer each time.
 const PAUSES: [u64; 7] = [10, 30, 60, 2 * 60, 5 * 60, 10 * 60, 15 * 60];
+/// A relay that doesn't answer is asked again this soon before the backup opens.
+const ASKED_AGAIN: Duration = Duration::from_secs(15);
+/// How old a relay's last answer may be for the door here, and for a call that got none: that one
+/// waited longer than this, so what the relay said before it doesn't count.
+const RELAY_ANSWER: Duration = Duration::from_secs(50);
+const RELAY_ANSWER_NOW: Duration = Duration::from_secs(5);
+/// How long the backup stays open after it was needed last.
+const BACKUP_STAYS: Duration = Duration::from_secs(5 * 60);
 
 fn lock<T>(of: &'static Mutex<T>) -> MutexGuard<'static, T> {
     of.lock().unwrap_or_else(|e| e.into_inner())
@@ -133,6 +155,11 @@ fn own(paths: &GxserverPaths) -> Option<Own> {
     match made {
         Ok(own) => {
             *lock(&HELPER) = Helper::Ready;
+            let mut backup = lock(&BACKUP);
+            if backup.key.is_none() {
+                backup.key = known_group_key(paths, None);
+            }
+            drop(backup);
             *known = Some(own.clone());
             Some(own)
         }
@@ -228,6 +255,10 @@ pub(super) fn run(paths: &GxserverPaths) {
         return wake();
     }
     let paths = paths.clone();
+    let watched = paths.clone();
+    let _ = std::thread::Builder::new()
+        .name("gx-mesh-relay".into())
+        .spawn(move || watch_relay(&watched));
     let spawned = std::thread::Builder::new()
         .name("gx-mesh-doors".into())
         .spawn(move || loop {
@@ -241,11 +272,63 @@ pub(super) fn run(paths: &GxserverPaths) {
     }
 }
 
+/// This computer's door is open.
+static OPEN: AtomicBool = AtomicBool::new(false);
+
+/// The door's second address, on Tailscale's public relays.
+struct Backup {
+    key: Option<GroupKey>,
+    until: Option<Instant>,
+}
+static BACKUP: Mutex<Backup> = Mutex::new(Backup {
+    key: None,
+    until: None,
+});
+
+fn backup_needed() {
+    let until = lock(&BACKUP).until.replace(Instant::now() + BACKUP_STAYS);
+    if until.is_none_or(|until| until < Instant::now()) {
+        wake();
+    }
+}
+
+/// Makes the second address and watches whether the picked relay answers.
+fn watch_relay(paths: &GxserverPaths) {
+    let mut silent = false;
+    loop {
+        let own = lock(&OWN).clone().filter(|_| OPEN.load(Ordering::SeqCst));
+        let relay =
+            own.and_then(|own| Some((read_key_relay_node(&own.helper.door.key_file)?, own)));
+        let mut wait = ASKED_AGAIN;
+        if let Some((node, own)) = relay {
+            wait = EVERY;
+            if lock(&BACKUP).key.is_none() {
+                match group_key(paths, &own.helper.binary, None) {
+                    Ok(key) => {
+                        lock(&BACKUP).key = Some(key);
+                        wake();
+                    }
+                    Err(error) => eprintln!("[gxserver] no second Easy Connect address for your computers yet: {error:#}"),
+                }
+            }
+            // Asked anew, not the answer from a moment ago.
+            let age = if silent { Duration::ZERO } else { RELAY_ANSWER };
+            let answers = crate::network_status::is_offline() || relay_answers(&node, age);
+            match (answers, silent) {
+                (true, _) => {}
+                (false, false) => wait = ASKED_AGAIN,
+                (false, true) => backup_needed(),
+            }
+            silent = !answers;
+        }
+        std::thread::sleep(wait);
+    }
+}
+
 fn keep(paths: &GxserverPaths) {
     let Some((helpers, _)) = HELPERS.get() else {
         return;
     };
-    static OPEN: AtomicBool = AtomicBool::new(false);
     if let Some(state) = mesh().as_mut() {
         state.easy.save_again();
         state.phones.save_again();
@@ -301,12 +384,21 @@ fn keep(paths: &GxserverPaths) {
         return OPEN.store(false, Ordering::SeqCst);
     }
     OPEN.store(true, Ordering::SeqCst);
-    helpers.serve_group(Some((&own.helper, own.port, keys)));
+    let backup = {
+        let backup = lock(&BACKUP);
+        let needed = own.relay.is_some() && backup.until.is_some_and(|at| at > Instant::now());
+        backup.key.clone().filter(|_| needed)
+    };
+    helpers.serve_group(Some((&own.helper, backup.as_ref(), own.port, keys)));
 }
 
 fn note(own: &Own, tailscale: Option<SocketAddr>) -> Door {
     Door {
-        address: own.helper.address.clone(),
+        address: own.helper.door.address.clone(),
+        backup: match own.relay {
+            Some(_) => lock(&BACKUP).key.as_ref().map(|key| key.address.clone()),
+            None => None,
+        },
         port: own.port,
         keys: own.helper.dial.iter().map(|(_, key)| key.clone()).collect(),
         // Only for one whose records name no address on Tailscale.
@@ -368,6 +460,11 @@ struct Answered {
     last: Option<Instant>,
     failed: usize,
     not_before: Option<Instant>,
+    /// The next call goes to its second address.
+    backup: bool,
+    /// While that one works: how often the first one was tried in vain, and when it is next.
+    first_failed: usize,
+    first_again: Option<Instant>,
 }
 static ANSWERED: Mutex<BTreeMap<MemberId, Answered>> = Mutex::new(BTreeMap::new());
 
@@ -382,6 +479,10 @@ pub(super) fn try_again(member: Option<&str>) {
     for (id, one) in answered.iter_mut() {
         if member.is_none_or(|member| member == id) {
             (one.failed, one.not_before) = (0, None);
+            one.backup &= one.last.is_some();
+            if member.is_none() {
+                (one.first_failed, one.first_again) = (0, one.backup.then(Instant::now));
+            }
         }
     }
 }
@@ -396,9 +497,9 @@ fn drop_idle_dialers() {
     });
 }
 
-fn hang_up(on: impl Fn(&str) -> bool) {
+fn hang_up(on: impl Fn(&Dialer) -> bool) {
     lock(&DIALERS).retain(|dialer| {
-        let goes = on(&dialer.member);
+        let goes = on(dialer);
         if goes {
             dialer.forward.stop();
         }
@@ -406,24 +507,46 @@ fn hang_up(on: impl Fn(&str) -> bool) {
     });
 }
 
-/// A connection to `member`'s `door`, and how long its first answer may take.
-fn dial(member: &str, door: &Door) -> Option<(TcpStream, Duration)> {
+/// Whether the relay of the door at `address` answers this computer. Offline, that says nothing.
+fn its_relay_answers(address: &str) -> bool {
+    let Some(own) = lock(&OWN).clone() else {
+        return true;
+    };
+    let host = relay_hosts(&own.helper.binary, address).into_iter().next();
+    let node = host.map(|host| KeyRelayNode {
+        host,
+        ..KeyRelayNode::default()
+    });
+    crate::network_status::is_offline()
+        || node.is_none_or(|node| relay_answers(&node, RELAY_ANSWER_NOW))
+}
+
+/// A connection to the door of `end`, and how long its first answer may take. On a `round`, one
+/// that is reached at its second address is looked for at the first again.
+fn dial(end: &End, round: bool) -> Option<(TcpStream, Duration)> {
+    let (member, door) = (end.id.as_str(), end.door.as_ref()?);
     let answered = lock(&ANSWERED).get(member).copied().unwrap_or_default();
     if answered.not_before.is_some_and(|at| Instant::now() < at) {
         return None;
     }
+    let first_due = answered.first_again.is_some_and(|at| Instant::now() >= at);
+    let looks = answered.backup && round && first_due && its_relay_answers(&door.address);
+    let backup = door.backup.as_ref().filter(|_| answered.backup && !looks);
+    end.backup.set(backup.is_some());
+    let address = backup.unwrap_or(&door.address);
     let own = lock(&OWN).clone()?;
     let mut dialers = lock(&DIALERS);
     // It has another address now.
     dialers.retain(|dialer| {
-        let old =
-            dialer.member == member && (&dialer.address, dialer.port) != (&door.address, door.port);
+        let known = dialer.address == door.address || Some(&dialer.address) == door.backup.as_ref();
+        let old = dialer.member == member && !(known && dialer.port == door.port);
         if old {
             dialer.forward.stop();
         }
         !old
     });
-    let local = match dialers.iter_mut().find(|dialer| dialer.member == member) {
+    let there = |dialer: &&mut Dialer| dialer.member == member && dialer.address == *address;
+    let local = match dialers.iter_mut().find(there) {
         Some(dialer) => {
             dialer.used = Instant::now();
             dialer.forward.local_port()
@@ -448,7 +571,7 @@ fn dial(member: &str, door: &Door) -> Option<(TcpStream, Duration)> {
                 TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).ok()?,
                 ForwardSpec {
                     binary_path: own.helper.binary.clone(),
-                    address_blob: door.address.clone(),
+                    address_blob: address.clone(),
                     remote_port: door.port,
                     // Any word but the greeting closes the connection at once, which is an answer.
                     probe: ForwardProbe::HttpGet("/"),
@@ -460,7 +583,7 @@ fn dial(member: &str, door: &Door) -> Option<(TcpStream, Duration)> {
             let local = forward.local_port();
             dialers.push(Dialer {
                 member: member.to_owned(),
-                address: door.address.clone(),
+                address: address.clone(),
                 port: door.port,
                 slot,
                 forward,
@@ -473,7 +596,7 @@ fn dial(member: &str, door: &Door) -> Option<(TcpStream, Duration)> {
     let at = SocketAddr::from((Ipv4Addr::LOCALHOST, local));
     let socket = TcpStream::connect_timeout(&at, Duration::from_secs(2)).ok()?;
     let patience = match answered.last {
-        Some(at) if at.elapsed() < IDLE => NEXT_ANSWER,
+        Some(at) if at.elapsed() < IDLE && !looks => NEXT_ANSWER,
         _ => FIRST_ANSWER,
     };
     Some((socket, patience))
@@ -484,6 +607,8 @@ fn dial(member: &str, door: &Door) -> Option<(TcpStream, Duration)> {
 struct End {
     id: MemberId,
     door: Option<Door>,
+    /// The last call went to its second address.
+    backup: Cell<bool>,
 }
 
 /// The ways to a computer of the mesh, and to the main one between.
@@ -513,6 +638,7 @@ impl MeshWays {
             peer: End {
                 id: id.to_owned(),
                 door: Some(owed.door.clone()),
+                backup: Cell::default(),
             },
             hub: None,
             round: true,
@@ -532,40 +658,83 @@ impl Ways for MeshWays {
         Some(recorded)
     }
     fn door(&self, to: To) -> Option<(TcpStream, Duration)> {
-        let (id, door) = self.door_of(to)?;
-        dial(id, door)
+        dial(self.end(to)?, self.round)
     }
     fn door_first(&self, to: To) -> bool {
         !self.round && self.door_of(to).is_some_and(|(id, _)| lately(id))
     }
-    fn door_answered(&self, to: To, answered: bool) {
-        let Some((id, _)) = self.door_of(to) else {
-            return;
+    fn door_answered(&self, to: To, answered: bool) -> bool {
+        let Some(end) = self.end(to) else {
+            return false;
         };
-        let mut known = lock(&ANSWERED);
-        let one = known.entry(id.to_owned()).or_default();
+        let Some(door) = &end.door else {
+            return false;
+        };
+        let by_backup = end.backup.get();
+        let now = Instant::now();
+        let pause = |failed: usize| Duration::from_secs(PAUSES[failed.min(PAUSES.len() - 1)]);
         if answered {
+            let mut known = lock(&ANSWERED);
+            let one = known.entry(end.id.clone()).or_default();
             *one = Answered {
-                last: Some(Instant::now()),
+                last: Some(now),
+                backup: by_backup,
+                first_failed: one.first_failed,
+                first_again: one.first_again.or(Some(now + EVERY)),
                 ..Answered::default()
             };
-            return;
+            if !by_backup {
+                (one.first_failed, one.first_again) = (0, None);
+                return false;
+            }
+            drop(known);
+            // It may be the other one that the relay doesn't answer, and it needs a way here too.
+            backup_needed();
+            return false;
         }
-        let pause = PAUSES[one.failed.min(PAUSES.len() - 1)];
-        *one = Answered {
-            last: None,
-            failed: one.failed + 1,
-            not_before: Some(Instant::now() + Duration::from_secs(pause)),
-        };
-        drop(known);
+        let known = lock(&ANSWERED).get(&end.id).copied().unwrap_or_default();
+        let lately = known.last.is_some_and(|at| at.elapsed() < HUB_ANSWERED);
+        if to == To::Hub && lately && (by_backup || its_relay_answers(&door.address)) {
+            // The main computer is there, so it's the one behind it that is off. Its own links stay.
+            return false;
+        }
         // The next try starts from new.
-        hang_up(|member| member == id);
+        let used = if by_backup {
+            door.backup.as_ref()
+        } else {
+            Some(&door.address)
+        };
+        hang_up(|dialer| dialer.member == end.id && Some(&dialer.address) == used);
+        // Without the relay there is no sense in waiting for it.
+        let another = !by_backup && door.backup.is_some();
+        let at_once = another && !its_relay_answers(&door.address);
+        if at_once {
+            // Most likely it is the relay of this computer's door, too.
+            backup_needed();
+        }
+        let mut known = lock(&ANSWERED);
+        let one = known.entry(end.id.clone()).or_default();
+        if another && one.backup && one.last.is_some() {
+            one.first_again = Some(now + pause(one.first_failed).max(EVERY));
+            one.first_failed += 1;
+            return true;
+        }
+        // It may be only that computer which the relay doesn't answer, and it can't say so. One that
+        // is off comes back by itself, so its second address gets two tries out of three.
+        let second = door.backup.is_some() && one.failed % 3 != 2;
+        *one = Answered {
+            failed: one.failed + usize::from(!at_once),
+            not_before: (!at_once).then(|| now + pause(one.failed)),
+            backup: at_once || second,
+            ..Answered::default()
+        };
+        at_once
     }
     fn went(&self, route: Route) {
         // Tailscale works again, so it comes first again.
         if route == Route::Direct {
             if let Some(one) = lock(&ANSWERED).get_mut(&self.peer.id) {
-                one.last = None;
+                (one.last, one.backup) = (None, false);
             }
         }
     }
@@ -597,6 +766,7 @@ impl State {
         let end = |id: &str, dials: bool| End {
             id: id.to_owned(),
             door: self.easy.doors().get(id).filter(|_| dials),
+            backup: Cell::default(),
         };
         MeshWays {
             peer: end(other, on || round && self.easy.has_to_hear(other)),
@@ -632,4 +802,45 @@ pub(in crate::connected_computers) fn moved_to(address: SocketAddr, source: IpAd
     let door = member.and_then(|member| state.easy.doors().get(&member.id));
     door.and_then(|door| door.tailscale)
         .is_some_and(|at| at.ip() == source)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// It was reached at its second address, doesn't answer at the first one, and names no second
+    /// one any more: there is nothing left to try, and the call ends.
+    #[test]
+    fn a_door_without_a_second_address_is_not_tried_again() {
+        let ways = |id: &str, backup: Option<String>| MeshWays {
+            peer: End {
+                id: id.to_owned(),
+                door: Some(Door {
+                    address: format!("tc{}", "A".repeat(40)),
+                    backup,
+                    port: 40_000,
+                    keys: Vec::new(),
+                    tailscale: None,
+                    n: 1,
+                }),
+                backup: Cell::new(false),
+            },
+            hub: None,
+            round: true,
+        };
+        let another = |id: &str, backup: Option<String>| {
+            let answered = Answered {
+                last: Some(Instant::now()),
+                backup: true,
+                ..Answered::default()
+            };
+            lock(&ANSWERED).insert(id.to_owned(), answered);
+            ways(id, backup).door_answered(To::Peer, false)
+        };
+        let second = format!("tc{}", "B".repeat(40));
+        assert!(another("has-a-second-address", Some(second)));
+        assert!(!another("has-none-any-more", None));
+        let known = lock(&ANSWERED).get("has-none-any-more").copied().unwrap();
+        assert!(!known.backup && known.not_before.is_some());
+    }
 }

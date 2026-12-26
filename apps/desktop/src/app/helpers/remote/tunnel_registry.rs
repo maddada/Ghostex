@@ -3,7 +3,11 @@
 
 use std::{fs, path::PathBuf};
 
-use crate::app::helpers::*;
+use crate::app::helpers::board_gxserver::gxserver_health_and_daemon::*;
+use crate::app::helpers::project::contract_and_paths::*;
+use crate::app::helpers::remote::ssh_process::*;
+use crate::app::window::agent_update_password_modal::*;
+use crate::prelude::*;
 
 /// CDXC:RemoteMachines 2026-10-26 WHY:
 /// A tunnel `ssh -N` is the app's own child, stopped when its connection ends, when its window closes and on quit. When Ghostex dies without running that code (a crash, or `cargo xtask start` escalating a slow quit to SIGTERM/SIGKILL), the child is reparented and keeps its forward and its login to the remote machine open forever: five such tunnels from Oct 25 were still connected to the user's Windows PC a day later. Each spawned tunnel is recorded here with its owner's pid and its exact forward, and the next launch stops a recorded tunnel only when that process still carries the recorded forward and its parent is no longer the Ghostex that started it (a parent only changes when it dies). A live Ghostex's tunnels, and any ssh nobody recorded, are never touched.

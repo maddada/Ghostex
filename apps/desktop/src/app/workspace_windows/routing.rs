@@ -7,7 +7,8 @@ use super::registry::{
     lead_workspace_window, other_workspace_window_apps, other_workspace_window_where,
     workspace_window_showing_session,
 };
-use crate::*;
+use crate::app::core::*;
+use crate::prelude::*;
 
 impl GhostexGpuiApp {
     /// When this window is not the lead, runs `f` on the lead's app in the lead's window on the

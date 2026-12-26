@@ -22,10 +22,14 @@ use gpui::Window;
 use gpui_component::WindowExt;
 use gpui_component::notification::Notification;
 
-use crate::app::helpers::*;
-use crate::app::model::*;
+use crate::app::core::*;
+use crate::app::helpers::agents_hub::keep_awake::*;
+use crate::app::helpers::os_cli::native_event_queue::*;
+use crate::app::helpers::os_cli::open_target::*;
+use crate::app::model::app_modal_kind::*;
+use crate::app::model::runtime_state::*;
 use crate::app::os_integration::keep_awake_always;
-use crate::*;
+use crate::shared_settings;
 
 impl GhostexGpuiApp {
     pub(crate) fn open_gpui_power_settings_modal_from_titlebar(

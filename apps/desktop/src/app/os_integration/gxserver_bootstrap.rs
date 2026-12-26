@@ -21,8 +21,22 @@ static GPUI_GXSERVER_BOOTSTRAP_GENERATION: AtomicU64 = AtomicU64::new(0);
 // RefCell backs cross-platform runtime state (window frame persistence), not
 // just the macOS-only shims that first introduced the import.
 
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::agents_hub::open_targets::*;
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+use crate::app::helpers::board_gxserver::gxserver_exit::*;
+use crate::app::helpers::board_gxserver::gxserver_health_and_daemon::*;
+#[cfg(not(target_os = "windows"))]
+use crate::app::helpers::board_gxserver::gxserver_start_failure::*;
+use crate::app::helpers::board_gxserver::port_conflict::*;
+use crate::app::helpers::os_cli::app_state_persistence::*;
+use crate::app::helpers::os_cli::open_target::*;
+use crate::app::helpers::project::terminal_state_types::*;
+use crate::app::helpers::telemetry::*;
+use crate::app::model::windows_first_run_setup::*;
+use crate::prelude::*;
+use crate::shared_settings;
+use crate::windows_terminal_backend;
 
 #[cfg(target_os = "windows")]
 use futures::channel::mpsc;

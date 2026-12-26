@@ -3,8 +3,8 @@
 //! isn't in with the others, once for each computer, and never brings one in without its click
 //! (CDXC:RemotePairing 2026-12-25 DECISION in mesh.rs).
 use super::mesh::{
-    Behind, Came, Candidate, Change, Operation, Shown, access_off, approve_there, call, group_of,
-    has_others, look, too_old_there, waiting,
+    Behind, Came, Candidate, Change, Operation, Shown, access_off, approve_there_shown, call,
+    group_of, has_others, look, too_old_there,
 };
 use super::mesh_answer::No;
 use super::mesh_card::names;
@@ -218,6 +218,7 @@ async fn find(
         server: server.to_owned(),
         name: name.to_owned(),
         line,
+        code: None,
         can_be_main,
         tick: None,
         failed: false,
@@ -309,14 +310,19 @@ async fn find(
         // It was answered before, and only waits for that computer or for its Approve.
         if comes && !unconfirmed && shown.waits_for(&one.server, &one.machine) {
             let line = match &one.target {
-                None => Some(ghostex_i18n::tr_args(
-                    "{name} comes in when it’s back.",
-                    &[("name", name)],
+                None => Some((
+                    ghostex_i18n::tr_args("{name} comes in when it’s back.", &[("name", name)]),
+                    None,
                 )),
-                target => waiting(target.as_ref(), name),
+                Some(target) => crate::app::owner_security::own_ask_words(target)
+                    .map(|code| (approve_there_shown(name), Some(code))),
             };
-            if let Some(line) = line {
-                rows.push((row(&one.server, name, line, false), one.laptop));
+            if let Some((line, code)) = line {
+                let row = MainComputerRow {
+                    code,
+                    ..row(&one.server, name, line, false)
+                };
+                rows.push((row, one.laptop));
                 settled.push(one.server.clone());
                 continue;
             }
@@ -767,12 +773,13 @@ impl GhostexGpuiApp {
         for (new, ask) in asks {
             match ask {
                 Some(OwnAsk::Waiting(pin)) => {
-                    let line = approve_there(&new.name, &pin);
+                    let line = approve_there_shown(&new.name);
+                    let code = Some(pin);
                     let mut rows = found.state.rows.iter_mut();
                     if let Some(row) = rows.find(|row| row.server == new.server)
-                        && (row.line != line || row.failed)
+                        && (row.line != line || row.code != code || row.failed)
                     {
-                        (row.line, row.failed, changed) = (line, false, true);
+                        (row.line, row.code, row.failed, changed) = (line, code, false, true);
                     }
                     if !found.waiting.contains(&new.server) {
                         found.waiting.push(new.server);
@@ -818,6 +825,7 @@ impl GhostexGpuiApp {
                 continue;
             }
             row.failed = false;
+            row.code = None;
             match (&one.done, at) {
                 (Ok(Came::In(off)), at) => {
                     if let Some(at) = at {
@@ -857,7 +865,8 @@ impl GhostexGpuiApp {
                     let new = &found.joins[at].new;
                     let target = new.target.as_ref();
                     if let Some(pin) = target.and_then(crate::app::owner_security::own_ask_words) {
-                        row.line = approve_there(&new.name, &pin);
+                        row.line = approve_there_shown(&new.name);
+                        row.code = Some(pin);
                         if !found.waiting.contains(&new.server) {
                             found.waiting.push(new.server.clone());
                         }

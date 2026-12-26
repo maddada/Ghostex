@@ -6,7 +6,9 @@
 
 use std::path::PathBuf;
 
-use crate::app::helpers::*;
+use crate::app::helpers::os_cli::cli_status::*;
+use crate::app::helpers::os_cli::macos_os_integration::*;
+use crate::prelude::*;
 
 pub(crate) const GPUI_OS_INTEGRATION_EDITOR_EXTENSIONS: &[&str] = &[
     "txt", "md", "markdown", "json", "jsonc", "yaml", "yml", "toml", "ini", "env", "xml", "csv",

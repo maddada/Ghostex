@@ -47,6 +47,7 @@ use super::rows::text;
 use crate::app::gx_store::InboxWrite;
 use crate::app::native_chat::card_deck::CardDeck as _;
 use crate::app::native_chat::keyboard::matches_configured_inbox_hotkey as bound;
+use crate::app::native_chat::low_room::{AROUND_PAGE, is_low};
 use crate::app::native_chat::zoom::chat_scale;
 use crate::app::native_sidebar::menus::MenuOwner;
 use crate::app::panel_motion::{panel_motion_duration, panel_spring};
@@ -111,6 +112,18 @@ impl InboxPage {
     pub(super) fn page_width(&self) -> f32 {
         self.page_bounds.get().map_or(f32::MAX, |bounds| {
             f32::from(bounds.size.width) / chat_scale()
+        })
+    }
+
+    /// The page has no room to spare around an item (native_chat/inbox_catch_up/low_room.rs).
+    pub(super) fn run_is_low(&self) -> bool {
+        is_low(self.page_width(), self.page_height() + AROUND_PAGE)
+    }
+
+    /// The page's height, in the same lengths as `page_width`.
+    fn page_height(&self) -> f32 {
+        self.page_bounds.get().map_or(f32::MAX, |bounds| {
+            f32::from(bounds.size.height) / chat_scale()
         })
     }
 
@@ -198,6 +211,7 @@ impl InboxPage {
         };
         let has_list = self.has_run_list();
         self.note_catch_up_card(card, shows_page, has_list, cx);
+        self.look_mut().low = self.run_is_low();
         let pane = match run.phase {
             InboxRunPhase::Start => self.render_run_start(run, p, cx),
             InboxRunPhase::Item => self.render_run_item(run, p, window, cx),

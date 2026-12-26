@@ -17,7 +17,11 @@ use super::focus::{
 };
 use super::memory::{VoiceMemory, VoiceMemoryState};
 use super::panel::VoicePanelWindow;
-use crate::*;
+use crate::app::core::*;
+use crate::app::model::app_modal_kind::*;
+use crate::app::window::agent_update_password_modal::*;
+use crate::prelude::*;
+use crate::shared_settings;
 
 /// Whether this build has the Voice button.
 ///

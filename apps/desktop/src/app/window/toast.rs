@@ -34,6 +34,8 @@ pub(crate) const GPUI_APP_TOAST_VERTICAL_PADDING: f32 = 10.0;
 pub(crate) const GPUI_APP_TOAST_CONTENT_GAP: f32 = 2.0;
 pub(crate) const GPUI_APP_TOAST_TITLE_LINE_HEIGHT: f32 = 18.0;
 pub(crate) const GPUI_APP_TOAST_DESCRIPTION_LINE_HEIGHT: f32 = 17.0;
+/// How many lines a title or a detail without a button beside it gets until the toast is hovered.
+const GPUI_APP_TOAST_MAX_LINES: usize = 6;
 /// The kind's dot before the title.
 const GPUI_APP_TOAST_DOT_SIZE: f32 = 7.0;
 pub(crate) const GPUI_SESSION_CHAT_FILE_OPENING_TOAST_ID: &str = "gpui-session-chat-file-opening";
@@ -102,7 +104,10 @@ pub(crate) struct GpuiAppToastColors {
 
 impl GpuiAppToastColors {
     /// CDXC:AppModal 2026-12-22 DECISION:
-    /// User: "i want a 2 line toast that has undo button and green", then "maybe we also need to tone that green down please just do a dot with the color of each toast instead of coloring bg of the toast which i think looks worse". On the toast options page they picked "Dot" and "Text button". Every toast is a neutral card in the menus' colour (the sidebar's menu fill and hairline, solid, or the shared frosted backdrop over an art theme), with a small dot in a toned-down colour of its kind, a title and one detail line that end in … and show in full while the toast is hovered. Its action (Undo, Keep inline) is the word alone behind a thin divider, washed on hover. Supersedes the 2026-09-23 frosted cards tinted with the kind's colour; the × still shows only on hover.
+    /// User: "i want a 2 line toast that has undo button and green", then "maybe we also need to tone that green down please just do a dot with the color of each toast instead of coloring bg of the toast which i think looks worse". On the toast options page they picked "Dot" and "Text button". Every toast is a neutral card in the menus' colour (the sidebar's menu fill and hairline, solid, or the shared frosted backdrop over an art theme), with a small dot in a toned-down colour of its kind, a title and a detail text. Its action (Undo, Keep inline) is the word alone behind a thin divider, washed on hover; beside one, the title and the detail are one line each that end in … and show in full while the toast is hovered. Supersedes the 2026-09-23 frosted cards tinted with the kind's colour; the × still shows only on hover.
+    ///
+    /// CDXC:AppModal 2026-12-26 DECISION:
+    /// User said "Do it" to "Copied to the clipboard card: show its whole text in a narrow chat". A toast without a button wraps its title and detail (six lines each at most until it is hovered, which only a raw error passes) instead of cutting them: it goes away by itself, and its last words say what to do ("Paste them into the agent yourself."). Supersedes the one line each of 2026-12-22 for these.
     pub(crate) fn resolve(light: bool) -> Self {
         let ink: Hsla = if light { gpui::black() } else { gpui::white() };
         let title = titlebar_popup_menu_foreground();
@@ -913,10 +918,13 @@ impl Render for GpuiAppToastWindow {
                 } else {
                     dot.into_any_element()
                 };
-                // One line each, ending in …; the hovered toast shows them in full.
-                let line = |line: gpui::Div| match hovered {
-                    true => line,
-                    false => one_line(line),
+                // Beside a button they get one line each, ending in …, until the toast is hovered.
+                let has_button = matches!(toast.action, Some(GpuiAppToastAction::ChatUndo(_)));
+                let line = |line: gpui::Div| match (hovered, has_button) {
+                    (true, _) => line,
+                    (false, true) => one_line(line),
+                    // Only a raw error is longer, which would reach past the window's top.
+                    (false, false) => line.text_ellipsis().line_clamp(GPUI_APP_TOAST_MAX_LINES),
                 };
                 div()
                     .id(format!("ghostex-gpui-app-toast-wrapper-{toast_id}"))

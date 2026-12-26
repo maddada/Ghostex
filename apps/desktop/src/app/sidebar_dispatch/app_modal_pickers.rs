@@ -3,8 +3,16 @@
 #[cfg(target_os = "windows")]
 use std::path::Path;
 
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::project::add_project_dialog::*;
+use crate::app::helpers::remote::config::*;
+use crate::app::helpers::window_glass::*;
+use crate::app_icon;
+use crate::prelude::*;
+use crate::shared_settings;
+use crate::support_logs;
+use crate::support_logs::*;
+use crate::windows_terminal_backend;
 
 impl GhostexGpuiApp {
     pub(crate) fn handle_gpui_set_app_icon_message(

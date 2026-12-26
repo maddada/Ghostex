@@ -7,10 +7,11 @@
 //!
 //! CDXC:Security 2026-11-17 DECISION:
 //! User, on the approval cards page (docs/2026-11-17/approval-ux/index.html): Q3720 "A card in the
-//! middle", Q3721 "Big boxes" for the words, Q3722 the "Let … ?" question. One plain question per
+//! middle", Q3721 "Big boxes", Q3722 the "Let … ?" question. One plain question per
 //! card naming both sides ("Let m7-arch connect to M7-Desktop?"), one line on what Approve lets it
-//! do, the words to check big with "Approve only if m7-arch shows the same words.", then Deny and
-//! Approve. No ids, keys, addresses, "owner", "Easy Connect" or "Ghostex server S1u". The Touch ID
+//! do, the code to check big with "Approve only if m7-arch shows the same PIN.", then Deny and
+//! Approve (a code, never words: CDXC:Security 2026-12-26 DECISION in the desktop's
+//! native_modal_kit/pairing_code.rs). No ids, keys, addresses, "owner", "Easy Connect" or "Ghostex server S1u". The Touch ID
 //! prompt reads the same question ("Ghostex is trying to let m7-arch connect to M7-Desktop.").
 
 use crate::approval::{ApprovalRequest, MeshChange, MeshChangeKind, SensitiveAction};
@@ -46,6 +47,11 @@ pub fn server_link_asking_server_id(request: &ApprovalRequest) -> Option<String>
 /// How gxserver's detail of a server link's ask names what this computer already calls the
 /// server it claims to be, followed by that name and a closing quote.
 pub const SERVER_LINK_KNOWN_AS: &str = "already knows the server it names as \"";
+
+/// Said beside words: they show only while the asker or this gxserver has a Ghostex from before the
+/// PIN (13.7.0), which can show nothing else. True whichever of the two it is.
+pub const OLDER_SHOWS_WORDS: &str =
+    "One of the two has an older Ghostex, so both show words. Update it to get a PIN instead.";
 
 /// A request worded for a person.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -107,7 +113,9 @@ pub fn plain_ask(request: &ApprovalRequest, computer: &str) -> Option<PlainAsk> 
                 let check = if pin.is_some() {
                     Some("Approve only if your phone shows the same PIN.".to_string())
                 } else if !words.is_empty() {
-                    Some("Approve only if your phone shows the same words.".to_string())
+                    Some(format!(
+                        "Approve only if your phone shows the same words. {OLDER_SHOWS_WORDS}"
+                    ))
                 } else {
                     None
                 };
@@ -136,7 +144,9 @@ pub fn plain_ask(request: &ApprovalRequest, computer: &str) -> Option<PlainAsk> 
                 let check = if pin.is_some() {
                     Some(format!("Approve only if {name} shows the same PIN."))
                 } else if !words.is_empty() {
-                    Some(format!("Approve only if {name} shows the same words."))
+                    Some(format!(
+                        "Approve only if {name} shows the same words. {OLDER_SHOWS_WORDS}"
+                    ))
                 } else {
                     None
                 };
@@ -153,7 +163,9 @@ pub fn plain_ask(request: &ApprovalRequest, computer: &str) -> Option<PlainAsk> 
             let check = if pin.is_some() {
                 Some(format!("Approve only if {name} shows the same PIN."))
             } else if !words.is_empty() {
-                Some(format!("Approve only if {name} shows the same words."))
+                Some(format!(
+                    "Approve only if {name} shows the same words. {OLDER_SHOWS_WORDS}"
+                ))
             } else {
                 None
             };
@@ -212,7 +224,9 @@ pub fn plain_ask(request: &ApprovalRequest, computer: &str) -> Option<PlainAsk> 
             let check = if pin.is_some() {
                 Some(format!("Approve only if {asker} shows the same PIN."))
             } else {
-                Some(format!("Approve only if {asker} shows the same words."))
+                Some(format!(
+                    "Approve only if {asker} shows the same words. {OLDER_SHOWS_WORDS}"
+                ))
             };
             Some(PlainAsk {
                 question: format!("Let {asker} manage {computer}?"),

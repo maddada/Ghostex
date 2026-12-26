@@ -10,8 +10,10 @@ pub(crate) mod clone_on;
 
 pub(crate) use clone::CloneSpec;
 
+use crate::app::core::*;
+use crate::app::helpers::os_cli::process_and_constants::*;
 use crate::app::window::jobs_popover_view::{JobRow, JobStatus};
-use crate::*;
+use crate::app::window::titlebar_panels::*;
 
 /// One job and what it is doing.
 pub(crate) struct BackgroundJob {

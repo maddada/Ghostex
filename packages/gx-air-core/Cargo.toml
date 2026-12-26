@@ -1,0 +1,16 @@
+# Gx Air (Settings > Extensions > Beta) without any UI framework: which projects its sidebar lists,
+# in what order, what each row says and what is under Archived. The desktop draws it
+# (apps/desktop/src/app/gx_air/).
+[package]
+name = "ghostex-gx-air-core"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+name = "ghostex_gx_air_core"
+path = "src/lib.rs"
+
+[dependencies]
+ghostex-gx-core = { path = "../gx-core" }
+ghostex-gx-protocol = { path = "../gx-protocol" }

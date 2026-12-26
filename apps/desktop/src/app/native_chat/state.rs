@@ -210,6 +210,8 @@ pub(crate) struct NativeChatView {
     pub(super) page_box_sent: bool,
     /// Words for a page box that came before it was ready to take them.
     pub(super) page_box_words: Option<String>,
+    /// "goes to PM v2", which a page box says in its empty field.
+    pub(crate) page_box_hint: String,
     input_subscription: Option<Subscription>,
     input_observer: Option<Subscription>,
     pub(super) suggestions: super::suggestions::SuggestionWindowState,
@@ -779,6 +781,8 @@ pub(crate) struct NativeChatView {
     /// The transcript starts at the window's top edge under the floating work area header, so its
     /// first row reserves the header's height (`set_under_workarea_header`).
     pub(crate) under_workarea_header: bool,
+    /// Gx Air shows this chat: its box has no strip of pills (`set_in_gx_air`).
+    pub(crate) in_gx_air: bool,
     /// How far a resize rail's grab strip on the pane's right reaches into it; the pane keeps
     /// that much room so the strip never covers the scrollbar (`set_right_rail_reach`).
     pub(crate) right_rail_reach: f32,
@@ -931,6 +935,12 @@ impl NativeChatView {
                 initial_option_labels["modelDisplay"] = json!(model_label);
             }
         }
+        // Until the core's first document.
+        let placeholder = if config.page_box.is_some() {
+            ghostex_gx_chat_core::composer::page_box::PLACEHOLDER
+        } else {
+            ghostex_gx_chat_core::composer::policy::DESKTOP_COMPOSER_PLACEHOLDER
+        };
         Self {
             draft_id: format!(
                 "{}-{}",
@@ -944,7 +954,7 @@ impl NativeChatView {
             runtime,
             error,
             snapshot: Arc::new(json!({
-                "composerPlaceholder": ghostex_gx_chat_core::composer::policy::DESKTOP_COMPOSER_PLACEHOLDER,
+                "composerPlaceholder": placeholder,
                 "composerActions": {"summary": true, "note": false, "stash": true, "attach": true, "terminal": true},
                 "optionLabels": initial_option_labels
             })),
@@ -956,6 +966,7 @@ impl NativeChatView {
             input_enter_sends: true,
             page_box_sent: false,
             page_box_words: None,
+            page_box_hint: String::new(),
             input_subscription: None,
             input_observer: None,
             suggestions: Default::default(),
@@ -1236,6 +1247,7 @@ impl NativeChatView {
             api_error_tick: std::cell::Cell::new(false),
             tool_clock_tick: std::cell::Cell::new(false),
             under_workarea_header: false,
+            in_gx_air: false,
             right_rail_reach: 0.0,
             where_pill_shows_project: false,
             where_copied: None,
@@ -1313,8 +1325,9 @@ impl NativeChatView {
                 .unwrap_or_default(),
             super::keyboard::tab_queues(),
         );
+        let placeholder = self.page_box_placeholder(placeholder);
         if self.input_placeholder != placeholder {
-            self.input_placeholder = placeholder.to_owned();
+            self.input_placeholder = placeholder.into_owned();
             self.input.as_ref().unwrap().update(cx, |input, cx| {
                 input.set_placeholder(self.input_placeholder.clone(), window, cx)
             });
