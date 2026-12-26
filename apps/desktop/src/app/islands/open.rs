@@ -211,6 +211,7 @@ impl GhostexGpuiApp {
     pub(super) fn island_opened(&mut self, session: SessionKey, kind: ContentKind) -> Content {
         let listed = self.gx_store.core.presentation().session(&session);
         let listed = listed.is_some();
+        self.take_back_finishing(&session);
         self.islands.contents.opened(session, kind, listed)
     }
 
@@ -386,10 +387,10 @@ impl GhostexGpuiApp {
 
     /// The island whose live chat is `view`.
     pub(crate) fn island_of_chat(&self, view: &Entity<NativeChatView>) -> Option<ContentId> {
-        self.islands
-            .chats
-            .iter()
-            .find_map(|(id, chat)| (chat.view() == view).then_some(*id))
+        let chats = self.islands.chats.iter().map(|(id, chat)| (*id, chat));
+        chats
+            .chain(self.islands.finishing.iter())
+            .find_map(|(id, chat)| (chat.view() == view).then_some(id))
     }
 
     /// A draft moved to another project or computer as it was sent: the same island goes on as the
@@ -402,6 +403,10 @@ impl GhostexGpuiApp {
         session: SessionKey,
         cx: &mut Context<Self>,
     ) {
+        if self.island_is_finishing(shell_id(island)) {
+            self.finishing_draft_moved(island, view, send, session, cx);
+            return;
+        }
         let chat = self.island_opened(session.clone(), ContentKind::Chat);
         let shell_session_id = shell_id(chat.id);
         let config = self.island_chat_config(&session, shell_session_id, cx);
@@ -410,6 +415,7 @@ impl GhostexGpuiApp {
             view.rebind_moved_session(config, action, Some(send.submission), cx);
         });
         self.islands.chats.remove(&island);
+        self.islands.finishing.take(island);
         self.host_island_chat(chat.id, &session, view, cx);
         self.refresh_session_chat_runtime_endpoints(false, cx);
         self.island_is_now(island, chat, session, cx);
@@ -450,17 +456,22 @@ impl GhostexGpuiApp {
     ///
     /// CDXC:Worktrees 2026-12-26 WHY: opened as any other session it came in as a second pane while
     /// the draft's closed, and the message the user had just sent slid away and came back.
+    /// Returns `false` when that chat is out of sight by now, and nothing is to be opened.
     pub(crate) fn islands_go_on_in_place(
         &mut self,
         draft: TerminalSessionId,
         row_id: &str,
         cx: &mut Context<Self>,
-    ) {
+    ) -> bool {
+        if self.islands_on() && self.island_is_finishing(draft) {
+            return false;
+        }
         let island = content_id(draft).filter(|id| self.island_content(*id, cx).is_some());
         let session = SessionKey::parse_sidebar_session_id(row_id);
         if let (true, Some(island), Some(session)) = (self.islands_on(), island, session) {
             self.islands_go_on_as(island, session, cx);
         }
+        true
     }
 
     fn island_is_now(

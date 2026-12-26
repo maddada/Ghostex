@@ -86,6 +86,8 @@ pub(crate) struct Islands {
     pub(super) seen_at_rest: Option<SessionKey>,
     /// The last island that had the focus: it is nobody's while the overview has the keyboard.
     pub(super) last_focused: Option<ContentId>,
+    /// The chats that left the strip and still finish something.
+    pub(super) finishing: super::finishing::FinishingChats,
     /// The islands in the order they had the focus, the last one last.
     pub(super) by_use: Vec<ContentId>,
     /// The chat or terminal each lane had the focus on last, of those that count for its strip
@@ -140,6 +142,7 @@ impl Islands {
             focused: None,
             last_focused: None,
             seen_at_rest: None,
+            finishing: Default::default(),
             by_use: Vec::new(),
             last_chats: HashMap::new(),
             last_agents: HashMap::new(),
