@@ -187,6 +187,11 @@ struct RailButtonLook {
 impl GhostexGpuiApp {
     /// The rail's width in this window.
     pub(crate) fn sidebar_rail_width(&self) -> f32 {
+        // Gx Air has no rail (app/gx_air/).
+        #[cfg(not(ghostex_web))]
+        if self.gx_air_on() {
+            return 0.0;
+        }
         RAIL_WIDTH
     }
 

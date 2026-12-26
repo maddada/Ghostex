@@ -19,10 +19,11 @@ use crate::fold_motion::{FoldMotion, fold_duration, render_fold};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, ClickEvent, Context, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, div, px,
+    ParentElement as _, Pixels, SharedString, StatefulInteractiveElement as _, Styled as _, div,
+    px,
 };
 use gpui_component::{h_flex, v_flex};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 
 /// Keep the combined sidebar budget fixed so the content column and Extensions cards agree.
@@ -238,6 +239,10 @@ pub(crate) struct RailState {
     pub(crate) expanded_pages: HashMap<SettingsTabId, bool>,
     pub(crate) expanded_sections: HashMap<String, bool>,
     folds: RefCell<HashMap<String, FoldMotion>>,
+    /// The open group and the icon rail's height when the group was last brought into view.
+    shown_group: Cell<(Option<RailTier>, Pixels)>,
+    /// The window's height in the last frame.
+    window_height: Cell<Pixels>,
 }
 
 impl RailState {
@@ -296,20 +301,10 @@ fn rail_fold(
     )
 }
 
-/// The selected group's heading at the top of the sub-page list (sentence case, matching
-/// CDXC:Settings 2026-11-08).
-pub(crate) fn rail_heading(p: &SettingsPalette, title: &'static str) -> AnyElement {
-    div()
-        .w_full()
-        .min_w_0()
-        .pl(px(SUB_RAIL_ROW_PADDING_X))
-        .pb(px(4.0))
-        .text_size(px(UI_TEXT_SMALL))
-        .line_height(px(16.0))
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(hsla(p.muted))
-        .child(ghostex_i18n::tr(title))
-        .into_any_element()
+/// The fill of the open group on the icon rail and of the open page in the list beside it: three
+/// times the hover wash, the fill a dropdown's chosen row has, so it stands out on light and dark.
+fn rail_selected_fill(p: &SettingsPalette) -> gpui::Rgba {
+    p.foreground_alpha(0.12)
 }
 
 /// CDXC:Settings 2026-09-12 DECISION:
@@ -330,7 +325,6 @@ pub(crate) fn rail_page(
     expanded: bool,
     press: BoundPress,
 ) -> gpui::Div {
-    let accent = p.raised_hover;
     let wash = ui_hover_wash(p.foreground);
     let resting = p.foreground_alpha(0.82);
     let fill_when_active = active && !expanded;
@@ -339,7 +333,9 @@ pub(crate) fn rail_page(
         .min_w_0()
         .gap(px(2.0))
         .rounded(px(MODAL_RADIUS_CONTROL))
-        .when(fill_when_active, |this| this.bg(hsla(accent)))
+        .when(fill_when_active, |this| {
+            this.bg(hsla(rail_selected_fill(p)))
+        })
         // CDXC:DesignSystem 2026-12-08: page, section and subsection names all show the UI
         // scale's one hover wash; the picked page keeps its stronger fill.
         .when(!expanded && !fill_when_active, |this| {
@@ -640,7 +636,7 @@ pub(crate) fn rail_group(
     tight: bool,
     press: BoundPress,
 ) -> AnyElement {
-    let accent = p.raised_hover;
+    let wash = ui_hover_wash(p.foreground);
     let foreground = p.foreground;
     let icon_color = if selected {
         p.foreground
@@ -670,8 +666,10 @@ pub(crate) fn rail_group(
             .rounded(px(MODAL_RADIUS_CONTROL))
             .cursor_pointer()
             .text_color(hsla(icon_color))
-            .when(selected, |this| this.bg(hsla(accent)))
-            .hover(move |this| this.bg(hsla(accent)).text_color(hsla(foreground)))
+            .when(selected, |this| this.bg(hsla(rail_selected_fill(p))))
+            .when(!selected, |this| {
+                this.hover(move |this| this.bg(hsla(wash)).text_color(hsla(foreground)))
+            })
             .on_bound_press(press)
             .child(settings_icon(icon, 17.0, icon_color).flex_shrink_0())
             .child(
@@ -796,11 +794,30 @@ pub(crate) fn render_rail(
         icon_buttons.extend(bottom_buttons);
     }
 
+    // In a window too short for the whole rail, the open group is brought into view when another
+    // one opens (by a search or a link) and when the window's height changes: only the rail names
+    // it. GPUI scrolls by the height the rail had in the frame before, so a window that just
+    // opened or changed its height draws once more.
+    let height = window.viewport_size().height;
+    if shell.rail.window_height.replace(height) != height {
+        let shell = cx.entity();
+        cx.defer(move |cx| shell.update(cx, |_, cx| cx.notify()));
+    }
+    let shown = (selected_tier, shell.icon_rail_scroll.bounds().size.height);
+    if shown.1 > px(0.0)
+        && shell.rail.shown_group.replace(shown) != shown
+        && let Some(open) = selected_tier
+        && let Some(ix) = grouped.iter().position(|(tier, _)| *tier == open)
+    {
+        // The spacer over About is one of the rail's items.
+        let spacer = usize::from(open == RailTier::About);
+        shell.icon_rail_scroll.scroll_to_item(ix + spacer);
+    }
+
     // A page that stands on the rail alone has no page list beside it.
     let shows_sub_rail = selected_tier.is_some_and(|tier| tier.single_page().is_none());
     let mut sub_items: Vec<AnyElement> = Vec::new();
     if let Some(tier) = selected_tier.filter(|_| shows_sub_rail) {
-        sub_items.push(rail_heading(p, tier.title()));
         if let Some((_, bucket)) = grouped.into_iter().find(|(t, _)| *t == tier) {
             for page in bucket {
                 let selected = page.tab == active_tab && !devices_results;
@@ -813,20 +830,27 @@ pub(crate) fn render_rail(
         p,
         icon_buttons,
         sub_items,
-        shows_sub_rail,
+        selected_tier
+            .filter(|_| shows_sub_rail)
+            .map(|tier| ghostex_i18n::tr(tier.title()).into()),
         &shell.icon_rail_scroll,
         &shell.rail_scroll,
     )
 }
 
+/// The icon rail and the open group's page list; `list_name` is the group's name, `None` for a page
+/// that stands on the rail alone and has no list.
+///
+/// CDXC:Settings 2026-12-26 DECISION: User, of the group's name in small grey text above the page list ("Extensions" over a first page also called Extensions): "very ugly label here in settings fam". The list has no heading: its first page starts at the top with the panel's own inset, and the icon rail, whose buttons always show their words, says which group is open. The name is only read out by screen readers. The coordinator's Control panel and the Docs window, which use the same columns, follow. Supersedes the group heading of 2026-12-02 (at `RailTier` in model.rs).
 pub(crate) fn rail_columns(
     p: &SettingsPalette,
     icon_buttons: Vec<AnyElement>,
     sub_items: Vec<AnyElement>,
-    shows_sub_rail: bool,
+    list_name: Option<SharedString>,
     icon_scroll: &gpui::ScrollHandle,
     list_scroll: &gpui::ScrollHandle,
 ) -> AnyElement {
+    let shows_sub_rail = list_name.is_some();
     let icon_rail = v_flex()
         .w(px(ICON_RAIL_WIDTH))
         .flex_shrink_0()
@@ -838,20 +862,16 @@ pub(crate) fn rail_columns(
         .bg(hsla(p.raised))
         .overflow_hidden()
         .child(
-            div()
+            // The buttons are its direct children, so `scroll_to_item` finds them.
+            v_flex()
                 .id("settings-icon-rail")
                 .size_full()
                 .overflow_y_scroll()
                 .track_scroll(icon_scroll)
-                .child(
-                    v_flex()
-                        .w_full()
-                        .min_h_full()
-                        .px(px(ICON_RAIL_PADDING_X))
-                        .py(px(ICON_RAIL_PADDING_Y))
-                        .gap(px(4.0))
-                        .children(icon_buttons),
-                ),
+                .px(px(ICON_RAIL_PADDING_X))
+                .py(px(ICON_RAIL_PADDING_Y))
+                .gap(px(4.0))
+                .children(icon_buttons),
         );
 
     let sub_rail = v_flex()
@@ -873,6 +893,9 @@ pub(crate) fn rail_columns(
                 .child(
                     div()
                         .id("settings-rail-list")
+                        .when_some(list_name, |this, name| {
+                            this.role(gpui::Role::Group).aria_label(name)
+                        })
                         .size_full()
                         .overflow_y_scroll()
                         .track_scroll(list_scroll)
