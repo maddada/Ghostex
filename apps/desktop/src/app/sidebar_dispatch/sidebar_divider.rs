@@ -67,7 +67,10 @@ impl GhostexGpuiApp {
                             this.set_sidebar_divider_hovering(*hovered, cx);
                         }))
                         .on_mouse_move(cx.listener(|this, _event: &MouseMoveEvent, _window, cx| {
-                            this.set_sidebar_divider_hovering(true, cx);
+                            // A row dragged over the edge never hovers it, so nothing would end that.
+                            if !cx.has_active_drag() {
+                                this.set_sidebar_divider_hovering(true, cx);
+                            }
                         }))
                         .on_mouse_down(
                             MouseButton::Left,

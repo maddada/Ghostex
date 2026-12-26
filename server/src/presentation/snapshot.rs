@@ -455,7 +455,7 @@ pub fn read_presentation_snapshot(
     let attention_event_ids = stored_attention_event_ids(&sessions);
     let revision = read_presentation_revision(db)?;
     let mut background_sessions = std::collections::HashSet::new();
-    let mut snapshot = repository.with_project_metadata(|projects| {
+    let (mut snapshot, raw_sessions) = repository.with_project_metadata(|projects| {
         let supervisor_projects: std::collections::HashSet<&str> = projects
             .iter()
             .filter(|project| crate::autopilot::is_supervisor_project(project))
@@ -475,7 +475,13 @@ pub fn read_presentation_snapshot(
                 }
             }
         }
-        project_snapshot_with_families(projects, sessions, &families, revision, sidebar_v2_selected)
+        project_snapshot_with_families_and_raw(
+            projects,
+            sessions,
+            &families,
+            revision,
+            sidebar_v2_selected,
+        )
     })?;
     insert_attention_notification_ids_presentation_payload(
         &mut snapshot,
@@ -484,7 +490,13 @@ pub fn read_presentation_snapshot(
     )?;
     insert_delayed_send_presentation_payload(db, &mut snapshot)?;
     crate::close_after_done::insert_close_after_done_presentation_payload(&mut snapshot, db);
-    crate::coordinators::insert_coordinator_presentation_payload(&mut snapshot, db, &repository);
+    crate::coordinators::insert_coordinator_presentation_payload_with_raw_sessions(
+        &mut snapshot,
+        db,
+        &repository,
+        Some(&raw_sessions),
+    );
+    drop(raw_sessions);
     crate::agents::lead_links::insert_lead_presentation_payload(&mut snapshot, db);
     crate::agents::subworker_links::insert_subworker_presentation_payload(
         &mut snapshot,
@@ -535,6 +547,7 @@ pub fn read_sessions_only_presentation_snapshot(
     let families = read_session_fork_families(db, server_id)?;
     let attention_event_ids = stored_attention_event_ids(&sessions);
     let mut background_sessions = std::collections::HashSet::new();
+    let mut raw_sessions: HashMap<(String, String), Value> = HashMap::new();
     let mut snapshot = repository.with_project_metadata(|projects| {
         let mut sessions_by_project: HashMap<Option<String>, Vec<Value>> = HashMap::new();
         for session in sessions {
@@ -580,6 +593,7 @@ pub fn read_sessions_only_presentation_snapshot(
                     string_field(&session, "sessionId"),
                 ) {
                     families.insert_fork_fields(&session_id, output);
+                    raw_sessions.insert((project_id.clone(), session_id), session);
                 }
                 presentation_sessions.push(presentation_session);
             }
@@ -600,7 +614,13 @@ pub fn read_sessions_only_presentation_snapshot(
     )?;
     insert_delayed_send_presentation_payload(db, &mut snapshot)?;
     crate::close_after_done::insert_close_after_done_presentation_payload(&mut snapshot, db);
-    crate::coordinators::insert_coordinator_presentation_payload(&mut snapshot, db, &repository);
+    crate::coordinators::insert_coordinator_presentation_payload_with_raw_sessions(
+        &mut snapshot,
+        db,
+        &repository,
+        Some(&raw_sessions),
+    );
+    drop(raw_sessions);
     crate::agents::lead_links::insert_lead_presentation_payload(&mut snapshot, db);
     crate::agents::subworker_links::insert_subworker_presentation_payload(
         &mut snapshot,
@@ -1106,6 +1126,7 @@ pub(crate) fn open_project_inventory(
     })
 }
 
+#[cfg(test)]
 pub(crate) fn project_snapshot_with_families(
     projects: &[Value],
     sessions: Vec<Value>,
@@ -1113,6 +1134,23 @@ pub(crate) fn project_snapshot_with_families(
     revision: i64,
     sidebar_v2_selected: bool,
 ) -> Value {
+    project_snapshot_with_families_and_raw(
+        projects,
+        sessions,
+        families,
+        revision,
+        sidebar_v2_selected,
+    )
+    .0
+}
+
+fn project_snapshot_with_families_and_raw(
+    projects: &[Value],
+    sessions: Vec<Value>,
+    families: &SessionForkFamilies,
+    revision: i64,
+    sidebar_v2_selected: bool,
+) -> (Value, HashMap<(String, String), Value>) {
     let generated_at = now_iso();
     /*
     CDXC:StateSync 2026-11-10 WHY:
@@ -1143,6 +1181,7 @@ pub(crate) fn project_snapshot_with_families(
     let mut presentation_projects = Vec::new();
     let mut groups = Vec::new();
     let mut presentation_sessions = Vec::new();
+    let mut raw_sessions: HashMap<(String, String), Value> = HashMap::new();
     // Take one live kernel mount-table snapshot for this projection pass so projecting hundreds of
     // projects does not re-read `getmntinfo`/`/proc/self/mounts` per project and never reuses a
     // stale cross-pass table.
@@ -1175,6 +1214,7 @@ pub(crate) fn project_snapshot_with_families(
                     string_field(&session, "sessionId"),
                 ) {
                     families.insert_fork_fields(&session_id, output);
+                    raw_sessions.insert((project_id.clone(), session_id), session);
                 }
                 presentation_session
             })
@@ -1195,14 +1235,17 @@ pub(crate) fn project_snapshot_with_families(
         ));
         presentation_sessions.extend(project_presentation_sessions);
     }
-    json!({
-        "capabilities": presentation_capabilities(sidebar_v2_selected),
-        "generatedAt": generated_at,
-        "groups": groups,
-        "projects": presentation_projects,
-        "revision": revision,
-        "sessions": presentation_sessions,
-    })
+    (
+        json!({
+            "capabilities": presentation_capabilities(sidebar_v2_selected),
+            "generatedAt": generated_at,
+            "groups": groups,
+            "projects": presentation_projects,
+            "revision": revision,
+            "sessions": presentation_sessions,
+        }),
+        raw_sessions,
+    )
 }
 
 /*

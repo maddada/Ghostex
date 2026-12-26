@@ -371,19 +371,13 @@ impl GhostexGpuiApp {
                     return;
                 }
                 app.close_sidebar_extension_view(window, cx);
-                if modifiers.alt && app.open_session_popup_beside_lanes(&session_id, cx) {
-                    return;
-                }
+                app.note_row_click(&session_id, modifiers.alt);
                 app.dispatch_native_sidebar_ui(
                     json!({"type": "selectSession", "sessionId": session_id, "mode": "focus"}),
                     cx,
                 );
                 let _ = app.react_to_native_sidebar_session_click(&session_id, cx);
                 app.reveal_floating_sessions(cx);
-                // Option-click (Alt) opens it in its own window too (app/session_popup/).
-                if modifiers.alt {
-                    app.open_session_popup_for_row(&session_id, cx);
-                }
             }),
         )
         .on_mouse_down(

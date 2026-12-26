@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Ghostex Flow has its own page in Settings.** Settings > Interface > Flow turns Flow on, as Settings > Extensions does, and has the keys that move around it, which were under Hotkeys. Under Power User Flags you can show the Back and Forward buttons in Flow. They go through every pane you were in, web pages and Files too, across projects.
 - **Allow and Deny work from the Inbox again.** In the full Inbox and on the phone, answering an agent that wanted to run a command said "Your answer didn't go through" in 14.2.0. In the chat it worked.
 - **What Autopilot holds back comes to your Inbox.** A step it won't allow by itself keeps its card for 30 minutes, then the agent goes on with the rest. The step stands first in your Inbox, under Urgent, whichever chat, project or computer it is from: **Allow it now**, or **Leave it out**. Before, it was refused and you had to find out yourself.
 - **Every item in the Inbox is one line.** A request for permission says in a few words what it is about ("Run: git push"). **Allow** and **Deny** stand on its line, under each other from line to line, with the three dots at the far right. Click the line for its card with all of it and every answer. Short answers stand side by side there.
@@ -52,6 +53,9 @@
 - **Ghostex Flow has Classic's sidebar, and every project its own strip.** The lanes are gone. The sidebar is the same in both windows, with your projects, groups, menus and dragging. Click a chat to open it in its project's strip, and click a project to go back to what you had open there. Every chat is still there, with its project. Closing an island never closes its chat.
 - **Every pane in Ghostex Flow has three dots.** They also show a web page's History. To move a pane or join it as a tab, drag it by its bar. A right-click on its bar opens the same menu. The chat's own menu is still in the chat box.
 - **Swipe past many panes at once in Ghostex Flow.** A swipe to the side carries on as far as you throw it and settles softly where a pane is in view. It used to stop at the next pane every time. A short swipe still brings the next one.
+- **Drag a chat from the sidebar into Ghostex Flow.** Let go beside a pane, between two, or in the middle of one to make it a tab. If it is open already, it moves there. On a message box it adds a link to the chat instead. A chat of another project opens in its own project, and says so while you drag.
+- **A click in the sidebar takes the place of your last chat in Ghostex Flow,** as in Classic, so the strip no longer grows with every click. The chat that was there goes on, keeps what you typed and still sends what was on its way. A web page, terminal or view you are in stays where it is.
+- **Option-click a chat in the sidebar to open it beside the one you are in** (Alt on Windows and Linux). It used to open in a window of its own, which is **Popout** in the chat's right-click menu.
 - **A pane you drag out of the window in Ghostex Flow goes back to its place** when you let go there. It used to land at the end of the strip or in the pane it was nearest to.
 - **Files, Changes, the Board and Automate in Ghostex Flow stay with the strip's project.** In a worktree's chat they show the worktree, and what you commit in Changes goes there. Commit, Push and Create PR no longer take you out of Flow.
 - **Open in default browser is a button in Ghostex Flow.** On a web page it sits right after the address. Copy address and Open in Classic are gone from the page's three dots.

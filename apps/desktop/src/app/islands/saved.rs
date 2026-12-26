@@ -79,6 +79,13 @@ impl Contents {
         self.find(&What::Page(page.clone()))
     }
 
+    pub(super) fn id_of_view(&self, view: u64) -> Option<ContentId> {
+        self.open.iter().find_map(|(id, open)| match &open.what {
+            What::View(open) if open.id == view => Some(*id),
+            _ => None,
+        })
+    }
+
     /// The session it is; `None` for a page or view.
     pub(super) fn key(&self, id: ContentId) -> Option<&SessionKey> {
         match &self.open.get(&id)?.what {
@@ -150,6 +157,17 @@ impl Contents {
             );
             id
         })
+    }
+
+    /// The session was closed as `id` and is opened again: it is that one still.
+    pub(super) fn is_again(&mut self, id: ContentId, key: SessionKey, listed: bool) {
+        if self.open.contains_key(&id) || self.id_of(&key).is_some() {
+            return;
+        }
+        let new = self.give(What::Session(key), (!listed).then(Instant::now));
+        if let Some(open) = self.open.remove(&new) {
+            self.open.insert(id, open);
+        }
     }
 
     /// Notes that the session is in its computer's list, or is not.

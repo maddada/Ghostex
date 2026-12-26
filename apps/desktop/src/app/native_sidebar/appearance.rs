@@ -58,14 +58,16 @@ impl SidebarAppearance {
         )
     }
 
+    /// The sidebar's own zoom.
+    pub(crate) fn scale_of(hud: &Value) -> f32 {
+        let percent = hud.get("agentManagerZoomPercent").and_then(Value::as_f64);
+        percent.unwrap_or(100.0) as f32 / 100.0
+    }
+
     /// CDXC:Sidebar 2026-09-30 DECISION:
     /// User: the sidebar text and the chat's main text must be the same size. The sidebar scales only by its own zoom on top of GPUI's window scale, like the chat, and no longer shrinks to Chromium's display scale on Linux (that 2026-09-18 workaround made it smaller than the chat whenever GPUI's scale and Chromium's differed); Linux window scale is fixed once for every surface in `linux_x11_scale::pin_gpui_x11_scale_factor`.
     pub(crate) fn from_hud(hud: &Value, window: &Window) -> Self {
-        let scale = hud
-            .get("agentManagerZoomPercent")
-            .and_then(Value::as_f64)
-            .unwrap_or(100.0) as f32
-            / 100.0;
+        let scale = Self::scale_of(hud);
         // CDXC:Theming 2026-10-17 WHY: The sidebar's own light flag was read from the Appearance setting and the system appearance on every draw, while its text and chrome colours (`chrome_color`, `titlebar_background`) follow the appearance the chrome was last themed with. When the two disagreed (always in Ghostex web, whose chrome stays dark while a light browser reads as a light system; on the computer between a system appearance change and the next settings refresh) the selected row got the light fill under dark-theme text. Every sidebar colour now follows the chrome's flag.
         let light = chrome_uses_light_appearance();
         let base = titlebar_background().blend(rgb(0).opacity(0.04).into());

@@ -18,6 +18,7 @@ pub(crate) struct ProjectSet {
     by_id: HashMap<String, usize>,
     list_result: OnceLock<Option<Box<RawValue>>>,
     slim_list_result: OnceLock<Option<Box<RawValue>>>,
+    slim_chosen_icon_refs_list_result: OnceLock<Option<Box<RawValue>>>,
 }
 
 impl ProjectSet {
@@ -58,6 +59,27 @@ impl ProjectSet {
                     projects: Vec<Value>,
                 }
                 let projects = self.projects.iter().map(slim_project).collect();
+                serde_json::value::to_raw_value(&ListResult { projects }).ok()
+            })
+            .as_deref()
+    }
+
+    /// `/api/listProjects` with `"slim": true` and `"chosenIconRefs": true`: also replaces
+    /// `identityIcon.iconDataUrl` with `identityIcon.iconRef` once per `projectsRevision` so
+    /// loopback `sessionsList` stream builds avoid shipping megabytes of chosen icons only to
+    /// hash and discard them.
+    pub(crate) fn slim_chosen_icon_refs_list_result(&self) -> Option<&RawValue> {
+        self.slim_chosen_icon_refs_list_result
+            .get_or_init(|| {
+                #[derive(serde::Serialize)]
+                struct ListResult {
+                    projects: Vec<Value>,
+                }
+                let projects = self
+                    .projects
+                    .iter()
+                    .map(slim_project_with_chosen_icon_ref)
+                    .collect();
                 serde_json::value::to_raw_value(&ListResult { projects }).ok()
             })
             .as_deref()
@@ -207,6 +229,7 @@ fn cached_set(db: &Connection, build: bool, metadata: bool) -> Option<Arc<Projec
             by_id,
             list_result: OnceLock::new(),
             slim_list_result: OnceLock::new(),
+            slim_chosen_icon_refs_list_result: OnceLock::new(),
         });
         Some(set)
     })
@@ -218,6 +241,7 @@ fn cached_set(db: &Connection, build: bool, metadata: bool) -> Option<Arc<Projec
 pub(crate) enum ListProjectsResult {
     Cached(Arc<ProjectSet>),
     CachedSlim(Arc<ProjectSet>),
+    CachedSlimChosenIconRefs(Arc<ProjectSet>),
     Read(Vec<Value>),
     Current(String),
     Versioned(Arc<ProjectSet>, String),
@@ -264,6 +288,20 @@ impl serde::Serialize for ListProjectsResult {
                     .serialize(serializer)
                 }
             },
+            Self::CachedSlimChosenIconRefs(set) => match set.slim_chosen_icon_refs_list_result() {
+                Some(text) => text.serialize(serializer),
+                None => {
+                    let projects: Vec<Value> = set
+                        .projects
+                        .iter()
+                        .map(slim_project_with_chosen_icon_ref)
+                        .collect();
+                    ListResult {
+                        projects: &projects,
+                    }
+                    .serialize(serializer)
+                }
+            },
             Self::Read(projects) => ListResult { projects }.serialize(serializer),
         }
     }
@@ -281,6 +319,27 @@ pub(crate) fn slim_project(project: &Value) -> Value {
         ),
         other => other.clone(),
     }
+}
+
+/// [`slim_project`] with `identityIcon.iconDataUrl` replaced by its content ref
+/// `identityIcon.iconRef`, matching `swap_chosen_icons_for_refs`.
+pub(crate) fn slim_project_with_chosen_icon_ref(project: &Value) -> Value {
+    let mut slim = slim_project(project);
+    if let Some(identity_icon) = slim
+        .as_object_mut()
+        .and_then(|map| map.get_mut("identityIcon"))
+        .and_then(Value::as_object_mut)
+    {
+        if let Some(icon) = identity_icon.remove("iconDataUrl") {
+            if let Some(data_url) = icon.as_str().filter(|text| !text.is_empty()) {
+                identity_icon.insert(
+                    "iconRef".to_string(),
+                    Value::String(crate::project_icon::icon_content_ref(data_url)),
+                );
+            }
+        }
+    }
+    slim
 }
 
 /// A cached project as the `*_without_session_history` readers return it.
