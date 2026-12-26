@@ -7,6 +7,9 @@
       "maxBytes": 105000000,
       "baseline14_2_0Bytes": 99393696
     },
+    "macos-arm64-installer.dmg": {
+      "maxBytes": 75000000
+    },
     "windows-x64.exe": {
       "maxBytes": 122000000,
       "baseline14_2_0Bytes": 116306200

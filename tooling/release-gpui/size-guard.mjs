@@ -34,6 +34,7 @@ export function canonicalDownloadKey(assetName) {
   const name = path.basename(String(assetName ?? ''));
   if (!name) return null;
   if (/^ghostex-\d+\.\d+\.\d+-arm64\.dmg$/u.test(name)) return 'macos-arm64.dmg';
+  if (/^ghostex-\d+\.\d+\.\d+-arm64-installer\.dmg$/u.test(name)) return 'macos-arm64-installer.dmg';
   let match = /^ghostex-\d+\.\d+\.\d+-windows-(x64|arm64)\.exe$/u.exec(name);
   if (match) return `windows-${match[1]}.exe`;
   match = /^Ghostex-\d+\.\d+\.\d+-win-(x64|arm64)-stable-(full|delta)\.nupkg$/u.exec(name);
@@ -85,7 +86,9 @@ export function validateSizeBudgets(raw) {
     }
     for (const [version, perKey] of Object.entries(raw.growthOverrides)) {
       if (!/^\d+\.\d+\.\d+$/u.test(version)) {
-        throw new Error(`Invalid size-budgets.json: growthOverrides key ${JSON.stringify(version)} must be MAJOR.MINOR.PATCH`);
+        throw new Error(
+          `Invalid size-budgets.json: growthOverrides key ${JSON.stringify(version)} must be MAJOR.MINOR.PATCH`
+        );
       }
       if (!perKey || typeof perKey !== 'object' || Array.isArray(perKey)) {
         throw new Error(`Invalid size-budgets.json: growthOverrides.${version} must be an object`);

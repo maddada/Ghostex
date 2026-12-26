@@ -89,6 +89,7 @@ export const IGNORED_FOR_RELEASE = Object.freeze([
   { path: 'claude-code-codex-keybindings.json', why: 'Developer keybindings; not packaged.' },
   { path: 'favicon.png', why: 'Web asset for local tooling; not packaged by any release job.' },
   { path: 'apps/history-cli', why: 'Local history CLI; not packaged by any release job.' },
+  { path: 'apps/mac-installer', why: 'Small Mac installer; no release publishes it until it passed on a real Mac.' },
   {
     path: '.dependencies/ghostty-patches',
     why: 'Source-sync overlay only; release jobs compile the already-patched tracked ghostty tree.',
@@ -575,6 +576,7 @@ const PRODUCT_LIST = [
       { pathspec: 'apps/editor/web/**' },
       { pathspec: 'apps/editor/scripts/**' },
       { pathspec: 'tooling/release-gpui/macos.sh' },
+      { pathspec: 'tooling/release-gpui/macos-dmg.sh' },
       /* The remote screen helper beside gxserver (apps/screen-helper). */
       { pathspec: 'apps/screen-helper/**' },
       { pathspec: ':(exclude)apps/screen-helper/target' },
