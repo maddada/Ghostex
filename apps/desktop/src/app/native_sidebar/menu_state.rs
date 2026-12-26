@@ -272,6 +272,8 @@ pub(crate) struct SidebarMenuPanel {
     /// Snooze's Custom… picker, shown in place of the rows (window/snooze_picker.rs); the rows it
     /// came from are the last of `pages`.
     pub(crate) picker: Option<gpui::Entity<crate::app::window::snooze_picker::SnoozePicker>>,
+    /// Set once rows were swapped under the pointer: the panel keeps its top and width.
+    pub(crate) hold: Option<MenuHold>,
     /// How many times the list was sent back to its top, which a removal must not do. The handle
     /// only moves when it next lays out, so a test can't read the move from it.
     #[cfg(test)]
@@ -304,6 +306,21 @@ pub(crate) struct SidebarMenuState {
     pub(crate) opened_at: web_time::Instant,
 }
 
+/// What a row's x (its `turnOff`, menus/turn_off.rs) is armed by, apart from the row's other
+/// two-click buttons.
+pub(super) fn turn_off_id(item: &Value) -> Option<String> {
+    let turn_off = item.get("turnOff")?;
+    Some(format!("off:{}", turn_off["command"]))
+}
+
+/// Where a panel stays while its rows change under the pointer (menus/turn_off.rs).
+#[derive(Clone, Copy)]
+pub(crate) struct MenuHold {
+    pub(crate) top: Pixels,
+    /// Before the zoom.
+    pub(crate) width: f32,
+}
+
 /// Whether a row ends in an arrow: it opens a submenu.
 pub(super) fn row_has_arrow(item: &Value) -> bool {
     item.get("children").is_some()
@@ -320,7 +337,8 @@ pub(super) fn row_has_hover_pin(item: &Value) -> bool {
 /// own place, and a tick alone before it (helpers/menu_letters.rs `menu_key_cell`).
 pub(super) fn row_keeps_end_column(item: &Value) -> bool {
     let button = &item["secondary"];
-    row_has_arrow(item)
+    // "Turned off" comes and goes as rows are turned off, and must not move their buttons.
+    row_has_arrow(item) && item["turnedOff"] != true
         || button.is_object()
             && !matches!(button["icon"].as_str(), Some("pin-outline" | "pin-filled"))
 }
@@ -344,6 +362,7 @@ impl SidebarMenuPanel {
             quick_fit: None,
             whole_rows_width: None,
             picker: None,
+            hold: None,
             #[cfg(test)]
             back_to_top: 0,
         }
@@ -458,6 +477,29 @@ impl SidebarMenuPanel {
             .is_some_and(|(armed, _)| confirm_id(item).as_ref() == Some(armed))
     }
 
+    /// Whether this row's x is red, waiting for its second click.
+    pub(crate) fn turn_off_is_armed(&self, item: &Value) -> bool {
+        self.armed
+            .as_ref()
+            .is_some_and(|(armed, _)| turn_off_id(item).as_ref() == Some(armed))
+    }
+
+    /// The first row at or after `index` that can be picked, else the last one before it.
+    pub(crate) fn selectable_near(&self, index: usize) -> Option<usize> {
+        let enabled = |item: &Value| {
+            item["separator"] != true
+                && item["heading"] != true
+                && item["disabled"] != true
+                && item.get("quick").is_none()
+        };
+        let rows = || self.items.iter().enumerate();
+        rows()
+            .skip(index)
+            .find(|(_, item)| enabled(item))
+            .or_else(|| rows().rev().find(|(_, item)| enabled(item)))
+            .map(|(index, _)| index)
+    }
+
     /// The first click of a two-click button, or `false` when `item` has none.
     #[cfg(test)]
     pub(crate) fn arm_row(&mut self, item: &Value, arming: u64) -> bool {
@@ -480,7 +522,7 @@ impl SidebarMenuPanel {
     /// `confirm_in_place::confirm_press`): `id` is what it is armed by. Arms it on the first
     /// click (`arming` names the arming, for its timer), ignores a second one under 200 ms, and
     /// stands it down on the click that runs it.
-    fn press_confirm(
+    pub(super) fn press_confirm(
         &mut self,
         id: String,
         arming: u64,
@@ -596,26 +638,7 @@ impl SidebarMenuPanel {
         let selected = self.selected;
         self.narrow_rows();
         if let Some(selected) = selected {
-            let enabled = |item: &Value| {
-                item["separator"] != true
-                    && item["heading"] != true
-                    && item["disabled"] != true
-                    && item.get("quick").is_none()
-            };
-            self.selected = self
-                .items
-                .iter()
-                .enumerate()
-                .skip(selected)
-                .find(|(_, item)| enabled(item))
-                .or_else(|| {
-                    self.items
-                        .iter()
-                        .enumerate()
-                        .rev()
-                        .find(|(_, item)| enabled(item))
-                })
-                .map(|(index, _)| index);
+            self.selected = self.selectable_near(selected);
         }
     }
 
@@ -712,7 +735,7 @@ impl SidebarMenuPanel {
         let rows = self.width_rows();
         let marks = rows
             .iter()
-            .any(|item| row_has_arrow(item) || item["checked"] == true);
+            .any(|item| row_keeps_end_column(item) || item["checked"] == true);
         // A quick row: its buttons side by side, each wide enough for a short label ("Copy ID") at
         // 11px, 4px apart, inside the panel's padding and border. Tiles a narrow panel moved to
         // rows still count, so the width a fit is worked out from never changes with the fit.
@@ -749,6 +772,9 @@ impl SidebarMenuPanel {
                 if item.get("secondary").is_some() && !row_has_hover_pin(item) {
                     extra += 36.0;
                 }
+                if item.get("turnOff").is_some() {
+                    extra += 26.0;
+                }
                 // "+1.3k −184" in 12px text, 8px after the label and 6px apart (`commit_lines`).
                 if let Some(lines) = item["lines"].as_array() {
                     use super::project_status::compact_count;
@@ -769,6 +795,7 @@ impl SidebarMenuPanel {
                     + (label.chars().count() + suffix.chars().count()) as f32 * PX_PER_CHAR
             })
             .fold(f32::max(min, tiles_width), f32::max)
+            .max(self.hold.map_or(0.0, |hold| hold.width))
             .ceil()
     }
 
@@ -882,8 +909,14 @@ impl SidebarMenuPanel {
                 fitted_width,
                 height,
             ) {
+                // Held where it was, moved up only for rows that came back.
+                let top = self.hold.map_or(origin.y, |hold| {
+                    hold.top
+                        .min(room.bottom() - height - margin)
+                        .max(room.top() + margin)
+                });
                 return Bounds {
-                    origin,
+                    origin: Point::new(origin.x, top),
                     size: gpui::size(fitted_width, height),
                 };
             }

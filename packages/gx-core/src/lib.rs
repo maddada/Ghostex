@@ -70,6 +70,7 @@ mod sidebar_command_run;
 mod sidebar_drag;
 mod sidebar_menu;
 pub mod sidebar_rail;
+pub mod sidebar_rail_off;
 mod sidebar_ui;
 mod sidebar_view;
 pub mod test_files;

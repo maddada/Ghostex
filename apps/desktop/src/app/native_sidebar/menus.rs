@@ -1,5 +1,6 @@
 mod panels;
 mod row_hint;
+mod turn_off;
 
 use super::{
     actions::NativeSidebarAction,
@@ -1456,9 +1457,26 @@ impl GhostexGpuiApp {
                     panel.move_selection(key);
                 }
             }
+            // The row's x (menus/turn_off.rs): Delete turns it red and Enter answers, so a key held
+            // down never turns things off one after another.
+            "delete" | "backspace" => {
+                let panel_index = menu.panels.len() - 1;
+                if let Some(index) = menu.panels[panel_index].selected {
+                    app.press_native_sidebar_menu_turn_off(panel_index, index, true, window, cx);
+                }
+            }
             "enter" | "space" | "right" => {
                 let panel_index = menu.panels.len() - 1;
                 let panel = &menu.panels[panel_index];
+                if key == "enter"
+                    && let Some(index) = panel.selected
+                    && panel.turn_off_is_armed(&panel.items[index])
+                {
+                    app.press_native_sidebar_menu_turn_off(panel_index, index, false, window, cx);
+                    window.prevent_default();
+                    cx.stop_propagation();
+                    return;
+                }
                 if let Some(index) = panel.selected {
                     if key == "right" && panel.items[index].get("secondary").is_some() {
                         app.activate_native_sidebar_menu_secondary(panel_index, index, cx);

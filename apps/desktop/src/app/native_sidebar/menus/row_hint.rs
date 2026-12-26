@@ -69,7 +69,7 @@ impl GhostexGpuiApp {
     }
 
     /// The pointer left the row. The next row's hint may be up already, which this leaves alone.
-    fn leave_native_sidebar_menu_row_hint(
+    pub(super) fn leave_native_sidebar_menu_row_hint(
         &mut self,
         at: (usize, usize),
         window: &mut Window,
