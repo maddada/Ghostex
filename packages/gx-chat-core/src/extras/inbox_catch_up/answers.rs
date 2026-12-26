@@ -95,6 +95,7 @@ pub(super) fn may_answer(kind: &ActionKind) -> bool {
     matches!(
         kind,
         ActionKind::Answer
+            | ActionKind::AnswerOwnerAsk
             | ActionKind::AnswerRelayedApproval
             | ActionKind::CoordinatorBoardAnswer
             | ActionKind::FormChoice
@@ -107,7 +108,16 @@ pub(super) fn may_answer(kind: &ActionKind) -> bool {
 }
 
 pub(super) fn is_approval(kind: &ActionKind) -> bool {
-    matches!(kind, ActionKind::Answer | ActionKind::AnswerRelayedApproval)
+    matches!(
+        kind,
+        ActionKind::Answer | ActionKind::AnswerOwnerAsk | ActionKind::AnswerRelayedApproval
+    )
+}
+
+/// What only the user may allow is answered at once, with no Undo: the app gives the answer itself
+/// (`owner_asks`), so it can't be held here.
+pub(super) fn goes_at_once(kind: &ActionKind) -> bool {
+    matches!(kind, ActionKind::AnswerOwnerAsk)
 }
 
 /// What approval a row stands for: its key, and the thread's card when it is one.
@@ -144,6 +154,7 @@ pub(super) fn answers_row(
                     .flatten()
                     .any(|button| Some(&button["command"]["answer"]) == action.param("answer"))
         }
+        ActionKind::AnswerOwnerAsk => crate::extras::owner_asks::is_row_of(row, field("id")),
         ActionKind::AnswerRelayedApproval => {
             !text(row, "card").is_empty()
                 && field("key") == text(row, "card")

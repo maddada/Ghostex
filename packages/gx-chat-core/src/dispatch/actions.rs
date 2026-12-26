@@ -280,6 +280,8 @@ pub fn owner(kind: &ActionKind) -> Option<Family> {
         | ActionKind::BringBackSideChat
         | ActionKind::DeleteSideChat
         | ActionKind::AnswerSecretRequest
+        | ActionKind::AnswerOwnerAsk
+        | ActionKind::OwnerAskSettled
         | ActionKind::ComposerCard
         | ActionKind::AnswerRelayedApproval
         | ActionKind::SearchOpen
@@ -523,6 +525,8 @@ fn clears_error(kind: &ActionKind) -> bool {
             | ActionKind::BringBackSideChat
             | ActionKind::DeleteSideChat
             | ActionKind::AnswerSecretRequest
+            | ActionKind::AnswerOwnerAsk
+            | ActionKind::OwnerAskSettled
             | ActionKind::ComposerCard
             | ActionKind::AnswerRelayedApproval
             | ActionKind::SearchOpen
@@ -614,6 +618,8 @@ fn publishes_at_once(kind: &ActionKind) -> bool {
             | ActionKind::BringBackSideChat
             | ActionKind::DeleteSideChat
             | ActionKind::AnswerSecretRequest
+            | ActionKind::AnswerOwnerAsk
+            | ActionKind::OwnerAskSettled
             | ActionKind::ComposerCard
             | ActionKind::AnswerRelayedApproval
             | ActionKind::SearchOpen

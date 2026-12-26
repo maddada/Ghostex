@@ -1257,14 +1257,16 @@ fn suggestion_cards(reply: &str) -> Vec<(String, String)> {
         .into_iter()
         .filter_map(|(heading, bullets)| match bullets.as_slice() {
             [] => None,
-            [one] => Some((
-                format!("Suggestion: {}", one.lead),
-                if one.rest.is_empty() {
-                    one.written.clone()
-                } else {
-                    one.rest.clone()
-                },
-            )),
+            [one] => Some(typed_card(one).unwrap_or_else(|| {
+                (
+                    format!("Suggestion: {}", one.lead),
+                    if one.rest.is_empty() {
+                        one.written.clone()
+                    } else {
+                        one.rest.clone()
+                    },
+                )
+            })),
             [first, others @ ..] => {
                 let title = if heading.is_empty() {
                     format!("Suggestion: {} and {} more", first.lead, others.len())
@@ -1286,6 +1288,20 @@ fn suggestion_cards(reply: &str) -> Vec<(String, String)> {
             }
         })
         .collect()
+}
+
+/// The card of a bullet that starts with a type (`Bug: The list is cut off. It hides…`).
+fn typed_card(one: &SuggestionBullet) -> Option<(String, String)> {
+    let kind = ghostex_gx_protocol::suggestion_types::SUGGESTION_TYPES
+        .iter()
+        .find(|kind| kind.word.eq_ignore_ascii_case(&one.lead))?;
+    let (title, rest) = one
+        .rest
+        .split_once(": ")
+        .or_else(|| one.rest.split_once(". "))
+        .unwrap_or((&one.rest, ""));
+    let title = title.trim().trim_end_matches('.');
+    (!title.is_empty()).then(|| (format!("{}: {title}", kind.word), rest.trim().to_string()))
 }
 
 /// A `💡` heading's own words (`Best way to try Coordinator v2 here`), or empty when it only says

@@ -1,6 +1,7 @@
 //! The bar under an item, in the same place for all of them: Later, Snooze, Reply and the item's own
-//! next step. Over it, the last answer with its Undo.
+//! next step. Over it, the last thing done with its Undo.
 
+use ghostex_gx_chat_core::extras::inbox_hints;
 use ghostex_gx_core::{InboxRun, InboxRunStep, InboxStepId};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -12,60 +13,49 @@ use gpui_component::{ElementExt as _, h_flex};
 use serde_json::{Value, json};
 
 use super::ReplyBox;
-use super::parts::{Look, RunButton, key_of};
+use super::parts::{Look, RunButton, key_cap, key_of};
+use crate::app::helpers::floating_glass_active;
 use crate::app::native_chat::card_deck::CARD_WIDTH;
 use crate::app::native_chat::zoom::chat_scale;
 use crate::app::native_inbox::menus::snooze_menu;
 use crate::app::native_inbox::page::InboxPage;
-use crate::app::native_inbox::parts::{ROW_TEXT, at, icon_at};
+use crate::app::native_inbox::parts::{ROW_TEXT, at};
 use crate::app::native_sidebar::menus::{press_position, record_menu_owner};
-use crate::app::screenshot_mode::masked_string;
 use crate::app::window::native_modal_kit::{
     ModalFieldSkin, ModalPalette, hsla, modal_text_area_skinned,
 };
+use crate::app::window::toast::{StandingUndo, standing_toast, standing_toast_room};
 
 const REPLY_ROWS: usize = 7;
 
 impl InboxPage {
-    pub(super) fn render_run_undo(
+    /// The newest thing done, in the room that is always kept for it over the bar.
+    pub(super) fn render_run_done(
         &self,
         run: &InboxRun,
         p: &ModalPalette,
+        window: &Window,
         cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        let undo = run.undoable()?;
-        Some(
-            h_flex()
-                .flex_shrink_0()
-                .w_full()
-                .max_w(at(CARD_WIDTH + 48.0))
-                .mx_auto()
-                .h(at(38.0))
-                .px(at(24.0))
-                .gap(at(8.0))
-                .text_size(at(ROW_TEXT))
-                .text_color(hsla(p.muted))
-                .child(icon_at("titlebar/check.svg", 14.0, p.muted))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .child(masked_string(undo.words.clone())),
-                )
-                .child(
-                    RunButton::new("Undo")
-                        .key(key_of("catchUpUndo"))
-                        .look(Look::Quiet)
-                        .draw("inbox-run-undo", p)
-                        .on_click(cx.listener(|this, _, _, cx| this.undo_run(cx))),
-                )
-                .into_any_element(),
-        )
+    ) -> AnyElement {
+        let frosted = floating_glass_active(window);
+        let toast = run.last_done().map(|done| {
+            let undo = run.undoable().is_some().then(|| {
+                let press = cx.listener(|this, _: &(), _, cx| this.undo_run(cx));
+                StandingUndo {
+                    key: Some(key_of("catchUpUndo"))
+                        .filter(|key| !key.is_empty())
+                        .map(|key| key_cap(&key, p).into_any_element()),
+                    press: Box::new(move |window, cx| press(&(), window, cx)),
+                }
+            });
+            standing_toast("inbox-run-undo", &done.what, &done.title, undo, frosted)
+        });
+        standing_toast_room(24.0 * chat_scale(), toast).into_any_element()
     }
 
     pub(super) fn render_run_bar(
         &self,
+        run: &InboxRun,
         step: &InboxRunStep<'_>,
         gone: bool,
         p: &ModalPalette,
@@ -85,6 +75,39 @@ impl InboxPage {
                 .pb(at(14.0))
                 .gap(at(8.0))
         };
+        if run.looking() {
+            let entry = step.entry;
+            let restores = self.run_restores(run, entry, cx).is_ok();
+            let key = entry.key.clone();
+            return bar()
+                .child(
+                    RunButton::new("Back")
+                        .key(key_of(if restores {
+                            "catchUpLater"
+                        } else {
+                            "catchUpRead"
+                        }))
+                        .look(if restores { Look::Plain } else { Look::Primary })
+                        .tip("Go back to where you were")
+                        .draw("inbox-run-back", p)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.run_step(cx, InboxRun::look_back);
+                        })),
+                )
+                .when(restores, |bar| {
+                    bar.child(
+                        RunButton::new("Restore")
+                            .key(key_of("catchUpRead"))
+                            .look(Look::Primary)
+                            .tip(inbox_hints::RESTORE)
+                            .draw("inbox-run-restore", p)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.restore_run_item(key.clone(), cx)
+                            })),
+                    )
+                })
+                .into_any_element();
+        }
         if gone {
             return bar()
                 .child(
@@ -137,11 +160,7 @@ impl InboxPage {
                 )
                 .into_any_element();
         }
-        let single = match step.entries.as_slice() {
-            [only] => Some(*only),
-            _ => None,
-        };
-        let row = single.map_or(Value::Null, |entry| entry.row.clone());
+        let row = step.entry.row.clone();
         if row["busy"] == true {
             return bar()
                 .child(
@@ -155,15 +174,9 @@ impl InboxPage {
         let on = step.id.clone();
         let later = on.clone();
         let approves = row["review"]["approve"]["command"].is_object();
-        let finished = step
-            .entries
-            .iter()
-            .all(|entry| entry.row["finished"] == true);
         let next = if approves {
             Some("Approve")
-        } else if finished && single.is_none() {
-            Some("Mark all seen")
-        } else if finished {
+        } else if row["finished"] == true {
             Some("Seen")
         } else {
             None
@@ -230,7 +243,7 @@ impl InboxPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let InboxStepId::One(key) = on else { return };
+        let InboxStepId(key) = on;
         let Some(button) = self.run_view.snooze_button.get() else {
             return;
         };
@@ -256,7 +269,7 @@ impl InboxPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let InboxStepId::One(key) = on else { return };
+        let InboxStepId(key) = on;
         let words = self.run_view.drafts.get(key).cloned().unwrap_or_default();
         let input = cx.new(|cx| {
             TextareaState::new(window, cx)
@@ -293,7 +306,7 @@ impl InboxPage {
             return;
         };
         let words = reply.input.read(cx).value().trim().to_string();
-        if let Some((_, Some(InboxStepId::One(key)))) = self.run_view.shown.clone() {
+        if let Some((_, Some(InboxStepId(key)))) = self.run_view.shown.clone() {
             // A key pasted here by mistake is never kept.
             if words.is_empty() || self.reply_holds_secret(&words, cx) {
                 self.run_view.drafts.remove(&key);

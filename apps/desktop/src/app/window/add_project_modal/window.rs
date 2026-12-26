@@ -72,6 +72,8 @@ pub(crate) struct AddProjectModalConfig {
     pub(crate) machines: Vec<AddProjectMachineOption>,
     /// The computer the picker opens on (the open message's `machineId`); else this computer.
     pub(crate) initial_machine_id: Option<String>,
+    /// It opens on Ask an agent.
+    pub(crate) ask_agent: bool,
     /// Absolute cwd used to resolve `./` and `../`; the app never passes one, like the React host.
     pub(crate) active_project_cwd: Option<String>,
     /// This computer's platform in `navigator.platform` spelling, used before a machine is picked.
@@ -598,6 +600,9 @@ impl GpuiAddProjectModalWindow {
         this.query = this.start_query();
         this.focus_path_input(window, cx);
         this.settle(window, cx);
+        if config.ask_agent {
+            this.open_ask_sheet(window, cx);
+        }
         this
     }
 

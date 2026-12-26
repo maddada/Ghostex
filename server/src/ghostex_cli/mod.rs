@@ -221,7 +221,11 @@ fn dispatch(argv: &[String]) -> CliResult<i32> {
     let command_name = argv[0].as_str();
     let args: Vec<String> = argv[1..].to_vec();
     if command_name == "-h" || command_name == "--help" {
-        println!("{}", usage::usage());
+        if args.iter().any(|arg| arg == "--all" || arg == "-a") {
+            println!("{}", usage::usage_all());
+        } else {
+            println!("{}", usage::usage());
+        }
         return Ok(0);
     }
     if matches!(command_name, "version" | "--version" | "-v" | "-V") {

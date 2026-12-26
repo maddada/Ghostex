@@ -144,6 +144,7 @@ impl InboxPage {
             } => (url, remote_project),
             ResolvedVisualPageUrl::Disconnected { machine_name } => {
                 self.hide_live_page(cx);
+                self.catch_up_page_away(cx);
                 return Some(away(format!("Connect {machine_name} to view it."), p));
             }
             ResolvedVisualPageUrl::MachineLoopback { .. } => {
@@ -155,6 +156,7 @@ impl InboxPage {
             self.hide_live_page(cx);
             return None;
         };
+        self.catch_up_page_back(cx);
         let live = &mut self.run_view.live;
         live.hidden = false;
         live.change_box.keep_for(page_id(&url).as_deref());

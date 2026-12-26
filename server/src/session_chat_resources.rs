@@ -385,6 +385,13 @@ pub(crate) fn store(
     stored: &mut Option<Vec<ResourceEntry>>,
     read: Vec<ResourceEntry>,
 ) -> bool {
+    let waiting = |entries: &Option<Vec<ResourceEntry>>| -> HashSet<String> {
+        (entries.iter().flatten())
+            .filter(|entry| entry.kind == "page" && entry.status == "waiting")
+            .map(|entry| entry.id.clone())
+            .collect()
+    };
+    let before = waiting(stored);
     match merge_and_write_with(
         db,
         project_id,
@@ -396,6 +403,9 @@ pub(crate) fn store(
         Ok(changed) => {
             if changed {
                 announce(state, db, project_id, session_id);
+                if !waiting(stored).is_subset(&before) {
+                    crate::inbox_list::hurry();
+                }
             }
             true
         }

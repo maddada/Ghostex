@@ -964,6 +964,7 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
     let config = AddProjectModalConfig {
         machines,
         initial_machine_id: None,
+        ask_agent: false,
         active_project_cwd: None,
         client_platform: "MacIntel".to_string(),
         // GHOSTEX_ADD_PROJECT_DEMO_GLASS=1 previews the frosted palette the app uses under window glass.

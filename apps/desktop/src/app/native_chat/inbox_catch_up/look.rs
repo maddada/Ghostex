@@ -5,6 +5,9 @@
 //! CDXC:Coordinators 2026-12-24 DECISION:
 //! User, on the look of Catch up, picked "Cards", "Beside the list" and "Like today" (Q2671, Q2684, Q2685): "need to see how live page would be shown please i think we can switch to it's card then have it expand to be bigger in a very nice animation", "add button to expand it to whole window tho". The current item is one card on the window's background; a Live page's card grows beside the list, and its button lets it take the list's room too.
 //!
+//! CDXC:Coordinators 2026-12-26 DECISION:
+//! User (W1068): "when I click on a live page, you show me the smaller version and then show it expanding every time. This is wrong. If I just click on it, we should just show it expanded at once. We only show the smaller version and then have it expand when I'm looking at cards, and then I switch to a live page". So a page grows out of its card only when Catch up goes on to it from a card that is not a page. Clicked in a list, opened with nothing on screen, or after another page, its card has its full size from the first frame, with its title in it until the page is there.
+//!
 //! CDXC:Coordinators 2026-12-24 DECISION:
 //! User, of the line under the card that named the next item: "pls no need for this text i just like the cards effect to make it look like you're going thro a deck of cards but i dont like seeing anything about next one, even on mobile one pls". The cards behind the current one are blank and say nothing about what comes next.
 //!
@@ -68,6 +71,8 @@ const GROW: Duration = Duration::from_millis(520);
 /// this long for the page.
 const CARD_SEEN_FOR: Duration = Duration::from_millis(480);
 const PAGE_WAIT: Duration = Duration::from_millis(2600);
+/// A page whose card came at full size comes in over its title this fast.
+const PAGE_SHOWS: Duration = Duration::from_millis(160);
 /// How long the page's picture stays under the page once its card stands still, while the browser
 /// view comes in over it. Longer, and it would show through what the page's own box leaves free.
 const STILL_STAYS: Duration = Duration::from_millis(400);
@@ -97,9 +102,14 @@ enum Growth {
 #[derive(Default)]
 pub(crate) struct CatchUpLook {
     glass: Option<LivePageGlass>,
+    /// Whether `glass` was looked at for the light appearance.
+    glass_light: bool,
     /// When the picture was last looked at, and the window's size then.
     checked: Option<(Instant, gpui::Size<Pixels>)>,
     watch: Option<gpui::Task<()>>,
+    /// Looks again soon, while a new picture is being made.
+    #[cfg(not(ghostex_web))]
+    again: Option<gpui::Task<()>>,
     /// The web build's softened picture and the artwork it was made from.
     #[cfg(ghostex_web)]
     softened: Option<(Arc<RenderImage>, Arc<RenderImage>, Arc<Vec<u8>>)>,
@@ -116,6 +126,8 @@ pub(crate) struct CatchUpLook {
     growth: Growth,
     /// The page can be shown: its picture was taken, or on the web it has loaded.
     page_ready: bool,
+    /// The card says that the page's computer is not connected.
+    away: bool,
     /// A card came whose page was not asked for its picture yet.
     wants_picture: bool,
     still: Option<Arc<RenderImage>>,
@@ -145,6 +157,13 @@ pub(crate) struct CatchUpLook {
     carried: bool,
     /// The card on screen came in with the room, so it has no way of its own to come.
     came_with_room: bool,
+    /// The card on screen is a page's, and whether it stands at its full size from its first frame.
+    page: bool,
+    at_once: bool,
+    /// The item the reader clicked in a list, until its card is there.
+    picked: Option<String>,
+    /// Since when the page comes in over its title, in a card that stood at full size at once.
+    shows_since: Option<Instant>,
 }
 
 impl CatchUpLook {
@@ -162,7 +181,7 @@ impl CatchUpLook {
 
     /// How far the card on screen has come from the deck.
     fn arrived(&self) -> f32 {
-        if self.came_with_room {
+        if self.came_with_room || self.at_once {
             1.0
         } else {
             progress(self.came_at, ARRIVE)
@@ -178,6 +197,7 @@ impl CatchUpLook {
             || matches!(self.growth, Growth::Growing(_))
             || self.came_at.is_some_and(|at| at.elapsed() < ARRIVE)
             || self.leaving.is_some_and(|(_, at)| at.elapsed() < LEAVE)
+            || (self.at_once && self.shows_since.is_some_and(|at| at.elapsed() < PAGE_SHOWS))
     }
 
     /// The page's picture for the way to its full size (desktop), or word that it loaded (web).
@@ -195,6 +215,12 @@ impl CatchUpLook {
         &self.card
     }
 
+    /// How long the card has been on screen.
+    fn seen_for(&self) -> Duration {
+        self.came_at
+            .map_or(Duration::MAX, |came_at| came_at.elapsed())
+    }
+
     /// Whether the page now in the card is to be pictured: once for each card.
     pub(crate) fn wants_picture(&mut self) -> bool {
         std::mem::take(&mut self.wants_picture)
@@ -202,7 +228,9 @@ impl CatchUpLook {
 
     fn forget_still(&mut self) {
         self.page_ready = false;
+        self.away = false;
         self.carried = false;
+        self.shows_since = None;
         self.wants_picture = true;
         self.still_goes = None;
         self.retired.extend(self.still.take());
@@ -354,6 +382,7 @@ pub(crate) trait CardDeck: Sized + 'static {
                 *self.look_mut() = CatchUpLook {
                     // The next run opens on its background at once.
                     glass: look.glass,
+                    glass_light: look.glass_light,
                     #[cfg(ghostex_web)]
                     softened: look.softened,
                     retired: look.still.into_iter().collect(),
@@ -363,7 +392,13 @@ pub(crate) trait CardDeck: Sized + 'static {
             return;
         }
         let size = window.viewport_size();
-        if self
+        // A theme that went light or dark is looked at at once, and its own colour stands in until
+        // its picture is there: its text can't be read on the other one's.
+        let light = crate::app::helpers::chrome_uses_light_appearance();
+        if self.look().glass_light != light {
+            self.look_mut().glass_light = light;
+            self.set_catch_up_glass(None, cx);
+        } else if self
             .look()
             .checked
             .is_some_and(|(at, then)| then == size && at.elapsed() < GLASS_CHECK_EVERY)
@@ -416,18 +451,22 @@ pub(crate) trait CardDeck: Sized + 'static {
 
     #[cfg(not(ghostex_web))]
     fn look_at_catch_up_glass(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        use crate::app::window::visual_page_modal::{InWindowGlass, in_window_glass};
+        use crate::app::window::visual_page_modal::{
+            GLASS_LOOK_AGAIN, InWindowGlass, in_window_glass,
+        };
         match in_window_glass(self.look().glass.as_ref(), window, cx) {
             InWindowGlass::Ready(glass) => self.set_catch_up_glass(Some(glass), cx),
             InWindowGlass::None => self.set_catch_up_glass(None, cx),
-            InWindowGlass::Softening(soft) => cx
-                .spawn_in(window, async move |this, cx| {
-                    soft.await;
+            // The picture shown stays until the next one can take its place.
+            InWindowGlass::Later { soon: false } => {}
+            InWindowGlass::Later { soon: true } => {
+                self.look_mut().again = Some(cx.spawn_in(window, async move |this, cx| {
+                    cx.background_executor().timer(GLASS_LOOK_AGAIN).await;
                     let _ = this.update_in(cx, |this, window, cx| {
                         this.look_at_catch_up_glass(window, cx);
                     });
-                })
-                .detach(),
+                }));
+            }
         }
         self.keep_catch_up_backdrop(cx);
     }
@@ -439,7 +478,11 @@ pub(crate) trait CardDeck: Sized + 'static {
         const WIDTH: u32 = 320;
         const BLUR: f32 = 6.4;
         let Some((frost, _)) = crate::app::helpers::window_art_floating_frost() else {
-            return self.set_catch_up_glass(None, cx);
+            // An artwork still being made keeps the picture shown until it can take its place.
+            if !crate::app::helpers::window_art_active() {
+                self.set_catch_up_glass(None, cx);
+            }
+            return;
         };
         let look = self.look_mut();
         if look
@@ -486,30 +529,73 @@ pub(crate) trait CardDeck: Sized + 'static {
         )
     }
 
-    /// Notes the card this frame shows. A new one comes from the deck while the last one leaves.
-    fn note_catch_up_card(&mut self, card: String, page: bool, cx: &mut Context<Self>) {
+    /// The reader clicked this item in a list: a page opens at its full size.
+    fn catch_up_picked(&mut self, item: &str) {
+        self.look_mut().picked = Some(item.to_string());
+    }
+
+    /// The page can't be reached now and its card says why: those words are there at once, with no
+    /// browser to wait for.
+    fn catch_up_page_away(&mut self, cx: &mut Context<Self>) {
+        self.look_mut().away = true;
+        if !std::mem::replace(&mut self.look_mut().page_ready, true) {
+            self.redraw_deck(cx);
+        }
+    }
+
+    /// The page can be reached: where the card said it could not, it stands under its title again
+    /// until the page is there.
+    fn catch_up_page_back(&mut self, cx: &mut Context<Self>) {
+        if !self.look().away {
+            return;
+        }
+        let look = self.look_mut();
+        look.forget_still();
+        look.growth = Growth::Grown;
+        look.at_once = true;
+        self.redraw_deck(cx);
+    }
+
+    /// Notes the card this frame shows. A new one comes from the deck while the last one leaves; a
+    /// `page` that was clicked or follows no other card is there at once. `has_list`: it stands beside a list,
+    /// whose room it can take.
+    fn note_catch_up_card(
+        &mut self,
+        card: String,
+        page: bool,
+        has_list: bool,
+        cx: &mut Context<Self>,
+    ) {
         let look = self.look_mut();
         if look.card == card {
             return;
         }
+        let item = card.split_once(':').map(|(_, item)| item);
+        let picked = look.picked.take().is_some_and(|id| item == Some(&*id));
         let first = std::mem::replace(&mut look.card, card).is_empty();
         look.came_with_room = first && look.aside > px(0.0);
         let still = cx.reduce_motion();
         let now = Instant::now();
+        let after_page = std::mem::replace(&mut look.page, page);
+        look.at_once = page && (picked || first || after_page || still);
         look.leaving = look
             .card_at
             .take()
-            .filter(|_| !first && !still)
+            .filter(|_| !first && !still && !look.at_once)
             .map(|at| (at, now));
-        look.came_at = (!still).then_some(now);
-        let whole = page && look.wants_whole;
+        look.came_at = (page || !still).then_some(now);
+        let whole = page && has_list && look.wants_whole;
         if look.whole != whole {
             look.whole = whole;
             look.whole_since = (!still).then_some(now);
         }
-        look.growth = if still { Growth::Grown } else { Growth::Card };
+        look.growth = if still || look.at_once {
+            Growth::Grown
+        } else {
+            Growth::Card
+        };
         look.forget_still();
-        look.wake = (!still).then(|| {
+        look.wake = (page || !still).then(|| {
             cx.spawn(async move |this, cx| {
                 for wait in [CARD_SEEN_FOR, PAGE_WAIT - CARD_SEEN_FOR] {
                     cx.background_executor().timer(wait).await;
@@ -718,19 +804,19 @@ pub(crate) trait CardDeck: Sized + 'static {
             .into_any_element()
     }
 
-    /// Whether the page is grown and still, moving the growth on when its time has come.
-    fn step_catch_up_growth(&mut self) -> (f32, bool) {
+    /// How far the card has grown, how far the page has come in over its title, and whether the
+    /// page can stand in the card: moves them on when their time has come. `still` without motion.
+    fn step_catch_up_growth(&mut self, still: bool) -> (f32, f32, bool) {
         let look = self.look_mut();
-        if look.growth == Growth::Card {
-            let seen = look
-                .came_at
-                .map_or(Duration::MAX, |came_at| came_at.elapsed());
-            // The desktop always hears back from its page (`picture_new_page`), and one that is not
-            // laid out yet would stand in the grown card as a white sheet.
-            let waited = cfg!(ghostex_web) && seen >= PAGE_WAIT;
-            if waited || (look.page_ready && seen >= CARD_SEEN_FOR) {
-                look.growth = Growth::Growing(Instant::now());
-            }
+        let seen = look.seen_for();
+        // The desktop always hears back from its page (`picture_new_page`), and one that is not
+        // laid out yet would stand in the card as a white sheet.
+        let waited = cfg!(ghostex_web) && seen >= PAGE_WAIT;
+        if look.growth == Growth::Card && (waited || (look.page_ready && seen >= CARD_SEEN_FOR)) {
+            look.growth = Growth::Growing(Instant::now());
+        }
+        if look.at_once && look.shows_since.is_none() && (waited || look.page_ready) {
+            look.shows_since = Some(Instant::now());
         }
         if let Growth::Growing(since) = look.growth
             && since.elapsed() >= GROW
@@ -742,10 +828,22 @@ pub(crate) trait CardDeck: Sized + 'static {
             Growth::Growing(since) => progress(Some(since), GROW),
             Growth::Grown => 1.0,
         };
-        (t, look.growth == Growth::Grown && !look.moving_whole())
+        let page_in = match look.shows_since {
+            // The page comes in over the card's own title while the card starts to grow.
+            _ if !look.at_once => (t * 2.5).min(1.0),
+            None => 0.0,
+            Some(_) if still => 1.0,
+            since => progress(since, PAGE_SHOWS),
+        };
+        // A native page would run ahead of a room that is still on its way in.
+        let room_stands = look.aside <= px(0.0) || look.leaves || look.carried;
+        let can_stand = !look.at_once || (page_in >= 1.0 && room_stands);
+        let at_rest = look.growth == Growth::Grown && !look.moving_whole() && can_stand;
+        (t, page_in, at_rest)
     }
 
-    /// The Live page's card: a card of the deck first, then as large as the room.
+    /// The Live page's card: a card of the deck first, then as large as the room, or that large
+    /// from the start (`at_once`).
     fn catch_up_page_card(
         &mut self,
         page: PageCard<'_>,
@@ -758,7 +856,8 @@ pub(crate) trait CardDeck: Sized + 'static {
         let Some(mut room) = self.look().room.get() else {
             return self.catch_up_room(cx).into_any_element();
         };
-        let (t, at_rest) = self.step_catch_up_growth();
+        let (t, page_in, at_rest) = self.step_catch_up_growth(cx.reduce_motion());
+        let at_once = self.look().at_once;
         let arrive = self.look().arrived();
         let aside = self.look().aside;
         // The room without the list's slide, so the page is laid out once for where it ends up.
@@ -832,8 +931,6 @@ pub(crate) trait CardDeck: Sized + 'static {
             top + head,
         );
         self.place_catch_up_backdrop(page_at, p.light, cx);
-        // The page comes in over the card's own title while the card starts to grow.
-        let page_in = (t * 2.5).min(1.0);
         #[cfg(ghostex_web)]
         {
             self.look_mut().page_in = page_in;
@@ -880,10 +977,15 @@ pub(crate) trait CardDeck: Sized + 'static {
                 .h(slot.height)
         };
         let words = ((arrive - 0.4) / 0.6).max(0.0);
-        let stand_in =
-            (!made && at_rest).then(|| slot_at(div()).child(self.page_stand_in(&page, p, cx)));
+        // A page that takes its time says so, under its title. What stands in for a page that never
+        // came may ask for its picture, which makes a browser of its own.
+        let seen = self.look().seen_for();
+        let late = seen >= CARD_SEEN_FOR;
+        let never_came = seen >= PAGE_WAIT;
+        let stand_in = (!made && if at_once { never_came } else { at_rest })
+            .then(|| slot_at(div()).child(self.page_stand_in(&page, p, cx)));
         // Its title, where the page's own will be.
-        let title = (page_in < 1.0).then(|| {
+        let title = (page_in < 1.0 && stand_in.is_none()).then(|| {
             div()
                 .absolute()
                 .left_0()
@@ -897,6 +999,17 @@ pub(crate) trait CardDeck: Sized + 'static {
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(p.foreground)
                 .child(page.title.clone())
+                .when(at_once && late, |title| {
+                    title.child(
+                        div()
+                            .pt(px(8.0 * s))
+                            .text_size(px(PROSE_SIZE * s))
+                            .line_height(px(PROSE_LINE_HEIGHT * s))
+                            .font_weight(FontWeight::NORMAL)
+                            .text_color(p.card_muted)
+                            .child("Opening the page\u{2026}"),
+                    )
+                })
         });
         // At its own size, in the middle like the page's text: stretched, its letters would swell
         // while the card takes the list's room.
@@ -921,7 +1034,11 @@ pub(crate) trait CardDeck: Sized + 'static {
                 .h(px(out + 2.0 * CARD_RADIUS * s))
         });
         let wash = card_wash(p.light);
-        let wash = wash.alpha(mix(wash.a, page_wash(p.light).a, page_in));
+        let wash = wash.alpha(mix(
+            wash.a,
+            page_wash(p.light).a,
+            if at_once { 1.0 } else { page_in },
+        ));
         let whole_button = (has_list && t > 0.0).then(|| self.catch_up_whole_button(p, cx));
         let card = backed(
             div()
@@ -1014,7 +1131,11 @@ pub(crate) trait CardDeck: Sized + 'static {
         }
         let moves = !cx.reduce_motion();
         // The page as it is scrolled now moves with the card.
-        let picture = moves.then(|| self.picture_catch_up_page(cx)).flatten();
+        // Until its page is there the browser still has the one before it.
+        let has_page = !self.look().at_once || self.look().page_ready;
+        let picture = (moves && has_page)
+            .then(|| self.picture_catch_up_page(cx))
+            .flatten();
         let go = move |this: &mut Self, cx: &mut Context<Self>| {
             let look = this.look_mut();
             look.whole = !look.whole;
@@ -1132,7 +1253,9 @@ pub(crate) trait CardDeck: Sized + 'static {
         let script = PAGE_LAID_OUT_SCRIPT.replace("__URL__", &json!(wanted).to_string());
         let card = self.look().card().to_string();
         let picturing = Some(cx.spawn(async move |this, cx| {
-            for _ in 0..60 {
+            // A slow page keeps its title on screen meanwhile. One that never answers, such as the
+            // browser's own page for a failed load, is shown as it is.
+            for _ in 0..200 {
                 let asked =
                     surface.read_with(cx, |surface, _| surface.evaluate_page_script(&script));
                 if let Some(mut asked) = asked

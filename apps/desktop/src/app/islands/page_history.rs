@@ -42,7 +42,7 @@ impl GhostexGpuiApp {
         }
     }
 
-    fn island_project_name(&self, project: &str) -> String {
+    pub(super) fn island_project_name(&self, project: &str) -> String {
         let remote = gpui_remote_project_reference_from_project_id(project);
         let (machine, project) = match remote {
             Some(remote) => (
@@ -85,6 +85,7 @@ impl GhostexGpuiApp {
         let here = here.filter(|project| machine(project) == visit.remote_machine_id);
         let project = here.unwrap_or(visit.project_id);
         let reuse = GpuiBrowserRendererOpenReuse::None;
-        self.islands_open_page(project, url, reuse, Near::Island(None), true, cx);
+        let near = Near::Island(None);
+        self.islands_open_page_on(visit.remote_machine_id, project, url, reuse, near, true, cx);
     }
 }

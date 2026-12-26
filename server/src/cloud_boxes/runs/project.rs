@@ -7,12 +7,12 @@ use ghostex_gx_protocol::approval::SensitiveAction;
 use ghostex_gx_protocol::cloud_box::{CloudProviderConnectionState, CloudProviderId};
 use serde_json::{json, Map, Value};
 
+use super::project_ask;
 use super::store::{self, Answer};
 use crate::agentbox::run_boxes::Engine;
 use crate::paths::GxserverPaths;
 use crate::platform::git_program::own_git_command;
 use crate::security::ActionRequest;
-use crate::server::AppState;
 
 /// The folder a command was asked for in.
 #[derive(Clone, Debug)]
@@ -129,41 +129,23 @@ pub(super) fn connected(paths: &GxserverPaths) -> Vec<super::super::store::Store
     .collect()
 }
 
-/// The user's yes that came with a request.
+/// Whether the call is the user's own app, phone or terminal, which is their yes for the project.
+/// Read on the request's own task: a blocking thread knows no caller.
 ///
 /// CDXC:CloudBoxes 2026-12-25 WHY: `approval_for` runs before the call, and asks nothing when it can't
 /// read the folder or AgentBox doesn't answer at that moment. The run finds both out anew, so a gate
-/// that asked nothing let a run through that then allowed the project for good. It takes the yes itself.
-pub(super) enum Yes {
-    /// The user's own app, phone or terminal.
-    Own,
-    /// The project a card was approved for, if one was.
-    Card(Option<String>),
-}
-
-impl Yes {
-    /// Read on the request's own task: a blocking thread knows no caller.
-    pub(super) fn of_request(state: &AppState) -> Self {
-        use crate::audit::Actor;
-        match Actor::current() {
-            Actor::Owner { .. }
+/// that asked nothing let a run through that then allowed the project for good. So anyone else's run
+/// needs the yes that was saved at the user's click (`project_ask.rs`).
+pub(super) fn is_users_call() -> bool {
+    use crate::audit::Actor;
+    matches!(
+        Actor::current(),
+        Actor::Owner { .. }
             | Actor::PairedDevice { .. }
             | Actor::SharedToken {
-                claimed_session: None,
-            } => Self::Own,
-            _ => Self::Card(
-                crate::audit::request_approval()
-                    .and_then(|approval| state.security.approvals.consumed_target(&approval.id)),
-            ),
-        }
-    }
-
-    pub(super) fn covers(&self, project: &Project) -> bool {
-        match self {
-            Self::Own => true,
-            Self::Card(approved) => approved.as_ref() == Some(&project.key),
-        }
-    }
+                claimed_session: None
+            }
+    )
 }
 
 fn agentbox_engine(
@@ -220,6 +202,12 @@ fn agentbox_card(project: &Project, place: &Place, address: &str) -> ActionReque
     ))
 }
 
+/// Whether the project still needs the user's yes and they may be asked; the run says why not.
+fn asks_about(paths: &GxserverPaths, key: &str) -> Option<bool> {
+    let allowed = store::project(paths, key).ok()?.is_some();
+    Some(!allowed && project_ask::refused_for(paths, key).is_none())
+}
+
 /// The approval a run action needs: the first one in a project. A higher daily limit is `raise.rs`.
 ///
 /// CDXC:CloudBoxes 2026-12-25 DECISION:
@@ -243,48 +231,36 @@ pub(crate) fn approval_for(
                 .filter(agentbox::is);
             if provider.is_some() {
                 let (place, engine) = agentbox_engine(paths, provider.as_ref()).ok()?;
-                let key = at_agentbox(paths, project.clone(), provider.as_ref())
-                    .ok()?
-                    .key;
+                let there = at_agentbox(paths, project.clone(), provider.as_ref()).ok()?;
                 if is_security_work(&project)
-                    || store::project(paths, &key).ok()?.is_some()
+                    || !asks_about(paths, &there.key)?
                     || !engine.is_here()
                 {
                     return None;
                 }
-                return Some(
-                    agentbox_card(&project, &place, engine.address().unwrap_or_default())
-                        .target(key.clone())
-                        .params(json!({ "project": key }))
-                        .shared(),
-                );
+                let card = agentbox_card(&project, &place, engine.address().unwrap_or_default());
+                return Some(project_ask::about(&there, card));
             }
             let services = connected(paths);
             // A run that is refused anyway asks nothing. Allowing the project always does.
             let refused = services.is_empty() || is_security_work(&project);
-            if (action == "runStart" && refused)
-                || store::project(paths, &project.key).ok()?.is_some()
-            {
+            if (action == "runStart" && refused) || !asks_about(paths, &project.key)? {
                 return None;
             }
             let services: Vec<&str> = match services.as_slice() {
                 [] => vec!["the service you connect"],
                 some => some.iter().map(|stored| stored.row.id.label()).collect(),
             };
-            Some(
-                ActionRequest::new(
-                    SensitiveAction::UseCloudBoxes,
-                    format!("Run {}'s heavy work on your cloud boxes", project.name),
-                )
-                .detail(format!(
-                    "The project's files go to your own account at {}. Files git ignores, .env files, keys and databases stay here. At most ${:.0} a day. You are asked once for this project.",
-                    services.join(" or "),
-                    super::limits::daily_limit(paths)
-                ))
-                .target(project.key.clone())
-                .params(json!({ "project": project.key }))
-                .shared(),
+            let card = ActionRequest::new(
+                SensitiveAction::UseCloudBoxes,
+                format!("Run {}'s heavy work on your cloud boxes", project.name),
             )
+            .detail(format!(
+                "The project's files go to your own account at {}. Files git ignores, .env files, keys and databases stay here. At most ${:.0} a day. You are asked once for this project.",
+                services.join(" or "),
+                super::limits::daily_limit(paths)
+            ));
+            Some(project_ask::about(&project, card))
         }
         _ => None,
     }

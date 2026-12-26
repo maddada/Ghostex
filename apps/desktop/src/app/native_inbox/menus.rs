@@ -1,7 +1,8 @@
 //! The page's menus, drawn by the sidebar's menu builder: an item's own, a question's Choices, a
-//! project's Dismiss all pings and Mute, and which projects the Inbox shows. Their rows come back as `inboxMenu` commands
+//! project's and the whole Inbox's ⋯, and which projects the Inbox shows. Their rows come back as `inboxMenu` commands
 //! (native_sidebar/actions.rs).
 
+use ghostex_gx_chat_core::extras::inbox_hints::PINGS_READ;
 use ghostex_gx_core::{InboxList, InboxMark, InboxProject, InboxStepId, MachineId, SessionKey};
 use gpui::{
     AnyElement, Bounds, Context, InteractiveElement as _, IntoElement as _,
@@ -13,7 +14,7 @@ use super::page::InboxPage;
 use super::parts::{icon_button, small_button};
 use super::rows::text;
 use crate::GhostexGpuiApp;
-use crate::app::gx_store::{InboxItemRef, InboxWrite, can_dismiss_all};
+use crate::app::gx_store::{InboxItemRef, InboxSweep, InboxWrite, can_read_pings, offered};
 use crate::app::native_sidebar::menus::{
     MenuOwner, SidebarMenuAlign, SidebarMenuOpener, press_position, record_menu_owner,
 };
@@ -172,6 +173,21 @@ pub(super) fn item_menu(
     headed(rows.chain(own_page).collect())
 }
 
+/// The right-click menu of a done row in Catch up's list. `restore` names the item when it can be
+/// open again.
+pub(super) fn done_menu(session: &SessionKey, row: &Value, restore: Option<&str>) -> Vec<Value> {
+    let restore = restore.map(|key| {
+        json!({
+            "label": "Restore",
+            "icon": "arrow-back-up",
+            "command": { "type": "inboxMenu", "op": "restore", "key": key },
+        })
+    });
+    (restore.into_iter())
+        .chain(item_menu(session, row, "", false, true))
+        .collect()
+}
+
 /// Leaves out a heading with nothing under it, and the only one there is.
 fn headed(rows: Vec<Value>) -> Vec<Value> {
     fn heads(row: &Value) -> bool {
@@ -223,38 +239,46 @@ fn run_command(op: &str, key: &str, words: &str, command: &Value) -> Value {
     })
 }
 
-fn dismiss_all_row(of: Value) -> Value {
-    let mut command = json!({ "type": "inboxMenu", "op": "dismissAll" });
-    if let (Some(command), Some(of)) = (command.as_object_mut(), of.as_object()) {
-        command.extend(of.clone());
-    }
-    json!({
-        "label": "Dismiss all pings",
-        "icon": "x",
-        "tooltip": ghostex_gx_chat_core::extras::inbox_hints::PINGS_DISMISS,
-        "command": command,
-    })
+/// What goes for all rows of `projects` at once; `of` says which projects they are.
+fn sweep_rows<'a>(
+    projects: impl Iterator<Item = &'a InboxProject> + Clone,
+    of: Value,
+) -> Vec<Value> {
+    let row = |label: &str, icon: &str, hint: &str, mut command: Value| {
+        if let (Some(command), Some(of)) = (command.as_object_mut(), of.as_object()) {
+            command.extend(of.clone());
+        }
+        json!({ "label": label, "icon": icon, "tooltip": hint, "command": command })
+    };
+    let read = projects.clone().any(can_read_pings).then(|| {
+        let command = json!({ "type": "inboxMenu", "op": "readPings" });
+        row("Mark all pings as read", "mail-opened", PINGS_READ, command)
+    });
+    let sweeps = offered(projects).into_iter().map(|sweep| {
+        let (label, icon) = sweep.menu_row();
+        let command = json!({ "type": "inboxMenu", "op": "sweep", "sweep": sweep.name() });
+        row(label, icon, sweep.hint(), command)
+    });
+    read.into_iter().chain(sweeps).collect()
 }
 
 /// The top bar's ⋯: what goes for every project shown.
 pub(super) fn all_menu(list: &InboxList) -> Vec<Value> {
-    (list.shown().any(can_dismiss_all))
-        .then(|| dismiss_all_row(json!({ "all": true })))
-        .into_iter()
-        .collect()
+    let shown: Vec<&InboxProject> = list.shown().collect();
+    sweep_rows(shown.iter().copied(), json!({ "all": true }))
 }
 
 pub(super) fn project_menu(project: &InboxProject) -> Vec<Value> {
-    let dismiss = can_dismiss_all(project).then(|| {
-        dismiss_all_row(json!({
+    let mut rows = sweep_rows(
+        std::iter::once(project),
+        json!({
             "machineId": project.machine.remote_id(),
             "projectId": project.project_id,
-        }))
-    });
+        }),
+    );
     let mute = json!({
         "label": "Mute project",
         "icon": "volume-off",
-        "detail": "Not shown or counted",
         "command": {
             "type": "inboxMenu",
             "op": "mute",
@@ -262,7 +286,11 @@ pub(super) fn project_menu(project: &InboxProject) -> Vec<Value> {
             "projectId": project.project_id,
         },
     });
-    dismiss.into_iter().chain([mute]).collect()
+    if !rows.is_empty() {
+        rows.push(json!({ "separator": true }));
+    }
+    rows.push(mute);
+    rows
 }
 
 /// The projects the Inbox can show, ticked when it does; the muted ones say so.
@@ -421,7 +449,7 @@ impl GhostexGpuiApp {
                     _ => InboxMark::NotNeeded,
                 };
                 self.inbox_run_answer(
-                    &InboxStepId::One(text(command, "key").to_string()),
+                    &InboxStepId(text(command, "key").to_string()),
                     mark,
                     text(command, "words"),
                     command["command"].clone(),
@@ -436,6 +464,7 @@ impl GhostexGpuiApp {
                 };
                 self.write_in_inbox_run(text(command, "key"), write, cx);
             }
+            "restore" => self.inbox_run_restore(text(command, "key"), cx),
             "copy" => {
                 let words = text(command, "text").to_string();
                 cx.write_to_clipboard(gpui::ClipboardItem::new_string(words));
@@ -453,9 +482,13 @@ impl GhostexGpuiApp {
                     self.open_inbox_page(&session, text(command, "url"), cx);
                 }
             }
-            "dismissAll" => {
+            op @ ("sweep" | "readPings") => {
                 let project = (command["all"] != true).then_some((machine, project_id));
-                self.gx_store_dismiss_all_inbox_pings(project, cx);
+                if op == "readPings" {
+                    self.gx_store_read_inbox_pings(project, cx);
+                } else if let Some(sweep) = InboxSweep::named(text(command, "sweep")) {
+                    self.gx_store_sweep_inbox(sweep, project, cx);
+                }
             }
             "mute" => self.gx_store_choose_inbox_project(
                 machine,

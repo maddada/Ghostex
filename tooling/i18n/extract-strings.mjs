@@ -34,6 +34,7 @@ const SOURCES = [
   'packages/gx-protocol/src/freefall.rs',
   'packages/gx-protocol/src/remote_screen_words.rs',
   'packages/gx-protocol/src/snooze.rs',
+  'packages/gx-protocol/src/suggestion_types.rs',
   'packages/settings-catalog/src',
 ];
 /** Where a literal passed straight to `tr` or `tr_args` counts, whatever surface draws it. */

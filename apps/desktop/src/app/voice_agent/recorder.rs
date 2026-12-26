@@ -37,6 +37,20 @@ const HEADER_EVERY: Duration = Duration::from_secs(2);
 const UPLOAD_TIMEOUT: Duration = Duration::from_secs(30);
 /// While it records, a piece starts at most this often (the phone's `SEND_WHILE_RECORDING_MS`).
 const SEND_WHILE_RECORDING: Duration = Duration::from_millis(750);
+/// When the voice stops and its words are waited for, pieces follow this fast until they are there.
+///
+/// CDXC:HeyGhostex 2026-12-26 WHY: gxserver answers a piece with the words it has by then, so a word came with the piece after its own: "over" was on the card 1 to 2 seconds after it was spoken. Sending this fast all the time would have Hex write without a break while somebody talks.
+const SEND_AT_PAUSE: Duration = Duration::from_millis(150);
+/// Hex isn't there, or this slow anyway.
+const MOST_AT_PAUSE: Duration = Duration::from_secs(5);
+/// How often the sender listens for the end of the voice.
+const LISTEN_EVERY: Duration = Duration::from_millis(40);
+/// Quiet for this long is a pause, or the end.
+const PAUSE: Duration = Duration::from_millis(60);
+/// Below this the microphone hears silence (Dictate's `QUIET_LEVEL`).
+const QUIET_LEVEL: f32 = 0.25;
+/// What was heard is in the file this soon, where the sender reads it.
+const FLUSH_EVERY: Duration = Duration::from_millis(40);
 /// Stop waits for the piece on its way, so one that hangs must not hold it for long.
 const LIVE_PIECE_TIMEOUT: Duration = Duration::from_secs(5);
 /// gxserver restarting (an update, `start-server`) closes its port for about two seconds.
@@ -203,7 +217,8 @@ impl ActiveRecording {
                 let recording = self.recording.clone();
                 let stopped = self.stopped.clone();
                 let heard = self.heard.clone();
-                move || send_while_recording(&recording, &stopped, &heard, live_words)
+                let mut voice = live_words.then(|| Voice::new(self.level.clone()));
+                move || send_while_recording(&recording, &stopped, &heard, &mut voice)
             })
             .ok();
     }
@@ -341,9 +356,7 @@ impl ActiveRecording {
 
     /// How much sound is written down by now.
     pub(crate) fn sound(&self) -> Duration {
-        let bytes = fs::metadata(&self.recording.path).map_or(0, |file| file.len());
-        let sound = bytes.saturating_sub(wav_header(0).len() as u64);
-        Duration::from_millis(sound * 1000 / u64::from(SAMPLE_RATE * 2))
+        sound_in(&self.recording.path)
     }
 
     /// The file it is written to, for [`read_sound`].
@@ -416,6 +429,13 @@ fn wav_header(data_bytes: u32) -> [u8; 44] {
     header
 }
 
+/// How much sound the recording at `path` holds.
+fn sound_in(path: &Path) -> Duration {
+    let bytes = fs::metadata(path).map_or(0, |file| file.len());
+    let sound = bytes.saturating_sub(wav_header(0).len() as u64);
+    Duration::from_millis(sound * 1000 / u64::from(SAMPLE_RATE * 2))
+}
+
 /// The writer thread: appends samples, keeps the header current every couple of seconds, feeds
 /// the pill's level meter, and answers how many audio bytes were written once the microphone stops.
 fn write_samples(
@@ -427,6 +447,7 @@ fn write_samples(
     let mut out = BufWriter::new(file);
     let mut written: u64 = 0;
     let mut last_header = Instant::now();
+    let mut last_flush = Instant::now();
     loop {
         match receiver.recv_timeout(Duration::from_millis(100)) {
             Ok(samples) => {
@@ -455,6 +476,10 @@ fn write_samples(
             }
             break;
         }
+        if last_flush.elapsed() >= FLUSH_EVERY {
+            last_flush = Instant::now();
+            let _ = out.flush();
+        }
         if last_header.elapsed() >= HEADER_EVERY {
             last_header = Instant::now();
             let _ = rewrite_header(&mut out, written);
@@ -473,6 +498,32 @@ fn rewrite_header(out: &mut BufWriter<fs::File>, written: u64) -> std::io::Resul
     file.sync_data()
 }
 
+/// Where the voice is whose words are waited for.
+struct Voice {
+    level: SharedLevel,
+    /// When it was last heard, and up to where in the sound.
+    last: Option<(Instant, Duration)>,
+}
+
+impl Voice {
+    fn new(level: SharedLevel) -> Self {
+        Self { level, last: None }
+    }
+
+    /// Whether somebody just stopped speaking and the last words aren't written yet.
+    fn waits(&mut self, recording: &LocalRecording, heard: &Mutex<LiveWords>) -> bool {
+        if self.level.get() >= QUIET_LEVEL {
+            self.last = Some((Instant::now(), sound_in(&recording.path)));
+            return false;
+        }
+        let Some((at, end)) = self.last else {
+            return false;
+        };
+        (PAUSE..MOST_AT_PAUSE).contains(&at.elapsed())
+            && heard.lock().is_ok_and(|heard| heard.until < end)
+    }
+}
+
 /// The sender thread: every [`SEND_WHILE_RECORDING`] hands gxserver what the writer wrote since, as
 /// an unfinished piece, and keeps `heard` at the words it answers with. A piece that fails ends this
 /// and nothing else: the upload after Stop goes on from what gxserver took, which this answers.
@@ -480,16 +531,26 @@ fn send_while_recording(
     recording: &LocalRecording,
     stopped: &AtomicBool,
     heard: &Mutex<LiveWords>,
-    live_words: bool,
+    voice: &mut Option<Voice>,
 ) -> usize {
+    let live_words = voice.is_some();
     let mut sent = 0;
     let mut began = Instant::now();
     loop {
         while !stopped.load(Ordering::SeqCst) {
-            match SEND_WHILE_RECORDING.checked_sub(began.elapsed()) {
-                Some(wait) if !wait.is_zero() => std::thread::park_timeout(wait),
-                _ => break,
+            let since = began.elapsed();
+            let waits = voice
+                .as_mut()
+                .is_some_and(|voice| voice.waits(recording, heard));
+            if since >= SEND_WHILE_RECORDING || (waits && since >= SEND_AT_PAUSE) {
+                break;
             }
+            let wait = SEND_WHILE_RECORDING - since;
+            std::thread::park_timeout(if live_words {
+                wait.min(LISTEN_EVERY)
+            } else {
+                wait
+            });
         }
         if stopped.load(Ordering::SeqCst) {
             return sent;

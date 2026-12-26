@@ -44,6 +44,7 @@ pub(super) enum Item {
     Ask,
     /// An ask whose only answer is Done.
     ToDo,
+    Suggestion,
 }
 
 /// What an item is and the thread it came from: "Finished by Opening hours", "Question from Cake
@@ -56,6 +57,8 @@ pub(super) fn from(state: &ChatState, row: &Value, named: &str, item: Item) -> S
     };
     let (kind, by) = if item == Item::Finished {
         ("Finished", "by")
+    } else if item == Item::Suggestion {
+        (suggestion_kind(row), "from")
     } else if text(row, "kind") == "secret" {
         ("Secret requested", "by")
     } else if text(row, "kind") == "approval" || text(row, "waitKind") == "approval" {
@@ -65,7 +68,7 @@ pub(super) fn from(state: &ChatState, row: &Value, named: &str, item: Item) -> S
     } else {
         match text(row, "kind") {
             _ if item == Item::ToDo || row["needsYou"] == true => ("To-do", "from"),
-            "blocked" => ("Blocked", "in"),
+            "blocked" | crate::extras::owner_asks::KIND => ("Blocked", "in"),
             "item" => ("Done", "by"),
             "threadWait" => ("Waiting", "in"),
             _ => ("Question", "from"),
@@ -75,6 +78,19 @@ pub(super) fn from(state: &ChatState, row: &Value, named: &str, item: Item) -> S
         kind.to_string()
     } else {
         format!("{kind} {by} {thread}")
+    }
+}
+
+/// "Bug suggestion", or "Suggestion" for one without a type.
+fn suggestion_kind(row: &Value) -> &'static str {
+    match row["suggestionType"]["id"].as_str().unwrap_or_default() {
+        "save-time" => "Save time suggestion",
+        "bug" => "Bug suggestion",
+        "risk" => "Risk suggestion",
+        "save-usage" => "Save usage suggestion",
+        "clean-up" => "Clean up suggestion",
+        "idea" => "Idea",
+        _ => "Suggestion",
     }
 }
 

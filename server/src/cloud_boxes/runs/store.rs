@@ -233,6 +233,22 @@ pub(super) fn save_project(paths: &GxserverPaths, project: &AllowedProject) -> A
     Ok(())
 }
 
+/// Lets the project's agents use the boxes, unless they may already.
+pub(super) fn allow_project(paths: &GxserverPaths, key: &str, name: &str) -> Answer<()> {
+    if project(paths, key)?.is_some() {
+        return Ok(());
+    }
+    save_project(
+        paths,
+        &AllowedProject {
+            key: key.to_string(),
+            name: name.to_string(),
+            allowed_at_ms: now_ms(),
+            ..Default::default()
+        },
+    )
+}
+
 pub(super) fn forget_project(paths: &GxserverPaths, key: &str) -> Answer<()> {
     open(paths)?
         .execute(

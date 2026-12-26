@@ -1,11 +1,12 @@
 //! A coordinator suggestion's answer from its Inbox card (a to-do style status whose kind is
 //! `suggestion`): Do it and Reply send the coordinator the user's answer and mark the card seen;
-//! Not now is the status's own Seen and sends nothing (api.rs `status_seen`).
+//! Dismiss is the status's own Seen and sends nothing (api.rs `status_seen`).
 //!
 //! CDXC:Coordinators 2026-12-07 DECISION:
 //! User, of a "Suggestion: Failing tests" card that only had Seen: "how to tell it i wanna apply
 //! this or reply to this suggestion?????", then design B on the options page (Q786): the card's
-//! foot reads Not now at the left, Reply and Do it at the right; Reply opens a box in the card
+//! foot reads Not now at the left (Dismiss and Later since 2026-12-26, gx-protocol
+//! suggestion_types.rs), Reply and Do it at the right; Reply opens a box in the card
 //! whose Send (or Enter) sends the words. Do it sends `The user said Do it to your suggestion
 //! "<title>": <detail>`, Reply sends `The user replied to your suggestion "<title>": <words>`, and
 //! both mark the card done. The send feels instant (the user's rule for answers, CDXC:SessionChat
@@ -30,13 +31,14 @@ use std::{
     time::Duration,
 };
 
+use ghostex_gx_protocol::suggestion_types;
 use serde_json::{json, Map, Value};
 
 use crate::domain::{DomainRepository, DomainStateError};
 use crate::server::AppState;
 
 use super::api::{bad, changed, session_of};
-use super::store::{self, AnswerDelivery, NeedsYouRecord, RUNTIME_KEY};
+use super::store::{self, AnswerDelivery, NeedsYouRecord, StatusNote, RUNTIME_KEY};
 
 /// Seconds before each retry, as a Live page's answers wait (visual_pages/delivery.rs).
 const RETRY_DELAYS: [i64; 5] = [5, 10, 20, 40, 60];
@@ -62,12 +64,34 @@ fn now_ms() -> i64 {
 /// handler, and its delivery runs on.
 static STATE: OnceLock<(Weak<AppState>, tokio::runtime::Handle)> = OnceLock::new();
 
-/// The suggestion's subject as the coordinator wrote it, without the "Suggestion: " the Inbox adds.
-fn subject(title: &str) -> &str {
-    let trimmed = title.trim();
-    match trimmed.get(..11) {
-        Some(head) if head.eq_ignore_ascii_case("suggestion:") => trimmed[11..].trim(),
-        _ => trimmed,
+/// How an answer names the suggestion: the agent's own, or one a thread sent it did not see.
+fn named(note: &StatusNote, title: &str) -> String {
+    let kind = suggestion_types::parse(&note.suggestion_type)
+        .map(|kind| format!(" ({})", kind.word))
+        .unwrap_or_default();
+    if note.thread.is_empty() {
+        format!("your suggestion \"{title}\"{kind}")
+    } else {
+        format!("a thread's suggestion \"{title}\"{kind}")
+    }
+}
+
+/// The threads that came across it, for whoever starts the work.
+fn seen_by(note: &StatusNote) -> String {
+    let threads: Vec<String> = note
+        .reported_by
+        .iter()
+        .filter(|report| !report.name.is_empty())
+        .map(|report| format!("\"{}\" ({})", report.name, report.session))
+        .collect();
+    match threads.as_slice() {
+        [] => String::new(),
+        [one] => format!("\n\nFound by thread {one}."),
+        _ => format!(
+            "\n\nFound by {} threads: {}.",
+            threads.len(),
+            threads.join(", ")
+        ),
     }
 }
 
@@ -105,7 +129,7 @@ pub(super) fn answer(
     if !note.seen_at.is_empty() {
         return Err(bad("This suggestion was already answered."));
     }
-    let title = subject(&note.title).to_string();
+    let title = note.plain_title().to_string();
     let (label, message) = if !suggestion {
         // Any other status's Reply: the words go to the coordinator with the card named (its work
         // item and thread when it has them); the coordinator decides whether to reopen the work.
@@ -125,25 +149,35 @@ pub(super) fn answer(
         )
     } else if op == "do" {
         let detail: String = note.detail.trim().chars().take(MAX_DETAIL_CHARS).collect();
-        let message = if detail.is_empty() {
-            format!("The user said Do it to your suggestion \"{title}\".")
+        let mut message = format!("The user said Do it to {}", named(note, &title));
+        if detail.is_empty() {
+            message.push('.');
         } else {
-            format!("The user said Do it to your suggestion \"{title}\": {detail}")
-        };
+            message.push_str(&format!(": {detail}"));
+        }
+        message.push_str(&seen_by(note));
         ("Do it".to_string(), message)
     } else {
         (
             format!("Replied: {words}"),
-            format!("The user replied to your suggestion \"{title}\": {words}"),
+            format!(
+                "The user replied to {}: {words}{}",
+                named(note, &title),
+                seen_by(note)
+            ),
         )
     };
     note.seen_at = crate::coordinators::now_iso();
     note.answer = label.clone();
+    let handled = suggestion.then(|| super::suggestions::Handled::answered(note, &note.seen_at));
     note.answer_delivery = Some(AnswerDelivery {
         message,
         request_id: format!("{REQUEST_PREFIX}{project_id}-{session_id}-{id}"),
         ..AnswerDelivery::default()
     });
+    if let Some(handled) = handled {
+        record.keep_handled(handled);
+    }
     store::write(db, &project_id, &session_id, &record)?;
     changed(state, db, repository, &project_id, &session_id, &record);
     drop(_lock);
@@ -314,12 +348,7 @@ fn settle(
             .statuses
             .iter()
             .find(|note| note.id.eq_ignore_ascii_case(id))
-            .map(|note| {
-                (
-                    subject(&note.title).to_string(),
-                    failure.unwrap_or_default(),
-                )
-            })
+            .map(|note| (note.plain_title().to_string(), failure.unwrap_or_default()))
     };
     if let Some((title, reason)) = failure {
         let detail = format!(

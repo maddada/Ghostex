@@ -53,9 +53,12 @@ pub(crate) struct SetupState {
 }
 
 impl SetupState {
-    /// The clock has to come back (the helper install's deadline).
-    pub(crate) fn waiting(&self) -> bool {
-        matches!(self.phase, Phase::Hooks { .. })
+    /// When the clock has to come back (the helper install's deadline).
+    pub(crate) fn due(&self) -> Option<Instant> {
+        match self.phase {
+            Phase::Hooks { deadline } => Some(deadline),
+            _ => None,
+        }
     }
 
     pub(crate) fn failed(&self) -> bool {
