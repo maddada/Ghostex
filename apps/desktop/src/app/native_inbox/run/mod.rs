@@ -42,7 +42,7 @@ use super::motion::{Side, SplitFrame, finished_name, row_name};
 use super::page::InboxPage;
 use super::parts::at;
 use super::rows::text;
-use crate::app::gx_store::{InboxSweep, InboxWrite};
+use crate::app::gx_store::InboxWrite;
 use crate::app::native_chat::card_deck::CardDeck as _;
 use crate::app::native_chat::keyboard::matches_configured_inbox_hotkey as bound;
 use crate::app::native_chat::zoom::chat_scale;
