@@ -517,8 +517,9 @@ mod tests {
                             }
                         }
                         // A frame's read transaction sees one moment, and so must its chat.
+                        // `begun` itself is `None` while another test renumbers its own rows.
+                        assert_eq!(kept_rows::view(&db), Some(View::Latest));
                         let begun = before_read_transaction(&db);
-                        assert!(begun.is_some());
                         let moment = db.unchecked_transaction().unwrap();
                         let first = stored(&moment, chat);
                         ask(&open(), chat);

@@ -22,6 +22,7 @@ pub mod experience;
 pub mod file_opening;
 pub mod folder_trust;
 mod general;
+pub mod header_pins;
 pub mod help;
 pub mod hotkey_chords;
 mod hotkey_definitions;
