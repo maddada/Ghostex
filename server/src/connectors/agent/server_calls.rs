@@ -57,7 +57,7 @@ pub(super) async fn call(
             session,
             call_id,
             &name,
-            vec![format!("mcp:{}.{}", planned.connection.id, planned.tool)],
+            vec![planned.facts()],
             vec![format!("{} ({name})", planned.tool)],
             vec![tool_arguments.clone()],
             CARD_TIMEOUT,
