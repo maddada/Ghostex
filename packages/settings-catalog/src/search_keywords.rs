@@ -376,10 +376,7 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
         ],
         // Built-in extensions and their owned Settings pages, so searching everyday synonyms finds
         // them on Settings > Extensions and in off-extension search results.
-        "cloudBoxes"
-        | "cloudBoxesEnabled"
-        | "cloudBoxesInstabox"
-        | "agentboxWhatIsABox"
+        "cloudBoxes" | "cloudBoxesEnabled" | "cloudBoxesInstabox" | "agentboxWhatIsABox"
         | "agentboxProviders" => CLOUD_BOXES,
         "connectors"
         | "connectorsHidden"

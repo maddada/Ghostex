@@ -1,7 +1,7 @@
 //! `settings.md` and `hotkeys.md`: the catalog as Markdown for the Ghostex Help skill and `ghostex guide`.
 
-use super::{CatalogEntry, ValueType, GENERATOR};
-use crate::json::{ToJson, J};
+use super::{CatalogEntry, GENERATOR, ValueType};
+use crate::json::{J, ToJson};
 
 fn format_default(value: Option<&J>) -> String {
     match value {

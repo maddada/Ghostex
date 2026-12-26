@@ -42,7 +42,9 @@ use super::data::{
     CatalogEntry, ExtensionFilter, FilterSubject, SourceFilter, extension_view_scope_key,
     official_category, official_extensions,
 };
-use gpui::{AnyElement, Context, IntoElement, ParentElement as _, SharedString, Styled as _, Window};
+use gpui::{
+    AnyElement, Context, IntoElement, ParentElement as _, SharedString, Styled as _, Window,
+};
 use gpui_component::v_flex;
 use serde_json::{Value, json};
 use std::time::Duration;

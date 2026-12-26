@@ -108,9 +108,9 @@ const MAX_PREVIEW_HITS: usize = 2;
 
 // CDXC:Settings 2026-12-20 DECISION: Q2051–Q2053. Keep loose matches, grouped in
 // a single fold below results. Turning on reveals the result without switching pages.
-// CDXC:Settings 2026-12-26 DECISION: User (Q9): keep the header expanded by default with
+// CDXC:Settings 2026-12-26 DECISION: User (Q9, Q15): keep the header expanded by default with
 // "· off" (without "or missing"), show at most 2 extensions side by side by default, and
-// place the Open Extensions button below the cards.
+// place Show more/fewer beside Open Extensions right-aligned below the cards.
 #[derive(Default)]
 pub(crate) struct ExtensionResults {
     query: String,
@@ -650,10 +650,10 @@ impl GpuiSettingsModalWindow {
             h_flex()
                 .w_full()
                 .items_center()
-                .justify_between()
+                .justify_end()
                 .gap(px(8.))
-                .children(open_extensions)
                 .children(toggle_more)
+                .children(open_extensions)
         });
         Some(
             v_flex()

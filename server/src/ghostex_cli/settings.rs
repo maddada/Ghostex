@@ -326,7 +326,9 @@ fn dedicated_command_hint(entry: &CatalogEntry) -> Option<String> {
         | "savedThemes"
         | "customSidebarTitlebarForegroundColor"
         | "customSidebarTitlebarBackgroundColor" => {
-            return Some("ghostex theme read | set <key>=<value> | apply <theme> | save <name>".to_string());
+            return Some(
+                "ghostex theme read | set <key>=<value> | apply <theme> | save <name>".to_string(),
+            );
         }
         "agentDefaultModels" | "agentDefaultEfforts" => {
             return Some(
@@ -347,7 +349,10 @@ fn dedicated_command_hint(entry: &CatalogEntry) -> Option<String> {
     if entry.value_type == "ui" {
         if let Some((switch_key, _)) = built_in_extensions::switch_key(&entry.key) {
             let title = built_in_extensions::title(&entry.key);
-            if matches!(entry.key.as_str(), "ghostexApps" | "cliProxyApi" | "freefall") {
+            if matches!(
+                entry.key.as_str(),
+                "ghostexApps" | "cliProxyApi" | "freefall"
+            ) {
                 return None;
             }
             if matches!(entry.key.as_str(), "gbots" | "debugging") {
@@ -378,11 +383,17 @@ fn partial_write_note(entry: &CatalogEntry) -> Option<&'static str> {
     if entry.key == ACCEPT_ALL_SETTING || LEVEL_KEYS.contains(&entry.key.as_str()) {
         Some("may lower it with `ghostex settings set`; raising requires the user in Settings")
     } else if entry.key == TRUST_PROJECT_FOLDERS_SETTING {
-        Some("may turn it off with `ghostex settings set`; turning it on requires the user in Settings")
+        Some(
+            "may turn it off with `ghostex settings set`; turning it on requires the user in Settings",
+        )
     } else if entry.key == CHAT_STATUS_LINE_COMMAND_RUN_SETTING {
-        Some("may turn it off with `ghostex settings set`; turning it on requires the user in Settings")
+        Some(
+            "may turn it off with `ghostex settings set`; turning it on requires the user in Settings",
+        )
     } else if entry.key == CLAUDE_IN_CHROME_SETTING {
-        Some("may turn it off with `ghostex settings set`; turning it back on requires the user in Settings")
+        Some(
+            "may turn it off with `ghostex settings set`; turning it back on requires the user in Settings",
+        )
     } else {
         None
     }
