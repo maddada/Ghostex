@@ -138,6 +138,19 @@ pub(super) fn ages_width<'a>(rows: impl Iterator<Item = &'a Value>, cx: &gpui::A
     .fold(at(AGE_WIDTH), Pixels::max)
 }
 
+/// How wide Allow and Deny both are on a row: as the wider one, so they stand under each other from
+/// row to row in every language.
+fn answer_width(cx: &gpui::App) -> Pixels {
+    let size = f32::from(at(ROW_TEXT));
+    ["Allow", "Deny"]
+        .map(|label| {
+            let label = ghostex_i18n::tr(label);
+            px(label_width(label, UI_FONT, FontWeight::NORMAL, size, cx).ceil()) + at(20.0)
+        })
+        .into_iter()
+        .fold(at(58.0), Pixels::max)
+}
+
 /// Where a row's title starts, and the middle of its line.
 const TITLE_AT: (f32, f32) = (55.0, 18.0);
 
@@ -323,30 +336,25 @@ impl InboxPage {
                             })
                             .children(self.row_buttons(project, row, &key, p, cx))
                             .child(
-                                // ⋯ takes the place of the age while the pointer is on the row.
                                 h_flex()
-                                    .relative()
                                     .flex_shrink_0()
                                     .w(self.ages_width)
-                                    .h(at(26.0))
                                     .justify_end()
+                                    .whitespace_nowrap()
                                     .text_size(at(ROW_TEXT))
                                     .text_color(hsla(p.muted))
-                                    .child(
-                                        div()
-                                            .whitespace_nowrap()
-                                            .group_hover(group.clone(), |age| age.invisible())
-                                            .child(age(row["at"].as_i64())),
-                                    )
-                                    .child(div().absolute().top_0().right_0().child(
-                                        self.more_button(
-                                            SharedString::from(format!("inbox-more-{key}")),
-                                            group,
-                                            more,
-                                            p,
-                                            cx,
-                                        ),
-                                    )),
+                                    .child(age(row["at"].as_i64())),
+                            )
+                            .child(
+                                // Last on every row, and always seen on one that waits for you
+                                // (CDXC:Inbox 2026-12-26 in gx-chat-core extras/notice_rows.rs).
+                                self.more_button(
+                                    SharedString::from(format!("inbox-more-{key}")),
+                                    (row["finished"] == true).then_some(group),
+                                    more,
+                                    p,
+                                    cx,
+                                ),
                             ),
                     ),
             );
@@ -502,6 +510,41 @@ impl InboxPage {
                 );
             }
             return buttons;
+        }
+        let role = |role: &str| {
+            let answers = row["answers"].as_array()?;
+            answers.iter().find(|answer| answer["role"] == role)
+        };
+        if let (Some(allow), Some(deny)) = (role("allow"), role("deny")) {
+            // The same two words on every row, whatever its card calls them, so they line up.
+            let width = answer_width(cx);
+            return [("Allow", allow), ("Deny", deny)]
+                .into_iter()
+                .map(|(label, answer)| {
+                    let (session, row) = (session.clone(), row.clone());
+                    let says = text(answer, "label").to_string();
+                    let command = answer["command"].clone();
+                    let words = format!("{says}: {title}");
+                    small_button(id(label), None, label, false, p)
+                        .min_w(width)
+                        .justify_center()
+                        .when(says != label, |button| {
+                            button.tooltip(move |window, cx| {
+                                crate::app::screenshot_mode::tooltip(says.clone()).build(window, cx)
+                            })
+                        })
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.answer(
+                                session.clone(),
+                                &row,
+                                command.clone(),
+                                Some(words.clone()),
+                                cx,
+                            )
+                        }))
+                        .into_any_element()
+                })
+                .collect();
         }
         if is_notice(row) {
             let open_key = key.to_string();

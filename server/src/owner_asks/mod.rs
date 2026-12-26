@@ -102,6 +102,7 @@ pub(crate) fn waits_in_chat(chat: Option<&Value>) -> bool {
 pub(crate) fn answers(request: &ApprovalRequest) -> Vec<Value> {
     let command =
         |approve: bool| json!({ "type": "approvalRequest", "id": request.id, "approve": approve });
+    let held = request.action == SensitiveAction::AutopilotHeldStep;
     let mut answers = vec![json!({
         "label": request.approve_label.as_deref().unwrap_or("Approve"),
         "tone": "primary",
@@ -112,12 +113,19 @@ pub(crate) fn answers(request: &ApprovalRequest) -> Vec<Value> {
         command["choice"] = json!(choice.id);
         answers.push(json!({ "label": choice.label, "command": command }));
     }
-    let deny = if request.action == SensitiveAction::AutopilotHeldStep {
-        "Leave it out"
-    } else {
-        "Deny"
-    };
+    let deny = if held { "Leave it out" } else { "Deny" };
     answers.push(json!({ "label": deny, "command": command(false) }));
+    // Buttons on its row in the full Inbox (gx-chat-core `with_roles`). Only for a held step: what
+    // else the owner allows has a PIN to compare or a price to read on its card first.
+    if held {
+        for answer in &mut answers {
+            answer["role"] = json!(match &answer["command"] {
+                command if command["choice"].is_string() => "more",
+                command if command["approve"] == true => "allow",
+                _ => "deny",
+            });
+        }
+    }
     answers
 }
 

@@ -5,6 +5,7 @@
 use ghostex_gx_chat_core::extras::inbox_hints::PINGS_READ;
 use ghostex_gx_chat_core::extras::page_menu::{self, PageAction};
 use ghostex_gx_core::{InboxList, InboxMark, InboxProject, InboxStepId, MachineId, SessionKey};
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Bounds, Context, InteractiveElement as _, IntoElement as _,
     StatefulInteractiveElement as _, Styled as _, Window, point, px,
@@ -222,8 +223,21 @@ pub(super) fn item_menu(
         remove["item"] = row["id"].clone();
         json!({ "label": "Remove", "icon": "trash", "command": remove })
     });
+    // What its row has no button for: Always allow.
+    let more_answers: Vec<Value> = (row["answers"].as_array().into_iter().flatten())
+        .filter(|answer| !on_screen && answer["role"] == "more")
+        .filter_map(|answer| {
+            let label = text(answer, "label");
+            let mut entry = item(label, "check", run("answered", label, &answer["command"]))?;
+            entry["tooltip"] = answer["description"].clone();
+            Some(entry)
+        })
+        .collect();
+    let line = (!more_answers.is_empty()).then(|| json!({ "separator": true }));
     done(
-        rows.chain(own_page)
+        (more_answers.into_iter().chain(line))
+            .chain(rows)
+            .chain(own_page)
             .chain(for_agents)
             .chain(remove)
             .collect(),
@@ -487,12 +501,12 @@ impl InboxPage {
         );
     }
 
-    /// The ⋯ at the end of a row, there while the pointer is on the row (`group`) or the keyboard
-    /// on the button. It opens `items` under it.
+    /// The ⋯ at the end of a row: always there without a `group`, else while the pointer is on the
+    /// row (`group`) or the keyboard on the button. It opens `items` under it.
     pub(super) fn more_button(
         &self,
         id: gpui::SharedString,
-        group: gpui::SharedString,
+        group: Option<gpui::SharedString>,
         items: Vec<Value>,
         p: &ModalPalette,
         cx: &mut Context<Self>,
@@ -502,8 +516,11 @@ impl InboxPage {
         let (raised, ring) = (p.raised, p.focus_border);
         gpui_component::ElementExt::on_prepaint(
             icon_button(id.clone(), "titlebar/dots.svg", "More", p)
-                .invisible()
-                .group_hover(group, |button| button.visible())
+                .when_some(group, |button, group| {
+                    button
+                        .invisible()
+                        .group_hover(group, |button| button.visible())
+                })
                 .focus_visible(move |button| {
                     button
                         .visible()

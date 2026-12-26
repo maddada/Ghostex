@@ -19,7 +19,7 @@ use super::parts::{Look, RunButton, key_cap, key_of, tick_box};
 use crate::app::native_chat::card_deck::{CARD_WIDTH, CardDeck as _, PageCard};
 use crate::app::native_chat::fonts::label_width;
 use crate::app::native_chat::low_room::{
-    ANSWERS_SHARE, AnswerWords, answer_lines, answers_per_line, key_over,
+    ANSWERS_SHARE, AnswerWords, answer_lines, answers_per_line, key_over, short_answers_per_line,
 };
 use crate::app::native_chat::zoom::chat_scale;
 use crate::app::native_inbox::menus::item_menu;
@@ -498,14 +498,14 @@ impl InboxPage {
             (label, more)
         };
         let per_line = match answers {
-            Some(answers) if self.look().low => {
+            Some(answers) => {
                 let words = answers.iter().map(|answer| {
                     let (label, more) = words(answer);
                     (label, more, answer["recommended"] == true)
                 });
                 self.answers_per_line(words, several.is_some(), cx)
             }
-            _ => 1,
+            None => 1,
         };
         let lines: Vec<AnyElement> = answers
             .into_iter()
@@ -632,7 +632,11 @@ impl InboxPage {
         };
         let column = (self.page_width() - list - 48.0).min(CARD_WIDTH);
         let box_width = if ticks { 27.0 } else { 0.0 };
-        answers_per_line(&answers, column, ANSWERS_GAP, AROUND_WORDS + box_width)
+        let fit = match self.look().low {
+            true => answers_per_line,
+            false => short_answers_per_line,
+        };
+        fit(&answers, column, ANSWERS_GAP, AROUND_WORDS + box_width)
     }
 
     #[allow(clippy::too_many_arguments)]

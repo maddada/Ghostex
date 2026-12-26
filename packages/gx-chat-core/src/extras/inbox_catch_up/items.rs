@@ -327,7 +327,7 @@ fn ping(state: &ChatState, context: &ChatContext, row: &Value) -> Value {
         "allows": allows,
         "busy": row["busy"] == true || approval["busy"] == true,
         "page": page,
-        "answers": found.list,
+        "answers": if is_approval { answers::with_roles(found.list) } else { found.list },
         "multiple": row["multiple"] == true,
         "choices": choices,
         "urgent": urgent,
@@ -588,7 +588,7 @@ fn permission_card(
         id,
         &plain_visible(title.unwrap_or(asked)),
         "",
-        answers,
+        answers::with_roles(answers),
         Value::Null,
     );
     item["kind"] = json!("approval");
