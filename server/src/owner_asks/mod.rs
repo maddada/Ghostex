@@ -1,6 +1,7 @@
 //! What agents ask gxserver itself for and only the user may allow (a higher daily limit of the
-//! cloud boxes, a box without a known price): each stands in the Inbox of the chat it belongs to as
-//! a blocked line, with its answers, until it is answered or nobody waits for it any more.
+//! cloud boxes, a box without a known price, a project's first box): each stands in the Inbox of the
+//! chat it belongs to as a blocked line, with its answers, until it is answered or nobody waits for
+//! it any more.
 //!
 //! The request is the approval's (security/approvals.rs). [`sync`] decides whose Inbox shows it and
 //! alerts the user once, [`tell`] gives the answer to the agents whose command no longer waits, and

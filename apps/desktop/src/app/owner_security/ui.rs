@@ -92,6 +92,9 @@ fn approval_title(request: &ApprovalRequest) -> &'static str {
             _ => "Raise the cloud box limit?",
         };
     }
+    if request.action == SensitiveAction::UseCloudBoxes {
+        return "Use a box for this project?";
+    }
     if request.action != SensitiveAction::PairingApproveDevice {
         return "Approval needed";
     }

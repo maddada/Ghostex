@@ -8,6 +8,7 @@ use ghostex_gx_protocol::approval::ApprovalRequest;
 
 use super::homes::Chats;
 use super::{replace, tell, waiting, OwnerAsk};
+use crate::cloud_boxes::Told;
 use crate::coordinators::SessionKey;
 use crate::domain::DomainRepository;
 use crate::notification_feed::worker_ask::{notify_owner_ask, read_owner_ask};
@@ -16,7 +17,6 @@ use crate::storage::open_gxserver_database;
 
 /// Why a request ended without an answer, as in "This request was withdrawn: …".
 const CHAT_ENDED: &str = "the chat that asked has ended";
-const NOT_NEEDED: &str = "the limit was raised already";
 
 /// One at a time, so an older look never replaces a newer one.
 static ONE: Mutex<()> = Mutex::new(());
@@ -43,9 +43,9 @@ pub(crate) fn sync(state: &Arc<AppState>) {
         repository: DomainRepository::new(&db, state.metadata.server_id.as_str()),
     };
     for request in &open {
-        if crate::cloud_boxes::raise_is_moot(state, request) {
-            if security.withdraw(&request.id, NOT_NEEDED, now) {
-                tell::later(state, request.clone(), tell::Answer::NotNeeded);
+        if let Some(why) = crate::cloud_boxes::ask_is_moot(state, request) {
+            if security.withdraw(&request.id, why, now) {
+                tell::later(state, request.clone(), Told::NotNeeded);
             }
             continue;
         }
@@ -122,11 +122,7 @@ pub(crate) fn ended(state: &Arc<AppState>, request: &ApprovalRequest, answer: Op
         read_owner_ask(state, &db, &request.id);
     }
     if let Some(yes) = answer {
-        let answer = if yes {
-            tell::Answer::Yes
-        } else {
-            tell::Answer::No
-        };
-        tell::later(state, request.clone(), answer);
+        let told = if yes { Told::Yes } else { Told::No };
+        tell::later(state, request.clone(), told);
     }
 }

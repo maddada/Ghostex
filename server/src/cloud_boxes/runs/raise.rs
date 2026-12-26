@@ -234,7 +234,7 @@ fn waiting_usd(security: &SecurityState) -> Option<f64> {
 }
 
 /// Whether the owner allowed what `request` asks for in another way meanwhile.
-pub(crate) fn is_moot(state: &AppState, request: &ApprovalRequest) -> bool {
+pub(super) fn is_moot(state: &AppState, request: &ApprovalRequest) -> bool {
     let Some(kept) = state.security.approvals.resume_of(&request.id, RESUME) else {
         return false;
     };
@@ -246,7 +246,7 @@ pub(crate) fn is_moot(state: &AppState, request: &ApprovalRequest) -> bool {
 }
 
 /// Today's limit and what is used of it, as a sentence for an agent.
-pub(crate) fn limit_today(paths: &GxserverPaths) -> String {
+pub(super) fn limit_today(paths: &GxserverPaths) -> String {
     format!(
         "The daily limit is {}, and ${:.2} of it is used today.",
         money(limits::daily_limit(paths)),
@@ -346,7 +346,7 @@ pub(super) fn ask_inside(
 }
 
 /// The owner said yes to `request`: does what it asked for and spends it.
-pub(crate) fn approved(
+pub(super) fn approved(
     paths: &GxserverPaths,
     security: &SecurityState,
     request: &ApprovalRequest,
@@ -355,18 +355,20 @@ pub(crate) fn approved(
         .approvals
         .resume_of(&request.id, RESUME)
         .ok_or("This request no longer says what it asked for.")?;
-    // Spent first: whatever saving does, this yes counts once.
-    security.approvals.spend_approved(&request.id);
     let keep = request.decided_choice.as_deref() == Some(KEEP);
-    match (kept["usd"].as_f64(), kept["box"].as_str()) {
+    let saved = match (kept["usd"].as_f64(), kept["box"].as_str()) {
         (Some(usd), _) => limits::raise(paths, usd, keep),
         (None, Some(key)) => chat_boxes::allow(paths, key, keep),
         (None, None) => Err("This request no longer says what it asked for.".to_string()),
-    }
+    };
+    // Whatever saving did, this yes counts once. Last, as the command that waits goes on when it
+    // is spent.
+    security.approvals.spend_approved(&request.id);
+    saved
 }
 
 /// The owner said no: nobody asks again for an hour.
-pub(crate) fn denied(paths: &GxserverPaths) {
+pub(super) fn denied(paths: &GxserverPaths) {
     let until = now_ms() + AFTER_A_NO_MS;
     if let Err(error) = store::save_setting(paths, REFUSED_UNTIL, &until.to_string()) {
         eprintln!("[cloud boxes] the no to a higher limit wasn't saved: {error}");
