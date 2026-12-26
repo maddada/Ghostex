@@ -27,6 +27,9 @@ const NEW_USER_CHATS: usize = 3;
 /// How long the card trusts its last count before asking again.
 const SCAN_FRESH: std::time::Duration = std::time::Duration::from_secs(60);
 
+/// The list and the sidebar's bottom are drawn in the same frame or a few apart.
+const DRAWN_FRESH: std::time::Duration = std::time::Duration::from_secs(2);
+
 /// How long a failed ask (gxserver still starting) waits before the next one.
 #[cfg(not(ghostex_web))]
 const RETRY_AFTER: std::time::Duration = std::time::Duration::from_secs(15);
@@ -39,6 +42,8 @@ struct CardState {
     /// `ghostex import-chats`, or Read chats from outside Ghostex turned on, reaches the card.
     scanned_at: Option<std::time::Instant>,
     asking: bool,
+    /// When a list last drew the card.
+    drawn_at: Option<std::time::Instant>,
     /// Dismiss, or an import from the window: never again.
     done: Option<bool>,
 }
@@ -91,6 +96,15 @@ fn mark_done() {
             log::warn!("Could not save the import card's dismissal: {error}");
         }
     }
+}
+
+/// Whether an empty list shows the import card, so the sidebar's bottom keeps its own away (one card
+/// at a time, CDXC:Sidebar 2026-12-27 in usage.rs).
+pub(super) fn showing() -> bool {
+    !cfg!(ghostex_web)
+        && with_state(|state| {
+            state.drawn_at.is_some_and(|at| at.elapsed() < DRAWN_FRESH) && !is_done(state)
+        })
 }
 
 /// The Import Chats window imported something: the card's job is done.
@@ -176,6 +190,7 @@ impl GhostexGpuiApp {
         if found.is_empty() {
             return None;
         }
+        with_state(|state| state.drawn_at = Some(std::time::Instant::now()));
         Some(self.import_card(&found, appearance, cx))
     }
 
