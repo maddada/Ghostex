@@ -90,6 +90,12 @@ pub(crate) const STORAGE_NOTIFICATION_SESSION_PREFIX: &str = "account:storage:";
 pub(crate) const NOTIFICATION_FEED_KIND_STORAGE: &str = "storage";
 /// The `projectId` Storage rows are stored under.
 pub(crate) const STORAGE_NOTIFICATION_PROJECT_ID: &str = "storage";
+/// Share links that can't come back (server/src/sharing/notice.rs): one row per notice, with the
+/// account prefix for the same reason as the Storage rows above, and `openView: "shareLinks"`, which
+/// opens Settings > Share Links.
+pub(crate) const SHARE_LINKS_NOTIFICATION_SESSION_PREFIX: &str = "account:share-links:";
+/// The `projectId` share link rows are stored under.
+pub(crate) const SHARE_LINKS_NOTIFICATION_PROJECT_ID: &str = "sharing";
 /// This computer running low on disk or memory (server/src/computer_load/notice.rs): one row per
 /// episode under `COMPUTER_LOAD_NOTIFICATION_SESSION_ID`, which names no session, so the orphan
 /// sweep keeps it; it carries `computerLoad: true`, and a click starts a No project session with
@@ -813,6 +819,11 @@ fn item_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
         .is_some_and(|id| id.starts_with(STORAGE_NOTIFICATION_SESSION_PREFIX))
     {
         item["openView"] = Value::String("storage".to_string());
+    } else if item["sessionId"]
+        .as_str()
+        .is_some_and(|id| id.starts_with(SHARE_LINKS_NOTIFICATION_SESSION_PREFIX))
+    {
+        item["openView"] = Value::String("shareLinks".to_string());
     } else if let Some(account_id) = item["sessionId"]
         .as_str()
         .and_then(|id| id.strip_prefix(ACCOUNT_NOTIFICATION_SESSION_PREFIX))
