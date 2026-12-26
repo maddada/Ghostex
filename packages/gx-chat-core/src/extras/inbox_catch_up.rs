@@ -54,6 +54,12 @@
 //! through the sections under it, never one above. What was passed over stays in the list, and the
 //! pause card at the end of it says so, with a way to start from the top. Catch up itself still
 //! starts at the top.
+//! CDXC:Coordinators 2026-12-26 DECISION: User (W1063): "blockers and suggestions can be at first",
+//! then on the page with the choices "Suggestions after review: only blocked ones come first", "the
+//! same everywhere". Catch up is two (`Part`, the dock's `catchUpParts`): the main one goes through
+//! what an agent has stopped for, the other pings, what is for review, then the suggestions; what
+//! finished has a quieter one of its own on its header, which the end of the main one offers.
+//! `catchUpButton` stays for phones from before that, which get everything in one run.
 //! SEE-ALSO: apps/desktop/src/app/native_chat/inbox_catch_up.rs (desktop and web),
 //! apps/mobile/app/src/chat/native/cards/InboxCatchUp.tsx (the phone).
 
@@ -101,10 +107,23 @@ pub struct Step {
     pub from: Option<String>,
 }
 
+/// What a run goes through. A client that splits Catch up in two starts it with a `part`
+/// (the dock's `catchUpParts`); one that does not gets everything in one run, as before.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Part {
+    #[default]
+    Everything,
+    /// What an agent has stopped for, the other pings, what is for review, then the suggestions.
+    Main,
+    /// What finished, on its own.
+    Finished,
+}
+
 /// One Catch up run in this chat, while it is open.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CatchUpState {
     pub open: bool,
+    pub part: Part,
     /// The unread statuses in Inbox order when it started: `(page id, thread name)`.
     pub statuses: Vec<(String, String)>,
     /// The asks when it started (dock row keys), in the Inbox's order.
@@ -169,7 +188,8 @@ fn plural(count: usize, one: &str, many: &str) -> String {
 /// Finished, to-do style ones included ([`caught_up_statuses`]); a row that is not a page draws
 /// with its floating card's content and buttons. Supersedes the 2026-12-06 rule that walked only
 /// the statuses that are pages and left approvals to their cards. Suggestions keep their own
-/// section and are not walked.
+/// section, which the main Catch up of a client that splits it in two walks last (2026-12-26 in the
+/// file's header).
 fn ask_rows(rows: &[Value]) -> Vec<&Value> {
     rows.iter()
         .filter(|row| row["settled"] != true && !text(row, "key").is_empty())
@@ -206,6 +226,91 @@ pub fn caught_up_statuses(statuses: &[Value]) -> Vec<Value> {
     .filter(|row| !status_id(row).is_empty())
     .cloned()
     .collect()
+}
+
+pub(super) fn is_suggestion(row: &Value) -> bool {
+    super::inbox_statuses::kind_of(row) == "suggestions" && !status_id(row).is_empty()
+}
+
+/// The suggestions as pings, for the run that goes through them: Do it is the answer above the
+/// bar, its Dismiss the bar's, and Reply stands beside it.
+pub fn suggestion_asks(statuses: &[Value]) -> Vec<Value> {
+    statuses
+        .iter()
+        .filter(|row| is_suggestion(row))
+        .map(|row| {
+            let own = &row["suggestion"];
+            let mut ask = row.clone();
+            if own.is_object() {
+                ask["buttons"] = json!([own["doIt"]]);
+                ask["dismiss"] = own["notNow"]["command"].clone();
+                ask["dismissLabel"] = own["notNow"]["label"].clone();
+                ask["reply"] = own["reply"].clone();
+            }
+            ask
+        })
+        .collect()
+}
+
+/// The two Catch ups of a client that splits them: `main` and `finished`, each `{label, count,
+/// hint, command}` or `null` with nothing to go through. The main one's `besidePanel` is as
+/// `button`'s.
+pub fn parts(rows: &[Value], statuses: &[Value], suggestions: usize) -> Value {
+    let review = review_count(statuses.iter());
+    let finished = statuses.len() - review;
+    let start = |part: &str| json!({ "type": "inboxCatchUp", "op": "start", "part": part });
+    let main_of = |pings: usize, beside_panel: bool| {
+        let count = pings + review + suggestions;
+        if count == 0 {
+            return Value::Null;
+        }
+        let mut command = start("main");
+        if beside_panel {
+            command["besidePanel"] = json!(true);
+        }
+        json!({
+            "label": "Catch up",
+            "count": count,
+            "hint": main_counts(pings, review, suggestions),
+            "command": command,
+        })
+    };
+    let asks = ask_rows(rows);
+    let mut main = main_of(asks.len(), false);
+    if main.is_object() {
+        let own = (asks.iter()).filter(|row| !super::work_panel::lists_inbox_row(row));
+        main["besidePanel"] = main_of(own.count(), true);
+    }
+    json!({
+        "main": main,
+        "finished": if finished == 0 {
+            Value::Null
+        } else {
+            json!({
+                "label": "Go through what finished",
+                "count": finished,
+                "hint": finished_words(finished),
+                "command": start("finished"),
+            })
+        },
+    })
+}
+
+fn finished_words(count: usize) -> String {
+    format!("{count} finished")
+}
+
+/// "3 pings, 2 to review, 1 suggestion", in the order they come.
+fn main_counts(pings: usize, review: usize, suggestions: usize) -> String {
+    [
+        (pings > 0).then(|| plural(pings, "ping", "pings")),
+        (review > 0).then(|| format!("{review} to review")),
+        (suggestions > 0).then(|| plural(suggestions, "suggestion", "suggestions")),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join(", ")
 }
 
 /// The Inbox bar's Catch up button (▶ and its `count`), `null` when there is nothing to go through. Its
@@ -321,13 +426,16 @@ impl Now<'_> {
     }
 }
 
-/// The ids of everything the run started with, as the list shows them: Pings, Review, Finished.
+/// The ids of everything the run started with, as the list shows them: Pings, Review, Finished,
+/// Suggestions.
 fn in_order<'a>(run: &'a CatchUpState, statuses: &[Value]) -> Vec<&'a str> {
     let mut ids: Vec<(u8, &str)> = run
         .rows
         .iter()
         .map(|(id, row)| {
-            let section = if row["kind"] != "status" {
+            let section = if is_suggestion(row) {
+                3
+            } else if row["kind"] != "status" {
                 0
             } else if is_review(run, statuses, id) {
                 1
@@ -542,15 +650,22 @@ pub fn value(
         .count();
     let read = run.read.len() - approved;
     let later = run.later.len();
-    // The progress bar: the phone puts a gap between Pings and Finished.
-    let status_done = run.statuses.len() - now.statuses_left.len();
-    let asks_done = run.asks.len() - now.asks_left.len();
-    let progress: Vec<Value> = (0..run.asks.len())
-        .map(|index| json!({ "kind": "ask", "done": index < asks_done }))
-        .chain(
-            (0..run.statuses.len())
-                .map(|index| json!({ "kind": "status", "done": index < status_done })),
-        )
+    // The progress bar, in the list's order: the phone puts a gap after the pings.
+    let suggested =
+        |rows: &mut dyn Iterator<Item = &Value>| rows.filter(|row| is_suggestion(row)).count();
+    let suggestions = suggested(&mut run.rows.iter().map(|(_, row)| row));
+    let suggestions_left = suggested(&mut now.asks_left.iter().copied());
+    let pings = run.asks.len() - suggestions;
+    let segments = |kind: &'static str, all: usize, left: usize| {
+        (0..all).map(move |index| json!({ "kind": kind, "done": index < all - left }))
+    };
+    let progress: Vec<Value> = segments("ask", pings, now.asks_left.len() - suggestions_left)
+        .chain(segments(
+            "status",
+            run.statuses.len(),
+            now.statuses_left.len(),
+        ))
+        .chain(segments("suggestion", suggestions, suggestions_left))
         .collect();
     let undo = run.last.as_ref().map_or(Value::Null, |step| {
         json!({
@@ -563,7 +678,7 @@ pub fn value(
         "close": close,
         "progress": progress,
         "undo": undo,
-        "statusesSplit": run.asks.len(),
+        "statusesSplit": pings,
         "counts": counts(
             now.asks_left.len(),
             now.statuses_left
@@ -573,6 +688,23 @@ pub fn value(
             now.statuses_left.len(),
         ),
     });
+    if run.part != Part::Everything {
+        let left = now.statuses_left.len();
+        out["counts"] = if run.part == Part::Main {
+            json!(main_counts(
+                now.asks_left.len() - suggestions_left,
+                left,
+                suggestions_left
+            ))
+        } else {
+            json!(finished_words(left))
+        };
+    }
+    out["part"] = match run.part {
+        Part::Everything => Value::Null,
+        Part::Main => json!("main"),
+        Part::Finished => json!("finished"),
+    };
     out["queue"] = json!(queue(run, &now, statuses));
     let list = list(run, &now, statuses);
     out["listView"] = list_view(run, &now, &list);
@@ -647,7 +779,7 @@ pub fn value(
         // and the row's own Snooze and Dismiss have nothing left to act on.
         let gone = now.gone;
         // Counted by how many are through, so an ask jumped to reads as the next one.
-        let place = asks_done + 1;
+        let place = run.asks.len() - now.asks_left.len() + 1;
         let answers = answers::of(state, context, row);
         let approval = answers.approval;
         // One whose only answer is Done asks for a step, not a question.
@@ -655,7 +787,9 @@ pub fn value(
             .list
             .as_array()
             .is_some_and(|list| matches!(list.as_slice(), [only] if text(only, "label") == "Done"));
-        let asked = if only_done {
+        let asked = if is_suggestion(row) {
+            why::Item::Suggestion
+        } else if only_done {
             why::Item::ToDo
         } else {
             why::Item::Ask
@@ -767,7 +901,8 @@ pub fn value(
     out["phase"] = json!("end");
     out["counts"] = json!("Done");
     out["end"] = json!({
-        "title": "All caught up",
+        // The Catch up over what finished says nothing about the other one.
+        "title": if run.part == Part::Finished { "That was everything" } else { "All caught up" },
         "chips": chips,
         "kept": kept_rows,
         "note": if run.later.is_empty() && run.kept.is_empty() { "" } else { "Kept for later. They stay in your Inbox." },
@@ -775,6 +910,16 @@ pub fn value(
         // The last answer can still be undone here, so the card waits for that first.
         "closeAfterMs": undo_left.map_or(END_CLOSES_AFTER_MS, |left| END_CLOSES_AFTER_MS.max(left)),
     });
+    let finished = statuses.len() - review_count(statuses.iter());
+    if run.part == Part::Main && finished > 0 {
+        // It offers the other Catch up, so it stays until the reader picks.
+        out["end"]["closeAfterMs"] = Value::Null;
+        out["end"]["next"] = json!({
+            "line": format!("{finished} finished to look at"),
+            "label": "Look at them",
+            "command": { "type": "inboxCatchUp", "op": "start", "part": "finished" },
+        });
+    }
     out
 }
 
@@ -842,7 +987,9 @@ fn list(run: &CatchUpState, now: &Now, statuses: &[Value]) -> Vec<Value> {
     run.rows
         .iter()
         .map(|(id, row)| {
-            let kind = if row["kind"] == "status" {
+            let kind = if is_suggestion(row) {
+                "suggestion"
+            } else if row["kind"] == "status" {
                 "status"
             } else if row["needs"] == true {
                 "ask"
@@ -899,6 +1046,7 @@ fn list_view(run: &CatchUpState, now: &Now, list: &[Value]) -> Value {
     let mut pings = Vec::new();
     let mut review = Vec::new();
     let mut finished = Vec::new();
+    let mut suggestions = Vec::new();
     let mut done = Vec::new();
     for item in list {
         if !matches!(text(item, "state"), "current" | "left") {
@@ -907,6 +1055,8 @@ fn list_view(run: &CatchUpState, now: &Now, list: &[Value]) -> Value {
             review.push(item);
         } else if item["kind"] == "status" {
             finished.push(item);
+        } else if item["kind"] == "suggestion" {
+            suggestions.push(item);
         } else {
             pings.push(item);
         }
@@ -915,12 +1065,13 @@ fn list_view(run: &CatchUpState, now: &Now, list: &[Value]) -> Value {
         (("pings", super::work_panel::ASKS_GROUP_NAME), pings),
         (super::inbox_review::REVIEW, review),
         (super::inbox_statuses::FINISHED, finished),
+        (("suggestions", "Suggestions"), suggestions),
     ];
     json!({
         "sections": sections.into_iter()
             .filter(|(_, items)| !items.is_empty())
             .map(|((id, label), items)| {
-                let read_all = if id == "pings" { Value::Null } else { read_all(now, id, &items) };
+                let read_all = if matches!(id, "pings" | "suggestions") { Value::Null } else { read_all(now, id, &items, run.part == Part::Finished) };
                 json!({ "id": id, "label": label, "items": items, "readAll": read_all })
             })
             .collect::<Vec<_>>(),
@@ -941,12 +1092,14 @@ fn list_view(run: &CatchUpState, now: &Now, list: &[Value]) -> Value {
 
 /// Approve all on the list's Review header and Mark seen on its Finished one, `null` when the bar's own Read already says the
 /// same (one item left, and it is the one shown).
-fn read_all(now: &Now, section: &str, items: &[&Value]) -> Value {
+fn read_all(now: &Now, section: &str, items: &[&Value], clears: bool) -> Value {
     if now.statuses_left.is_empty() || (items.len() == 1 && items[0]["state"] == "current") {
         return Value::Null;
     }
     let (label, hint) = if section == super::inbox_review::REVIEW.0 {
         ("Approve all", super::inbox_hints::REVIEW_APPROVE)
+    } else if clears {
+        ("Clear all", super::inbox_hints::FINISHED_CLEAR)
     } else {
         ("Mark seen", super::inbox_hints::FINISHED_CLEAR)
     };
@@ -968,8 +1121,11 @@ fn chips(counts: &[(usize, &str)]) -> Value {
 /// The Inbox's own rows and its Finished ones, as the dock lists them now.
 fn inbox(state: &ChatState, context: &ChatContext) -> (Vec<Value>, Vec<Value>) {
     let dock = super::work_cards::dock(state, context);
-    let rows = |value: &Value| value.as_array().cloned().unwrap_or_default();
-    (rows(&dock["rows"]), rows(&dock["statuses"]["rows"]))
+    let list = |value: &Value| value.as_array().cloned().unwrap_or_default();
+    let (mut rows, statuses) = (list(&dock["rows"]), list(&dock["statuses"]["rows"]));
+    // A run walks only the rows it started with, so one that leaves suggestions out never sees them.
+    rows.extend(suggestion_asks(&statuses));
+    (rows, statuses)
 }
 
 /// The item on the card: its run id, its row and whether it is a finished one.
@@ -1119,17 +1275,38 @@ pub fn handle(
     if op == "start" {
         let mut effects = held::flush(state, context);
         let (rows, statuses) = inbox(state, context);
-        let status_rows = caught_up_statuses(&statuses);
+        let part = match field("part").as_str() {
+            "main" => Part::Main,
+            "finished" => Part::Finished,
+            _ => Part::Everything,
+        };
+        let status_rows: Vec<Value> = caught_up_statuses(&statuses)
+            .into_iter()
+            .filter(|row| match part {
+                Part::Everything => true,
+                Part::Main => super::inbox_review::is_review(row),
+                Part::Finished => !super::inbox_review::is_review(row),
+            })
+            .collect();
         let statuses: Vec<(String, String)> = status_rows
             .iter()
             .map(|row| (status_id(row).to_string(), text(row, "thread").to_string()))
             .collect();
         // Started beside the docked Work panel, it walks only the asks the Inbox shows there.
         let beside_panel = params.get("besidePanel").and_then(Value::as_bool) == Some(true);
-        let walked: Vec<&Value> = ask_rows(&rows)
+        let mut walked: Vec<&Value> = ask_rows(&rows)
             .into_iter()
             .filter(|row| !beside_panel || !super::work_panel::lists_inbox_row(row))
+            .filter(|row| match part {
+                Part::Everything => !is_suggestion(row),
+                Part::Main => true,
+                Part::Finished => false,
+            })
             .collect();
+        if part == Part::Main {
+            // Stable: after them the Inbox's own order stays.
+            walked.sort_by_key(|row| !items::is_urgent(state, row));
+        }
         // The hotkey starts it whatever the Inbox holds; there is nothing to show for an empty one.
         if walked.is_empty() && statuses.is_empty() {
             effects.push(Effect::Toast {
@@ -1155,6 +1332,7 @@ pub fn handle(
         let before = std::mem::take(&mut state.extras.panels.inbox_catch_up);
         state.extras.panels.inbox_catch_up = CatchUpState {
             open: true,
+            part,
             statuses,
             asks,
             rows: started,

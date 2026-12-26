@@ -17,7 +17,9 @@ use serde_json::Value;
 use super::menus::item_menu;
 use super::motion::{Rows, row_name};
 use super::page::{InboxPage, row_key, session_of};
-use super::parts::{COMMAND_TEXT, PILL_TEXT, ROW_TEXT, age, at, icon_at, small_button};
+use super::parts::{
+    COMMAND_TEXT, PILL_TEXT, ROW_TEXT, age, at, icon_at, icon_button, small_button,
+};
 use crate::app::native_sidebar::status::{APPROVAL_COLOR, QUESTION_COLOR};
 use crate::app::screenshot_mode::{masked_command, masked_string};
 use crate::app::window::native_modal_kit::{ModalPalette, hsla, ui_hover_wash};
@@ -41,8 +43,12 @@ pub(super) fn text<'a>(value: &'a Value, key: &str) -> &'a str {
 
 /// The icon of a row, by its name in the titlebar's set, for the search.
 pub(crate) fn row_icon(row: &Value) -> &'static str {
-    if row["review"].is_object() {
-        let path = crate::app::native_chat::review_icon(&row["review"]);
+    let own = if row["review"].is_object() {
+        Some(crate::app::native_chat::review_icon(&row["review"]))
+    } else {
+        (row["kind"] == "suggestion").then(|| crate::app::native_chat::suggestion_icon(row))
+    };
+    if let Some(path) = own {
         return path
             .strip_prefix("titlebar/")
             .and_then(|name| name.strip_suffix(".svg"))
@@ -78,9 +84,22 @@ pub(super) fn mark(row: &Value, p: &ModalPalette) -> (&'static str, Rgba) {
         "todo" => ("titlebar/checkbox.svg", pink),
         "blocked" => ("titlebar/barrier-block.svg", pink),
         "wait" => ("titlebar/clock.svg", pink),
+        "suggestion" => (crate::app::native_chat::suggestion_icon(row), p.muted),
         _ if row["finished"] == true => ("titlebar/circle-check.svg", p.success),
         _ => ("titlebar/help-circle.svg", pink),
     }
+}
+
+/// The word in front of a suggestion's title ("Save time"), as in its chat.
+pub(super) fn suggestion_word(row: &Value, p: &ModalPalette) -> Option<gpui::Div> {
+    let word = crate::app::native_chat::suggestion_word(row);
+    (!word.is_empty()).then(|| {
+        div()
+            .flex_shrink_0()
+            .text_size(at(ROW_TEXT))
+            .text_color(hsla(p.muted))
+            .child(word)
+    })
 }
 
 /// The start of `code` as a row shows it, and whether there is more of it.
@@ -106,8 +125,8 @@ impl InboxPage {
         &self,
         project: &InboxProject,
         row: &Value,
-        // In the Urgent group, whose rows say which project they are from.
-        urgent: bool,
+        // In a group of every project (Urgent, Suggestions), whose rows say which one they are from.
+        named: bool,
         rows: &Rows,
         p: &ModalPalette,
         cx: &mut Context<Self>,
@@ -126,8 +145,13 @@ impl InboxPage {
         let title = masked_string(text(row, "title"));
         let finished = row["finished"] == true;
         let review = &row["review"];
-        // For review reads like a ping until it was opened; the rest of what is finished is quiet.
-        let quiet = finished && (!review.is_object() || review["opened"] == true);
+        // For review reads like a ping until it was opened; the rest of what is finished is quiet,
+        // and so is a ping that was marked read.
+        let quiet = if finished {
+            !review.is_object() || review["opened"] == true
+        } else {
+            !saved && row["unread"] == false
+        };
         // The computer that holds the chat names the row, and one from before 2026-12-25 still names
         // every row (Pictures, Page, To check; gx-chat-core `extras/inbox_review.rs`).
         let pill = match text(review, "icon") {
@@ -198,6 +222,7 @@ impl InboxPage {
                                 }
                             })
                             .child(icon_at(icon, 15.0, color))
+                            .children(suggestion_word(row, p))
                             .child(
                                 div()
                                     .min_w_0()
@@ -210,7 +235,7 @@ impl InboxPage {
                                 crate::app::screenshot_mode::tooltip(tip.clone()).build(window, cx)
                             })
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                let id = InboxStepId::One(open_key.clone());
+                                let id = InboxStepId(open_key.clone());
                                 this.with_app(cx, move |app, cx| app.open_in_inbox_run(id, cx));
                             })),
                     )
@@ -237,7 +262,7 @@ impl InboxPage {
                                         .child(pill),
                                 )
                             })
-                            .when(urgent, |line| {
+                            .when(named, |line| {
                                 line.child(
                                     div()
                                         .flex_shrink_0()
@@ -402,19 +427,32 @@ impl InboxPage {
         let mut buttons = Vec::new();
         if row["kind"] == "savedAnswer" {
             let answer = text(row, "command").to_string();
-            return vec![
-                small_button(
+            buttons.push(
+                icon_button(
                     id("copy-answer"),
-                    None,
-                    ghostex_i18n::tr("Copy answer").to_owned(),
-                    false,
+                    "titlebar/copy.svg",
+                    ghostex_i18n::tr("Copy answer"),
                     p,
                 )
                 .on_click(cx.listener(move |_, _, _, cx| {
                     cx.write_to_clipboard(gpui::ClipboardItem::new_string(answer.clone()))
                 }))
                 .into_any_element(),
-            ];
+            );
+            if row["removable"] == true {
+                let row = row.clone();
+                buttons.push(
+                    icon_button(id("remove-answer"), "titlebar/trash.svg", "Remove", p)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            let (session, row) = (session.clone(), row.clone());
+                            this.with_app(cx, move |app, cx| {
+                                app.gx_store_remove_inbox_answer(session, &row, cx)
+                            });
+                        }))
+                        .into_any_element(),
+                );
+            }
+            return buttons;
         }
         if row["busy"] == true {
             buttons.push(
@@ -480,7 +518,7 @@ impl InboxPage {
             return vec![
                 small_button(id("secret"), None, "Enter secret", false, p)
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        let id = InboxStepId::One(open_key.clone());
+                        let id = InboxStepId(open_key.clone());
                         this.with_app(cx, move |app, cx| app.open_in_inbox_run(id, cx));
                     }))
                     .into_any_element(),

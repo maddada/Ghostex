@@ -575,10 +575,11 @@ impl NativeChatView {
     }
 }
 
-/// The Inbox's Catch up button: beside the docked Work panel its `besidePanel` variant, which
-/// counts and walks only the asks the Inbox shows there (gx-chat-core `inbox_catch_up::button`).
+/// The Inbox's main Catch up; what finished has one of its own on its header. Beside the docked Work
+/// panel it is the `besidePanel` variant, which counts and walks only the asks the Inbox shows there
+/// (gx-chat-core `inbox_catch_up::parts`).
 fn catch_up_button(dock: &Value, beside_panel: bool) -> Value {
-    let button = &dock["catchUpButton"];
+    let button = &dock["catchUpParts"]["main"];
     if beside_panel && button.get("besidePanel").is_some() {
         button["besidePanel"].clone()
     } else {

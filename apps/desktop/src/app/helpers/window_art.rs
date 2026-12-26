@@ -56,6 +56,16 @@ pub(crate) struct WindowArtSnapshot {
     pub(crate) light: bool,
 }
 
+/// What `window_art_snapshot` has for a Live page's background.
+#[cfg(not(ghostex_web))]
+pub(crate) enum WindowArtPreview {
+    Ready(WindowArtSnapshot),
+    /// The artwork or its preview is being made.
+    Making,
+    /// The window is solid: no artwork, or one that could not be had.
+    None,
+}
+
 #[cfg(not(ghostex_web))]
 const ART_PREVIEW_MAX_WIDTH: u32 = 640;
 
@@ -700,11 +710,14 @@ fn warm_art_preview(key: ArtKey, image: Arc<RenderImage>, cx: &mut App) {
     previews.making = Some(key);
     drop(previews);
     let base = key.3.base;
-    let display_width = cx
-        .displays()
-        .first()
-        .map(|display| f32::from(display.bounds().size.width))
-        .unwrap_or(1512.0);
+    // One copy for each display's width: the window that asks may be on any of them.
+    let mut widths: Vec<f32> = Vec::new();
+    for display in cx.displays() {
+        let width = f32::from(display.bounds().size.width);
+        if !widths.contains(&width) {
+            widths.push(width);
+        }
+    }
     let job = cx
         .background_executor()
         .spawn(async move { encode_art_preview(&image, base) });
@@ -727,11 +740,13 @@ fn warm_art_preview(key: ArtKey, image: Arc<RenderImage>, cx: &mut App) {
         };
         if let Some(jpeg) = warmed_jpeg {
             let _ = cx.update(|cx| {
-                crate::app::window::visual_page_modal::warm_page_glass_picture(
-                    jpeg,
-                    display_width,
-                    cx,
-                );
+                for width in widths {
+                    crate::app::window::visual_page_modal::warm_page_glass_picture(
+                        Arc::clone(&jpeg),
+                        width,
+                        cx,
+                    );
+                }
             });
         }
     })
@@ -741,34 +756,42 @@ fn warm_art_preview(key: ArtKey, image: Arc<RenderImage>, cx: &mut App) {
 /// The active artwork's JPEG preview, aspect size, dimming and appearance, for the floating Live
 /// page window (`visual_page_modal/glass.rs`, which asks every second while it is open). Starts
 /// making the artwork and its preview off the main thread if not ready yet, never blocking the UI
-/// thread with JPEG encoding.
+/// thread with JPEG encoding. An earlier artwork's preview is never handed out for this one: it
+/// would come under this one's dimming and be swapped a moment later.
 #[cfg(not(ghostex_web))]
-pub(crate) fn window_art_snapshot(cx: &mut App) -> Option<WindowArtSnapshot> {
-    if !window_art_active() {
-        return None;
-    }
-    let choice = (*WINDOW_ART.lock().ok()?)?;
-    let _ = artwork_image(choice, cx)?;
-    let (key, image) = {
-        let decoded = DECODED.lock().ok()?;
-        let ready = on_screen(&decoded, choice.key())?;
-        (ready.key, ready.image.clone())
+pub(crate) fn window_art_snapshot(cx: &mut App) -> WindowArtPreview {
+    let choice = WINDOW_ART.lock().ok().and_then(|art| *art);
+    let Some(choice) = choice.filter(|_| window_art_active()) else {
+        return WindowArtPreview::None;
     };
-    let needs_warm = {
-        let previews = ART_PREVIEW.lock().ok()?;
-        !previews.made.as_ref().is_some_and(|made| made.0 == key) && previews.making != Some(key)
+    let key = choice.key();
+    // Starts the artwork when it is not kept.
+    let _ = artwork_image(choice, cx);
+    let image = {
+        let Ok(decoded) = DECODED.lock() else {
+            return WindowArtPreview::Making;
+        };
+        if decoded.failed == Some(key) {
+            return WindowArtPreview::None;
+        }
+        match decoded.ready.iter().find(|ready| ready.key == key) {
+            Some(ready) => ready.image.clone(),
+            None => return WindowArtPreview::Making,
+        }
     };
-    if needs_warm {
-        warm_art_preview(key, image, cx);
+    if let Ok(previews) = ART_PREVIEW.lock()
+        && let Some((_, jpeg, (width, height))) =
+            previews.made.as_ref().filter(|made| made.0 == key)
+    {
+        return WindowArtPreview::Ready(WindowArtSnapshot {
+            jpeg: Arc::clone(jpeg),
+            size: gpui::size(gpui::px(*width as f32), gpui::px(*height as f32)),
+            dim: f32::from(choice.dim) / 100.0,
+            light: choice.light,
+        });
     }
-    let previews = ART_PREVIEW.lock().ok()?;
-    let (_, jpeg, (width, height)) = previews.made.as_ref()?;
-    Some(WindowArtSnapshot {
-        jpeg: Arc::clone(jpeg),
-        size: gpui::size(gpui::px(*width as f32), gpui::px(*height as f32)),
-        dim: f32::from(choice.dim) / 100.0,
-        light: choice.light,
-    })
+    warm_art_preview(key, image, cx);
+    WindowArtPreview::Making
 }
 
 /// Frees the kept artworks, the decoded picture and the Live page preview once no artwork shows
