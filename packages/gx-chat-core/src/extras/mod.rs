@@ -47,6 +47,7 @@ pub mod native_switch;
 pub mod needs_you;
 pub mod needs_you_command;
 pub mod new_chat_tips;
+pub(crate) mod notice_rows;
 pub mod owner_asks;
 pub mod page_menu;
 pub mod panels;

@@ -166,6 +166,8 @@ fn collab_rows(collab: &Value) -> Vec<Value> {
             "stays": true,
         });
         merge(&mut row, block(card));
+        // Its whole message and its answers are in the panel the row opens (`notice_rows`).
+        row["notice"] = json!({ "title": text(card, "title"), "open": Value::Null });
         out.push(row);
     }
     for entry in collab["waiting"].as_array().into_iter().flatten() {
@@ -183,6 +185,7 @@ fn collab_rows(collab: &Value) -> Vec<Value> {
             "stays": true,
         });
         merge(&mut row, block(entry));
+        row["notice"] = json!({ "title": text(collab, "waitingForOwner"), "open": Value::Null });
         out.push(row);
     }
     out

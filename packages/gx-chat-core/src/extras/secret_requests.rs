@@ -1,4 +1,4 @@
-//! Secret requests (server/src/secret_requests/): the private cards on top of the Inbox's Pings where the
+//! Secret requests (server/src/secret_requests/): the private cards, opened from the Inbox's Pings, where the
 //! user answers an agent's `ghostex secret request`, and their Save, Decline and Reply.
 //!
 //! The typed value never lives here: the renderer keeps it in its own masked field and hands it
@@ -140,7 +140,8 @@ fn reply_of(row: &Value) -> Value {
 }
 
 /// The open requests as rows of the Inbox's Pings, oldest first, each with when it was asked. A row
-/// names its card (`requestId`), which the renderers draw in its place from `secretRequests`.
+/// names its card (`requestId`), which opens floating from it (CDXC:Inbox 2026-12-26 in
+/// `notice_rows`; it replaces the card this drew in the row's place).
 ///
 /// CDXC:Secrets 2026-12-25 DECISION:
 /// User, of the card that stood apart above the chat box: "let's please show these secret requests as a

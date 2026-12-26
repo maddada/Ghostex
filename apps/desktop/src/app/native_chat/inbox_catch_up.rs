@@ -40,6 +40,7 @@ mod deck;
 mod list;
 pub(crate) mod look;
 pub(crate) mod low_room;
+mod solo;
 
 pub(super) use look::CatchUpLook;
 use look::{CardDeck, PageCard};
@@ -397,6 +398,8 @@ impl NativeChatView {
         }
         let command = match (phase.as_str(), keys.key.as_str()) {
             (_, "escape") => value["close"].clone(),
+            // It has its answers on it, so Enter opens nothing.
+            ("ask", "enter") if value["solo"] == true => return true,
             ("status" | "ask", "enter") => {
                 self.catch_up_pop_out(cx);
                 return true;
@@ -581,6 +584,14 @@ impl NativeChatView {
         };
         let low = low_room::is_low(window_width / s, window_height / s);
         self.look_mut().low = low;
+        if value["solo"] == true {
+            return Some(self.notice_overlay(
+                &value,
+                gpui::size(px(window_width), px(window_height)),
+                p,
+                cx,
+            ));
+        }
         let margin = if low {
             low_room::LOW_MARGIN
         } else {
@@ -659,7 +670,7 @@ impl NativeChatView {
             .as_ref()
             .filter(|(row, ..)| row["kind"] == "secret")
             .and_then(|(row, from, age, ..)| {
-                let card = self.secret_request_row(row, false, p, cx)?;
+                let card = self.secret_request_row(row, None, p, cx)?;
                 Some(catch_up_row_card(
                     row,
                     from,
@@ -867,7 +878,7 @@ impl NativeChatView {
         if panel.is_empty() {
             self.open_catch_up_page(ask, cx);
         } else {
-            self.open_dock_ask_modal_cx(&panel, cx);
+            self.open_dock_ask_panel(&panel, cx);
         }
     }
 

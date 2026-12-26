@@ -100,7 +100,7 @@ impl InboxPage {
 
     /// What is said over an item that is not to be answered any more: what was done with it here,
     /// or that it went somewhere else.
-    fn run_note(
+    pub(super) fn run_note(
         &self,
         run: &InboxRun,
         step: &InboxRunStep<'_>,
@@ -125,7 +125,7 @@ impl InboxPage {
     }
 
     /// The project, what the item is and how old, Skip, and ⋯ with the rest.
-    fn run_item_head(
+    pub(super) fn run_item_head(
         &self,
         run: &InboxRun,
         step: &InboxRunStep<'_>,
@@ -143,6 +143,7 @@ impl InboxPage {
         } else {
             format!("{} \u{b7} {old}", kind_label(&first.row))
         };
+        let floats = self.run_floats(cx);
         // Beside a list there is always room for it; without one the name gives way.
         let roomy = self.has_run_list();
         let list = if roomy { self.run_list_width() } else { 0.0 };
@@ -211,7 +212,7 @@ impl InboxPage {
                 )
             })
             .child(div().flex_1())
-            .when_some(run.can_skip(), |line, project| {
+            .when_some(run.can_skip().filter(|_| !floats), |line, project| {
                 let key = project.key.clone();
                 line.child(
                     RunButton::new(format!("Skip {}", masked_string(project.name.clone())))
@@ -315,7 +316,7 @@ impl InboxPage {
     }
 
     /// The item's title and words, which its card scrolls when they are long.
-    fn run_words(
+    pub(super) fn run_words(
         &self,
         entry: &InboxRunEntry,
         p: &ModalPalette,
@@ -360,7 +361,7 @@ impl InboxPage {
                         head.child(small(masked_string(from)))
                     }),
             )
-            .children(self.allows(row, &entry.key, true, p, cx))
+            .children(self.allows(row, &entry.key, p, cx))
             .when(!body.is_empty(), |column| {
                 column.child(
                     MarkdownBox::new(
@@ -438,7 +439,7 @@ impl InboxPage {
 
     /// The answers, one per line with its key or side by side on a low page; what an item without
     /// any can do instead.
-    fn run_answers(
+    pub(super) fn run_answers(
         &self,
         entry: &InboxRunEntry,
         p: &ModalPalette,
