@@ -161,7 +161,7 @@ impl GhostexGpuiApp {
             .pt(px(self.workarea_header_column_top_inset(false)))
             .min_h_0()
             .overflow_hidden()
-            .bg(workspace_nested_background());
+            .bg(self.pane_fill(workspace_nested_background()));
         let column = match layout {
             AgentsWorkspaceLayout::FullWidth | AgentsWorkspaceLayout::Floating => {
                 column.flex_1().min_w_0()
@@ -214,7 +214,11 @@ impl GhostexGpuiApp {
         layout: AgentsWorkspaceLayout,
         window: &Window,
     ) -> AnyElement {
-        let outer_rail_edges = self.main_workspace_outer_rail_edges(window);
+        let outer_rail_edges = RailFacingEdges {
+            // Gx Air draws no line between its header and the page.
+            top: self.gx_air_on(),
+            ..self.main_workspace_outer_rail_edges(window)
+        };
         let rail_edges = match layout {
             AgentsWorkspaceLayout::Column { .. } => RailFacingEdges {
                 right: true,
@@ -227,7 +231,7 @@ impl GhostexGpuiApp {
             .pt(px(self.workarea_header_column_top_inset(false)))
             .min_h_0()
             .overflow_hidden()
-            .bg(workspace_nested_background());
+            .bg(self.pane_fill(workspace_nested_background()));
         let column = match layout {
             AgentsWorkspaceLayout::FullWidth | AgentsWorkspaceLayout::Floating => {
                 column.flex_1().min_w_0()

@@ -160,6 +160,10 @@ SEE-ALSO: apps/desktop/src/app/render/workarea_header/, apps/desktop/src/app/ren
 */
 pub(crate) const WORKAREA_HEADER_HEIGHT: f32 = 36.0;
 
+/// CDXC:GxAir 2026-12-26 DECISION:
+/// User, of the chat's name pill in Gx Air: it "is touching the top border pls fix". Its row is taller than Gx Max's, so the 30pt pill has 10pt of clear room above it and below it.
+pub(crate) const GX_AIR_HEADER_HEIGHT: f32 = 50.0;
+
 /*
 CDXC:Titlebar 2026-09-20 WHY:
 How far below the floating header's bottom edge the content passing under it finishes fading out.

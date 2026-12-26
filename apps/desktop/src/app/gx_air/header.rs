@@ -6,18 +6,19 @@ use gpui::{
     AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement as _, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, div, px,
 };
-use gpui_component::h_flex;
+use gpui_component::{ElementExt as _, h_flex};
 
 use super::details::OpenFace;
 use crate::GhostexGpuiApp;
-use crate::app::consts::{TITLEBAR_CONTROL_HEIGHT, WORKAREA_HEADER_EDGE_PADDING};
+use crate::app::consts::WORKAREA_HEADER_EDGE_PADDING;
 use crate::app::helpers::{
-    chrome_ink, chrome_uses_light_appearance, titlebar_project_text_color, titlebar_tooltip,
-    workspace_background_color,
+    chrome_ink, chrome_uses_light_appearance, floating_glass_backdrop, titlebar_project_text_color,
+    titlebar_tooltip, workspace_background_color,
 };
 use crate::app::screenshot_mode::masked_string;
 
 const PILL_HEIGHT: f32 = 30.0;
+const PILL_GROUP: &str = "gx-air-chat-name";
 const PILL_FACE: f32 = 18.0;
 
 impl GhostexGpuiApp {
@@ -76,23 +77,46 @@ impl GhostexGpuiApp {
         });
         let open = session.is_some_and(|session| self.session_details_open(session));
         let name = masked_string(name);
+        // Messages pass behind the pill, so it is as solid as the app's other floating pieces.
+        let radii = gpui::Corners::all(px(PILL_HEIGHT / 2.0));
+        let solid = workspace_background_color().opacity(1.0);
+        let light = chrome_uses_light_appearance();
+        let backdrop = floating_glass_backdrop(radii, solid, light);
+        // The details hang under the pill where they do not fit beside the chat.
+        let place = self.session_details.button_bounds.clone();
+        let wash = |strength: f32| chrome_ink().opacity(strength);
         Some(
             h_flex()
                 .id("gx-air-chat-name")
+                .group(PILL_GROUP)
+                .relative()
                 .role(gpui::Role::Button)
                 .aria_label(name.clone())
                 .flex_shrink(1.0)
                 .min_w_0()
                 .max_w(px(420.0))
-                .h(px(PILL_HEIGHT.max(TITLEBAR_CONTROL_HEIGHT)))
+                .h(px(PILL_HEIGHT))
                 .pl(px(12.0))
                 .pr(px(14.0))
                 .gap(px(10.0))
                 .rounded_full()
                 .border_1()
-                .border_color(chrome_ink().opacity(0.14))
-                .bg(chrome_ink().opacity(if open { 0.12 } else { 0.03 }))
+                .border_color(wash(0.14))
                 .occlude()
+                .when(backdrop.is_none(), |pill| pill.bg(solid))
+                .children(backdrop)
+                .child(
+                    div()
+                        .id("gx-air-chat-name-wash")
+                        .absolute()
+                        .inset_0()
+                        .rounded_full()
+                        .bg(wash(if open { 0.14 } else { 0.07 }))
+                        .when(details, |over| {
+                            over.group_hover(PILL_GROUP, |over| over.bg(wash(0.12)))
+                                .group_active(PILL_GROUP, |over| over.bg(wash(0.18)))
+                        }),
+                )
                 .children(face)
                 .child(
                     div()
@@ -104,20 +128,19 @@ impl GhostexGpuiApp {
                         .child(name),
                 )
                 .when(details, |pill| {
-                    pill.hover(|pill| pill.bg(chrome_ink().opacity(0.08)))
-                        .active(|pill| pill.bg(chrome_ink().opacity(0.14)))
-                        .tooltip(move |window, cx| {
-                            let text = match open {
-                                true => "Hide details",
-                                false => "Show details",
-                            };
-                            titlebar_tooltip(text, window, cx)
-                        })
-                        .on_click(cx.listener(|app, _, _, cx| {
-                            cx.stop_propagation();
-                            app.toggle_session_details(cx);
-                        }))
+                    pill.tooltip(move |window, cx| {
+                        let text = match open {
+                            true => "Hide details",
+                            false => "Show details",
+                        };
+                        titlebar_tooltip(text, window, cx)
+                    })
+                    .on_click(cx.listener(|app, _, _, cx| {
+                        cx.stop_propagation();
+                        app.toggle_session_details(cx);
+                    }))
                 })
+                .on_prepaint(move |painted, _, _| place.set(painted))
                 .into_any_element(),
         )
     }

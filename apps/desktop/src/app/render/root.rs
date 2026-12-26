@@ -657,7 +657,9 @@ impl Render for GhostexGpuiApp {
                         if window_glass_active() {
                             row.bg(window_body_row_background())
                         } else {
-                            row.bg(work_area_frame_gutter_fill())
+                            row.bg(self
+                                .gx_air_sidebar_ground()
+                                .unwrap_or_else(work_area_frame_gutter_fill))
                         }
                     })
                     // The work area frame's gutter runs above the sidebar too, so the sidebar's
@@ -797,7 +799,10 @@ impl Render for GhostexGpuiApp {
                                     _ if terminal_glass_cutout_active() => {
                                         this.child(workspace_column_glass_tint())
                                     }
-                                    _ => this.bg(workspace_column_background()),
+                                    _ => match self.gx_air_chat_ground() {
+                                        Some(ground) => this.bg(ground),
+                                        None => this.bg(workspace_column_background()),
+                                    },
                                 }
                                 })
                                 .child(self.render_workspace_with_command_pane(window, cx))
