@@ -46,26 +46,48 @@ pub(super) fn unpark_session_after_send(state: &AppState, project_id: &str, sess
     }
 }
 
-/// Notes what a chat without a name is called from the moment this message leaves the chat box. Before it is
-/// typed, because the agent can report its first turn, which ends the draft, before the send does.
-/// No `text` takes a draft's words back, for a send that failed.
+/// Notes what a chat without a name is called from the moment this message leaves the chat box, and
+/// whether it did. Before it is typed, because the agent can report its first turn, which ends the
+/// draft, before the send does.
 pub(super) fn note_first_message_words(
     state: &AppState,
     project_id: &str,
     session_id: &str,
-    text: Option<&str>,
+    text: &str,
+) -> bool {
+    change_first_message_words(state, project_id, session_id, |repository| {
+        crate::agents::note_first_message_words(repository, project_id, session_id, text)
+    })
+}
+
+/// Takes the words back, for a send that failed. `named`: this send gave them.
+pub(super) fn take_back_first_message_words(
+    state: &AppState,
+    project_id: &str,
+    session_id: &str,
+    named: bool,
 ) {
+    change_first_message_words(state, project_id, session_id, |repository| {
+        crate::agents::take_back_first_message_words(repository, project_id, session_id, named)
+    });
+}
+
+fn change_first_message_words(
+    state: &AppState,
+    project_id: &str,
+    session_id: &str,
+    change: impl FnOnce(&DomainRepository<'_>) -> Result<bool, DomainStateError>,
+) -> bool {
     let Ok(db) = open_gxserver_database(&state.paths) else {
-        return;
+        return false;
     };
     let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
-    if matches!(
-        crate::agents::note_first_message_words(&repository, project_id, session_id, text),
-        Ok(true)
-    ) {
+    let changed = matches!(change(&repository), Ok(true));
+    if changed {
         let _ =
             schedule_presentation_session_delta(state, &db, &repository, project_id, session_id);
     }
+    changed
 }
 
 pub(super) fn promote_draft_session_after_send(

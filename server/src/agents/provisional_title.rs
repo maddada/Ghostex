@@ -18,7 +18,8 @@ pub(crate) const FIRST_PROMPT_TITLE_KEY: &str = "firstPromptTitle";
 /// User, of an "Ask an agent" chat in Add Project that was called "Claude Session": "please change this default name for it". A chat the user started with a message never shows the placeholder: it is called by its message, and "New chat" when that says nothing (only a picture, a slash command). An empty chat, which has no message yet, keeps "∗ Claude Session" (CDXC:SessionTitles 2026-09-09 DECISION in launch_plan.rs).
 pub(crate) const NEW_CHAT_TITLE: &str = "New chat";
 
-/// How much of a message is read for its name.
+/// How much of a message is read for its name. `list_session_search_rows` reads one more, so that a
+/// longer one is still known to be cut.
 const READ_CHARS: usize = 4_000;
 
 /// The words a started chat shows while its title is still the placeholder.
@@ -53,52 +54,79 @@ fn name_of_message(message: &str) -> Option<String> {
     Some(words.unwrap_or_else(|| NEW_CHAT_TITLE.to_string()))
 }
 
-fn clip(text: &str) -> &str {
-    let end = text.char_indices().nth(READ_CHARS);
-    end.map_or(text, |(end, _)| &text[..end])
+/// The start of `text`, without the word the cut goes through: half a link's sign-in no longer
+/// looks like one.
+pub(crate) fn clip(text: &str) -> &str {
+    let Some((end, _)) = text.char_indices().nth(READ_CHARS) else {
+        return text;
+    };
+    let last_space = text[..end].rfind(char::is_whitespace);
+    &text[..last_space.unwrap_or(0)]
 }
 
 /// Keeps the words of the message a chat starts on, for its row to go on showing once they have
-/// left the chat box (session_chat_queue.rs, session_chat_queue_runtime/send.rs). `None` takes a
-/// draft's words back, for a send that failed. Returns whether the row changed.
+/// left the chat box (session_chat_queue.rs, session_chat_queue_runtime/send.rs). Returns whether
+/// the row changed.
 pub(crate) fn note_first_message_words(
     repository: &DomainRepository<'_>,
     project_id: &str,
     session_id: &str,
-    message: Option<&str>,
+    message: &str,
 ) -> Result<bool, DomainStateError> {
     let Some(session) = repository.get_session(project_id, session_id)? else {
         return Ok(false);
     };
-    let mut runtime_settings = object_field(&session, "runtimeSettings");
-    let kept = read_text_from_map(&runtime_settings, FIRST_PROMPT_TITLE_KEY);
-    if !runtime_settings_are_draft(&runtime_settings) {
+    if !session_is_draft(&session) {
         // Only a chat still without a name takes one: its first message that says something.
         let title = read_text_value(&session, "title").unwrap_or_default();
         let named = first_prompt_display_title(&session);
-        if message.is_none()
-            || session_title_source(&session, &title) != "placeholder"
+        if session_title_source(&session, &title) != "placeholder"
             || named.is_some_and(|name| name != NEW_CHAT_TITLE)
         {
             return Ok(false);
         }
     }
-    let words = message.and_then(name_of_message);
+    keep_words(repository, &session, name_of_message(message))
+}
+
+/// Takes the words back after a send that failed: a draft's, or those `named` says this send gave.
+pub(crate) fn take_back_first_message_words(
+    repository: &DomainRepository<'_>,
+    project_id: &str,
+    session_id: &str,
+    named: bool,
+) -> Result<bool, DomainStateError> {
+    match repository.get_session(project_id, session_id)? {
+        Some(session) if named || session_is_draft(&session) => {
+            keep_words(repository, &session, None)
+        }
+        _ => Ok(false),
+    }
+}
+
+fn keep_words(
+    repository: &DomainRepository<'_>,
+    session: &Value,
+    words: Option<String>,
+) -> Result<bool, DomainStateError> {
+    let kept = read_text_from_map(
+        &object_field(session, "runtimeSettings"),
+        FIRST_PROMPT_TITLE_KEY,
+    );
     if words == kept {
         return Ok(false);
     }
-    match words {
-        Some(words) => runtime_settings.insert(FIRST_PROMPT_TITLE_KEY.to_string(), json!(words)),
-        None => runtime_settings.remove(FIRST_PROMPT_TITLE_KEY),
-    };
-    let mut update = Map::new();
-    update.insert("projectId".to_string(), json!(project_id));
-    update.insert("sessionId".to_string(), json!(session_id));
-    update.insert(
-        "runtimeSettings".to_string(),
-        Value::Object(runtime_settings),
-    );
-    repository.update_session(&update)?;
+    let words: Map<String, Value> = words
+        .map(|words| (FIRST_PROMPT_TITLE_KEY.to_string(), json!(words)))
+        .into_iter()
+        .collect();
+    // Only this one is written, onto the row as it is now: a name given meanwhile stays.
+    crate::accounts::endpoint::update_session_members(
+        repository,
+        session,
+        &words,
+        &[FIRST_PROMPT_TITLE_KEY],
+    )?;
     Ok(true)
 }
 
@@ -154,35 +182,70 @@ fn ends_link(c: char) -> bool {
     c.is_whitespace() || matches!(c, '"' | '\'' | '`' | '<' | '>' | ')' | ']' | '}')
 }
 
-/// Every link of `text` through [`clean_link`].
+/// Every link of `text` without its sign-in, query and fragment, and without parts that look like
+/// a key; a bare `example.com/a?code=…` too, which the key check leaves out as a link.
 fn clean_links(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(at) = rest.find("://") {
-        let after = &rest[at + 3..];
-        let end = after.find(ends_link).unwrap_or(after.len());
-        out.push_str(&rest[..at + 3]);
-        out.push_str(&clean_link(&after[..end]));
-        rest = &after[end..];
+    text.split_inclusive(char::is_whitespace)
+        .map(|word| {
+            let bare = word.trim_end();
+            let space = &word[bare.len()..];
+            match bare.split_once("://") {
+                Some((before, link)) => format!("{before}://{}{space}", clean_word_link(link)),
+                None => format!("{}{space}", clean_bare_link(bare)),
+            }
+        })
+        .collect()
+}
+
+/// `link` runs to the next space: a sign-in may hold a quote or a bracket, which end a link only
+/// after it.
+fn clean_word_link(link: &str) -> String {
+    let link = &link[sign_in_end(link)..];
+    let end = link.find(ends_link).unwrap_or(link.len());
+    let rest = match link[end..].split_once("://") {
+        Some((before, next)) => format!("{before}://{}", clean_word_link(next)),
+        None => link[end..].to_string(),
+    };
+    format!("{}{rest}", clean_link(&link[..end]))
+}
+
+fn clean_bare_link(word: &str) -> String {
+    // `me:password@example.com`, not `git@github.com:o/r` or an email address.
+    let signed_in = word.split_once(':').is_some_and(|(before, after)| {
+        !before.is_empty() && !before.eq_ignore_ascii_case("mailto") && after.contains('@')
+    });
+    let word = match signed_in && !word.contains("](") {
+        true => &word[word.rfind('@').map_or(0, |at| at + 1)..],
+        false => word,
+    };
+    let host = word.split(['/', '?', '#']).next().unwrap_or_default();
+    let is_address = host.contains('.') || host.starts_with("localhost") || word.contains('/');
+    match word.find(['?', '#']) {
+        Some(cut) if cut > 0 && is_address && cut + 1 < word.len() => word[..cut].to_string(),
+        _ => word.to_string(),
     }
-    out.push_str(rest);
-    out
+}
+
+/// Where the address starts after `link`'s sign-in, 0 when it has none.
+fn sign_in_end(link: &str) -> usize {
+    let authority_end = link.find(['/', '?', '#']).unwrap_or(link.len());
+    let authority = &link[..authority_end];
+    // A password with a `/`, `?` or `#` in it ends the address early: `me:pa/ss@host`. What
+    // follows the `:` is then no port, and everything up to the last `@` is the sign-in.
+    let port = authority.rsplit_once(':').map(|(_, port)| port);
+    let cut_short = !authority.contains(['@', '['])
+        && port.is_some_and(|port| !port.bytes().all(|byte| byte.is_ascii_digit()));
+    let signed_in = match cut_short {
+        true => link.rfind('@'),
+        false => authority.rfind('@'),
+    };
+    signed_in.map_or(0, |at| at + 1)
 }
 
 /// What follows a link's `://`, without its sign-in, query and fragment, and with every part of its
 /// path that looks like a key cut out.
 pub(crate) fn clean_link(link: &str) -> String {
-    let authority_end = link.find(['/', '?', '#']).unwrap_or(link.len());
-    // A password with a `/`, `?` or `#` in it ends the address early: `me:pa/ss@host`. What
-    // follows the `:` is then no port, and everything up to the last `@` is the sign-in.
-    let port = link[..authority_end].rsplit_once(':');
-    let cut_short = !link[..authority_end].contains(['@', '['])
-        && port.is_some_and(|(_, port)| !port.bytes().all(|byte| byte.is_ascii_digit()));
-    let signed_in = match cut_short {
-        true => link.rfind('@'),
-        false => link[..authority_end].rfind('@'),
-    };
-    let link = signed_in.map_or(link, |at| &link[at + 1..]);
+    let link = &link[sign_in_end(link)..];
     let link = &link[..link.find(['?', '#']).unwrap_or(link.len())];
     link.split('/')
         .map(|part| match looks_secret(part) {

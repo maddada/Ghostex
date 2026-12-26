@@ -1,6 +1,6 @@
 //! What an "Ask an agent" chat is called before its agent or the user names it.
 
-use crate::agents::{clean_link, looks_secret};
+use crate::agents::{clean_link, clip, looks_secret, without_secrets};
 
 /// CDXC:AddProject 2026-12-26 DECISION:
 /// User, of such a chat that was called "Claude Session": "please change this default name for it". It is called "New project" from the start, and "Add project: <name>" once the project is known: from a repository address or folder in the user's words, else from the project the agent opens (no_project/after_turn.rs). A name the agent, the background model or the user gives it replaces this one.
@@ -12,6 +12,7 @@ pub(super) fn name_for(text: &str) -> String {
 }
 
 pub(crate) fn named_after(project: &str) -> String {
+    let project = without_secrets(project);
     let project: Vec<&str> = project.split_whitespace().collect();
     let project: String = project.join(" ").chars().take(MAX_CHARS).collect();
     match project.is_empty() || looks_secret(&project) {
@@ -28,8 +29,13 @@ const OWNER_AND_REPOSITORY: [&str; 3] = ["github.com", "bitbucket.org", "codeber
 
 /// The project that the first address or folder in `text` names.
 fn project_in(text: &str) -> Option<String> {
-    let quoted = text.split(['"', '`']).skip(1).step_by(2);
-    let quoted = quoted.filter(|part| !part.contains('\n')).find_map(folder);
+    // Cleaned first: a sign-in may hold a character the words are split at.
+    let text = without_secrets(clip(text));
+    // Between two quotes of any kind. An apostrophe elsewhere pairs with nothing that is a folder.
+    let mut parts: Vec<&str> = text.split(['"', '`', '\'']).skip(1).collect();
+    parts.pop();
+    let mut quoted = parts.into_iter().filter(|part| !part.contains('\n'));
+    let quoted = quoted.find_map(folder);
     let mut words = text
         .split(|c: char| {
             c.is_whitespace() || matches!(c, '<' | '>' | '(' | ')' | '[' | ']' | '"' | '`')
@@ -148,10 +154,22 @@ mod tests {
             (format!("https://github.com/crumbs/{key}"), "New project"),
             (format!("https://example.com/{key}"), "New project"),
             ("https://example.com/pricing".into(), "New project"),
+            (
+                "don't ask, open '/home/me/my work/bakery website'".into(),
+                "Add project: bakery website",
+            ),
+            (
+                "https://me:or/ch/id(99@github.com/crumbs/bakery-website".into(),
+                "Add project: bakery-website",
+            ),
             ("the bakery website from my laptop".into(), "New project"),
         ] {
             assert_eq!(name_for(&text), name, "{text}");
         }
+        assert_eq!(
+            named_after("https://me:orchid99@example.com/r"),
+            "Add project: https://example.com/r"
+        );
         assert_eq!(
             named_after("Bakery\nWebsite"),
             "Add project: Bakery Website"

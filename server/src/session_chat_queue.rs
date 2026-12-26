@@ -714,7 +714,7 @@ pub fn handle_session_chat_queue_endpoint(
                 &DomainRepository::new(&transaction, server_id),
                 &project_id,
                 &session_id,
-                Some(&text),
+                &text,
             )?;
             let snapshot = read_snapshot(&transaction, &project_id, &session_id)?;
             let mut value = snapshot_value(&snapshot);

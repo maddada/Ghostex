@@ -25,7 +25,7 @@ impl DomainRepository<'_> {
                        CASE WHEN NOT json_valid(runtimeSettingsJson) THEN runtimeSettingsJson
                             WHEN json_type(runtimeSettingsJson) <> 'object' THEN runtimeSettingsJson
                             ELSE (SELECT json_group_object(key, CASE
-                                        WHEN key = 'firstUserMessage' AND type = 'text' THEN json(json_quote(substr(value, 1, 600)))
+                                        WHEN key = 'firstUserMessage' AND type = 'text' THEN json(json_quote(substr(value, 1, 4001)))
                                         ELSE json(runtimeSettingsJson -> fullkey) END)
                                 FROM json_each(runtimeSettingsJson)
                                 WHERE key IN (

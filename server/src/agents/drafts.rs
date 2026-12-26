@@ -258,6 +258,7 @@ default, and a promoted draft keeps these words until its made title arrives
 (`first_prompt_display_title` in provisional_title.rs).
 */
 pub(crate) fn draft_display_title(content: &str) -> Option<String> {
+    let content = clip(content);
     // A Boost pill is how the message is answered, not what it is about (server/src/boosts.rs).
     let content = ghostex_gx_chat_core::extras::boosts::without_boost_links(content);
     // A quote pill is what the message answers; its link would show as raw text.
