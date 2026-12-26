@@ -2,6 +2,8 @@
 //!
 //! CDXC:AgentProviders 2026-10-07 DECISION:
 //! User: the chat's model pill must show the model at once, because "if we don't have the model name showing and show a skeleton, the user will be afraid to hit Enter". Ghostex pins `--model`/`--effort` at create, resume and wake: "we pin based on what the user last selected basically u know? (unless he picks a model just for a session then we don't save that one). Also for cursor u can do last used I think they dont have selecting model for 1 session only." When the agent's own settings file changes outside Ghostex, the next launch is not pinned and the agent's own report becomes the new default. The pin is launch evidence the agent obeys, so the pill names the model the agent runs; nothing is guessed from settings files (CDXC:AgentScreenDetection 2026-10-04), whose values are only compared to see that they changed.
+//! CDXC:AgentProviders 2026-12-26 DECISION:
+//! User (Q3058, GitHub #2640, "Should Hermes start on its own model?"): "Yes". Hermes starts on the model in its own settings (`model.default` in its config.yaml) unless the user chose one in Settings > Agents; Ghostex remembers no last-used model for it. This narrows the 2026-10-07 decision above for Hermes only ([`starts_on_own_default`]).
 //! SEE-ALSO: agents/launch_plan.rs (create), agents/resume_plan.rs (resume and wake), session_chat_codex_picker.rs (a chat pick records the default), session_chat_options/detector.rs (a live report teaches it), session_chat_options/launch_selection.rs (the pill's launch value and labels).
 
 use std::{
@@ -153,14 +155,15 @@ fn sanitize_pin(pin: &mut ModelPin) -> bool {
 
 /// Drops remembered models the agent's CLI refuses, and strips poisoned placeholder labels
 /// (such as `"Default (recommended)"`), so a pin learned before [`launchable_model`] or from an
-/// unresolved ACP alias stops poisoning launches or labels. Answers whether anything changed.
+/// unresolved ACP alias stops poisoning launches or labels. Also drops the default remembered for
+/// Hermes before [`starts_on_own_default`]. Answers whether anything changed.
 fn drop_unlaunchable_pins(file: &mut PinFile) -> bool {
     let defaults = file.defaults.len();
     let sessions = file.sessions.len();
     let coordinators = file.coordinators.len();
     let mut sanitized = false;
     file.defaults.retain(|family, default| {
-        if !launchable_model(family, &default.pin.model) {
+        if starts_on_own_default(family) || !launchable_model(family, &default.pin.model) {
             return false;
         }
         sanitized |= sanitize_pin(&mut default.pin);
@@ -241,6 +244,12 @@ pub(crate) fn set_synced_default(family: &str, pin: Option<&Value>) {
             }
         }
     }
+}
+
+/// Hermes starts on its own configured model, so no default is remembered for it
+/// (CDXC:AgentProviders 2026-12-26 above).
+fn starts_on_own_default(family: &str) -> bool {
+    pin_family(family) == Some("hermes-agent")
 }
 
 /// The agent families whose launch Ghostex pins.
@@ -364,6 +373,7 @@ pub(crate) fn explicit_settings_default_model(
 ///   3. For Codex, the model its own `config.toml` names (`codex_config_default_model`)
 ///   4. Concrete default from the agent's live model list (`preferred_default_model`), except
 ///      OpenCode, whose own default is that model already, so its launch is left alone.
+/// - Hermes takes only the first of these, else `None`: it starts on its own configured model.
 ///
 /// A saved pick (1 and 2) starts on the newest version of its family this computer lists
 /// (agent_model_follow.rs).
@@ -473,7 +483,7 @@ pub(crate) fn launch_default_and_saved_pick(
     }
     // Cursor's `--model` flag rewrites `~/.cursor/cli-config.json` and rejects non-CLI names
     // (CDXC:AgentProviders 2026-11-05), so never force a hard-coded fallback at launch.
-    if matches!(family, "cursor" | "opencode") {
+    if matches!(family, "cursor" | "opencode" | "hermes-agent") {
         return None;
     }
     // Wait until pins are initialized in production so unit tests that don't seed pins keep their
@@ -589,11 +599,20 @@ pub(crate) fn preview_launch_default(
             pin.effort_label,
         ));
     }
-    // 3. Families that don't force `--model` at launch (Cursor, OpenCode): surface their own
+    // 3. Families that don't force `--model` at launch (Cursor, OpenCode, Hermes): surface their own
     //    configured default for instant display without pinning the CLI command.
     if family == "cursor" {
         if let Some((model, effort)) = cursor_config_default_model() {
             return Some(enriched_preview_pin(family, model, effort, None, None));
+        }
+    }
+    if family == "hermes-agent" {
+        if let Some((model, effort)) =
+            crate::session_chat_hermes_status::hermes_config_default(command)
+        {
+            // Hermes' own name for it, as its model picker and status bar show.
+            let label = Some(model.clone());
+            return Some(enriched_preview_pin(family, model, effort, label, None));
         }
     }
     if family == "opencode" {
@@ -623,9 +642,9 @@ fn session_key(project_id: &str, session_id: &str) -> String {
 
 /// The default a new session of this family starts on, or `None` when none is known yet or the
 /// agent's settings file changed since it was learned (that launch runs the agent's own default
-/// and teaches the new one).
+/// and teaches the new one). Always `None` for Hermes, which starts on its own.
 pub(crate) fn launch_default(family: &str) -> Option<ModelPin> {
-    let family = pin_family(family)?;
+    let family = pin_family(family).filter(|family| !starts_on_own_default(family))?;
     let remembered = store().lock().ok()?.file.defaults.get(family).cloned()?;
     (remembered.settings == settings_snapshot(family)
         && launchable_model(family, &remembered.pin.model))
@@ -833,9 +852,10 @@ fn remembered_label(family: &str, pick: impl Fn(&ModelPin) -> Option<String>) ->
         })
 }
 
-/// A chat pick saved as the agent's default.
+/// A chat pick saved as the agent's default. Nothing is kept for Hermes, also not a default an
+/// older Ghostex on another computer syncs here.
 pub(crate) fn record_default(family: &str, pin: ModelPin) {
-    let Some(family) = pin_family(family) else {
+    let Some(family) = pin_family(family).filter(|family| !starts_on_own_default(family)) else {
         return;
     };
     let settings = settings_snapshot(family);
@@ -1236,8 +1256,11 @@ fn session_pin_marker(
 
 /// Claude and Codex learn only from a session started without a pin; a pick in the chat records
 /// its own default. Cursor has no session-only pick, so its last used model is the default:
-/// any session whose report moved away from what it was started on teaches it.
+/// any session whose report moved away from what it was started on teaches it. Hermes never does.
 fn teaches_default(family: &str, marker: Option<&Value>, pin: &ModelPin) -> bool {
+    if starts_on_own_default(family) {
+        return false;
+    }
     let origin = marker
         .and_then(|marker| marker.get("origin"))
         .and_then(Value::as_str);

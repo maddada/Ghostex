@@ -17,12 +17,14 @@ mod opened_by_agent;
 mod presentation;
 mod records;
 mod remote;
+mod seen;
 
 pub(crate) use backfill::*;
 pub(crate) use opened_by_agent::*;
 pub(crate) use presentation::*;
 pub(crate) use records::*;
 pub(crate) use remote::*;
+pub(crate) use seen::*;
 
 use rusqlite::Connection;
 use serde_json::{Map, Value};
