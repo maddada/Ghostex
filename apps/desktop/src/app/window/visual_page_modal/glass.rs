@@ -226,6 +226,10 @@ impl GpuiVisualPageModalWindow {
         let controls_on_left = crate::app::window::round_close_button::close_buttons_on_left();
         let bounds = window.bounds();
         let display_bounds = window.display(cx).map(|display| display.bounds());
+        if self.glass.light != light {
+            // The other appearance's picture can't stay under this one's text.
+            self.glass.cached_source = None;
+        }
         let glass = if !keep
             && crate::app::helpers::window_glass_active()
             && let Some(cached) = self.glass.cached_source.as_ref().filter(|cached| {

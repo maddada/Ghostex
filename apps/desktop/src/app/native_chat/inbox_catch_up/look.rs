@@ -97,8 +97,10 @@ enum Growth {
 #[derive(Default)]
 pub(crate) struct CatchUpLook {
     glass: Option<LivePageGlass>,
-    /// When the picture was last looked at, and the window's size and appearance then.
-    checked: Option<(Instant, gpui::Size<Pixels>, bool)>,
+    /// Whether `glass` was looked at for the light appearance.
+    glass_light: bool,
+    /// When the picture was last looked at, and the window's size then.
+    checked: Option<(Instant, gpui::Size<Pixels>)>,
     watch: Option<gpui::Task<()>>,
     /// Looks again soon, while a new picture is being made.
     #[cfg(not(ghostex_web))]
@@ -357,6 +359,7 @@ pub(crate) trait CardDeck: Sized + 'static {
                 *self.look_mut() = CatchUpLook {
                     // The next run opens on its background at once.
                     glass: look.glass,
+                    glass_light: look.glass_light,
                     #[cfg(ghostex_web)]
                     softened: look.softened,
                     retired: look.still.into_iter().collect(),
@@ -366,14 +369,20 @@ pub(crate) trait CardDeck: Sized + 'static {
             return;
         }
         let size = window.viewport_size();
-        // A theme that went light or dark is looked at at once: its text is drawn over the picture.
+        // A theme that went light or dark is looked at at once, and its own colour stands in until
+        // its picture is there: its text can't be read on the other one's.
         let light = crate::app::helpers::chrome_uses_light_appearance();
-        if self.look().checked.is_some_and(|(at, then, was_light)| {
-            then == size && was_light == light && at.elapsed() < GLASS_CHECK_EVERY
-        }) {
+        if self.look().glass_light != light {
+            self.look_mut().glass_light = light;
+            self.set_catch_up_glass(None, cx);
+        } else if self
+            .look()
+            .checked
+            .is_some_and(|(at, then)| then == size && at.elapsed() < GLASS_CHECK_EVERY)
+        {
             return;
         }
-        self.look_mut().checked = Some((Instant::now(), size, light));
+        self.look_mut().checked = Some((Instant::now(), size));
         self.look_at_catch_up_glass(window, cx);
         if self.look().watch.is_none() {
             self.look_mut().watch = Some(cx.spawn_in(window, async move |this, cx| {
