@@ -451,7 +451,7 @@ pub(super) struct TurnAccumulator {
     pub(super) session_id: String,
     pub(super) project: String,
     pub(super) title: String,
-    fallback_ts: i64,
+    pub(super) fallback_ts: i64,
     pending_text: Option<String>,
     pending_ts: i64,
     pending_interrupted: bool,

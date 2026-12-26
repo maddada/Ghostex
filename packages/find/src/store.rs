@@ -20,7 +20,7 @@ use rusqlite::{
 
 use crate::agent::{Agent, ALL_AGENTS};
 use crate::favorites;
-use crate::scan::added_answers::{self, ReadSoFar};
+use crate::scan::added_answers::{self, Answers, ReadSoFar, Stamp};
 use crate::scan::answers::{
     discover_transcript_sources, extract_answers_from_file, TranscriptSource,
 };
@@ -272,6 +272,19 @@ fn answer_key(answer: &Record) -> u64 {
 
 fn item_key(key: u64) -> String {
     format!("{key:016x}")
+}
+
+/// Whether the store holds the answers of the transcript as it was with this size and time.
+fn file_is_marked(conn: &Connection, path_str: &str, size: u64, mtime_ns: i64) -> bool {
+    conn.query_row(
+        "SELECT size, mtime_ns FROM indexed_files WHERE path = ?1",
+        [path_str],
+        |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
+    )
+    .optional()
+    .ok()
+    .flatten()
+    .is_some_and(|(s, m)| s == size as i64 && m == mtime_ns)
 }
 
 impl SearchStore {
@@ -569,31 +582,24 @@ impl SearchStore {
     }
 
     fn file_is_current(&self, path_str: &str, size: u64, mtime_ns: i64) -> bool {
-        self.conn
-            .query_row(
-                "SELECT size, mtime_ns FROM indexed_files WHERE path = ?1",
-                [path_str],
-                |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
-            )
-            .optional()
-            .ok()
-            .flatten()
-            .is_some_and(|(s, m)| s == size as i64 && m == mtime_ns)
+        file_is_marked(&self.conn, path_str, size, mtime_ns)
     }
 
     fn write_source_answers(&mut self, source: &TranscriptSource, answers: &[Record]) -> usize {
-        self.write_answers(source, answers, &HashSet::new())
+        self.write_answers(source, answers, &HashSet::new(), None)
             .unwrap_or(0)
     }
 
     /// Stores the answers of a transcript: `answers`, and the ones with a key in `stored`, which an
-    /// earlier call wrote. `None`, with nothing written, when one of those is no longer this
-    /// transcript's (another one with the same answer took it, or the store was emptied).
+    /// earlier call wrote and marked with `stored_under`. `None`, with nothing written, when the
+    /// store has another mark now, or one of those is no longer this transcript's (another one with
+    /// the same answer took it, or the store was emptied), and when the store cannot be written.
     fn write_answers(
         &mut self,
         source: &TranscriptSource,
         answers: &[Record],
         stored: &HashSet<u64>,
+        stored_under: Option<Stamp>,
     ) -> Option<usize> {
         let path_str = source.path.to_string_lossy().to_string();
         let now = now_unix();
@@ -616,6 +622,9 @@ impl SearchStore {
         else {
             return None;
         };
+        if stored_under.is_some_and(|(size, time)| !file_is_marked(&tx, &path_str, size, time)) {
+            return None;
+        }
         if new_keys.is_empty() {
             let _ = tx.execute(
                 "DELETE FROM search_items WHERE source_path = ?1 AND kind = 'agent_answer'",
@@ -823,21 +832,27 @@ impl SearchStore {
             mtime_ns,
             mtime_sec,
         };
-        let added =
-            added_answers::take(&self.db_path, path).and_then(|so_far| so_far.added(&source));
-        if let Some(added) = added {
-            let written = self.write_answers(&source, &added.records, &added.so_far.stored);
-            if let Some(written) = written {
-                added_answers::remember(&self.db_path, path, added.stored(answer_key));
-                return written;
-            }
+        let added = added_answers::take(&self.db_path, path)
+            .and_then(|so_far| so_far.added(&source))
+            .and_then(|added| self.store_and_remember(&source, added));
+        if let Some(written) = added {
+            return written;
         }
-        let Some(whole) = ReadSoFar::whole(&source) else {
-            return self.write_source_answers(&source, &extract_answers_from_file(&source));
-        };
-        let written = self.write_source_answers(&source, &whole.records);
-        added_answers::remember(&self.db_path, path, whole.stored(answer_key));
-        written
+        match ReadSoFar::whole(&source) {
+            Some(whole) => self.store_and_remember(&source, whole).unwrap_or(0),
+            None => self.write_source_answers(&source, &extract_answers_from_file(&source)),
+        }
+    }
+
+    fn store_and_remember(&mut self, source: &TranscriptSource, answers: Answers) -> Option<usize> {
+        let written = self.write_answers(
+            source,
+            &answers.records,
+            &answers.so_far.stored,
+            answers.stored_under,
+        )?;
+        added_answers::remember(&self.db_path, &source.path, answers.stored(answer_key));
+        Some(written)
     }
 
     /// Build a safe FTS5 trigram query expression for queries that contain at least one >= 3-char token.

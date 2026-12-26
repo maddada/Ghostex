@@ -1,7 +1,7 @@
 //! The answers of a transcript that grew since it was indexed, from its added rows alone.
 //!
 //! CDXC:PromptSearch 2026-12-27 WHY:
-//! Every finished turn indexes its chat's answers for Find, and that read the whole transcript again for one new answer. Transcripts are tens of megabytes and only their ends stay in the computer's memory, so on a computer with 40 working agents this was a quarter of everything gxserver read from the disk (240 MB a minute, issue #2587). Claude Code and Codex only add rows to a transcript, so the reading goes on where it ended. Anything else (another file at the path, one that did not grow, other bytes before the place, a chat that got another title or folder) reads the whole file again.
+//! Every finished turn indexes its chat's answers for Find, and that read the whole transcript again for one new answer. Transcripts are tens of megabytes and only their ends stay in the computer's memory, so on a computer with 40 working agents this was a quarter of everything gxserver read from the disk (240 MB a minute, issue #2587). Claude Code and Codex only add rows to a transcript, so the reading goes on where it ended. Anything else (another file at the path, one that did not grow, other bytes before the place, a chat that got another title or folder, a transcript something else indexed since) reads the whole file again.
 
 use std::{
     collections::{HashSet, VecDeque},
@@ -24,6 +24,9 @@ const REMEMBERED: usize = 128;
 /// Bytes before the reading place that must still be the same.
 const SEAM_BYTES: usize = 512;
 
+/// The size and time (ns) under which a transcript is marked as indexed.
+pub(crate) type Stamp = (u64, i64);
+
 /// Where the reading of a transcript ended, and what the rows before that place said.
 pub(crate) struct ReadSoFar {
     /// What the caller knew of the chat then: rows take their title and folder from it.
@@ -31,6 +34,9 @@ pub(crate) struct ReadSoFar {
     #[cfg(unix)]
     file: (u64, u64),
     length: u64,
+    /// What the store was marked with for these answers. Another mark means something else stored
+    /// this transcript since (a full catch-up, which names the chat by what the file says).
+    stamp: Stamp,
     /// Where the first row not counted yet starts.
     read_to: u64,
     /// The bytes just before `read_to`.
@@ -47,6 +53,8 @@ pub(crate) struct Answers {
     pub(crate) records: Vec<Record>,
     /// How many of `records` belong to turns that are over.
     over: usize,
+    /// The mark the store must still hold for the answers stored before to count.
+    pub(crate) stored_under: Option<Stamp>,
     pub(crate) so_far: ReadSoFar,
 }
 
@@ -94,6 +102,7 @@ impl ReadSoFar {
             #[cfg(unix)]
             file: file_id(&metadata),
             length: metadata.len(),
+            stamp: (source.size, source.mtime_ns),
             read_to: 0,
             seam: Vec::new(),
             turns: TurnAccumulator::new(source),
@@ -127,9 +136,12 @@ impl ReadSoFar {
             return None;
         }
         self.length = metadata.len();
+        self.turns.fallback_ts = source.mtime_sec;
+        let stamp = std::mem::replace(&mut self.stamp, (source.size, source.mtime_ns));
         let stored_as = std::mem::take(&mut self.stored_as);
         let open_row = self.read_rows(file, row);
-        let answers = self.answers(open_row, row);
+        let mut answers = self.answers(open_row, row);
+        answers.stored_under = Some(stamp);
         // The answers stored before carry these too.
         (answers.so_far.stored_as == stored_as && !answers.so_far.turns.timeless).then_some(answers)
     }
@@ -167,6 +179,7 @@ impl ReadSoFar {
         Answers {
             records: turns.finish(),
             over,
+            stored_under: None,
             so_far: self,
         }
     }
