@@ -98,8 +98,9 @@ pub(super) struct Talk {
     pub(super) due: Option<Instant>,
     /// A click on the countdown: it goes out as soon as its words and its chat are there.
     pub(super) at_once: bool,
-    /// When the words last changed.
+    /// When the last words were spoken, at the latest, and when they appeared here.
     pub(super) changed: Instant,
+    pub(super) written: Instant,
     /// When the microphone last heard something that isn't silence.
     pub(super) loud: Instant,
     /// When the voice went on after the last pause.
@@ -206,8 +207,8 @@ pub(super) struct Pick {
 #[derive(Clone)]
 pub(super) enum Picked {
     One(Target),
-    /// The user has to say which.
-    Ask,
+    /// The user has to say which. The chat the small model would take, by its id.
+    Ask(Option<String>),
 }
 
 pub(super) enum Stage {

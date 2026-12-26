@@ -13,7 +13,7 @@ use gpui::{Context, Task, WeakEntity};
 use image::RgbaImage;
 use serde_json::json;
 
-use super::back;
+use super::back::{self, Shown};
 use super::state::{Outgoing, Pick, Picked, Stage, Talk, Why};
 use crate::GhostexGpuiApp;
 use crate::app::ghostex_capture::{save, send};
@@ -125,7 +125,7 @@ impl GhostexGpuiApp {
             (Some(target), _) => Some(Picked::One(target.clone())),
             (None, [only]) => Some(Picked::One(only.clone())),
             // Only circles: there is nothing to pick by.
-            (None, _) if words.trim().is_empty() => Some(Picked::Ask),
+            (None, _) if words.trim().is_empty() => Some(Picked::Ask(None)),
             _ => None,
         };
         let asking = if answer.is_some() {
@@ -152,6 +152,7 @@ impl GhostexGpuiApp {
                 let answer =
                     gx_rpc_with_timeout(None, "/api/heyGhostexPick", request, PICK_TIMEOUT).await;
                 let picked = answer.ok();
+                let likely = picked.as_ref().and_then(|answer| answer["guess"].as_str());
                 let picked = picked.as_ref().and_then(|answer| answer["pick"].as_str());
                 let _ = this.update(cx, |app, cx| {
                     if let Some(talk) = app.hey_ghostex.talk.as_mut()
@@ -161,7 +162,7 @@ impl GhostexGpuiApp {
                             .and_then(|id| talk.targets.iter().find(|target| target.id == id));
                         pick.answer = Some(match picked {
                             Some(target) => Picked::One(target.clone()),
-                            None => Picked::Ask,
+                            None => Picked::Ask(likely.map(str::to_string)),
                         });
                     }
                     app.go_on_with_hey_ghostex(cx);
@@ -206,12 +207,16 @@ impl GhostexGpuiApp {
                 cx,
             );
         }
-        let request = Request::new(&said, talk);
         // Asked already with the words as they were spoken; a name that only the final words have counts.
         let named = guess::guess(&said, &talk.targets, &talk.used, None)
             .filter(|guess| guess.sure)
             .and_then(|guess| talk.targets.get(guess.index).cloned());
         let asked = talk.pick.is_some();
+        let words = match &named {
+            Some(target) => words::without_address(&said, target, talk.circles.is_empty()),
+            None => &said,
+        };
+        let request = Request::new(words, talk);
         match (named, asked) {
             (None, true) => {}
             (Some(target), true) => {
@@ -277,10 +282,10 @@ impl GhostexGpuiApp {
         // The words name no chat, and the small model hasn't answered yet: nobody waits for it, since
         // the list is there with the best guess picked.
         let picked = talk.pick.as_ref().and_then(|pick| pick.answer.clone());
-        let picked = picked.unwrap_or(Picked::Ask);
+        let picked = picked.unwrap_or(Picked::Ask(None));
         match picked {
             Picked::One(target) => self.send_hey_ghostex_to(target, message, cx),
-            Picked::Ask => self.ask_where_hey_ghostex_goes(message, Why::Unsure, cx),
+            Picked::Ask(_) => self.ask_where_hey_ghostex_goes(message, Why::Unsure, cx),
         }
     }
 
@@ -343,9 +348,16 @@ impl GhostexGpuiApp {
             // Picked from the list.
             None => now + talk.wait,
         };
+        if talk.shown.is_none() {
+            let previews = talk.circles.iter();
+            talk.shown = Some(Shown {
+                text: message.text.clone(),
+                pictures: previews
+                    .map(|circle| (circle.number, circle.preview.clone()))
+                    .collect(),
+            });
+        }
         talk.stage = Stage::Going { message, at };
-        // Another width: the window is opened anew at its place.
-        talk.window.close(cx);
         // "Change", or another chat's name.
         self.listen_for_hey_ghostex_choice();
         self.show_hey_ghostex_tab(cx);
@@ -451,6 +463,7 @@ impl GhostexGpuiApp {
                     run: Some(Rc::new(move |cx| {
                         let _ = app.update(cx, |app, cx| {
                             app.move_hey_ghostex(message.clone(), cx);
+                            app.give_hey_ghostex_keyboard(cx);
                         });
                     })),
                 }))),

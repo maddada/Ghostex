@@ -40,13 +40,13 @@ type Act = fn(&mut GhostexGpuiApp, &mut Context<GhostexGpuiApp>);
 
 pub(super) fn width(stage: &Stage) -> f32 {
     match stage {
-        Stage::Talking | Stage::Finishing { .. } | Stage::Choosing { .. } => WIDE,
-        // Room for a long name.
-        Stage::Going { message, .. }
-        | Stage::Moving { message, .. }
-        | Stage::Failed { message, .. } => {
-            (300.0 + 7.5 * message.title.chars().count() as f32).clamp(SLIM, WIDE)
-        }
+        // CDXC:HeyGhostex 2026-12-26 WHY: one width from the first word to the last second, in one window. A narrower card for "Going to" needed a window of its own, and between the two the card was gone for a moment.
+        Stage::Talking
+        | Stage::Finishing { .. }
+        | Stage::Choosing { .. }
+        | Stage::Going { .. }
+        | Stage::Moving { .. }
+        | Stage::Failed { .. } => WIDE,
         Stage::Leaving { was, .. } => width(was),
         Stage::Note { .. } => SLIM,
     }
@@ -301,7 +301,7 @@ impl Card<'_> {
                 self.title("Sending to", &masked_string(target.title.clone()))
             }
             // The list comes next.
-            Some(Picked::Ask) => self.title("Then you pick a chat", ""),
+            Some(Picked::Ask(_)) => self.title("Then you pick a chat", ""),
             None => self.title("Sending", ""),
         };
         self.foot()
@@ -426,16 +426,23 @@ impl Card<'_> {
             Stage::Going { message, at } => {
                 let left = at.saturating_duration_since(Instant::now());
                 let countdown = self.countdown(left, talk.wait);
+                let words = talk.shown.as_ref();
+                // The words stay as they were: only the row below them changes.
                 div()
-                    .child(self.chat(talk, countdown, "Going to", message))
+                    .children(words.map(|shown| self.said_so(&shown.text, &shown.pictures)))
                     .child(
                         self.foot()
                             .gap(px(8.0))
-                            .justify_end()
+                            .child(
+                                self.chat(talk, countdown, "Going to", message)
+                                    .flex_1()
+                                    .min_w_0(),
+                            )
                             // CDXC:HeyGhostex 2026-12-26 DECISION: User: "the word is not undo. You need another word, not undo, when I'm at the stage of it's already at the stage of sending it." Nothing was sent yet, so this is Change; "undo" is for a message a chat has.
                             .child(
                                 self.button("hey-ghostex-change", "Change", false, |app, cx| {
-                                    app.undo_hey_ghostex(cx)
+                                    app.undo_hey_ghostex(cx);
+                                    app.give_hey_ghostex_keyboard(cx)
                                 }),
                             )
                             .child(self.button("hey-ghostex-now", "Send now", true, |app, cx| {
@@ -471,7 +478,10 @@ impl Card<'_> {
                             "hey-ghostex-other",
                             "Another chat",
                             false,
-                            |app, cx| app.undo_hey_ghostex(cx),
+                            |app, cx| {
+                                app.undo_hey_ghostex(cx);
+                                app.give_hey_ghostex_keyboard(cx)
+                            },
                         ))
                         .child(
                             self.button("hey-ghostex-again", "Try again", true, |app, cx| {

@@ -196,6 +196,74 @@ pub fn ending_with(text: &str, alone: bool) -> Ending<'_> {
     }
 }
 
+/// `text` without a sentence that only says to send it to `target` ("Send this to Ghostex PM."): the
+/// chat that gets it doesn't need to read that. Its last sentence, and with `lead` its first one. In
+/// doubt it stays, and so does a text that is nothing else.
+pub fn without_address<'a>(text: &'a str, target: &Target, lead: bool) -> &'a str {
+    const ENDS: [char; 5] = ['.', '!', '?', '\u{2026}', '\n'];
+    let text = text.trim();
+    let body = text.trim_end_matches(ENDS);
+    if let Some(end) = body.rfind(ENDS) {
+        let last = body[end..].trim_start_matches(ENDS);
+        if only_addresses(last, target) {
+            return body[..body.len() - last.len()].trim();
+        }
+    }
+    if let Some(end) = body.find(ENDS).filter(|_| lead) {
+        let rest = text[end..].trim_start_matches(ENDS).trim_start();
+        if !rest.is_empty() && only_addresses(&body[..end], target) {
+            return rest;
+        }
+    }
+    text
+}
+
+/// "Please send this to the …", and then `target`'s name and nothing more.
+fn only_addresses(sentence: &str, target: &Target) -> bool {
+    const FIRST: [&str; 8] = ["please", "so", "and", "ok", "okay", "uh", "um", "just"];
+    const BETWEEN: [&str; 6] = ["the", "uh", "um", "please", "thanks", "now"];
+    let said: Vec<String> = heard(sentence, false)
+        .into_iter()
+        .map(|word| word.letters)
+        .collect();
+    let mut said = said
+        .iter()
+        .map(String::as_str)
+        .skip_while(|word| FIRST.contains(word))
+        .peekable();
+    if !matches!(said.next(), Some("send" | "sent" | "forward")) {
+        return false;
+    }
+    if matches!(said.peek(), Some(&("this" | "it" | "that" | "these"))) {
+        said.next();
+    }
+    if said.next() != Some("to") {
+        return false;
+    }
+    let name: Vec<&str> = said.filter(|word| !BETWEEN.contains(word)).collect();
+    let core = |words: &[&str]| -> String {
+        let core = words.iter().filter(|word| !FILLER.contains(word));
+        core.copied().collect()
+    };
+    let same = |said: &str, name: &str| {
+        let (heard, sounded) = (sounds(said), sounds(name));
+        !said.is_empty()
+            && (said == name
+                || sounded.len() >= LEAST_SOUNDS
+                    && distance(&heard, &sounded) <= usize::from(sounded.len() > 6))
+    };
+    let whole = name.concat();
+    let led = format!("{} pm", target.project);
+    let mut names = [&target.title, &target.project, &led]
+        .into_iter()
+        .chain(&target.workers);
+    names.any(|title| {
+        let title = letters(title);
+        let title: Vec<&str> = title.iter().map(String::as_str).collect();
+        same(&whole, &title.concat()) || same(&core(&name), &core(&title))
+    })
+}
+
 /// Whether `text` says yes to the chat that is picked, and nothing else.
 ///
 /// CDXC:HeyGhostex 2026-12-26 DECISION: User: "if I see it's the correct one, I just say send it and it will send it to the correct one automatically".

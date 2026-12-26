@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 
 use super::chats::MOST_LISTED;
 use super::floating::Redraw;
-use super::state::{Last, Outgoing, Stage, Why};
+use super::state::{Last, Outgoing, Picked, Stage, Why};
 use super::{card, flow, picture};
 use crate::GhostexGpuiApp;
 use crate::app::ghostex_capture::platform;
@@ -248,17 +248,31 @@ impl GhostexGpuiApp {
         why: Why,
         cx: &mut Context<Self>,
     ) {
+        // The card stays where it is and only shows something else.
+        let (window, on_screen, likely) = match self.hey_ghostex.talk.as_mut() {
+            Some(talk) => (
+                std::mem::take(&mut talk.window),
+                talk.on_screen.take(),
+                match talk.pick.take().and_then(|pick| pick.answer) {
+                    Some(Picked::Ask(likely)) => likely,
+                    _ => None,
+                },
+            ),
+            None => Default::default(),
+        };
         self.end_hey_ghostex_talk(cx);
         self.start_hey_ghostex_stage(Stage::Finishing { message: None }, String::new(), cx);
         let Some(talk) = self.hey_ghostex.talk.as_mut() else {
             return;
         };
+        talk.window = window;
+        talk.on_screen = on_screen.or(talk.on_screen.take());
         let began = talk.began;
         let had_it = match &why {
             Why::Moving(from) => Some(from.target.clone()),
             _ => None,
         };
-        let (targets, used): (Vec<_>, Vec<_>) = talk
+        let (mut targets, used): (Vec<_>, Vec<_>) = talk
             .targets
             .iter()
             .cloned()
@@ -273,13 +287,17 @@ impl GhostexGpuiApp {
                 cx,
             );
         }
-        let guess = guess::guess(&message.text, &targets, &used, talk.on_screen.as_deref());
+        // What the words are about, when the small model said so in time; nobody waits for it.
+        let hint = likely.as_deref().or(talk.on_screen.as_deref());
+        let guess = guess::guess(&message.text, &targets, &used, hint);
         // Change: it was the wrong one, so another one is picked.
         let picked = guess
             .map(|guess| guess.index)
             .filter(|index| targets[*index].id != message.target)
             .or_else(|| targets.iter().position(|other| other.id != message.target))
             .unwrap_or(0);
+        // On top, where it can't be missed.
+        targets[..=picked].rotate_right(1);
         let (text, pictures) = (message.text.clone(), message.pictures.clone());
         talk.shown = Some(Shown {
             text,
@@ -287,7 +305,7 @@ impl GhostexGpuiApp {
         });
         talk.stage = Stage::Choosing {
             targets,
-            picked,
+            picked: 0,
             message,
             since: Instant::now(),
             why,

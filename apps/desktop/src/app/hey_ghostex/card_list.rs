@@ -31,9 +31,9 @@ impl Card<'_> {
         let how = if talk.recording.is_some() {
             "Say \u{201c}send it\u{201d}, a name or a number"
         } else {
-            "Click one"
+            "Click one, or Enter for the first"
         };
-        let shown = talk.shown.as_ref().filter(|_| !matches!(why, Why::Unsure));
+        let shown = talk.shown.as_ref();
         let head = match shown {
             None => self.row().child(app_icon(30.0)).child(
                 div()
@@ -51,7 +51,11 @@ impl Card<'_> {
                     masked_string(from.title.clone())
                 ),
                 Why::Back => "Nothing was sent. Send it to:".to_string(),
-                Why::Unsure | Why::Again => "Send it to:".to_string(),
+                Why::Unsure => {
+                    let title = targets.get(picked).map(|target| target.title.clone());
+                    format!("Send it to {}?", masked_string(title.unwrap_or_default()))
+                }
+                Why::Again => "Send it to:".to_string(),
             };
             self.row()
                 .mt(px(10.0))
@@ -77,6 +81,7 @@ impl Card<'_> {
                     .mx(px(-8.0))
                     .max_h(px(LIST_HEIGHT))
                     .overflow_y_scroll()
+                    .track_scroll(&talk.window.rows)
                     .children(rows),
             )
     }
@@ -145,6 +150,16 @@ impl Card<'_> {
                 .child(self.detail(&masked_string(place.to_string())).truncate()),
         )
         .children(look.and_then(|look| self.computer(look)))
+        .when(picked, |row| {
+            row.child(
+                div()
+                    .flex_none()
+                    .text_size(px(12.0))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(self.c.strong)
+                    .child("Send it"),
+            )
+        })
         .into_any_element()
     }
 
