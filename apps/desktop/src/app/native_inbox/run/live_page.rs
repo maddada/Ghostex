@@ -14,7 +14,7 @@ use gpui::{
 use gpui_component::v_flex;
 use serde_json::{Value, json};
 
-use super::pages_ahead::{PageOf, PagesAhead, SAVES};
+use super::pages_ahead::{PageOf, PagesAhead, SENDS};
 use crate::app::element::CefSurface;
 use crate::app::helpers::{GpuiRemoteProjectReference, cef_parent_native_view};
 use crate::app::native_chat::card_deck::{CardDeck as _, PageBehind};
@@ -58,7 +58,7 @@ pub(super) struct Shown {
 
 impl Shown {
     fn may_send(&self) -> bool {
-        self.reached && self.left.is_none_or(|left| left.elapsed() < SAVES)
+        self.reached && self.left.is_none_or(|left| left.elapsed() < SENDS)
     }
 }
 

@@ -996,7 +996,7 @@ impl CefBrowser {
             }
             self.last_visible.set(Some(visible));
             note_page_view_on_screen(self.identifier(), visible);
-            if visible {
+            if visible && !self.is_waiting() {
                 release_held_download(view_key);
             }
             drop(browser);
@@ -1010,7 +1010,7 @@ impl CefBrowser {
         platform::set_native_view_visible(native_view, visible && !self.covered.get());
         self.last_visible.set(Some(visible));
         note_page_view_on_screen(self.identifier(), visible && !self.covered.get());
-        if visible {
+        if visible && !self.is_waiting() {
             release_held_download(native_view);
         }
         drop(browser);

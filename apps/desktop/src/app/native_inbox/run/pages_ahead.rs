@@ -38,8 +38,12 @@ const AFTER: Duration = Duration::from_millis(250);
 const SLOW: Duration = Duration::from_millis(1500);
 const GIVEN_UP: Duration = Duration::from_secs(10);
 const LEFT_OUT: Duration = Duration::from_secs(5 * 60);
-/// A page that left the screen has this long to save what was typed on it before it is closed.
-pub(super) const SAVES: Duration = Duration::from_secs(2);
+/// A page that left the screen has this long to save what was typed on it before it is closed to
+/// make room.
+const SAVES: Duration = Duration::from_secs(2);
+/// With no page that takes its place it has this long: an answer with pictures is still on its way
+/// for a while after the reader sent it and went on. After that it can send nothing.
+pub(super) const SENDS: Duration = Duration::from_secs(30);
 /// The pages are closed once Ghostex was not in front for this many minutes.
 const IDLE_MINUTES: u32 = 10;
 
@@ -372,7 +376,7 @@ impl InboxPage {
         }
         ahead
             .last
-            .take_if(|page| !page.shows && page.left.elapsed() >= SAVES);
+            .take_if(|page| !page.shows && page.left.elapsed() >= SENDS);
     }
 
     /// The first of the next pages that is not open yet, when there is a reason to open it now.
@@ -514,7 +518,7 @@ impl InboxPage {
             came = Some((last.view, None, true));
         } else if live.view.surface.is_none() {
             // Not a page that was expected: the browser of the one before loads it.
-            if let Some(last) = (live.ahead.last).take_if(|last| last.left.elapsed() >= SAVES) {
+            if let Some(last) = (live.ahead.last).take_if(|last| last.left.elapsed() >= SENDS) {
                 let _ = live.change_view(last.view, cx);
             }
         }
