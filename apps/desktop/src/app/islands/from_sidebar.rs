@@ -92,7 +92,9 @@ impl GhostexGpuiApp {
                 if window.window_handle().window_id() != here || event.keystroke.key != "escape" {
                     return;
                 }
-                let left = stage_too.update(cx, |stage, cx| stage.row_left(window, cx));
+                let left = stage_too.update(cx, |stage, cx| {
+                    stage.row_left(window, cx) && stage.use_escape(cx)
+                });
                 if left.unwrap_or(false) {
                     cx.stop_active_drag(window);
                     cx.stop_propagation();
