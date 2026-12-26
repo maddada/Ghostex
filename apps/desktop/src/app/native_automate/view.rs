@@ -51,10 +51,10 @@ impl AutomateTab {
 /// window in the app modals' palette.
 #[derive(Clone)]
 pub(crate) struct AutomateHostInfo {
-    #[cfg(target_os = "linux")]
+    #[cfg(not(target_os = "macos"))]
     pub(crate) window: gpui::AnyWindowHandle,
-    /// The main window's root view, which the dialog attaches to as an AppKit child window.
-    #[cfg(target_os = "macos")]
+    /// The main window's root view, which the dialog attaches to as an AppKit child window, or its
+    /// native handle elsewhere.
     pub(crate) main_window_native_view: *mut std::ffi::c_void,
     pub(crate) main_window_bounds: Bounds<Pixels>,
     pub(crate) display_id: Option<gpui::DisplayId>,

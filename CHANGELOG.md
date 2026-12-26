@@ -29,6 +29,8 @@
 - **A commit message you typed stays with its project** when Changes turns to another one.
 - **Dev servers opens the right computer in Ghostex Flow.** A site of another computer could open as this computer's own localhost, and so could a new window of such a page or a visit from History. Opening a site from the panel no longer quits Ghostex; that also happened in Ghostex Classic with Draw web pages in the window on.
 - **Closing a chat in the Resources panel works in Ghostex Flow.** Nothing happened before, also in Ghostex Classic with Draw web pages in the window on.
+- **A new chat says where it starts, in Ghostex Flow too.** The bar above its box shows the project, the folder or worktree and the branch at the left, and the computer at the right. Click one to change it. In Ghostex Flow it showed only the computer. When there is little room, the computer and the folder become icons instead of cut-off words.
+- **A new chat you send to another project in Ghostex Flow** goes to that project's strip and stays open.
 - **Ghostex Flow's pill names the project.** Above the chat box it shows the computer and the project the chat works in, or its worktree.
 - **Hiding a project or a group closes nothing in Ghostex Flow.** What you have open of it keeps its strip.
 - **Project icons look nicer, and you can pick your own.** A project without a logo shows its first letter on clear glass. Ghostex now also finds the icons of Mac, iPhone, Tauri, Electron and Expo apps. **Edit Project** in a project's menu takes the place of Rename Project: change the name, and pick a letter, one of 59 icons or your own picture. It shows on every computer and the phone.

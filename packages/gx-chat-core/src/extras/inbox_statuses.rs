@@ -426,6 +426,33 @@ pub(super) fn status_action(label: &str, url: &str) -> Value {
     })
 }
 
+/// A note's words for the user, and those for agents only (`detailsBody`, the ⋯ menu's For agents).
+///
+/// CDXC:Inbox 2026-12-26 DECISION:
+/// User, of a card whose day-by-day answer was folded under Details: "in this card here … the
+/// details are pretty useful and they should have been not under details which is hidden, they
+/// should have been directly in the card when I open it", while mostly "I just see some technical
+/// jargon and like IDs". On the options page they picked: no Details button, links and numbers in
+/// the three dots under For agents, and all of a long text on the card, which scrolls. Only what
+/// gxserver writes on a finished work item (kind `done`: links, work number, where it landed, the
+/// agent's `--note`) is for agents; `details` of any other kind was written for the user.
+/// Supersedes the 2026-12-10 "everything else inside collapsed Details" (Q1089).
+/// SEE-ALSO: server/src/session_needs_you/api.rs (joins them when an agent sends both),
+/// server/src/coordinators/done_guard.rs.
+fn words_of<'a>(
+    kind: &str,
+    detail: &'a str,
+    details: &'a str,
+) -> (std::borrow::Cow<'a, str>, &'a str) {
+    if kind == "done" || details.trim().is_empty() {
+        return (detail.into(), details);
+    }
+    if detail.trim().is_empty() {
+        return (details.into(), "");
+    }
+    (format!("{detail}\n\n{details}").into(), "")
+}
+
 /// The to-do style statuses: the unread ones as Statuses rows, in a to-do's shape (its row and
 /// floating card: title, Markdown details, Seen in place of Done, and its Reply), and the ones seen
 /// within Recent's day as Recent rows with their read-only view.
@@ -443,10 +470,12 @@ pub fn note_rows(
         }
         let sent_at = super::work_cards::at_ms(text(&note, "sentAt")).unwrap_or(now_ms);
         let title = text(&note, "title");
-        let detail = text(&note, "detail");
+        let raw_kind = text(&note, "kind");
+        let (detail, for_agents) =
+            words_of(raw_kind, text(&note, "detail"), text(&note, "details"));
         let availability = text(&note, "availability");
-        let details_raw = text(&note, "details");
-        let details_body = crate::transcript::native_markdown::ask_markdown(details_raw);
+        let body = crate::transcript::native_markdown::ask_markdown(&detail);
+        let details_body = crate::transcript::native_markdown::ask_markdown(for_agents);
         let status_action = note
             .get("action")
             .and_then(Value::as_object)
@@ -503,7 +532,7 @@ pub fn note_rows(
                     "outcome": answer,
                     "age": crate::transcript::message_time::age_label(now_ms, at),
                     "at": at,
-                    "body": crate::transcript::native_markdown::ask_markdown(detail),
+                    "body": body,
                     "availability": availability,
                     "detailsBody": details_body,
                     "statusAction": status_action,
@@ -571,11 +600,11 @@ pub fn note_rows(
             "statusId": id,
             "title": title,
             "titleRuns": crate::questions::form_links::word_runs(title),
-            "body": crate::transcript::native_markdown::ask_markdown(detail),
+            "body": body,
             "availability": availability,
             "detailsBody": details_body,
             "statusAction": status_action,
-            "hasDetail": !detail.trim().is_empty() || !availability.is_empty() || !details_raw.trim().is_empty(),
+            "hasDetail": !detail.trim().is_empty() || !availability.is_empty() || !for_agents.trim().is_empty(),
             "detail": [],
             // A suggestion's row draws its word and title only; its card says who sent it (`foundBy`).
             "thread": text(&note, "thread"),
@@ -967,7 +996,7 @@ fn note_action_page_id(row: &Value) -> Option<String> {
 }
 
 /// Demotes a superseded/duplicate unread Done status note row into a read-only Recent row so the
-/// user can still inspect its Details without seeing a second unread Finished card.
+/// user can still read it without seeing a second unread Finished card.
 fn settled_note_recent_row(at: i64, row: &Value, now_ms: i64) -> Value {
     let key = text(row, "key");
     let status_id = text(row, "statusId");

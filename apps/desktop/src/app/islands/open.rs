@@ -383,6 +383,8 @@ impl GhostexGpuiApp {
         self.host_island_chat(chat.id, &session, view, cx);
         self.refresh_session_chat_runtime_endpoints(false, cx);
         self.island_is_now(island, chat, session, cx);
+        // It belongs to the strip of its new project, and the view goes along.
+        self.islands_follow_lanes(cx);
     }
 
     /// The session of an island is `session` now, in another project or on another computer. The

@@ -20,7 +20,7 @@ impl GhostexGpuiApp {
         else {
             return;
         };
-        let palette = self.gpui_native_modal_palette();
+        let palette = self.gpui_native_dialog_palette();
         let host = self.native_app_modal_host(cx, |app, command, cx| {
             app.handle_gpui_markdown_table_modal_command(command, cx);
         });
