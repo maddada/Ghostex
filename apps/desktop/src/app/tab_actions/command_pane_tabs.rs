@@ -5,8 +5,14 @@ use gpui::Window;
 
 use crate::app::actions::*;
 use crate::app::consts::*;
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::model::command_pane_geometry::*;
+use crate::app::model::command_pane_ids::*;
+use crate::app::model::command_pane_tab_chrome::*;
+use crate::app::model::focus_close_targets::*;
+use crate::app::model::terminal_mount_slots::*;
+use crate::app::model::terminal_surface_lifecycle::*;
+use crate::shared_settings;
 
 impl GhostexGpuiApp {
     pub(crate) fn select_command_pane_tab(

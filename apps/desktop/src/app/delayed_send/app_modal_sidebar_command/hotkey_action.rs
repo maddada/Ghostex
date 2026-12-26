@@ -2,8 +2,14 @@
 
 use gpui::Window;
 
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::hotkeys::*;
+use crate::app::model::app_modal_kind::*;
+use crate::app::model::focus_and_keyboard::*;
+use crate::app::model::focus_close_targets::*;
+use crate::app::model::hotkeys_and_palette::*;
+use crate::navigation_history;
+use crate::notification_feed;
 
 impl GhostexGpuiApp {
     pub(super) fn handle_gpui_app_modal_hotkey_action_command(

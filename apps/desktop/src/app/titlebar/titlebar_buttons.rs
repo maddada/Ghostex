@@ -13,9 +13,11 @@
 // Cluster: titlebar menus, popups, actions, and titlebar render_* builders
 
 use crate::app::consts::*;
-use crate::app::helpers::*;
-use crate::app::window::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::agents_hub::open_targets::*;
+use crate::app::helpers::titlebar::tooltips_and_popup_geometry::*;
+use crate::app::view_scopes::*;
+use crate::app::window::titlebar_panels::*;
 
 impl GhostexGpuiApp {
     pub(crate) fn titlebar_open_targets_popup_content_height(&self) -> f32 {

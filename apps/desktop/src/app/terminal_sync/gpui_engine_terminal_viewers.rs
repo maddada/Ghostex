@@ -1,4 +1,17 @@
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::manage_docs::terminal_host_shims::*;
+use crate::app::helpers::project::terminal_state_types::*;
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
+use crate::app::model::command_pane_ids::*;
+use crate::app::model::runtime_state::*;
+use crate::app::model::terminal_session_state::*;
+use crate::prelude::*;
+use crate::shared_settings;
+use crate::support_logs::*;
+use crate::terminal_chat_claim;
+use crate::terminal_element;
+use crate::terminal_gpui_engine;
+use crate::terminal_model;
 
 pub(crate) type GpuiTerminalViewerOwner = (
     Option<String>,

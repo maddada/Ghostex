@@ -1,4 +1,4 @@
-//! Pairing v2 (GitHub #495, 11.0.1): device keys, a Pending step and three matching words.
+//! Pairing v2 (GitHub #495, 11.0.1): device keys, a Pending step and a matching PIN (three words with a Ghostex older than 13.7.0).
 //!
 //! A phone that scans the computer's Show QR sheet sends its own public device key with the
 //! one-time nonce from the QR. gxserver keeps it Pending and shows three words on the computer

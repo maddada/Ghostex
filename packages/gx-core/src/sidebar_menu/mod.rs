@@ -46,7 +46,7 @@ mod text;
 mod workspace;
 
 pub use agent_choice::{
-    AgentChoicePlace, AgentChoiceScope, AgentChoices, AGENT_CHOICES_STORAGE_KEY,
+    starts_by_itself, AgentChoicePlace, AgentChoiceScope, AgentChoices, AGENT_CHOICES_STORAGE_KEY,
     AGENT_CHOICE_SCOPE_SETTING_KEY,
 };
 pub use agent_logos::{agent_logo_color, agent_logo_icons, agent_logo_svg, colored_agent_logo};

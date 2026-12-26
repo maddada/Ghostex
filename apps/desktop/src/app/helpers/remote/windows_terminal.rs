@@ -1,6 +1,8 @@
 //! Windows-local terminal launch programs for remote SSH sessions.
 
-use crate::app::helpers::*;
+use crate::app::helpers::remote::ssh_process::*;
+use crate::app::helpers::remote::windows::*;
+use crate::prelude::*;
 
 fn windows_process_argument(argument: &str) -> String {
     let mut quoted = String::from("\"");

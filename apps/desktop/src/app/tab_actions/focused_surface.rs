@@ -2,8 +2,14 @@
 
 use gpui::Window;
 
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::model::command_pane::state::*;
+use crate::app::model::command_pane_ids::*;
+use crate::app::model::focus_and_keyboard::*;
+use crate::app::model::focus_close_targets::*;
+use crate::app::model::titlebar_mode::*;
+use crate::app::model::workspace_tree::*;
+use crate::prelude::*;
 
 impl GhostexGpuiApp {
     pub(crate) fn focus_command_pane(&mut self, cx: &mut gpui::Context<Self>) {

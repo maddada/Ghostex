@@ -1,4 +1,5 @@
-use crate::*;
+use crate::app::model::terminal_session_state::*;
+use crate::app::model::workspace_tree::*;
 
 #[derive(Clone)]
 pub(crate) struct WorkspaceModel {

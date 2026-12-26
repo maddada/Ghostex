@@ -14,10 +14,15 @@ use gpui::Styled as _;
 use gpui::Window;
 use gpui::div;
 
-use crate::app::model::*;
+use crate::app::core::*;
+use crate::app::model::browser_tabs::types::*;
+use crate::app::model::drag_transfer::*;
+use crate::app::model::titlebar_mode::*;
+use crate::app::model::view_tabs::*;
 use crate::app::render::view_instance_tabs::{ViewInstance, ViewInstanceRow, ViewInstanceTab};
 use crate::app::render::view_tab_strip_browser_tabs::{BrowserPageTabParts, ViewStripBrowserTab};
-use crate::*;
+use crate::app::window::space_editor_modal::*;
+use crate::prelude::*;
 
 impl GhostexGpuiApp {
     /// The pages in the row's order: the strip's one stored order, so turning the setting off puts

@@ -9,8 +9,13 @@ use std::time::Duration;
 use ghostex_gx_chat_core::session::computer::SessionComputer;
 use serde_json::Value;
 
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::remote::config::*;
+use crate::app::helpers::remote::tunnel_and_auth::*;
+use crate::app::helpers::remote::tunnel_liveness::*;
+use crate::app::helpers::remote::types::*;
+use crate::app::helpers::remote::websocket_presentation::*;
+use crate::shared_settings;
 
 /// How long the check a chat asks for waits for the machine's gxserver to answer.
 const CHECK_TIMEOUT: Duration = Duration::from_secs(4);

@@ -1,7 +1,8 @@
 //! Dialog confirms: remote machines, Add Project, missing project folders, session notes, Spaces, custom session tags, agent hook launch, project removal, worktree, Git commit and transcript export dialogs, pinned prompts, Rename, Delayed Send and Close After Done.
 
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::remote::sidebar_bridge::request_allowlist::*;
+use crate::app::helpers::sidebar::env_and_bridge::*;
 
 impl GhostexGpuiApp {
     pub(super) fn handle_gpui_app_modal_dialog_command(

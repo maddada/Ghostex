@@ -1,5 +1,10 @@
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::element::cef_surface::*;
+use crate::app::helpers::titlebar::urls_and_sessions::*;
+use crate::app::model::browser_tabs::types::*;
+use crate::app::model::focus_and_keyboard::*;
+use crate::cef;
+use crate::prelude::*;
 
 impl GhostexGpuiApp {
     /// CDXC:FocusRouting 2026-09-16 WHY:

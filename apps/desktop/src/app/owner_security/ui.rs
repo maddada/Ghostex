@@ -922,7 +922,7 @@ impl GhostexGpuiApp {
                     this.renew_connected_computers(true, cx);
                 }
                 if let Err(Decided::Moved(newer)) = outcome {
-                    // The newer request's words may differ (a phone's new three words): its card
+                    // The newer request's words may differ (a phone's new PIN): its card
                     // shows to be read and approved, never approved for the user.
                     this.remove_gpui_app_toast(&card, cx);
                     this.owner_security_show_card(machine_id.clone(), newer, cx);

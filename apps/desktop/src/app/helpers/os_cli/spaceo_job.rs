@@ -1,7 +1,11 @@
 //! The SpaceO install, update, reinstall or uninstall job the desktop app runs in the background
 //! (install_job.rs runs it), what each button runs, and the step that finishes an install.
 
-use crate::app::helpers::*;
+use crate::app::helpers::os_cli::install_job::*;
+use crate::app::helpers::os_cli::setup_failure::*;
+use crate::app::helpers::os_cli::spaceo_status::*;
+use crate::app::helpers::os_cli::tool_permissions::*;
+use crate::prelude::*;
 
 pub(crate) static SPACEO_JOB: GpuiInstallJob = GpuiInstallJob::new("SpaceO");
 

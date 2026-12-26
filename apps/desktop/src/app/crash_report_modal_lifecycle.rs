@@ -1,9 +1,11 @@
 //! When the crash window opens and what its buttons do: once per launch, from the lead window, a
 //! moment after it shows, when the last run crashed (crash_report/, CDXC:CrashReports
 //! 2026-11-17 DECISION there). Send report posts through gxserver (`crash_report::send_report`).
-use crate::app::window::*;
+use crate::app::core::*;
+use crate::app::model::app_modal_kind::*;
+use crate::app::window::crash_report_modal::*;
 use crate::crash_report::{CrashReport, PendingCrash, SystemFacts};
-use crate::*;
+use crate::prelude::*;
 use std::rc::Rc;
 use std::time::Duration;
 

@@ -9,9 +9,27 @@ use std::path::PathBuf;
 use anyhow::Result;
 use gpui::ClipboardItem;
 
-use crate::app::helpers::*;
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::agents_hub::open_targets::*;
+use crate::app::helpers::board_gxserver::project_board_images::*;
+use crate::app::helpers::manage_docs::files_bridge::*;
+use crate::app::helpers::manage_docs::terminal_host_shims::*;
+use crate::app::helpers::os_cli::notifications::*;
+use crate::app::helpers::os_cli::open_target::*;
+use crate::app::helpers::project::colors::*;
+use crate::app::helpers::project::terminal_state_types::*;
+use crate::app::helpers::remote::config::*;
+use crate::app::helpers::remote::ssh_exec::*;
+use crate::app::helpers::remote::windows::*;
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
+use crate::app::model::focus_and_keyboard::*;
+use crate::app::model::runtime_state::*;
+use crate::app::model::terminal_clipboard::*;
+use crate::app::model::terminal_session_state::*;
+use crate::app::window::agent_update_password_modal::*;
+use crate::prelude::*;
+use crate::shared_settings;
+use crate::terminal_gpui_engine;
 
 /// How long a terminal attached for words it could not take yet stays attached out of sight.
 const KEPT_FOR_NEXT_PRESS: std::time::Duration = std::time::Duration::from_secs(60);

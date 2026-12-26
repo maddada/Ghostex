@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 
 use super::conversation::voice_agent_on;
 use super::focus::{VoiceCallTarget, this_computer};
-use crate::*;
+use crate::app::core::*;
 
 /// The GBot a call is with, as gxserver's `focus.gbot` names it.
 #[derive(Clone, Debug, PartialEq)]

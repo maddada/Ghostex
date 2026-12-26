@@ -2,8 +2,11 @@
 //! (app/mac_permissions/): SpaceO's own request to macOS, and the restarts that let a tool use
 //! what macOS allowed after it started (helpers in helpers/os_cli/tool_permissions.rs).
 
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::os_cli::cua_driver_status::*;
+use crate::app::helpers::os_cli::process_and_constants::*;
+use crate::app::helpers::os_cli::spaceo_status::*;
+use crate::app::helpers::os_cli::tool_permissions::*;
 
 impl GhostexGpuiApp {
     /// SpaceO asks macOS for what it is missing, so it is listed in System Settings, then the list
