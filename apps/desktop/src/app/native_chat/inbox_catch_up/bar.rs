@@ -2,6 +2,8 @@ use ghostex_gx_chat_core::extras::inbox_hints;
 
 use super::*;
 
+pub(super) const BAR_HEIGHT: f32 = 60.0;
+
 impl NativeChatView {
     /// The bar at the window's bottom, in the same place on every card: Later, Snooze and
     /// Dismiss (an ask's), then the card's own next step (Reply, Seen, Go to the asks, Back to the
@@ -205,7 +207,7 @@ impl NativeChatView {
             .child(crate::app::element::page_cover())
             .w_full()
             .flex_shrink_0()
-            .min_h(px(60.0 * s))
+            .min_h(px(BAR_HEIGHT * s))
             .flex()
             .flex_wrap()
             .items_center()

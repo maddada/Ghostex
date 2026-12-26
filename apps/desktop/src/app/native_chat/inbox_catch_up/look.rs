@@ -14,6 +14,7 @@
 //! CDXC:Coordinators 2026-12-24 WHY:
 //! On the desktop a page is a native view: GPUI can't clip or fade it, and laying it out again for every size on the way would make its text jump. So it is laid out once at its final size just outside the window (a hidden view is one Chromium may stop drawing), the card grows over a picture of it, and the page takes the picture's place when the card stands still. The web build's page is a frame the browser clips, so there the page itself is in the card from the start.
 
+use super::low_room::{FadeInto, ReadOn};
 use super::*;
 #[cfg(not(ghostex_web))]
 use crate::app::element::{CefSurface, decode_page_picture};
@@ -164,10 +165,11 @@ pub(crate) struct CatchUpLook {
     picked: Option<String>,
     /// Since when the page comes in over its title, in a card that stood at full size at once.
     shows_since: Option<Instant>,
-    /// The window is too low for the room a card usually has around it.
+    /// The window is too low for the room a card usually has around it (low_room.rs).
     pub(crate) low: bool,
-    pub(crate) after: Option<AnyElement>,
-    scroll: low_room::CardScroll,
+    /// Where the card's text and its answers are scrolled to.
+    text: ReadOn,
+    answers: ReadOn,
 }
 
 impl CatchUpLook {
@@ -599,7 +601,8 @@ pub(crate) trait CardDeck: Sized + 'static {
         if look.card == card {
             return;
         }
-        look.scroll = Default::default();
+        look.text = Default::default();
+        look.answers = Default::default();
         let item = card.split_once(':').map(|(_, item)| item);
         let picked = look.picked.take().is_some_and(|id| item == Some(&*id));
         let first = std::mem::replace(&mut look.card, card).is_empty();
@@ -770,24 +773,7 @@ pub(crate) trait CardDeck: Sized + 'static {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let s = p.scale;
-        let (low, trial) = (self.look().low, low_room::trial());
-        let after = self.look_mut().after.take();
-        let whole = low && trial == 3;
-        let scroll = self.look().scroll.clone();
-        let watch = low.then(|| {
-            let deck = cx.weak_entity();
-            scroll.watch(px(if whole { 3.0 } else { 18.0 } * s), move |cx| {
-                let _ = deck.update(cx, |deck, cx| deck.redraw_deck(cx));
-            })
-        });
-        let fade = |wash: Hsla, side: f32| {
-            low.then(|| scroll.fade(self.look().glass.as_ref(), wash, px(side * s), p))
-                .flatten()
-        };
-        let card_fade = (!whole).then(|| fade(card_wash(p.light), 18.0)).flatten();
-        let room_fade = whole
-            .then(|| fade(gpui::transparent_black(), 0.0))
-            .flatten();
+        let low = self.look().low;
         let t = self.look().arrived();
         let inset = px(PEEK * s * (1.0 - t));
         let peeks = self.catch_up_peeks(1.0, p, cx, |peek, out| {
@@ -814,60 +800,24 @@ pub(crate) trait CardDeck: Sized + 'static {
         )
         .child(self.catch_up_card_mark())
         .child(
-            div()
-                // Each card starts at its top.
-                .id(gpui::SharedString::from(format!(
-                    "inbox-catch-up-row-{}",
-                    self.look().card
-                )))
-                .relative()
-                .w_full()
-                .min_h_0()
-                .when(!whole, |text| {
-                    text.overflow_y_scroll().track_scroll(&scroll.handle)
-                })
-                .opacity(((t - 0.4) / 0.6).max(0.0))
-                .child(content),
-        )
-        .children(card_fade);
-        let (card_watch, room_watch) = if whole { (None, watch) } else { (watch, None) };
-        let card = card.children(card_watch);
-        let leaving = self.catch_up_leaving(p);
-        if whole {
-            return self
-                .catch_up_room(cx)
-                .flex()
-                .flex_col()
-                .child(
-                    div()
-                        .id("inbox-catch-up-whole")
-                        .size_full()
-                        .overflow_y_scroll()
-                        .track_scroll(&scroll.handle)
-                        .child(
-                            div()
-                                .w_full()
-                                .px(px(24.0 * s))
-                                .pt(px(4.0 * s))
-                                .pb(px((PEEK + 6.0) * s))
-                                .child(
-                                    div()
-                                        .relative()
-                                        .w_full()
-                                        .max_w(px(CARD_WIDTH * s))
-                                        .mx_auto()
-                                        .children(peeks)
-                                        .child(card),
-                                ),
-                        )
-                        .children(after)
-                        .child(div().h(px(10.0 * s)).w_full()),
+            self.look()
+                .text
+                .around(
+                    // Each card starts at its top.
+                    gpui::SharedString::from(format!("inbox-catch-up-row-{}", self.look().card)),
+                    div().child(content),
+                    18.0,
+                    FadeInto {
+                        glass: self.look().glass.as_ref(),
+                        wash: card_wash(p.light),
+                        side: CARD_RADIUS,
+                    },
+                    p,
+                    Self::redraws_deck(cx),
                 )
-                .children(room_fade)
-                .children(room_watch)
-                .children(leaving)
-                .into_any_element();
-        }
+                .opacity(((t - 0.4) / 0.6).max(0.0)),
+        );
+        let leaving = self.catch_up_leaving(p);
         self.catch_up_room(cx)
             .flex()
             .flex_col()
@@ -892,6 +842,38 @@ pub(crate) trait CardDeck: Sized + 'static {
             )
             .children(leaving)
             .into_any_element()
+    }
+
+    /// The answers under the card. They scroll in their own room, `max` high at most, so the card
+    /// keeps the rest; `edge` is the empty edge under the last one.
+    fn catch_up_answers_room(
+        &self,
+        list: gpui::Div,
+        edge: f32,
+        max: Pixels,
+        p: &ChatAppearance,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let into = FadeInto {
+            glass: self.look().glass.as_ref(),
+            wash: gpui::transparent_black(),
+            side: 0.0,
+        };
+        let id = "inbox-catch-up-answers";
+        self.look()
+            .answers
+            .around(id, list, edge, into, p, Self::redraws_deck(cx))
+            .flex_shrink_0()
+            .max_h(max)
+            .into_any_element()
+    }
+
+    /// What draws the deck again, for what is only known once it was laid out.
+    fn redraws_deck(cx: &Context<Self>) -> impl Fn(&mut gpui::App) + 'static {
+        let deck = cx.weak_entity();
+        move |cx| {
+            let _ = deck.update(cx, |deck, cx| deck.redraw_deck(cx));
+        }
     }
 
     /// How far the card has grown, how far the page has come in over its title, and whether the

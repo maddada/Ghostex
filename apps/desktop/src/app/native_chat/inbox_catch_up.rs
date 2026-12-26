@@ -579,8 +579,7 @@ impl NativeChatView {
         } else {
             (f32::from(self.bounds.get().size.width), window_height)
         };
-        let trial = low_room::trial();
-        let low = trial > 0 && window_height < low_room::LOW * s;
+        let low = window_height < low_room::LOW_WINDOW * s;
         self.look_mut().low = low;
         let margin = if low {
             low_room::LOW_MARGIN
@@ -703,9 +702,6 @@ impl NativeChatView {
                 p,
             );
             foot = Some((parts.lead, parts.buttons));
-            self.look_mut().after = (low && trial == 3 && phase == "ask")
-                .then(|| self.catch_up_answers(&value["ask"], p, cx))
-                .flatten();
             self.catch_up_deck_card(content, p, cx)
         } else {
             match phase.as_str() {
@@ -723,14 +719,22 @@ impl NativeChatView {
         };
         let frosted = crate::app::helpers::window_art_active()
             && crate::app::helpers::window_glass_active_for(self.main_window);
+        // A low window has it in the header instead.
         let done = (!low).then(|| {
             crate::app::window::toast::standing_toast_room(
                 24.0 * s,
                 done_toast(&value["done"], p, frosted, cx),
             )
         });
-        let answers = (phase == "ask" && !(low && trial == 3))
-            .then(|| self.catch_up_answers(&value["ask"], p, cx))
+        let answers = (phase == "ask")
+            .then(|| {
+                let list = if show_list { list::LIST_WIDTH * s } else { 0.0 };
+                let room = gpui::size(
+                    px(panel_width - list),
+                    px(panel_height - (HEADER_HEIGHT + bar::BAR_HEIGHT) * s),
+                );
+                self.catch_up_answers(&value["ask"], room, p, cx)
+            })
             .flatten();
         let bar = self.catch_up_bar(&value, &phase, !page_url.is_empty(), foot, p, cx);
         let card = div()
@@ -1127,8 +1131,9 @@ fn done_column(title: &str, chips: &Value, p: &ChatAppearance) -> gpui::Div {
         )
 }
 
-/// What the last step did, as the app's toasts look, with Undo (Z) while it can be taken back.
 impl NativeChatView {
+    /// What the last step did and its Undo, on the header's line: a low window has no room for the
+    /// notice over the bar.
     fn catch_up_low_notice(
         &self,
         done: &Value,
@@ -1141,28 +1146,30 @@ impl NativeChatView {
         let s = p.scale;
         let undo = done["undo"].is_object().then(|| {
             let command = done["undo"].clone();
+            let key = Some(bound_key("catchUpUndo")).filter(|key| !key.is_empty());
             plain_button("inbox-catch-up-undo", "Undo", quiet_fills(p), p)
-                .children(
-                    Some(bound_key("catchUpUndo"))
-                        .filter(|key| !key.is_empty())
-                        .map(|key| key_cap(&key, p)),
-                )
+                .flex_shrink_0()
+                .children(key.map(|key| key_cap(&key, p)))
                 .on_click(cx.listener(move |this, _, _, cx| this.invoke(command.clone(), cx)))
         });
+        let what = ghostex_i18n::tr_sent(&text(done, "what")).to_string();
+        let what = crate::app::screenshot_mode::masked_string(what);
         Some(
             div()
-                .flex_shrink_0()
+                .min_w_0()
+                .max_w(px(260.0 * s))
                 .flex()
                 .items_center()
-                .gap(px(4.0 * s))
+                .gap(px(2.0 * s))
                 .text_color(p.card_muted)
-                .child(text(done, "what"))
+                .child(div().min_w_0().truncate().child(what))
                 .children(undo)
                 .into_any_element(),
         )
     }
 }
 
+/// What the last step did, as the app's toasts look, with Undo (Z) while it can be taken back.
 fn done_toast(
     done: &Value,
     p: &ChatAppearance,

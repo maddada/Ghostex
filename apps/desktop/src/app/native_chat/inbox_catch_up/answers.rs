@@ -5,7 +5,13 @@
 //! User, on the Catch up page, picked "Number keys" (1 to 4 answer; the number stands in front of
 //! each answer, not on the bar) and "Allow inside" (a thread's approval is answered here, its
 //! command shown, without opening the thread).
+use super::low_room::{ANSWERS_SHARE, AnswerWords, answer_lines, answers_per_line};
 use super::*;
+
+/// The answers' gap, and what of an answer is not its words: its number, its gaps and its edges.
+const GAP: f32 = 6.0;
+const AROUND_WORDS: f32 = 52.0;
+const MORE_SIZE: f32 = 12.5;
 
 /// Which of the four number keys (Settings > Hotkeys) an answer's place has.
 const HOTKEYS: [&str; 4] = [
@@ -77,10 +83,12 @@ impl NativeChatView {
         )
     }
 
-    /// The answers, one per row: its number, its words and what picking it means.
+    /// The answers, one per row or side by side in a low window: its number, its words and what
+    /// picking it means. `room` is what they have together with the card.
     pub(super) fn catch_up_answers(
         &self,
         ask: &Value,
+        room: gpui::Size<gpui::Pixels>,
         p: &ChatAppearance,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
@@ -90,18 +98,37 @@ impl NativeChatView {
         }
         let s = p.scale;
         let fills = p.neutral_button_fills();
-        let beside = self.look().low && low_room::trial() == 2 && answers.len() <= 3;
+        let words = |answer: &Value| {
+            let label = crate::app::screenshot_mode::masked_string(text(answer, "label"));
+            let long = text(answer, "tooltip");
+            let mut description = text(answer, "description");
+            if description.is_empty() && long != label {
+                description = long;
+            }
+            let description = crate::app::screenshot_mode::masked_string(description);
+            (label, description)
+        };
+        let per_line = if self.look().low {
+            let wide = |words: &str, weight: FontWeight, size: f32| {
+                super::super::fonts::label_width(words, &p.font, weight, size * s, cx)
+            };
+            let answers: Vec<AnswerWords> = (answers.iter().map(&words))
+                .map(|(label, more)| AnswerWords {
+                    label: wide(&label, FontWeight::MEDIUM, PROSE_SIZE),
+                    more: wide(&more, FontWeight::NORMAL, MORE_SIZE),
+                })
+                .collect();
+            let column = f32::from(room.width).min((COLUMN_WIDTH + 100.0) * s) - 48.0 * s;
+            answers_per_line(&answers, column, GAP * s, AROUND_WORDS * s)
+        } else {
+            1
+        };
+        let beside = per_line > 1;
         let rows: Vec<AnyElement> = answers
             .iter()
             .enumerate()
             .map(|(index, answer)| {
-                let label = crate::app::screenshot_mode::masked_string(text(answer, "label"));
-                let long = text(answer, "tooltip");
-                let mut description = text(answer, "description");
-                if description.is_empty() && long != label {
-                    description = long;
-                }
-                let description = crate::app::screenshot_mode::masked_string(description);
+                let (label, description) = words(answer);
                 let key = HOTKEYS
                     .get(index)
                     .map(|id| bound_key(id))
@@ -109,6 +136,13 @@ impl NativeChatView {
                 let recommended = answer["recommended"] == true;
                 let busy = answer["busy"] == true;
                 let command = answer["command"].clone();
+                let mark = || {
+                    div()
+                        .flex_shrink_0()
+                        .text_size(px(11.5 * s))
+                        .text_color(p.card_muted)
+                        .child("Recommended")
+                };
                 div()
                     .id(("inbox-catch-up-answer", index))
                     .role(gpui::Role::Button)
@@ -141,22 +175,15 @@ impl NativeChatView {
                             .when(!description.is_empty(), |words| {
                                 words.child(
                                     div()
-                                        .text_size(px(12.5 * s))
+                                        .text_size(px(MORE_SIZE * s))
                                         .line_height(px(18.0 * s))
                                         .text_color(p.card_muted)
                                         .child(description),
                                 )
-                            }),
+                            })
+                            .when(recommended && beside, |words| words.child(mark())),
                     )
-                    .when(recommended, |row| {
-                        row.child(
-                            div()
-                                .flex_shrink_0()
-                                .text_size(px(11.5 * s))
-                                .text_color(p.card_muted)
-                                .child("Recommended"),
-                        )
-                    })
+                    .when(recommended && !beside, |row| row.child(mark()))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
                         if !busy {
@@ -166,24 +193,17 @@ impl NativeChatView {
                     .into_any_element()
             })
             .collect();
+        let list = div().child(
+            middle_column(s)
+                .pt(px(GAP * s))
+                .pb(px(2.0 * s))
+                .flex()
+                .flex_col()
+                .gap(px(GAP * s))
+                .children(answer_lines(rows, per_line, px(GAP * s))),
+        );
         // Many answers scroll in their own room, so the text above keeps most of the card.
-        Some(
-            div()
-                .id("inbox-catch-up-answers")
-                .w_full()
-                .flex_shrink_0()
-                .max_h(px(300.0 * s))
-                .overflow_y_scroll()
-                .child(
-                    middle_column(s)
-                        .pt(px(6.0 * s))
-                        .pb(px(2.0 * s))
-                        .flex()
-                        .when(!beside, |column| column.flex_col())
-                        .gap(px(6.0 * s))
-                        .children(rows),
-                )
-                .into_any_element(),
-        )
+        let max = px(300.0 * s).min(room.height * ANSWERS_SHARE);
+        Some(self.catch_up_answers_room(list, 4.0, max, p, cx))
     }
 }

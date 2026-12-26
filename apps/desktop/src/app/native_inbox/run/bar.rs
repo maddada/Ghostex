@@ -21,6 +21,7 @@ use crate::app::native_inbox::menus::snooze_menu;
 use crate::app::native_inbox::page::InboxPage;
 use crate::app::native_inbox::parts::{ROW_TEXT, at};
 use crate::app::native_sidebar::menus::{press_position, record_menu_owner};
+use crate::app::screenshot_mode::masked_string;
 use crate::app::window::native_modal_kit::{
     ModalFieldSkin, ModalPalette, hsla, modal_text_area_skinned,
 };
@@ -29,7 +30,8 @@ use crate::app::window::toast::{StandingUndo, standing_toast, standing_toast_roo
 const REPLY_ROWS: usize = 7;
 
 impl InboxPage {
-    /// The newest thing done, in the room that is always kept for it over the bar.
+    /// The newest thing done, in the room that is always kept for it over the bar. A low page has
+    /// it in its top row instead (`run_low_notice`).
     pub(super) fn render_run_done(
         &self,
         run: &InboxRun,
@@ -37,6 +39,9 @@ impl InboxPage {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        if self.run_is_low() {
+            return div().into_any_element();
+        }
         let frosted = floating_glass_active(window);
         let toast = run.last_done().map(|done| {
             let undo = run.undoable().is_some().then(|| {
@@ -51,6 +56,33 @@ impl InboxPage {
             standing_toast("inbox-run-undo", &done.what, &done.title, undo, frosted)
         });
         standing_toast_room(24.0 * chat_scale(), toast).into_any_element()
+    }
+
+    /// The newest thing done and its Undo, on a low page's top row.
+    pub(in crate::app::native_inbox) fn run_low_notice(
+        &self,
+        run: &InboxRun,
+        p: &ModalPalette,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let done = run.last_done().filter(|_| self.run_is_low())?;
+        let what = masked_string(ghostex_i18n::tr_sent(&done.what).to_string());
+        let undo = run.undoable().is_some().then(|| {
+            RunButton::new("Undo")
+                .key(key_of("catchUpUndo"))
+                .look(Look::Quiet)
+                .draw("inbox-run-undo", p)
+                .on_click(cx.listener(|this, _, _, cx| this.undo_run(cx)))
+        });
+        let notice = h_flex()
+            .min_w_0()
+            .max_w(at(260.0))
+            .gap(at(2.0))
+            .text_size(at(ROW_TEXT))
+            .text_color(hsla(p.muted))
+            .child(div().min_w_0().truncate().child(what))
+            .children(undo);
+        Some(notice.into_any_element())
     }
 
     pub(super) fn render_run_bar(
