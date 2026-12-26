@@ -24,6 +24,11 @@ impl GhostexGpuiApp {
         left: &SessionKey,
         cx: &mut gpui::Context<Self>,
     ) -> bool {
+        // Its send takes it there itself (`follow_moved_draft_chat`); going ahead of it opened the
+        // project on another chat first.
+        if self.draft_send_is_moving(cx) {
+            return true;
+        }
         let store = self.gx_store.core.presentation();
         let now = store.loaded_live(&left.machine).and_then(|loaded| {
             moved_session(

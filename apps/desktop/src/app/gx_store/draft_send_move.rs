@@ -54,6 +54,14 @@ fn chat_is_there(answer: &Result<Value, GxRpcError>, session_id: &str) -> Option
 }
 
 impl GhostexGpuiApp {
+    /// Whether a chat of the workspace is on its way to another project with its first message.
+    pub(crate) fn draft_send_is_moving(&self, cx: &gpui::App) -> bool {
+        self.native_chat_views.iter().any(|(session_id, view)| {
+            self.agents_workspace.session(*session_id).is_some()
+                && view.read(cx).pending_target_move_in_flight
+        })
+    }
+
     /// Moves `send`'s chat with `params` (`/api/moveDraftSession`) and answers once it is known
     /// where the chat is, however long the computer is away.
     pub(super) fn gx_store_move_draft_for_send(
