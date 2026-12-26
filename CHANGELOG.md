@@ -99,6 +99,7 @@
 - **Reply no longer pops in late.** A finished item you bring back with Undo has all its buttons at once, also from another computer.
 - **Live pages in the Inbox open at full size.** A page you click is there at once, with no small card first. It still grows out of its card when it comes after a question or another card.
 - On Linux, a Live page in a chat’s Catch up is the page itself again, to scroll and answer, not a picture of it.
+- **New session and Coordinator no longer pick Claude (cloud) for a project that isn't on GitHub.** They start an agent that works there, or say which one to install. An agent you pick yourself still starts, and says so if it can't.
 - **Easy Connect is back sooner after sleep.** When its link stopped working while your computer slept, Ghostex now notices as the computer wakes and starts a new one. It took up to a minute before.
 - **A tooltip waits until you move the mouse.** When a click changed what is under your mouse, the new button's tooltip opened by itself. In Catch up it covered Undo after a Dismiss.
 - **Dismiss on a suggestion can be taken back** as long as Catch up is open, with Undo or with Restore in the list, as Dismiss in the three dots could.

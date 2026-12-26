@@ -416,6 +416,7 @@ Runs Claude Code on Anthropic's cloud (`claude.ai`) on a `claude/…` branch whi
 - **Gotchas**:
   - Requires a claude.ai Pro/Max/Team/Enterprise login (not API key), Claude's GitHub app on the repo, and a configured cloud environment.
   - Option questions and permissions must be answered on the `claude.ai` page, not in Terminal view. Always lists under the repo's main project folder.
+  - In a project that isn't on GitHub, **New session** and **Coordinator** never pick it by themselves; they start another agent.
 
 ---
 
