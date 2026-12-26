@@ -93,6 +93,14 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
             "plus",
         ],
         "updatesReleaseNotes" => RELEASE_NOTES,
+        // The row whose Open button shows the Storage page.
+        "storageInstall" => &[
+            "disk space",
+            "disk usage",
+            "what uses space",
+            "what is using my disk space",
+            "free up space",
+        ],
         // Settings > Updates > Downloads (CDXC:Updates 2026-12-10 in download_proxy.rs, #1538).
         "downloadProxy" | "downloadProxyUrl" => &[
             "proxy",

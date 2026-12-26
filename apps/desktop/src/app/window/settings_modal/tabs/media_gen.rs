@@ -6,14 +6,15 @@
 use super::super::super::native_modal_kit::*;
 use super::super::catalog::SettingOption;
 use super::super::fields::{
-    ButtonVariant, FieldStates, ListItemStatus, SettingsPage, settings_button,
-    settings_list_item_wrapped_with_status, settings_section, settings_select, settings_text_input,
-    switch_control,
+    ButtonVariant, FieldStates, ListItemStatus, RowSpec, SettingsPage, setting_row,
+    settings_button, settings_list_item_wrapped_with_status, settings_section, settings_select,
+    settings_text_input, switch_control,
 };
 use super::super::model::SettingsTabId;
 use super::super::page::{PageBlock, settings_page};
 use super::super::palette::SettingsPalette;
 use super::super::store::{SettingsStore, store_gxserver_rpc};
+use super::extensions::place::{extension_place, open_button};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, AnyView, App, AppContext as _, Context, Div, Entity, IntoElement,
@@ -1096,6 +1097,18 @@ impl Render for MediaGenTab {
                     .text_color(hsla(p.modal.destructive))
                     .child(err.clone()),
             ));
+        }
+
+        if let Some((message, line)) = extension_place("mediaGen") {
+            let open = open_button(&p, "media-gen-open", message, cx);
+            let spec = RowSpec::new("Media Gen").description(format!(
+                "Open shows your gallery and makes a picture or video. {line}"
+            ));
+            let row = setting_row(&p, "mediaGenOpen", spec, None, open, cx);
+            blocks.extend(
+                settings_section(&p, "", None, None, vec![row])
+                    .map(|section| PageBlock::section("mediaGenOpen", section)),
+            );
         }
 
         if let Some(sec) = self.main_computer_section(&p, window, cx) {

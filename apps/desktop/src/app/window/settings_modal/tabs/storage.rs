@@ -16,6 +16,7 @@ use super::super::page::{PageBlock, settings_page};
 use super::super::palette::SettingsPalette;
 use super::super::rail::{rail_pages, render_no_matches};
 use super::super::store::{SettingsStore, refresh_collab_component, store_gxserver_rpc};
+use super::extensions::place::{extension_place, open_place};
 use crate::app::native_storage::format;
 use ghostex_gx_protocol::storage_component::{
     CleanUpReply, CleanUpRequest, STORAGE_CLEAN_UP_ENDPOINT, STORAGE_COMPONENT,
@@ -26,7 +27,7 @@ use gpui::{
     InteractiveElement as _, IntoElement, ParentElement as _, Render,
     StatefulInteractiveElement as _, Styled as _, Task, Window, div, px,
 };
-use gpui_component::v_flex;
+use gpui_component::{h_flex, v_flex};
 use serde_json::{Value, json};
 use std::time::Duration;
 use web_time::Instant;
@@ -286,6 +287,7 @@ impl StorageTab {
             "downloading" | "installing" | "removing"
         );
         let waiting = self.waiting_since.is_some() && !state.installed;
+        let place = extension_place(STORAGE_COMPONENT);
         let description = if let Some(error) = &self.error {
             error.clone()
         } else if self.state.is_none() {
@@ -302,12 +304,13 @@ impl StorageTab {
                     state.phase_detail.clone().unwrap_or_default()
                 ),
                 _ if state.installed => format!(
-                    "Installed{}. The Storage button on the left rail shows what fills each of your computers' disks. Uninstall removes the scanner and its cache; the switches below keep working.",
+                    "Installed{}. Open shows what fills each of your computers' disks. {} Uninstall removes the scanner and its cache; the switches below keep working.",
                     state
                         .version
                         .as_deref()
                         .map(|version| format!(" ({version})"))
-                        .unwrap_or_default()
+                        .unwrap_or_default(),
+                    place.as_ref().map(|(_, line)| *line).unwrap_or_default()
                 ),
                 _ if !state.installable => {
                     "This build of Ghostex has no Storage scanner to install.".to_string()
@@ -316,7 +319,7 @@ impl StorageTab {
             }
         };
         let control = if state.installed {
-            settings_button(
+            let uninstall = settings_button(
                 p,
                 "storage-uninstall",
                 "Uninstall",
@@ -326,7 +329,26 @@ impl StorageTab {
                 None,
                 |page: &mut Self, _window, cx| page.component_op("uninstall", cx),
                 cx,
-            )
+            );
+            let open = place.map(|(message, _)| {
+                settings_button(
+                    p,
+                    "storage-open",
+                    "Open",
+                    None,
+                    ButtonVariant::Primary,
+                    false,
+                    None,
+                    move |page: &mut Self, _window, cx| open_place(page, message.clone(), cx),
+                    cx,
+                )
+            });
+            h_flex()
+                .items_center()
+                .gap(px(8.0))
+                .children(open)
+                .child(uninstall)
+                .into_any_element()
         } else {
             settings_button(
                 p,

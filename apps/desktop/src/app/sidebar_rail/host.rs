@@ -297,6 +297,29 @@ impl GhostexGpuiApp {
         serde_json::Value::Array(items)
     }
 
+    /// Shows the page or panel `key` (gx-core `EXTENSION_PLACES`); one that is on screen stays.
+    pub(crate) fn open_extension_place(
+        &mut self,
+        key: &str,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let page = match key {
+            "storage" => TakeoverPage::Storage,
+            "mediaGen" => TakeoverPage::MediaGen,
+            "allAutomations" => TakeoverPage::AllAutomations,
+            _ => {
+                match ghostex_gx_core::sidebar_rail::rail_item(key) {
+                    Some(item) if self.sidebar_rail_item_state(item.key, cx).showing => {}
+                    Some(item) => self.run_sidebar_rail_item(item.key, None, window, cx),
+                    None => self.open_rail_menu_panel(key, window, cx),
+                }
+                return;
+            }
+        };
+        self.show_takeover_page(page, cx);
+    }
+
     /// A click on item `key`, on the rail or its ⋯ menu.
     pub(crate) fn run_sidebar_rail_item(
         &mut self,
