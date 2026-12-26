@@ -430,6 +430,34 @@ phase_symbols() {
 	cp "$link_map" "$out/ghostex-gpui.map"
 	text_vmaddr="$(/usr/bin/otool -arch arm64 -l "$shipped" | awk '$1 == "segname" && $2 == "__TEXT" { getline; print $2; exit }')"
 	printf '%s\n' "$build_id" >"$out/build-id.txt"
+	# Also keep the pre-strip debug names of bundled helpers (zmx, GhostexEditor) in the same
+	# private symbols artifact so helper crashes can still be symbolicated.
+	local helper_symbols_out="$out/helpers"
+	local zmx_symbols_dir="$SYMBOLS_ROOT/helper-symbols/zmx-arm64"
+	local editor_dist_dir="$REPO_ROOT/apps/editor/dist"
+	local zmx_shipped="$APP_PATH/Contents/Resources/Web/gxserver/bin/zmx"
+	local editor_shipped="$APP_PATH/Contents/Resources/GhostexEditor.app/Contents/MacOS/GhostexEditor"
+	if [[ -d "$zmx_symbols_dir" || -d "$editor_dist_dir/GhostexEditor.dSYM" || -s "$editor_dist_dir/GhostexEditor.symbols.txt" ]]; then
+		mkdir -p "$helper_symbols_out"
+		if [[ -d "$zmx_symbols_dir/zmx.dSYM" ]]; then
+			cp -R "$zmx_symbols_dir/zmx.dSYM" "$helper_symbols_out/zmx.dSYM"
+		fi
+		if [[ -s "$zmx_symbols_dir/zmx.symbols.txt" ]]; then
+			cp "$zmx_symbols_dir/zmx.symbols.txt" "$helper_symbols_out/zmx.symbols.txt"
+		fi
+		if [[ -f "$zmx_shipped" ]]; then
+			macho_build_id "$zmx_shipped" >"$helper_symbols_out/zmx-build-id.txt" || true
+		fi
+		if [[ -d "$editor_dist_dir/GhostexEditor.dSYM" ]]; then
+			cp -R "$editor_dist_dir/GhostexEditor.dSYM" "$helper_symbols_out/GhostexEditor.dSYM"
+		fi
+		if [[ -s "$editor_dist_dir/GhostexEditor.symbols.txt" ]]; then
+			cp "$editor_dist_dir/GhostexEditor.symbols.txt" "$helper_symbols_out/GhostexEditor.symbols.txt"
+		fi
+		if [[ -f "$editor_shipped" ]]; then
+			macho_build_id "$editor_shipped" >"$helper_symbols_out/GhostexEditor-build-id.txt" || true
+		fi
+	fi
 	cat >"$out/README.txt" <<EOF
 Ghostex $VERSION (build $BUILD_NUMBER) for macOS arm64, commit ${GITHUB_SHA:-unknown}
 Build id (Mach-O UUID of Ghostex.app/Contents/MacOS/Ghostex): $build_id

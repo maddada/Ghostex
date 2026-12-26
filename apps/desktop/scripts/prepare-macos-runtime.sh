@@ -299,9 +299,10 @@ MATH_EOF
 
 build_zmx_if_needed() {
 	local output_path="$ZMX_ROOT/zig-out/bin/zmx"
+	local symbols_dir="$REPO_ROOT/build/release-symbols/helper-symbols/zmx-$GHOSTEX_MACOS_ARCH"
 	local build_digest
 	build_digest="$(fingerprint_inputs \
-		--value "zmx-build-v1" \
+		--value "zmx-build-v2-stripped" \
 		--value "target=$ZMX_TARGET" \
 		--value "zig=$ZIG_VERSION" \
 		--path "$ZMX_ROOT/src" \
@@ -359,6 +360,12 @@ XCRUN_EOF
 		fi
 		"${ZMX_BUILD_ENV[@]}" "$ZIG_BIN" build -Doptimize=ReleaseSafe -Dtarget="$ZMX_TARGET"
 	)
+	# Keep debug symbol names outside the app bundle (for crash reports / phase_symbols) before stripping.
+	rm -rf "$symbols_dir"
+	mkdir -p "$symbols_dir"
+	/usr/bin/dsymutil "$output_path" -o "$symbols_dir/zmx.dSYM" >/dev/null 2>&1 || true
+	/usr/bin/nm -n "$output_path" >"$symbols_dir/zmx.symbols.txt" 2>/dev/null || true
+	/usr/bin/strip -S -x "$output_path"
 	write_cache_stamp "zmx-$GHOSTEX_MACOS_ARCH" "$build_digest"
 }
 
