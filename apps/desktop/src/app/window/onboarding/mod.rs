@@ -212,6 +212,18 @@ struct Notice {
 
 const NOTICE_TIME: Duration = Duration::from_millis(4000);
 
+impl Notice {
+    /// When the notice goes away on its own.
+    fn ends_at(&self) -> Instant {
+        self.shown_at
+            + if self.warning {
+                NOTICE_TIME * 3
+            } else {
+                NOTICE_TIME
+            }
+    }
+}
+
 pub(crate) struct GpuiOnboardingWindow {
     save_progress: Option<fn(Option<SetupProgress>)>,
     host: OnboardingHost,
@@ -260,6 +272,8 @@ pub(crate) struct GpuiOnboardingWindow {
     /// Pair on the phone step's sheet: Connect a Device opens once setup closes.
     phone_queued: bool,
     notice: Option<Notice>,
+    /// Redraws the window when the next thing it waits for is due (`wake_when_due`).
+    clock: Option<(Instant, gpui::Task<()>)>,
     closed: bool,
 }
 
@@ -323,6 +337,7 @@ impl GpuiOnboardingWindow {
             phone: Default::default(),
             phone_queued: false,
             notice: None,
+            clock: None,
             closed: false,
         };
         if let Some(saved) = config.resume {
@@ -608,7 +623,10 @@ impl GpuiOnboardingWindow {
             self.checkpoint();
         }
         self.advance_setup(complete, cx);
-        cx.notify();
+        // The scan answers once per agent; the first two screens draw nothing of it.
+        if !matches!(self.screen, Screen::Welcome | Screen::Look) {
+            cx.notify();
+        }
     }
 
     /// A `readSidebarHud { includeAgentRoster }` answer (`None` when it failed). A default agent
@@ -691,12 +709,7 @@ impl GpuiOnboardingWindow {
     /// setup's wait for Ghostex's helper, and the bottom line.
     fn tick(&mut self, now: Instant, cx: &mut Context<Self>) {
         if let Some(notice) = &self.notice
-            && now.saturating_duration_since(notice.shown_at)
-                >= if notice.warning {
-                    NOTICE_TIME * 3
-                } else {
-                    NOTICE_TIME
-                }
+            && now >= notice.ends_at()
         {
             self.notice = None;
         }
@@ -710,13 +723,45 @@ impl GpuiOnboardingWindow {
         }
     }
 
-    /// Whether the clock has anything to wait for, so the window asks for the next frame.
-    fn waiting_on_clock(&self) -> bool {
-        self.notice.is_some()
-            || self.setup.waiting()
-            || self.cli_rows.any_polling()
-            || (self.screen == Screen::SignIn && self.sign_in.next_poll.is_some())
-            || (self.screen == Screen::Integrations && self.integrations.waiting())
+    /// When `tick` next has something to do, if anything waits on the clock.
+    fn next_due(&self) -> Option<Instant> {
+        [
+            self.notice.as_ref().map(Notice::ends_at),
+            self.setup.due(),
+            self.cli_rows.next_poll(),
+            (self.screen == Screen::SignIn)
+                .then(|| self.sign_in.due())
+                .flatten(),
+            (self.screen == Screen::Integrations)
+                .then(|| self.integrations.due())
+                .flatten(),
+        ]
+        .into_iter()
+        .flatten()
+        .min()
+    }
+
+    /// Draws the window again when `tick` next has something to do.
+    ///
+    /// CDXC:Onboarding 2026-12-26 WHY:
+    /// The window used to ask for every display frame while anything waited on the clock, so a notice, an install or a browser sign-in, which look at the time once a second or less, redrew it nonstop: harmless on a graphics card, several processor cores without one.
+    fn wake_when_due(&mut self, now: Instant, cx: &mut Context<Self>) {
+        let Some(due) = self.next_due() else {
+            self.clock = None;
+            return;
+        };
+        if self.clock.as_ref().is_some_and(|(at, _)| *at == due) {
+            return;
+        }
+        let wait = due.saturating_duration_since(now);
+        let task = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(wait).await;
+            let _ = this.update(cx, |this, cx| {
+                this.clock = None;
+                cx.notify();
+            });
+        });
+        self.clock = Some((due, task));
     }
 
     fn handle_key_down(
@@ -839,9 +884,7 @@ impl Render for GpuiOnboardingWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let now = Instant::now();
         self.tick(now, cx);
-        if self.waiting_on_clock() {
-            window.request_animation_frame();
-        }
+        self.wake_when_due(now, cx);
         let p = self.palette;
         let (body, footer) = match self.screen {
             Screen::Welcome => self.render_welcome(cx),

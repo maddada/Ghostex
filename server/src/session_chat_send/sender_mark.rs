@@ -94,7 +94,20 @@ pub(crate) fn note_user_send(
             rusqlite::params![project_id, session_id, text, now],
         )
     });
+    // Sent with the session (presentation `lastUserMessageAt`), so every client can put the chats
+    // the user talks to first, also those of another computer. It says when, and never what.
+    let at = chrono::DateTime::from_timestamp_millis(now)
+        .map(|at| at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true));
+    let _ = db.execute(
+        "UPDATE sessions SET runtimeSettingsJson =
+           json_set(COALESCE(runtimeSettingsJson, '{}'), '$.' || ?1, ?2)
+         WHERE projectId = ?3 AND sessionId = ?4",
+        rusqlite::params![LAST_USER_MESSAGE_AT_KEY, at, project_id, session_id],
+    );
 }
+
+/// The runtime-settings key that records when the user last wrote to the session.
+pub(crate) const LAST_USER_MESSAGE_AT_KEY: &str = "lastUserMessageAt";
 
 /// Whether one of the user's own callers sent `text` to the session, without forgetting it: a
 /// message's quotes of earlier messages go only with the user's own sends

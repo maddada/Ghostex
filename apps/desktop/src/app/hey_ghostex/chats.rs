@@ -3,12 +3,13 @@
 //!
 //! CDXC:HeyGhostex 2026-12-26 DECISION: User: "Only top-level coordinators and sessions", then: "Feature keeps trying to send to workers, it should never do this, okay? Should never target workers with the send. Workers or sub-workers are not communicated by me at all." So a worker is in no list and nothing picks one. Its name still means something: what is said to it goes to the coordinator above it (`Target::workers`). Narrows "can be a thread also" below to chats the user started.
 //!
-//! CDXC:HeyGhostex 2026-12-24 DECISION: User (Q2764): "can be a thread also doesn't have to be main chat of a coordinator basically? maybe jst show me threads that are running or were most recently running (scroll list of those) so i can pick from that". So the list holds any chat, the running ones first and then the one last active first.
+//! CDXC:HeyGhostex 2026-12-24 DECISION: User (Q2764): "can be a thread also doesn't have to be main chat of a coordinator basically? maybe jst show me threads that are running or were most recently running (scroll list of those) so i can pick from that". So the list holds any chat. Its order is `guess::order`.
 //!
 //! CDXC:HeyGhostex 2026-12-24 DECISION: User (Q2765 and the note on it): a chat's name, under it its place, and "please dont show the machine name on the right side of session just the icon of each machine is enough". Before that the card showed project names only, and two projects are called Ghostex.
 
 use std::collections::{HashMap, HashSet};
 
+use ghostex_hey_ghostex::guess::{self, Used};
 use ghostex_hey_ghostex::words::Target;
 
 use crate::GhostexGpuiApp;
@@ -44,10 +45,22 @@ fn moment(at: Option<&str>) -> i64 {
         .map_or(0, |at| at.timestamp_millis())
 }
 
+/// The chats, in the order of the list.
+#[derive(Default)]
+pub(super) struct Chats {
+    pub(super) targets: Vec<Target>,
+    /// What a row shows of each, by its id.
+    pub(super) looks: HashMap<String, Look>,
+    /// When each of `targets` was last used.
+    pub(super) used: Vec<Used>,
+    /// The chat open in Ghostex's window, or the one above it when that is a worker's.
+    pub(super) open: Option<String>,
+}
+
 impl GhostexGpuiApp {
-    pub(super) fn hey_ghostex_chats(&self) -> (Vec<Target>, HashMap<String, Look>) {
-        let now = chrono::Utc::now().timestamp_millis().max(0) as u64;
-        let projects = self.gx_store_capture_targets(now);
+    pub(super) fn hey_ghostex_chats(&self) -> Chats {
+        let now = chrono::Utc::now().timestamp_millis();
+        let projects = self.gx_store_capture_targets(now.max(0) as u64);
         let sessions = || projects.iter().flat_map(|project| &project.sessions);
         let own: HashSet<&str> = sessions()
             .filter(|session| session.own)
@@ -63,18 +76,20 @@ impl GhostexGpuiApp {
             })
             .collect();
         let mut workers: HashMap<String, Vec<String>> = HashMap::new();
+        let mut open = None;
         for session in sessions() {
             let mut id = session.sidebar_session_id.as_str();
-            if own.contains(id) {
-                continue;
-            }
+            let mine = own.contains(id);
             for _ in 0..DEEPEST {
                 match above.get(id) {
                     Some(parent) if !own.contains(id) => id = parent,
                     _ => break,
                 }
             }
-            if own.contains(id) {
+            if session.focused && own.contains(id) {
+                open = Some(id.to_string());
+            }
+            if !mine && own.contains(id) {
                 let titles = workers.entry(id.to_string()).or_default();
                 if !titles.contains(&session.title) {
                     titles.push(session.title.clone());
@@ -119,16 +134,24 @@ impl GhostexGpuiApp {
                     lane: None,
                     leads: false,
                 };
-                let used = moment(session.last_interaction_at.as_deref());
-                chats.push(((!look.running, -used), target, look));
+                let used = Used {
+                    wrote: moment(session.last_user_message_at.as_deref()),
+                    active: moment(session.last_interaction_at.as_deref()),
+                    running: look.running,
+                };
+                chats.push((used, target, look));
             }
         }
-        chats.sort_by_key(|(order, _, _)| *order);
-        let looks = chats
-            .iter()
-            .map(|(_, target, look)| (target.id.clone(), look.clone()))
-            .collect();
-        let targets = chats.into_iter().map(|(_, target, _)| target).collect();
-        (targets, looks)
+        chats.sort_by_key(|(used, _, _)| guess::order(used, now));
+        let mut all = Chats {
+            open,
+            ..Default::default()
+        };
+        for (used, target, look) in chats {
+            all.looks.insert(target.id.clone(), look);
+            all.used.push(used);
+            all.targets.push(target);
+        }
+        all
     }
 }

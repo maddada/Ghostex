@@ -27,6 +27,10 @@ const NEW_USER_CHATS: usize = 3;
 /// How long the card trusts its last count before asking again.
 const SCAN_FRESH: std::time::Duration = std::time::Duration::from_secs(60);
 
+/// How long a failed ask (gxserver still starting) waits before the next one.
+#[cfg(not(ghostex_web))]
+const RETRY_AFTER: std::time::Duration = std::time::Duration::from_secs(15);
+
 #[derive(Default)]
 struct CardState {
     /// gxserver's count with the import screen's defaults (`scanImportableChats`).
@@ -35,12 +39,11 @@ struct CardState {
     /// `ghostex import-chats`, or Read chats from outside Ghostex turned on, reaches the card.
     scanned_at: Option<std::time::Instant>,
     asking: bool,
-    /// When the last ask failed (gxserver still starting), so the next one waits a little.
-    failed_at: Option<std::time::Instant>,
     /// Dismiss, or an import from the window: never again.
     done: Option<bool>,
 }
 
+/// Shared by every window, so whatever changes it redraws them all (`refresh_windows`).
 static STATE: Mutex<Option<CardState>> = Mutex::new(None);
 
 #[cfg(not(ghostex_web))]
@@ -97,6 +100,9 @@ pub(crate) fn note_imported() {
 
 /// Each app that has chats here: its logo's source id, its name, and its new chats.
 fn found(scan: &Value) -> Vec<(&'static str, &'static str, u64)> {
+    if scan["allowed"] != true || scan["hasImported"] == true {
+        return Vec::new();
+    }
     let new = |id: &str| {
         scan["sources"]
             .as_array()
@@ -157,21 +163,15 @@ impl GhostexGpuiApp {
             if is_done(state) {
                 return None;
             }
-            let waited = state
-                .failed_at
-                .is_none_or(|failed| failed.elapsed() > std::time::Duration::from_secs(15));
             let stale = state
                 .scanned_at
                 .is_none_or(|scanned| scanned.elapsed() > SCAN_FRESH);
-            if stale && !state.asking && waited {
+            if stale && !state.asking {
                 state.asking = true;
                 self.ask_for_import_card(cx);
             }
             state.scan.clone()
         })?;
-        if scan["allowed"] != true || scan["hasImported"] == true {
-            return None;
-        }
         let found = found(&scan);
         if found.is_empty() {
             return None;
@@ -186,19 +186,31 @@ impl GhostexGpuiApp {
         // "5 chats" on the card where the window then listed 4.
         let params = serde_json::json!({});
         cx.spawn(async move |this, cx| {
-            let result =
-                crate::app::gx_store::gx_rpc(None, "/api/scanImportableChats", params).await;
-            with_state(|state| {
-                state.asking = false;
-                match result {
-                    Ok(scan) => {
-                        state.scan = Some(scan);
-                        state.scanned_at = Some(std::time::Instant::now());
-                    }
-                    Err(_) => state.failed_at = Some(std::time::Instant::now()),
+            // A failed ask is asked again from here: a still window draws nothing that would.
+            let scan = loop {
+                let asked =
+                    crate::app::gx_store::gx_rpc(None, "/api/scanImportableChats", params.clone());
+                if let Ok(scan) = asked.await {
+                    break scan;
                 }
+                cx.background_executor().timer(RETRY_AFTER).await;
+                // Another window may ask instead, or the card is done for good.
+                if this.upgrade().is_none() || with_state(|state| is_done(state)) {
+                    with_state(|state| state.asking = false);
+                    return;
+                }
+            };
+            // The same card as before redraws nothing.
+            let changed = with_state(|state| {
+                state.asking = false;
+                let changed = state.scan.as_ref().map(found).unwrap_or_default() != found(&scan);
+                state.scan = Some(scan);
+                state.scanned_at = Some(std::time::Instant::now());
+                changed
             });
-            let _ = this.update(cx, |_, cx| cx.notify());
+            if changed {
+                let _ = this.update(cx, |_, cx| cx.refresh_windows());
+            }
         })
         .detach();
     }
@@ -311,7 +323,7 @@ impl GhostexGpuiApp {
                         .on_click(cx.listener(|_, _, _, cx| {
                             cx.stop_propagation();
                             mark_done();
-                            cx.notify();
+                            cx.refresh_windows();
                         })),
                     ),
             )

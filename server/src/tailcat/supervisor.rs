@@ -865,7 +865,13 @@ fn supervise(
         super::link_log::record_helper_event(&link_context, "started", start_reason, None);
         runtime.mark_running(lane, generation, true);
         let started_at = Instant::now();
+        let mut sleep = ghostex_paths::sleep_watch::SleepWatch::default();
         let exit_reason = loop {
+            if sleep.slept() {
+                if let Some(check) = &relay_check {
+                    check.computer_woke();
+                }
+            }
             if let Ok(reply) = stop_rx.try_recv() {
                 terminate_process_group(&mut child);
                 let reason = runtime.take_stop_reason(lane);

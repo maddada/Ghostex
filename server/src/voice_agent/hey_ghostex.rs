@@ -6,8 +6,9 @@
 //!   kept or logged. With `words: true` it is part of a request, in the language Dictate uses, and
 //!   only its `text` is asked for.
 //! - `/api/heyGhostexPick` `{text, screen?, targets: [{id, title, project, computer?, coordinator,
-//!   main, lane?, leads}]}`: which chat the words are for. Answers `{pick, how}`, or `{ask: true}` when
-//!   the words don't say, and the user picks from the app's own list. The app sends the chats, since
+//!   main, lane?, leads}]}`: which chat the words are for. Answers `{pick, how}`, or `{ask: true,
+//!   guess?}` when the words don't say, and the user picks from the app's own list, where `guess` is
+//!   picked already. The app sends the chats, since
 //!   it knows those of every connected computer.
 //!
 //! CDXC:HeyGhostex 2026-12-24 DECISION: User: "We need an agent, the small agent, to figure out which main coordinator to send this work to. Unless I name a coordinator in my speech, it can send to that, but usually it just needs to know which project I'm talking about and send it to that coordinator." So a chat, lane or project named outright is picked by rule, and only the rest goes to the Quick tasks model.
@@ -158,15 +159,14 @@ fn prompt(text: &str, screen: &str, targets: &[Target]) -> String {
     )
 }
 
-/// The model's answer, as an index: `Some(None)` when it isn't sure.
-fn read_answer(answer: &str, count: usize) -> Option<Option<usize>> {
+/// The model's answer: an index, and whether it is sure.
+fn read_answer(answer: &str, count: usize) -> Option<(Option<usize>, bool)> {
     let json = answer.get(answer.find('{')?..=answer.rfind('}')?)?;
     let answer: Value = serde_json::from_str(json).ok()?;
-    if answer["sure"] != true {
-        return Some(None);
-    }
-    let number = answer["pick"].as_u64()? as usize;
-    (1..=count).contains(&number).then(|| Some(number - 1))
+    let number = answer["pick"].as_u64().unwrap_or_default() as usize;
+    let pick = (1..=count).contains(&number).then(|| number - 1);
+    let sure = answer["sure"] == true;
+    (pick.is_some() || !sure).then_some((pick, sure))
 }
 
 async fn pick(state: &AppState, params: &Value) -> Result<Value, DomainStateError> {
@@ -195,8 +195,12 @@ async fn pick(state: &AppState, params: &Value) -> Result<Value, DomainStateErro
         .as_deref()
         .map(|answer| read_answer(answer, targets.len()))
     {
-        Ok(Some(Some(pick))) => return Ok(json!({"pick": targets[pick].id, "how": "agent"})),
-        Ok(Some(None)) => {}
+        Ok(Some((Some(pick), true))) => {
+            return Ok(json!({"pick": targets[pick].id, "how": "agent"}))
+        }
+        Ok(Some((pick, _))) => {
+            return Ok(json!({"ask": true, "guess": pick.map(|pick| &targets[pick].id)}))
+        }
         // Quick tasks are off or the model failed: the user chooses.
         failed => {
             let problem = failed
