@@ -824,7 +824,7 @@ pub(crate) mod render {
 }
 
 pub(crate) mod window {
-    pub(crate) use crate::{native_modal_kit, space_editor_modal};
+    pub(crate) use crate::{menu_press, native_modal_kit, space_editor_modal};
 
     /// app/window/popup_frame.rs without its open animation: a preview shows the settled pop-up.
     pub(crate) mod popup_frame {
