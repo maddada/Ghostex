@@ -73,7 +73,15 @@ pub(crate) fn asked(
     }
     if params.get("action") == Some(&json!("runLimit")) {
         let usd = params.get("usd").and_then(Value::as_f64)?;
-        return Some(Ask::More { usd, start: None });
+        let today = limits::daily_limit(&state.paths);
+        // Another asker's card is the one question about the limit; this one waits for it too,
+        // whatever amount it had in mind.
+        let joins = !state.security.makes_owner_clicks(caller) && limits::is_amount(usd);
+        let waiting = waiting_usd(&state.security).filter(|_| joins && usd > today);
+        return Some(Ask::More {
+            usd: waiting.filter(|usd| *usd > today).unwrap_or(usd),
+            start: None,
+        });
     }
     if Starter::of(state, caller) == Starter::User {
         return None;
@@ -89,10 +97,11 @@ fn for_start(state: &AppState, start: Start) -> Answer<Option<Ask>> {
         Some(Needs::APrice) => Some(Ask::Unpriced(start)),
         Some(Needs::MoreMoney) => {
             let next = limits::next_step(limits::daily_limit(paths), limits::spent_today(paths)?);
-            // A card that waits already may be enough.
-            let waiting = waiting(&state.security).and_then(|kept| kept["usd"].as_f64());
+            // One card for everyone who waits for more.
+            let waiting = waiting_usd(&state.security);
+            let today = limits::daily_limit(paths);
             Some(Ask::More {
-                usd: waiting.filter(|usd| *usd >= next).unwrap_or(next),
+                usd: waiting.filter(|usd| *usd > today).unwrap_or(next),
                 start: Some(start),
             })
         }
@@ -191,15 +200,14 @@ pub(crate) fn refusal(
             ));
         }
     }
-    let waiting = waiting(security)?;
-    (waiting != kept(ask)).then(|| {
-        format!(
-            "A card asking for {} already waits for the user. It has to be answered first.",
-            match waiting["usd"].as_f64() {
-                Some(usd) => money(usd),
-                None => "another box".to_string(),
-            }
-        )
+    let Ask::Unpriced(start) = ask else {
+        return None;
+    };
+    let other =
+        waiting(security).any(|kept| kept["box"].as_str().is_some_and(|key| key != start.key()));
+    other.then(|| {
+        "A question about another box already waits for the user. It has to be answered first."
+            .to_string()
     })
 }
 
@@ -211,14 +219,39 @@ fn kept(ask: &Ask) -> Value {
     }
 }
 
-/// What was kept with the card that waits now.
-fn waiting(security: &SecurityState) -> Option<Value> {
+/// What was kept with the cards that wait now: at most one for the limit, and one for a box.
+fn waiting(security: &SecurityState) -> impl Iterator<Item = Value> {
     security
         .approvals
         .resumable(RESUME, crate::security::now_ms())
         .into_iter()
         .map(|(_, kept)| kept)
-        .next()
+}
+
+/// The limit the card that waits asks for.
+fn waiting_usd(security: &SecurityState) -> Option<f64> {
+    waiting(security).find_map(|kept| kept["usd"].as_f64())
+}
+
+/// Whether the owner allowed what `request` asks for in another way meanwhile.
+pub(super) fn is_moot(state: &AppState, request: &ApprovalRequest) -> bool {
+    let Some(kept) = state.security.approvals.resume_of(&request.id, RESUME) else {
+        return false;
+    };
+    match (kept["usd"].as_f64(), kept["box"].as_str()) {
+        (Some(usd), _) => limits::daily_limit(&state.paths) >= usd,
+        (None, Some(key)) => chat_boxes::is_allowed(&state.paths, key).unwrap_or(false),
+        (None, None) => false,
+    }
+}
+
+/// Today's limit and what is used of it, as a sentence for an agent.
+pub(super) fn limit_today(paths: &GxserverPaths) -> String {
+    format!(
+        "The daily limit is {}, and ${:.2} of it is used today.",
+        money(limits::daily_limit(paths)),
+        limits::spent_today(paths).unwrap_or(0.0)
+    )
 }
 
 /// The owner's own raise in Settings, for the security log.
@@ -313,7 +346,7 @@ pub(super) fn ask_inside(
 }
 
 /// The owner said yes to `request`: does what it asked for and spends it.
-pub(crate) fn approved(
+pub(super) fn approved(
     paths: &GxserverPaths,
     security: &SecurityState,
     request: &ApprovalRequest,
@@ -322,18 +355,20 @@ pub(crate) fn approved(
         .approvals
         .resume_of(&request.id, RESUME)
         .ok_or("This request no longer says what it asked for.")?;
-    // Spent first: whatever saving does, this yes counts once.
-    security.approvals.spend_approved(&request.id);
     let keep = request.decided_choice.as_deref() == Some(KEEP);
-    match (kept["usd"].as_f64(), kept["box"].as_str()) {
+    let saved = match (kept["usd"].as_f64(), kept["box"].as_str()) {
         (Some(usd), _) => limits::raise(paths, usd, keep),
         (None, Some(key)) => chat_boxes::allow(paths, key, keep),
         (None, None) => Err("This request no longer says what it asked for.".to_string()),
-    }
+    };
+    // Whatever saving did, this yes counts once. Last, as the command that waits goes on when it
+    // is spent.
+    security.approvals.spend_approved(&request.id);
+    saved
 }
 
 /// The owner said no: nobody asks again for an hour.
-pub(crate) fn denied(paths: &GxserverPaths) {
+pub(super) fn denied(paths: &GxserverPaths) {
     let until = now_ms() + AFTER_A_NO_MS;
     if let Err(error) = store::save_setting(paths, REFUSED_UNTIL, &until.to_string()) {
         eprintln!("[cloud boxes] the no to a higher limit wasn't saved: {error}");

@@ -2333,6 +2333,13 @@ impl NativeChatView {
                 Some("host") if request["method"] == "workReplyFailed" => self.reopen_failed_reply(&request["params"], cx),
                 // The offline-computer card's check and Retry name the chat's machine for the app
                 // (remote_conn/chat_computers.rs).
+                // The user's answer to what only they may allow, which the app gives as this
+                // computer's owner (owner_security/chat_asks.rs).
+                Some("host") if request["method"] == "answerOwnerAsk" => {
+                    let mut answer = request["params"].clone();
+                    answer["machineId"] = json!(self.config.machine_id);
+                    self.host("answerOwnerAsk", answer, cx)
+                }
                 Some("host") if matches!(request["method"].as_str(), Some("checkComputer" | "reconnectComputer")) => {
                     self.host(request["method"].as_str().unwrap_or_default(), json!({"machineId": self.config.machine_id}), cx)
                 }

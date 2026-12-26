@@ -13,6 +13,9 @@ pub struct BoardInputs {
     /// An ordinary session's own work (`work_source::own_work`), by its stamp.
     pub(super) own_work: Stamped<Option<Value>>,
     pub(super) needs_you: Option<Value>,
+    /// What only the user may allow, and which of it is being answered: the pill's Blocked count.
+    owner_asks: Option<Value>,
+    owner_asks_answering: std::collections::BTreeSet<String>,
     read_ping_keys: Vec<String>,
     /// Panels stamp + only the fields `coordinator_board` reads, so unrelated panel state
     /// (`page_count_requests`, `work_dock_hidden`, `inbox_statuses`, `being_built`, etc.) never
@@ -88,6 +91,8 @@ impl BoardInputs {
             threads: state.session.coordinator_threads.clone(),
             own_work: state.session.session_work.clone(),
             needs_you: state.session.needs_you.clone(),
+            owner_asks: state.session.owner_asks.clone(),
+            owner_asks_answering: p.owner_asks_answering.clone(),
             read_ping_keys: state.session.read_ping_keys.clone(),
             panels_stamp: p.stamp(),
             board_card_toggled,
@@ -132,6 +137,8 @@ impl BoardInputs {
             threads,
             own_work,
             needs_you,
+            owner_asks,
+            owner_asks_answering,
             read_ping_keys,
             panels_stamp,
             board_card_toggled,
@@ -167,6 +174,7 @@ impl BoardInputs {
             && threads.same_as(&state.session.coordinator_threads)
             && own_work.same_as(&state.session.session_work)
             && *needs_you == state.session.needs_you
+            && *owner_asks == state.session.owner_asks
             && *read_ping_keys == state.session.read_ping_keys
             && askers.same_as(&state.transcript_view.askers)
             && questions.matches(&state.questions)
@@ -187,6 +195,7 @@ impl BoardInputs {
         }
         if *work_snoozed != p.work_snoozed
             || *work_topic_pending != p.work_topic_pending
+            || *owner_asks_answering != p.owner_asks_answering
             || *board_answers != p.board_answers
             || *board_answer_versions != p.board_answer_versions
             || *board_answer_unsent != p.board_answer_unsent

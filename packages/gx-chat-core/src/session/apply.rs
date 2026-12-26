@@ -211,6 +211,9 @@ pub fn apply_state_frame(
         if let Some(requests) = frame.state.secret_requests.clone() {
             crate::extras::secret_requests::receive(state, requests);
         }
+        if let Some(asks) = frame.state.owner_asks.clone() {
+            crate::extras::owner_asks::receive(state, asks);
+        }
         if let Some(needs_you) = frame.state.needs_you.clone() {
             state.session.needs_you = Some(needs_you);
         }
@@ -973,6 +976,9 @@ pub fn apply_authoritative(
     if !stale_inbox {
         if let Some(requests) = result.state.secret_requests.clone() {
             crate::extras::secret_requests::receive(state, requests);
+        }
+        if let Some(asks) = result.state.owner_asks.clone() {
+            crate::extras::owner_asks::receive(state, asks);
         }
         if let Some(needs_you) = result.state.needs_you.clone() {
             state.session.needs_you = Some(needs_you);
