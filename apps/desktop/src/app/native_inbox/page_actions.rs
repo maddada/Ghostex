@@ -3,6 +3,7 @@
 //! open page's own menu shares Take back answer and Import answers with it
 //! (window/visual_page_modal/more_menu.rs).
 
+use ghostex_gx_chat_core::extras::page_menu;
 use ghostex_gx_core::{InboxMark, MachineId};
 use gpui::Context;
 use serde_json::{Value, json};
@@ -26,6 +27,8 @@ pub(crate) struct PageAnswerChange {
     pub(crate) machine: MachineId,
     pub(crate) remote: Option<GpuiRemoteGxserverRequestTarget>,
     pub(crate) put_back: bool,
+    /// Pressed in the full Inbox, where an open Catch up says it itself.
+    pub(crate) in_inbox: bool,
     /// The done item of Catch up it was pressed on, and how it was done.
     pub(crate) run_item: Option<(String, InboxMark)>,
 }
@@ -164,7 +167,7 @@ impl GhostexGpuiApp {
             self.inbox_run_restore_failed(key, *mark);
             cx.notify();
         }
-        let message = if ghostex_gx_chat_core::extras::page_menu::is_older_computer(&message) {
+        let message = if page_menu::is_older_computer(&message) {
             "Update Ghostex on that computer first.".to_string()
         } else {
             message
@@ -178,6 +181,10 @@ impl GhostexGpuiApp {
     }
 
     fn show_answer_taken_back(&mut self, change: PageAnswerChange, cx: &mut Context<Self>) {
+        if change.in_inbox && self.inbox_run_page_taken_back(&change.page_id) {
+            cx.notify();
+            return;
+        }
         let app = cx.weak_entity();
         let undo = PageAnswerChange {
             put_back: true,
@@ -192,8 +199,8 @@ impl GhostexGpuiApp {
             GpuiAppToast {
                 id: "page-answer-taken-back".to_string(),
                 level: GpuiAppToastLevel::Success,
-                title: "Answer taken back".to_string(),
-                description: Some("The agent wasn't told.".to_string()),
+                title: page_menu::TAKEN_BACK.to_string(),
+                description: Some(page_menu::NOT_TOLD.to_string()),
                 copy_text: None,
                 action: Some(GpuiAppToastAction::ChatUndo(Box::new(GpuiChatUndoToast {
                     chat: gpui::WeakEntity::new_invalid(),
@@ -237,6 +244,7 @@ impl GhostexGpuiApp {
                     machine,
                     remote,
                     put_back: action == "putBack",
+                    in_inbox: true,
                     run_item: None,
                 };
                 self.change_page_answer(change, |_, _| {}, cx);

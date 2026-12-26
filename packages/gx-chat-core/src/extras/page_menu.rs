@@ -318,8 +318,8 @@ pub fn is_older_computer(message: &str) -> bool {
 }
 
 /// What the notice says after an answer was taken back.
-pub(super) const TAKEN_BACK: &str = "Answer taken back";
-pub(super) const NOT_TOLD: &str = "The agent wasn't told.";
+pub const TAKEN_BACK: &str = "Answer taken back";
+pub const NOT_TOLD: &str = "The agent wasn't told.";
 
 /// The notice after an answer was taken back, with its Undo, and when it goes.
 pub(super) fn undo_toast(state: &ChatState, now_ms: i64) -> Option<(i64, Value)> {

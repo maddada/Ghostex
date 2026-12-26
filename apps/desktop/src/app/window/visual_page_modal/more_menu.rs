@@ -586,6 +586,7 @@ impl GpuiVisualPageModalWindow {
             },
             remote: self.remote.clone(),
             put_back,
+            in_inbox: false,
             run_item: None,
         };
         let this = cx.weak_entity();

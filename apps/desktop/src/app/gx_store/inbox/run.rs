@@ -354,9 +354,42 @@ impl GhostexGpuiApp {
     pub(crate) fn inbox_run_undo(&mut self, cx: &mut gpui::Context<Self>) {
         let mut sent = None;
         self.with_inbox_run(|run| sent = run.undo(), cx);
-        if let Some(sent) = sent {
-            self.gx_store_undo_inbox_answers(&sent, cx);
+        let Some(sent) = sent else { return };
+        match InboxRun::puts_back(&sent) {
+            Some(page_id) => self.inbox_run_put_back(page_id, cx),
+            None => self.gx_store_undo_inbox_answers(&sent, cx),
         }
+    }
+
+    /// The answers to a page of the open run were taken back: Catch up's own notice says it, with its
+    /// Undo, since the app's would stand over the page (CDXC:Coordinators 2026-12-26 in gx-chat-core
+    /// `inbox_catch_up/looking.rs`). `false` when no Catch up is open or it lacks the page.
+    pub(crate) fn inbox_run_page_taken_back(&mut self, page_id: &str) -> bool {
+        use ghostex_gx_chat_core::extras::page_menu::{NOT_TOLD, TAKEN_BACK};
+        (self.gx_store.inbox.run.as_mut())
+            .is_some_and(|open| open.change().page_taken_back(page_id, TAKEN_BACK, NOT_TOLD))
+    }
+
+    fn inbox_run_put_back(&mut self, page_id: &str, cx: &mut gpui::Context<Self>) {
+        let Some(run) = self.inbox_run() else { return };
+        let Some(entry) = run.page_entry(page_id) else {
+            return;
+        };
+        let Some(machine) = run.session(entry).map(|session| session.machine.clone()) else {
+            return;
+        };
+        let Some(remote) = self.gx_store_inbox_route(&machine) else {
+            return;
+        };
+        let change = crate::app::native_inbox::PageAnswerChange {
+            page_id: page_id.to_string(),
+            machine,
+            remote,
+            put_back: true,
+            in_inbox: true,
+            run_item: Some((entry.key.clone(), InboxMark::Answered)),
+        };
+        self.change_page_answer(change, |_, _| {}, cx);
     }
 
     /// Whether the done entry can be open again: what was only seen, snoozed or dismissed, where
@@ -407,6 +440,7 @@ impl GhostexGpuiApp {
                 machine: item.session.machine.clone(),
                 remote,
                 put_back: false,
+                in_inbox: true,
                 run_item: Some((key.to_string(), mark)),
             };
             self.change_page_answer(change, |_, _| {}, cx);
