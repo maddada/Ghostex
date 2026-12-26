@@ -272,7 +272,7 @@ fn dropdown_element(
         .w_full()
         .min_w_0()
         .h(px(CONTROL_HEIGHT))
-        .px(px(10.0))
+        .px(px(12.0))
         .gap(px(8.0))
         .items_center()
         .rounded(px(MODAL_RADIUS_CONTROL))
