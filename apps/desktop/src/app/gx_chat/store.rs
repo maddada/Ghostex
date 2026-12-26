@@ -165,14 +165,15 @@ impl Retained {
     /// timer is all that sends the dismissals. And one whose message has not left yet: it waits out
     /// its Unsend, or a worktree is made for it.
     pub(super) fn holds_unrecorded_send(&self) -> bool {
-        if (self.core.state().extras.panels.inbox_dismiss_all).is_some()
-            || ghostex_gx_chat_core::menus::draft_worktree::message_is_leaving(self.core.state())
+        let now_ms = super::platform::now_millis();
+        let state = self.core.state();
+        if state.extras.panels.inbox_dismiss_all.is_some()
+            || ghostex_gx_chat_core::menus::draft_worktree::message_is_leaving(state, now_ms)
         {
             return true;
         }
-        let now_ms = super::platform::now_millis();
         let hold_ms = UNRECORDED_SEND_HOLD.as_millis() as i64;
-        self.core.state().pending.sends.iter().any(|send| {
+        state.pending.sends.iter().any(|send| {
             now_ms.saturating_sub(send.sent_at_ms) < hold_ms
                 && ghostex_gx_chat_core::session::persistence::keeps(send)
         })
