@@ -368,6 +368,7 @@ pub(crate) fn start_session_provider_with_observed_state(
         &lifecycle.project_id,
         &lifecycle.session_id,
     );
+    crate::agents::forget_failed_draft_switch(&lifecycle.project_id, &lifecycle.session_id);
     let mut launched_acp: Option<(String, Option<crate::acp::AcpApprovalLevel>)> = None;
     // The start calls this once it is this request's turn: only then is it known whether the session
     // gets a new token (security/session_tokens.rs).

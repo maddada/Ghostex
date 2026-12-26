@@ -397,7 +397,7 @@ impl WorkspacesTab {
         let summary = if selected_ids.is_empty() {
             "Following Settings > Accounts (Account for new sessions)".to_string()
         } else if selected_ids.len() == 1 {
-            of.one_pinned().to_string()
+            ghostex_i18n::tr(of.one_pinned()).to_string()
         } else {
             format!(
                 "{} {} accounts in rotation for this workspace (ranked by your Accounts rule)",

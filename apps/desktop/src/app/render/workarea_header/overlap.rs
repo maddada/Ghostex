@@ -128,7 +128,7 @@ impl GhostexGpuiApp {
     /// row or starts below it, and the workspace background everywhere else. The fade ramp reads
     /// the same answer, so it always ramps one surface out instead of crossfading two.
     pub(crate) fn workarea_header_surface_color(&self) -> gpui::Hsla {
-        // Gx Air's own ground shows there (gx_air/ground.rs).
+        // The chat fades out under Gx Air's (gx_air/header_fade.rs).
         if self.gx_air_on() {
             return gpui::transparent_black();
         }

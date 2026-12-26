@@ -30,6 +30,8 @@ pub struct CatalogModel {
     /// The exact row text the CLI's own picker shows, when it differs from `label`.
     pub picker_label: Option<String>,
     pub description: Option<String>,
+    /// How many tokens the model can hold, where its agent reports it (`contextWindow`).
+    pub context_window: Option<u64>,
     /// Effort levels this model accepts; empty when the model has none.
     pub efforts: Vec<String>,
     pub default_effort: Option<String>,
@@ -527,6 +529,7 @@ fn parse_model(input: &Value, agent_efforts: &[String]) -> Option<CatalogModel> 
         label,
         picker_label,
         description: optional_string(object.get("description")),
+        context_window: object.get("contextWindow").and_then(Value::as_u64),
         efforts,
         default_effort: optional_string(object.get("defaultEffort")),
         fast_mode: object.get("fastMode").and_then(Value::as_bool) == Some(true),

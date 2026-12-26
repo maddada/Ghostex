@@ -39,11 +39,7 @@ impl GhostexGpuiApp {
                 let remote_machine_id = gpui_remote_machine_id_from_value(machine)?;
                 let target =
                     self.gpui_remote_gxserver_request_target(remote_machine_id.as_str())?;
-                let machine_name = machine
-                    .as_object()
-                    .and_then(|machine| gpui_remote_machine_string_field(machine, "name"));
                 Some(GpuiRemotePreviousSessionSource {
-                    machine_name,
                     remote_machine_id,
                     target,
                 })

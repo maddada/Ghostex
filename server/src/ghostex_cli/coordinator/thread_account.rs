@@ -222,16 +222,6 @@ pub(super) fn choose(provider: &str, label: &str, roster: &Value, now: DateTime<
         Some(space) => format!("; from the accounts {space} uses"),
         None => "; from this workspace's accounts".to_string(),
     };
-    // A pinned account for new sessions is the user's own pick.
-    let rule = &roster["newSessionAccounts"][provider];
-    if rule["rule"] == "pinned" && space.is_none() {
-        return Choice::Left {
-            why: format!(
-                "the user pinned an account for new {label} sessions in Settings > Accounts, so it starts on that one"
-            ),
-            rule: Some("Pinned account"),
-        };
-    }
     // A workspace that picked its own accounts keeps the thread in that pool.
     let pool: Vec<&str> = roster["workspaceAccounts"][provider]
         .as_array()
@@ -239,6 +229,16 @@ pub(super) fn choose(provider: &str, label: &str, roster: &Value, now: DateTime<
         .flatten()
         .filter_map(Value::as_str)
         .collect();
+    // A pinned account for new sessions is the user's own pick, which a workspace's own accounts go before.
+    let rule = &roster["newSessionAccounts"][provider];
+    if rule["rule"] == "pinned" && space.is_none() && pool.is_empty() {
+        return Choice::Left {
+            why: format!(
+                "the user pinned an account for new {label} sessions in Settings > Accounts, so it starts on that one"
+            ),
+            rule: Some("Pinned account"),
+        };
+    }
     // Usable: ready (signed in, not at a limit), not signed out by a session, and one Ghostex's
     // own switching may pick (never a manual-only account).
     let usable: Vec<Candidate> = rows

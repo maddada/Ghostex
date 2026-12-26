@@ -65,6 +65,8 @@ pub(crate) fn workspaces_tab_view(store: &Entity<SettingsStore>, cx: &mut App) -
 
 pub(crate) struct WorkspacesTab {
     store: Entity<SettingsStore>,
+    /// Whether this is the page Settings shows, as of the store's last change.
+    shown: bool,
     fields: FieldStates,
     /// `sidebarWorkspaces` from the last read.
     workspaces: Option<Value>,
@@ -116,13 +118,24 @@ impl SettingsPage for WorkspacesTab {
 
 impl WorkspacesTab {
     fn new(store: Entity<SettingsStore>, cx: &mut Context<Self>) -> Self {
-        cx.observe(&store, |_, _, cx| cx.notify()).detach();
+        cx.observe(&store, |page, store, cx| {
+            // Back on this page: an account added in Accounts meanwhile shows.
+            let shown = store.read(cx).active_tab() == SettingsTabId::Workspaces;
+            if shown && !page.shown {
+                page.reload_accounts(cx);
+            }
+            page.shown = shown;
+            cx.notify();
+        })
+        .detach();
+        let shown = store.read(cx).active_tab() == SettingsTabId::Workspaces;
         cx.spawn(async move |page, cx| {
             let _ = page.update(cx, |page, cx| page.reload(cx));
         })
         .detach();
         Self {
             store,
+            shown,
             fields: FieldStates::default(),
             workspaces: None,
             error: None,

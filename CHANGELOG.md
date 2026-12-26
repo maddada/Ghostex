@@ -11,6 +11,7 @@
 - **Sections of a Live page have numbers.** Section headings get 1, 2, 3 and the headings under them 1.1, 1.2, so you can write "make 2.4 smaller" in the chat or in Ask for changes and the agent knows what you mean. A new version of a page keeps the numbers.
 - **Your first message stays in view when a chat starts in a new worktree.** It used to vanish for about 8 seconds while the chat moved. Now it stays in place until the agent answers, with its pictures, and comes back to the message box if the worktree can't be made. The "Worktree ready" line sits under your message instead of above it.
 - **Change an answer you already sent.** An answered page has **Take back answer** in its three dots, in Recent, the Inbox, Catch up and on the page itself. It opens the page again with everything you picked, wrote and attached, and the agent isn't told. Send it again and the same agent hears what you changed and adjusts its work. If you changed nothing, nothing is sent.
+- **Broadcast mode covers the iPhone's Live Activity.** Emails, keys and other private values in session, agent and project names are hidden there too, from its next update.
 - **Live pages open at once in the Inbox.** While you read one, the next two get ready out of sight, so there is no more waiting between them, also for pages from another computer. They make no sound, don't move and don't count as seen until you get to them. Going back to the page before is instant too.
 - **A page's row has the same menu as the page.** Share link, Open in browser, Star, Export page and Import answers no longer need the page open, in Recent, the Inbox and Catch up.
 - **A chat you open again keeps its pages.** Its open questions said Withdrawn after you closed the chat and opened it again.
@@ -36,6 +37,7 @@
 - **Coordinators compact in under a second too.** Quick Compact now writes a coordinator's summary before Ghostex compacts it, so you no longer wait for it.
 - **A chat keeps the record of its earlier agents** whenever its settings change.
 - **Chats stay where you put them in the browser too.** Session order is Manual from the first start, as Settings says, also on a computer where the Ghostex app never ran. Drag a chat and it stays there. If you picked another order, it stays.
+- **The dots after your Spaces always fit.** With large text or a narrow sidebar they ran off the edge. Now the icons get a little narrower, and if that is not enough, Other and the star move into the dots' menu.
 - **New session, New pane and Inbox line up in Ghostex Flow's sidebar.** Their icons and text have one size and stand under each other.
 - **A middle click closes any tab.** In Ghostex Flow it did nothing on the tabs of a pane, and elsewhere it skipped pinned tabs. Now it closes the tab you click, as its own close button or menu does, also when the tab is too narrow to show one.
 - **New pane has a menu in Ghostex Flow.** The arrow at its end opens Files, Changes, VS Code or another view of your project in one click. A click on New pane itself still opens an empty pane.
@@ -124,8 +126,11 @@
 - **A tooltip waits until you move the mouse.** When a click changed what is under your mouse, the new button's tooltip opened by itself. In Catch up it covered Undo after a Dismiss.
 - **Dismiss on a suggestion can be taken back** as long as Catch up is open, with Undo or with Restore in the list, as Dismiss in the three dots could.
 - **The other ways to send open on a right-click only.** Pointing at Send no longer opens the list over your text. It shows a tooltip, Right click for more options, while there are any. The list stays open until you pick, press Escape or click elsewhere, and the arrow keys work in it.
+- **The phone chat's ••• starts with two rows of tiles:** Rename, Files & Links, Side Chat and Attach, then Files, Changes, New Terminal and Find. Files, Changes and New Terminal are no longer under More. Beads is there while the computer has Beads turned on, and Branches moved next to Fork.
 - **Bold text next to Chinese and Japanese punctuation shows as bold.** Text like `**注意：**请先保存` kept its asterisks in chats and Live pages.
 - **Large files from the iPhone survive a dropped connection.** A file over 10 MB to a Mac or Linux computer arrives whole or not at all. If the connection is back within about a minute, sending goes on where it stopped, and it also goes on when you come back from another app within about two hours. Slow lines no longer end it after ten minutes. Smaller files go as before.
+- **A new session no longer gets the same short ID as a session in another project on that computer.** When two shared one, closing a session on your phone could end the wrong one.
+- **Ghostex stays light with thousands of closed chats.** While agents worked, it kept reading the history of every closed chat again from disk: gigabytes a minute with a few thousand of them. Now it reads only what changed.
 
 ## 14.2.0 - 2026-12-25
 

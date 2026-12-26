@@ -74,6 +74,10 @@ pub struct OptionChoice {
     pub picker_label: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    /// How many tokens a model can hold; the picker says it in the model's info
+    /// (`picker::model_menu`).
+    #[serde(skip)]
+    pub context_window: Option<u64>,
     /// Id of the `choiceGroups` submenu this row is nested under.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub group: Option<String>,
@@ -545,6 +549,7 @@ fn model_choices(agent: &CatalogAgent) -> Vec<OptionChoice> {
             label: model.label.clone(),
             picker_label: model.picker_label.clone(),
             description: model.description.clone(),
+            context_window: model.context_window,
             group: model.group.clone(),
         })
         .collect()

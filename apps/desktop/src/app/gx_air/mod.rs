@@ -6,7 +6,7 @@
 //! chats, worked out by `packages/gx-air-core`), `sidebar`, `rows` and `faces` (the sidebar), `header`
 //! (the chat's name over it), `details` (whose chat the
 //! details panel shows), `name_and_face` and `projects` (making a project, and changing one),
-//! `ground` (what the window is drawn on), `page_beside` (a Live page beside the chat), `search` (the small search window).
+//! `header_fade` (a chat passing under its name), `page_beside` (a Live page beside the chat), `search` (the small search window).
 //!
 //! CDXC:GxAir 2026-12-26 DECISION:
 //! User: "it's 1 app with 2 interfaces basically", "i want it quick to switch and i want continuity between the 2", and of the chat, the Inbox and the Live pages "i dont want to reimplemnet chat transcript or the inbox or the live pages at all for now they are super good state". So nothing here draws a chat, the Inbox or a page: Gx Max's panes stay mounted and only the rail, the sidebar and the header around them are swapped.
@@ -16,8 +16,8 @@
 
 mod details;
 mod faces;
-mod ground;
 mod header;
+mod header_fade;
 mod list;
 mod name_and_face;
 mod page_beside;

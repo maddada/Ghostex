@@ -219,6 +219,7 @@ mod session_idle_compaction_sweep;
 mod session_links_auto_watch;
 mod session_links_sync;
 mod session_links_watch;
+mod session_links_watch_own;
 mod session_native_release_sweep;
 mod session_remove;
 mod session_self_heal_runtime;

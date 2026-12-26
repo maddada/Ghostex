@@ -38,7 +38,6 @@ impl GhostexGpuiApp {
                     }
                     if let Some(target) = self.gpui_remote_gxserver_request_target(&machine_id) {
                         remote_sources.push(GpuiRemotePreviousSessionSource {
-                            machine_name: None,
                             remote_machine_id: machine_id,
                             target,
                         });

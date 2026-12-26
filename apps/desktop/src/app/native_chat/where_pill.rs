@@ -11,8 +11,8 @@
 //! CDXC:Git 2026-11-30 in packages/gx-chat-core/src/extras/branch_picker.rs). The project half
 //! still opens the details.
 //!
-//! The pill counts in the strip's fit (`pills_strip.rs`, `plan_strip_with_where`): the panel pills
-//! drop their labels first, then the pill shortens its texts (`WhereTier::Short`), then drops the
+//! The pill counts in the strip's fit (`pills_strip.rs`, `plan_strip_with_where`): hidden pages'
+//! pills drop their titles first, then the pill shortens its texts (`WhereTier::Short`), then drops the
 //! project (`WhereTier::Icon`), and only then do panel pills go into the "+N" pill. In a
 //! band still too narrow it keeps its two icons alone (`WhereTier::Glyphs`).
 //!

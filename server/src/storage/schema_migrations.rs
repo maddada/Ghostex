@@ -1500,4 +1500,8 @@ pub const GXSERVER_STORAGE_MIGRATIONS: &[Migration] = &[
         id: "0112_cloud_runs",
         sql: include_str!("migrations/0112_cloud_runs.sql"),
     },
+    Migration {
+        id: "0113_session_identity_index",
+        sql: include_str!("migrations/0113_session_identity_index.sql"),
+    },
 ];

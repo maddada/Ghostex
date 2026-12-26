@@ -1,14 +1,13 @@
-//! The "+N" pill at the end of the pills row (pills_strip.rs): pills the row has no room for, even
-//! with their labels dropped, wait in its list instead of being scrolled or faded out of sight.
+//! The "+N" pill at the end of the pills row (pills_strip.rs): pills the row has no room for
+//! wait in its list instead of being scrolled or faded out of sight.
 //! A row of that list does what the pill itself would (`activate_chat_pill`).
 //!
 //! CDXC:SessionChat 2026-11-10 DECISION:
 //! User, of the pills above the chat box (Board and Autopilot faded at the two edges of a row that
 //! scrolled sideways since the pills got bigger): "the pills hiding is still bad, please make this
-//! simpler". No edge fade and no sideways scroll: every pill stays whole. When the row does not fit,
-//! pills drop their label from the right, least used first, and show icon and count (the tooltip
-//! names them); only if even that does not fit, the last ones go into one "+N" pill that opens a
-//! list of them. The phone matches in PillsStrip.tsx.
+//! simpler". No edge fade and no sideways scroll: every pill stays whole. The pills are
+//! icons with their counts (pills_strip.rs, 2026-12-26); when the row does not fit, the last ones go
+//! into one "+N" pill that opens a list of them, with their names.
 
 use super::chat_pills::{inline_dots, pill_dot_color, pill_menu_column, pill_menu_header};
 use super::{appearance::ChatAppearance, state::NativeChatView, transcript::text};

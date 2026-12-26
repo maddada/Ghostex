@@ -98,8 +98,470 @@ struct PlannedLaterItem {
     source_label: String,
 }
 
+const SUMMARY_PAGE_PENDING_PREFIX: &str = "pending:";
+
+fn summary_page_marker(summary_fp: &str) -> String {
+    format!("<!-- gx-import-summary-fp:{summary_fp} -->")
+}
+
+fn pending_summary_metadata_key(summary_fp: &str) -> String {
+    format!("pendingImportSummary:{summary_fp}")
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct StoredPendingSummary {
+    title: String,
+    html: String,
+}
+
+fn write_pending_summary_payload(
+    db: &Connection,
+    summary_fp: &str,
+    title: &str,
+    html: &str,
+) -> Result<(), DomainStateError> {
+    let value = serde_json::to_string(&StoredPendingSummary {
+        title: title.to_string(),
+        html: html.to_string(),
+    })
+    .map_err(|err| DomainStateError::corrupt_state(err.to_string()))?;
+    db.execute(
+        "INSERT INTO metadata (key, value, updatedAt) VALUES (?1, ?2, ?3) \
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updatedAt = excluded.updatedAt",
+        params![pending_summary_metadata_key(summary_fp), value, now_iso()],
+    )
+    .map_err(sql_error)?;
+    Ok(())
+}
+
+fn read_pending_summary_payload(db: &Connection, summary_fp: &str) -> Option<StoredPendingSummary> {
+    let raw: String = db
+        .query_row(
+            "SELECT value FROM metadata WHERE key = ?1",
+            params![pending_summary_metadata_key(summary_fp)],
+            |row| row.get(0),
+        )
+        .optional()
+        .ok()
+        .flatten()?;
+    serde_json::from_str(&raw).ok()
+}
+
+fn clear_pending_summary_payload(db: &Connection, summary_fp: &str) {
+    let _ = db.execute(
+        "DELETE FROM metadata WHERE key = ?1",
+        params![pending_summary_metadata_key(summary_fp)],
+    );
+}
+
+/// Checks whether a summary Live page carrying `summary_fp` was already published onto `dest_key`
+/// (e.g. a previous attempt succeeded in `publish_page` but crashed or failed before writing the
+/// final page ID into `handoff_imported_items`), so retries adopt it without publishing duplicates.
+fn find_existing_published_summary_page(
+    root_dir: &Path,
+    db: &Connection,
+    dest_key: &SessionKey,
+    summary_fp: &str,
+) -> Option<String> {
+    let marker = summary_page_marker(summary_fp);
+    let published =
+        crate::session_chat_open_questions::read_published_page_ids(db, &dest_key.0, &dest_key.1);
+    for page_id in published.into_iter().rev() {
+        if crate::visual_pages::stored_page(root_dir, &page_id)
+            .is_some_and(|page| page.html.contains(&marker))
+        {
+            return Some(page_id);
+        }
+    }
+    None
+}
+
+fn in_flight_summary_pages() -> &'static std::sync::Mutex<HashSet<String>> {
+    static IN_FLIGHT: std::sync::OnceLock<std::sync::Mutex<HashSet<String>>> =
+        std::sync::OnceLock::new();
+    IN_FLIGHT.get_or_init(Default::default)
+}
+
+#[cfg(test)]
+pub(crate) fn in_flight_summary_reservation_count() -> usize {
+    in_flight_summary_pages()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .len()
+}
+
+struct SummaryPageInFlightGuard {
+    reservation: String,
+}
+
+impl SummaryPageInFlightGuard {
+    fn acquire(reservation: String) -> Self {
+        in_flight_summary_pages()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(reservation.clone());
+        Self { reservation }
+    }
+}
+
+impl Drop for SummaryPageInFlightGuard {
+    fn drop(&mut self) {
+        in_flight_summary_pages()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&self.reservation);
+    }
+}
+
+#[derive(Clone, Copy)]
+enum MovedPageKind {
+    Published,
+    Linked { awaits_seen: bool },
+}
+
+struct PendingPageFileMove {
+    page_id: String,
+    title: Option<String>,
+    tag_remap: HashMap<String, String>,
+    kind: MovedPageKind,
+}
+
+struct PendingSummaryPage {
+    page_title: String,
+    raw_html: String,
+    summary_fp: String,
+    reservation: String,
+    base_url: String,
+}
+
+fn push_import_warning(result: &mut Option<&mut Value>, msg: String) {
+    if let Some(warnings) = result
+        .as_deref_mut()
+        .and_then(|v| v.get_mut("warnings"))
+        .and_then(Value::as_array_mut)
+    {
+        warnings.push(json!(msg));
+    }
+}
+
+/// Side effects of a coordinator import that must run strictly after the SQLite write transaction
+/// commits (and never while holding `presentation_event_sequence` or `BEGIN IMMEDIATE`): updating
+/// in-memory caches and page files under `session_needs_you::write_lock()`, then refreshing
+/// open-question records on fresh connections, publishing the reserved summary Live page, and
+/// republishing coordinator panels.
+#[derive(Default)]
+pub(crate) struct ImportPostCommit {
+    active: bool,
+    source_key: SessionKey,
+    dest_key: SessionKey,
+    source_ref: String,
+    dest_ref: String,
+    handoff_id: Option<String>,
+    needs_you_source_changed: Option<NeedsYouRecord>,
+    needs_you_dest_changed: Option<NeedsYouRecord>,
+    page_file_moves: Vec<PendingPageFileMove>,
+    id_lists_changed: bool,
+    repoint_secret_requests: bool,
+    repoint_compensated: bool,
+    summary_page: Option<PendingSummaryPage>,
+    summary_in_flight_guard: Option<SummaryPageInFlightGuard>,
+}
+
+impl ImportPostCommit {
+    /// Updates serialized post-commit state while the caller still holds
+    /// `session_needs_you::write_lock()` (strictly after `presentation_write` has committed and
+    /// released `presentation_event_sequence`, with no open SQLite transaction):
+    /// - Repoints in-memory `secret_requests` forwarding in exact commit order.
+    /// - Acquires the RAII [`SummaryPageInFlightGuard`] immediately on `self`, so even an early
+    ///   drop or panic unwind before `apply_after_commit` cannot leak the reservation.
+    /// - Applies deferred page-file repoints/tag rewrites before any concurrent `B -> C` import
+    ///   can run `discover_active_pages`, compensating in SQLite if `repoint_page_session` fails
+    ///   so no page is ever stranded off both Inboxes.
+    /// - Updates `session_needs_you` caches.
+    pub(crate) fn apply_under_needs_you_lock(
+        &mut self,
+        state: &AppState,
+        db: &Connection,
+        mut import_result: Option<&mut Value>,
+    ) {
+        if !self.active {
+            return;
+        }
+        if self.repoint_secret_requests {
+            crate::secret_requests::repoint_coordinator(
+                &self.source_key.0,
+                &self.source_key.1,
+                &self.dest_key.0,
+                &self.dest_key.1,
+            );
+        }
+        if let Some(ref pending) = self.summary_page {
+            self.summary_in_flight_guard = Some(SummaryPageInFlightGuard::acquire(
+                pending.reservation.clone(),
+            ));
+        }
+        let root_dir = &state.paths.root_dir;
+        for entry in &self.page_file_moves {
+            match crate::visual_pages::repoint_page_session(
+                root_dir,
+                &entry.page_id,
+                &self.dest_ref,
+                &self.source_ref,
+            ) {
+                Ok(_) => {
+                    if let MovedPageKind::Linked { awaits_seen: true } = entry.kind {
+                        // Re-assert `OPENED_KEY` after `<id>.json` carries `dest_ref` in case a
+                        // background `refresh(dest)` pruned it during the microsecond between
+                        // `tx.commit()` and `repoint_page_session`.
+                        let _ = crate::coordinators::in_write_transaction(db, |db| {
+                            crate::session_chat_open_questions::note_linked_page_on_db(
+                                state,
+                                db,
+                                &self.dest_key.0,
+                                &self.dest_key.1,
+                                &entry.page_id,
+                                true,
+                            );
+                            Ok(())
+                        });
+                    }
+                    if !entry.tag_remap.is_empty() {
+                        if let Err(err) = crate::visual_pages::rewrite_stored_page_tags(
+                            root_dir,
+                            &entry.page_id,
+                            &entry.tag_remap,
+                        ) {
+                            let msg = match &entry.title {
+                                Some(title) => format!(
+                                    "Could not rewrite colliding tags on page \"{title}\": {err}"
+                                ),
+                                None => format!(
+                                    "Could not rewrite colliding tags on page {}: {err}",
+                                    entry.page_id
+                                ),
+                            };
+                            push_import_warning(&mut import_result, msg);
+                        }
+                    }
+                }
+                Err(err) => {
+                    let msg = match &entry.title {
+                        Some(title) => format!(
+                            "Could not repoint page \"{title}\" ({}): {err}",
+                            entry.page_id
+                        ),
+                        None => format!("Could not repoint page {}: {err}", entry.page_id),
+                    };
+                    push_import_warning(&mut import_result, msg);
+                    let linked_awaits_seen = match entry.kind {
+                        MovedPageKind::Published => None,
+                        MovedPageKind::Linked { awaits_seen } => Some(awaits_seen),
+                    };
+                    crate::session_chat_open_questions::restore_failed_page_move_on_db(
+                        state,
+                        db,
+                        &self.source_key,
+                        &self.dest_key,
+                        &entry.page_id,
+                        linked_awaits_seen,
+                    );
+                    self.repoint_compensated = true;
+                }
+            }
+        }
+        if let Some(ref rec) = self.needs_you_source_changed {
+            crate::session_needs_you::notify_changed_without_delta(
+                state,
+                db,
+                &self.source_key.0,
+                &self.source_key.1,
+                rec,
+            );
+        }
+        if let Some(ref rec) = self.needs_you_dest_changed {
+            crate::session_needs_you::notify_changed_without_delta(
+                state,
+                db,
+                &self.dest_key.0,
+                &self.dest_key.1,
+                rec,
+            );
+        }
+    }
+
+    /// Runs post-commit effects with no transaction, no `presentation_event_sequence`, and no
+    /// `session_needs_you::write_lock()` held so secondary DB opens (`refresh`, `publish_page`)
+    /// cannot self-deadlock against `BEGIN IMMEDIATE`.
+    pub(crate) fn apply_after_commit(
+        mut self,
+        state: &Arc<AppState>,
+        db: &Connection,
+        repository: &DomainRepository<'_>,
+        mut import_result: Option<&mut Value>,
+    ) {
+        if !self.active {
+            return;
+        }
+        crate::server::session_change_committed(
+            state,
+            repository,
+            &self.source_key.0,
+            &self.source_key.1,
+        );
+        crate::server::session_change_committed(
+            state,
+            repository,
+            &self.dest_key.0,
+            &self.dest_key.1,
+        );
+        if self.id_lists_changed {
+            crate::session_chat_open_questions::emit_id_list_changed(
+                state,
+                db,
+                &self.source_key.0,
+                &self.source_key.1,
+            );
+            crate::session_chat_open_questions::emit_id_list_changed(
+                state,
+                db,
+                &self.dest_key.0,
+                &self.dest_key.1,
+            );
+            let _ = crate::session_chat_open_questions::published_page_tags(
+                &state.paths.root_dir,
+                db,
+                &self.source_key,
+            );
+            let _ = crate::session_chat_open_questions::published_page_tags(
+                &state.paths.root_dir,
+                db,
+                &self.dest_key,
+            );
+        }
+        crate::session_chat_open_questions::refresh(
+            state,
+            &self.source_key.0,
+            &self.source_key.1,
+            None,
+        );
+        crate::session_chat_open_questions::refresh(
+            state,
+            &self.dest_key.0,
+            &self.dest_key.1,
+            None,
+        );
+        crate::session_chat_resources::mark_changed();
+        if self.repoint_compensated {
+            let _ = crate::server::schedule_presentation_session_delta(
+                state,
+                db,
+                repository,
+                &self.source_key.0,
+                &self.source_key.1,
+            );
+            let _ = crate::server::schedule_presentation_session_delta(
+                state,
+                db,
+                repository,
+                &self.dest_key.0,
+                &self.dest_key.1,
+            );
+        }
+        if let Some(pending) = self.summary_page.take() {
+            // Keep the guard acquired in `apply_under_needs_you_lock` alive until publication and
+            // DB reconciliation finish (falling back to acquiring here if a caller bypassed
+            // `apply_under_needs_you_lock`).
+            let _in_flight_guard = self
+                .summary_in_flight_guard
+                .take()
+                .unwrap_or_else(|| SummaryPageInFlightGuard::acquire(pending.reservation.clone()));
+            let published_result: Result<(String, bool), String> = if let Some(existing_id) =
+                find_existing_published_summary_page(
+                    &state.paths.root_dir,
+                    db,
+                    &self.dest_key,
+                    &pending.summary_fp,
+                ) {
+                Ok((existing_id, true))
+            } else {
+                match crate::visual_pages::prepare_page(&pending.raw_html, Path::new("/")) {
+                    Ok(prepared) => match crate::visual_pages::publish_page(
+                        state,
+                        &pending.page_title,
+                        &prepared.html,
+                        Some(&self.dest_ref),
+                        None,
+                        true,
+                    ) {
+                        Ok(page_id) => Ok((page_id, false)),
+                        Err(err) => Err(format!("Could not publish summary Live page: {err:?}")),
+                    },
+                    Err(err) => Err(format!("Could not prepare summary Live page: {err}")),
+                }
+            };
+            match published_result {
+                Ok((page_id, reused)) => {
+                    // Only clear the saved pending payload once the final page ID commits to
+                    // `handoff_imported_items`. If recording fails, keep `pending:<uuid>` so the
+                    // next retry reconciles `page_id` via `find_existing_published_summary_page`
+                    // without publishing a duplicate.
+                    match record_imported_item(
+                        db,
+                        &self.source_key,
+                        &self.dest_key,
+                        "summary_page",
+                        &pending.summary_fp,
+                        &page_id,
+                        self.handoff_id.as_deref(),
+                    ) {
+                        Ok(()) => clear_pending_summary_payload(db, &pending.summary_fp),
+                        Err(err) => push_import_warning(
+                            &mut import_result,
+                            format!("Could not record summary Live page id: {}", err.message),
+                        ),
+                    }
+                    let url = format!("{}/visual/{page_id}", pending.base_url);
+                    if let Some(result) = import_result.as_deref_mut() {
+                        let mut page_json = json!({
+                            "id": page_id,
+                            "title": pending.page_title,
+                            "url": url,
+                        });
+                        if reused {
+                            page_json["reused"] = json!(true);
+                        }
+                        result["summaryPage"] = page_json;
+                    }
+                }
+                Err(msg) => {
+                    // Keep `pending:<uuid>` and `pendingImportSummary:<fp>` intact so the next
+                    // retry/resume (even with `total_moved == 0`) publishes the real saved summary.
+                    push_import_warning(&mut import_result, msg);
+                }
+            }
+        }
+        for (pid, sid) in refresh_coordinator_panels(db, repository) {
+            crate::server::republish_session_chat(state, &pid, &sid);
+            if (pid.as_str(), sid.as_str())
+                != (self.source_key.0.as_str(), self.source_key.1.as_str())
+                && (pid.as_str(), sid.as_str())
+                    != (self.dest_key.0.as_str(), self.dest_key.1.as_str())
+            {
+                let _ = crate::server::schedule_presentation_session_delta(
+                    state, db, repository, &pid, &sid,
+                );
+            }
+        }
+    }
+}
+
 /// Executes (or previews, when `options.dry_run` is true) importing open work from `source_key`
 /// into `dest_key`.
+///
+/// Lock order for writes: `session_needs_you::write_lock()` -> `presentation_event_sequence` ->
+/// SQLite `BEGIN IMMEDIATE` (via `presentation_write`), matching `presentation_write` and
+/// `session_needs_you` so concurrent updates cannot invert locks, and publishing all events only
+/// after commit succeeds.
 pub(crate) fn run_coordinator_import(
     state: &Arc<AppState>,
     db: &Connection,
@@ -108,11 +570,67 @@ pub(crate) fn run_coordinator_import(
     dest_key: &SessionKey,
     options: &ImportOptions,
 ) -> Result<(Value, Option<OldCoordinatorNote>, Vec<MovedRemoteThread>), DomainStateError> {
-    if !options.dry_run && db.is_autocommit() {
-        let _threads_guard = super::records::CoordinatorThreadsWriteGuard::new();
-        return super::playbook::in_write_transaction(db, |db| {
-            run_coordinator_import(state, db, repository, source_key, dest_key, options)
-        });
+    if options.dry_run {
+        let (result, old_note, moved_remote, _) = run_coordinator_import_in_transaction(
+            state, db, repository, source_key, dest_key, options, None, None,
+        )?;
+        return Ok((result, old_note, moved_remote));
+    }
+    debug_assert!(
+        db.is_autocommit(),
+        "call run_coordinator_import_in_transaction when already inside a transaction"
+    );
+    let needs_you_lock = crate::session_needs_you::write_lock();
+    let threads_guard = super::records::CoordinatorThreadsWriteGuard::new();
+    let (mut result, old_note, moved_remote, mut post_commit) =
+        crate::server::presentation_write(state, db, |events| {
+            run_coordinator_import_in_transaction(
+                state,
+                db,
+                repository,
+                source_key,
+                dest_key,
+                options,
+                Some(events),
+                Some(&needs_you_lock),
+            )
+        })?;
+    drop(threads_guard);
+    post_commit.apply_under_needs_you_lock(state, db, Some(&mut result));
+    drop(needs_you_lock);
+    post_commit.apply_after_commit(state, db, repository, Some(&mut result));
+    Ok((result, old_note, moved_remote))
+}
+
+/// Runs coordinator import inside a caller-owned `presentation_write` transaction (or read-only
+/// when `options.dry_run` is true). For writes, the caller MUST hold
+/// `session_needs_you::write_lock()` acquired before `presentation_write`, and MUST run the
+/// returned [`ImportPostCommit`] strictly after the transaction commits.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn run_coordinator_import_in_transaction(
+    state: &Arc<AppState>,
+    db: &Connection,
+    repository: &DomainRepository<'_>,
+    source_key: &SessionKey,
+    dest_key: &SessionKey,
+    options: &ImportOptions,
+    mut events: Option<&mut crate::server::PresentationBatch>,
+    needs_you_lock: Option<&std::sync::MutexGuard<'_, ()>>,
+) -> Result<
+    (
+        Value,
+        Option<OldCoordinatorNote>,
+        Vec<MovedRemoteThread>,
+        ImportPostCommit,
+    ),
+    DomainStateError,
+> {
+    if !options.dry_run {
+        debug_assert!(!db.is_autocommit());
+        debug_assert!(
+            needs_you_lock.is_some(),
+            "session_needs_you::write_lock() must be acquired before presentation_write"
+        );
     }
     if source_key == dest_key {
         return Err(DomainStateError::bad_request(
@@ -326,7 +844,7 @@ pub(crate) fn run_coordinator_import(
         moved_approvals,
         skipped_sleeping_threads,
         left_resolved_or_closed_count,
-        mut warnings,
+        warnings,
         moved_remote_threads,
     } = threads::transfer(
         db,
@@ -384,6 +902,7 @@ pub(crate) fn run_coordinator_import(
     // transferred asks and waits (zero double-tagging).
     let mut moved_pages: Vec<Value> = Vec::new();
     let mut moved_page_ids: Vec<String> = Vec::new();
+    let mut pending_page_files: Vec<PendingPageFileMove> = Vec::new();
     for page in &active_pages {
         let summary = crate::visual_pages::published_page_summary(
             root_dir,
@@ -426,28 +945,12 @@ pub(crate) fn run_coordinator_import(
         };
         let url = format!("{base_url}/visual/{}", page.id);
         if !options.dry_run {
-            if !page_remap.is_empty() {
-                if let Err(err) =
-                    crate::visual_pages::rewrite_stored_page_tags(root_dir, &page.id, &page_remap)
-                {
-                    warnings.push(format!(
-                        "Could not rewrite colliding tags on page \"{}\": {err}",
-                        page.title
-                    ));
-                }
-            }
-            if let Err(err) = crate::visual_pages::repoint_page_session(
-                root_dir,
-                &page.id,
-                &dest_ref,
-                &source_ref,
-            ) {
-                warnings.push(format!(
-                    "Could not repoint page \"{}\" ({}): {err}",
-                    page.title, page.id
-                ));
-                continue;
-            }
+            pending_page_files.push(PendingPageFileMove {
+                page_id: page.id.clone(),
+                title: Some(page.title.clone()),
+                tag_remap: page_remap,
+                kind: MovedPageKind::Published,
+            });
             // Move any cover-linked section pages tied to this page as well.
             for linked_id in &source_linked_ids {
                 if let Some(lmeta) =
@@ -469,22 +972,21 @@ pub(crate) fn run_coordinator_import(
                                 }
                             }
                         }
-                        if let Err(err) = crate::visual_pages::rewrite_stored_page_tags(
-                            root_dir, linked_id, &remap,
-                        ) {
-                            warnings.push(format!(
-                                "Could not rewrite colliding tags on page {linked_id}: {err}"
-                            ));
-                        }
-                        let _ = crate::visual_pages::repoint_page_session(
-                            root_dir,
-                            linked_id,
-                            &dest_ref,
-                            &source_ref,
-                        );
-                        crate::session_chat_open_questions::note_linked_page(
+                        pending_page_files.push(PendingPageFileMove {
+                            page_id: linked_id.clone(),
+                            title: None,
+                            tag_remap: remap,
+                            kind: MovedPageKind::Linked {
+                                awaits_seen: lmeta.awaits_seen,
+                            },
+                        });
+                        // Register destination link atomically inside the same SQLite transaction
+                        // as source removal (no second DB connection, no post-commit gap).
+                        crate::session_chat_open_questions::note_linked_page_on_db(
                             state,
-                            &dest_ref,
+                            db,
+                            &dest_key.0,
+                            &dest_key.1,
                             linked_id,
                             lmeta.awaits_seen,
                         );
@@ -641,7 +1143,7 @@ pub(crate) fn run_coordinator_import(
     let mut needs_you_source_changed: Option<NeedsYouRecord> = None;
     let mut needs_you_dest_changed: Option<NeedsYouRecord> = None;
     {
-        let _lock = crate::session_needs_you::write_lock();
+        let _ = needs_you_lock;
         let fresh_source = repository
             .get_session(&source_key.0, &source_key.1)?
             .unwrap_or_else(|| source_session.clone());
@@ -1081,7 +1583,12 @@ pub(crate) fn run_coordinator_import(
     }
 
     // Clear moved inline form ids & withdraw moved resource entries on source.
+    // All presentation broadcasts, secondary-connection refreshes, panel rebuilds, and summary
+    // page publishing are deferred to `ImportPostCommit` so they run strictly after commit with
+    // no lock inversion or pre-save announcements.
+    let mut id_lists_changed = false;
     if !options.dry_run {
+        id_lists_changed = !moved_page_ids.is_empty() || !form_ids_to_clear.is_empty();
         for fid in &form_ids_to_clear {
             let _ = crate::session_chat_open_questions::remove_without_refresh(
                 state,
@@ -1099,41 +1606,15 @@ pub(crate) fn run_coordinator_import(
         );
         let mut withdraw_ids = moved_page_ids;
         withdraw_ids.extend(form_ids_to_clear);
-
-        if let Some(ref rec) = needs_you_source_changed {
-            crate::session_needs_you::notify_changed(
-                state,
-                db,
-                repository,
-                &source_key.0,
-                &source_key.1,
-                rec,
-            );
-        }
-        if let Some(ref rec) = needs_you_dest_changed {
-            crate::session_needs_you::notify_changed(
-                state,
-                db,
-                repository,
-                &dest_key.0,
-                &dest_key.1,
-                rec,
-            );
-        }
-        crate::session_chat_open_questions::refresh(state, &source_key.0, &source_key.1, None);
-        crate::session_chat_open_questions::refresh(state, &dest_key.0, &dest_key.1, None);
         crate::session_chat_resources::mark_entries_withdrawn(
             db,
             &source_key.0,
             &source_key.1,
             &withdraw_ids,
         );
-        crate::session_chat_resources::mark_changed();
-        for (pid, sid) in refresh_coordinator_panels(db, repository) {
-            crate::server::republish_session_chat(state, &pid, &sid);
-            let _ = crate::server::schedule_presentation_session_delta(
-                state, db, repository, &pid, &sid,
-            );
+        if let Some(events) = events.as_deref_mut() {
+            crate::server::queue_session_change(events, repository, &source_key.0, &source_key.1)?;
+            crate::server::queue_session_change(events, repository, &dest_key.0, &dest_key.1)?;
         }
     }
 
@@ -1187,74 +1668,123 @@ pub(crate) fn run_coordinator_import(
         "totalMoved": total_moved,
     });
 
-    // 8. Build and publish a single v2 summary Live page on destination unless dry-run / --no-page
-    //    / nothing moved, deduplicating retries via `handoff_imported_items`.
+    // 8. Reserve and (post-commit) publish a single v2 summary Live page on destination unless
+    //    dry-run / --no-page, deduplicating concurrent calls and crash/failure retries via
+    //    `handoff_imported_items` (`pending:<uuid>`) plus durable summary payload in `metadata`
+    //    (`pendingImportSummary:<fp>`) so retries never render a blank page or publish duplicates.
     let mut summary_page: Option<Value> = None;
+    let mut pending_summary_page: Option<PendingSummaryPage> = None;
     let summary_fp = handoff_item_fingerprint(&["summary_page", &source_ref, &dest_ref]);
-    if !options.dry_run && !options.no_page && total_moved > 0 {
-        if let Some(existing_page_id) =
-            find_imported_item(db, source_key, dest_key, "summary_page", &summary_fp)
-        {
-            let url = format!("{base_url}/visual/{existing_page_id}");
-            summary_page = Some(json!({
-                "id": existing_page_id,
-                "title": format!("Imported open work from {source_title}"),
-                "url": url,
-                "reused": true,
-            }));
-        } else {
-            let page_title = format!("Imported open work from {source_title}");
-            let raw_html = render_import_summary_html(
-                &page_title,
-                &source_title,
-                &source_ref,
-                source_version,
-                &moved_items,
-                &moved_threads,
-                &moved_approvals,
-                &moved_todos,
-                &moved_forms,
-                &moved_pages,
-                &moved_coming_pages,
-                &moved_suggestions,
-                &moved_reminders,
-                &moved_statuses,
-                &skipped_sleeping_threads,
-                left_resolved_or_closed_count,
-                &skipped_policy,
-                &warnings,
-            );
-            match crate::visual_pages::prepare_page(&raw_html, Path::new("/")) {
-                Ok(prepared) => match crate::visual_pages::publish_page(
-                    state,
-                    &page_title,
-                    &prepared.html,
-                    Some(&dest_ref),
-                    None,
-                    true,
-                ) {
-                    Ok(page_id) => {
+    if !options.dry_run && !options.no_page {
+        let existing = find_imported_item(db, source_key, dest_key, "summary_page", &summary_fp);
+        match existing {
+            Some(ref existing_page_id)
+                if !existing_page_id.starts_with(SUMMARY_PAGE_PENDING_PREFIX) =>
+            {
+                if total_moved > 0 {
+                    let url = format!("{base_url}/visual/{existing_page_id}");
+                    summary_page = Some(json!({
+                        "id": existing_page_id,
+                        "title": format!("Imported open work from {source_title}"),
+                        "url": url,
+                        "reused": true,
+                    }));
+                }
+            }
+            existing_pending => {
+                let already_in_flight = existing_pending.as_ref().is_some_and(|pending| {
+                    in_flight_summary_pages()
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .contains(pending)
+                });
+                if !already_in_flight {
+                    if let Some(published_id) =
+                        find_existing_published_summary_page(root_dir, db, dest_key, &summary_fp)
+                    {
                         record_imported_item(
                             db,
                             source_key,
                             dest_key,
                             "summary_page",
                             &summary_fp,
-                            &page_id,
+                            &published_id,
                             options.handoff_id.as_deref(),
                         )?;
-                        let url = format!("{base_url}/visual/{page_id}");
+                        clear_pending_summary_payload(db, &summary_fp);
+                        let url = format!("{base_url}/visual/{published_id}");
                         summary_page = Some(json!({
-                            "id": page_id,
-                            "title": page_title,
+                            "id": published_id,
+                            "title": format!("Imported open work from {source_title}"),
                             "url": url,
+                            "reused": true,
                         }));
+                    } else if total_moved > 0 {
+                        let page_title = format!("Imported open work from {source_title}");
+                        let mut raw_html = render_import_summary_html(
+                            &page_title,
+                            &source_title,
+                            &source_ref,
+                            source_version,
+                            &moved_items,
+                            &moved_threads,
+                            &moved_approvals,
+                            &moved_todos,
+                            &moved_forms,
+                            &moved_pages,
+                            &moved_coming_pages,
+                            &moved_suggestions,
+                            &moved_reminders,
+                            &moved_statuses,
+                            &skipped_sleeping_threads,
+                            left_resolved_or_closed_count,
+                            &skipped_policy,
+                            &warnings,
+                        );
+                        raw_html.push('\n');
+                        raw_html.push_str(&summary_page_marker(&summary_fp));
+                        let reservation =
+                            format!("{SUMMARY_PAGE_PENDING_PREFIX}{}", uuid::Uuid::new_v4());
+                        record_imported_item(
+                            db,
+                            source_key,
+                            dest_key,
+                            "summary_page",
+                            &summary_fp,
+                            &reservation,
+                            options.handoff_id.as_deref(),
+                        )?;
+                        write_pending_summary_payload(db, &summary_fp, &page_title, &raw_html)?;
+                        pending_summary_page = Some(PendingSummaryPage {
+                            page_title,
+                            raw_html,
+                            summary_fp,
+                            reservation,
+                            base_url: base_url.clone(),
+                        });
+                    } else if existing_pending.is_some() {
+                        if let Some(saved) = read_pending_summary_payload(db, &summary_fp) {
+                            let reservation =
+                                format!("{SUMMARY_PAGE_PENDING_PREFIX}{}", uuid::Uuid::new_v4());
+                            record_imported_item(
+                                db,
+                                source_key,
+                                dest_key,
+                                "summary_page",
+                                &summary_fp,
+                                &reservation,
+                                options.handoff_id.as_deref(),
+                            )?;
+                            pending_summary_page = Some(PendingSummaryPage {
+                                page_title: saved.title,
+                                raw_html: saved.html,
+                                summary_fp,
+                                reservation,
+                                base_url: base_url.clone(),
+                            });
+                        }
                     }
-                    Err(err) => {
-                        warnings.push(format!("Could not publish summary Live page: {err:?}"))
-                    }
-                },
-                Err(err) => warnings.push(format!("Could not prepare summary Live page: {err}")),
+                }
             }
         }
     }
@@ -1359,7 +1889,27 @@ pub(crate) fn run_coordinator_import(
             "pending"
         },
     });
-    Ok((result, old_note, moved_remote_threads))
+    let post_commit = if options.dry_run {
+        ImportPostCommit::default()
+    } else {
+        ImportPostCommit {
+            active: true,
+            source_key: source_key.clone(),
+            dest_key: dest_key.clone(),
+            source_ref: source_ref.clone(),
+            dest_ref: dest_ref.clone(),
+            handoff_id: options.handoff_id.clone(),
+            needs_you_source_changed,
+            needs_you_dest_changed,
+            page_file_moves: pending_page_files,
+            id_lists_changed,
+            repoint_secret_requests: extra.repoint_secret_requests,
+            repoint_compensated: false,
+            summary_page: pending_summary_page,
+            summary_in_flight_guard: None,
+        }
+    };
+    Ok((result, old_note, moved_remote_threads, post_commit))
 }
 
 /// Delivers the post-import handover note to the source coordinator without failing the import if
