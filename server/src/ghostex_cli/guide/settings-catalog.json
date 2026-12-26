@@ -17320,7 +17320,7 @@
     {
       "key": "workspaceHomeMachine",
       "title": "Workspace computer",
-      "subtitle": "Which computer owns this workspace's agent instructions, Claude accounts and claude.ai connectors (no multi-PC sync).",
+      "subtitle": "Which computer owns this workspace's agent instructions, Claude and Codex accounts and claude.ai connectors (no multi-PC sync).",
       "tab": "workspaces",
       "tabTitle": "Workspaces",
       "section": "workspaces",
@@ -17354,6 +17354,17 @@
       "key": "workspaceClaudeConnectors",
       "title": "claude.ai connectors",
       "subtitle": "Slack, Linear and other apps seen on claude.ai per Claude account, with one-click setup in that account's isolated Browser profile.",
+      "tab": "workspaces",
+      "tabTitle": "Workspaces",
+      "section": "workspaces",
+      "sectionTitle": "Workspaces",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "workspaceCodexAccount",
+      "title": "Codex accounts",
+      "subtitle": "Which of your Codex accounts agents in this workspace's projects use, including automatic rotation and usage-limit switches. Shows once a Codex account is saved in Settings > Accounts.",
       "tab": "workspaces",
       "tabTitle": "Workspaces",
       "section": "workspaces",
