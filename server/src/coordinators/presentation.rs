@@ -205,7 +205,11 @@ pub(crate) fn insert_coordinator_presentation_payload_with_raw_sessions(
     } else {
         super::work::list_all_work_items(db)
     };
-    let unsnoozed_asks = super::open_unsnoozed_ask_counts(db);
+    let unsnoozed_asks = if coordinator_keys.is_empty() {
+        HashMap::new()
+    } else {
+        super::waiting_asks::open_unsnoozed_ask_counts_from(db, &all_work_items, raw_sessions)
+    };
     let remote_threads_by_coordinator = if coordinator_keys.is_empty() {
         None
     } else {

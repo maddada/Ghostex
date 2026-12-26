@@ -177,6 +177,8 @@ pub use relay::*;
 pub(crate) use remote_agent_change::*;
 pub use remote_relay::*;
 pub use remote_stall::*;
+#[cfg(test)]
+pub(crate) use remote_threads::cached_remote_threads_presentation_by_coordinator;
 pub use remote_threads::*;
 pub(crate) use remote_threads::{
     note_remote_threads_write_finished, note_remote_threads_write_started,

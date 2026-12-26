@@ -1030,7 +1030,11 @@ fn refresh_guest(
     for project_id in meta.project_order.iter().chain(&meta.gbot_order) {
         let members = previous
             .as_ref()
-            .filter(|_| !reloaded && !dirty_projects.contains(project_id.as_str()))
+            .filter(|_| {
+                !reloaded
+                    && !changes.side_state.workspace_groups
+                    && !dirty_projects.contains(project_id.as_str())
+            })
             .and_then(|previous| previous.membership.get(project_id).cloned())
             .unwrap_or_else(|| Arc::new(project_members(store, entry, machine, project_id)));
         membership.insert(project_id.clone(), members);
