@@ -254,6 +254,26 @@ impl MenuCommand {
         Self(Value::Object(object))
     }
 
+    /// The agent a project starts by itself. `standsIn` is on the command when that agent only
+    /// stands in for another (`AgentChoices::stands_in`), so the launch isn't remembered as a pick.
+    pub(crate) fn agent_run_primary(
+        group_id: &str,
+        place: &super::AgentChoicePlace,
+        host: &super::MenuHost,
+    ) -> Self {
+        let agent_id = host
+            .primary_agent_at(place)
+            .map(|agent| agent.agent_id.as_str());
+        let mut command = Self::project_action(group_id, "agent", agent_id);
+        if let (true, Value::Object(object)) = (
+            agent_id.is_some_and(|agent_id| host.agent_choices.stands_in(agent_id, place)),
+            &mut command.0,
+        ) {
+            object.insert("standsIn".to_string(), Value::Bool(true));
+        }
+        command
+    }
+
     /// `{ type: 'agentAccounts', groupId, action, agentId? }`.
     pub(crate) fn agent_accounts(group_id: &str, action: &str, agent_id: Option<&str>) -> Self {
         let mut object = Map::new();

@@ -281,7 +281,7 @@ fn pending_device_row(
     device: PendingDevice,
     cx: &mut Context<RemoteTab>,
 ) -> AnyElement {
-    // The same request reads the same everywhere on the computer: the device, its three words,
+    // The same request reads the same everywhere on the computer: the device, its code,
     // one sentence, Not my phone beside Approve (CDXC:RemotePairing 2026-11-10 in
     // window/connect_device_modal.rs).
     let phone = is_phone_platform(&device.platform);
@@ -381,7 +381,7 @@ fn pending_device_row(
             &t.p.modal,
             device.pin.as_deref(),
             &device.words,
-            true,
+            CodeSize::Row,
         ))
         .children(
             crate::app::owner_security::pairing_also_lets(&device.approval_id)

@@ -805,7 +805,8 @@ Written 2026-11-20 from the code; not run yet. Fix what the first run finds.
    type it with `phone-smoke.sh text '<code>'` (check with `phone-smoke.sh ui`
    that the whole code landed), continue. The phone shows Check your
    computer with a 4-character PIN (`phone-smoke.sh shot 7.2-pin`, the PIN
-   from `ui`; three words on a phone app from before the PIN). The code works
+   from `ui`), each character in a box of its own. Words mean one of the two is
+   older than 13.7.0: a FAIL unless the phone app is that old. The code works
    once for three minutes.
 5. **The checks, then Approve.** The isolated window turns into "Is this your
    phone?". Before pressing anything, check all of these from a `query` read

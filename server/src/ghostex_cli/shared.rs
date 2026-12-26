@@ -6,6 +6,7 @@ pub mod agents;
 pub mod args;
 pub mod automations;
 pub mod built_in_extensions;
+mod code_boxes;
 pub mod codex_shell;
 pub mod computer_code;
 pub mod computers;

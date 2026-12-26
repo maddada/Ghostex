@@ -17,7 +17,6 @@ function people(raw,list,host){
   function face(name,tag){var f=faces[name.toLowerCase()]||{letter:"?",hue:0},e=el(tag||"span","gx-face",f.letter);e.style.setProperty("--gx-who",f.hue);if(!tag)e.setAttribute("aria-hidden","true");return e;}
   /* Gives a name's own pill, label or banner that person's colour (people.css). */
   function tint(node,name){node.style.setProperty("--gx-who",(faces[name.toLowerCase()]||{hue:0}).hue);}
-  function person(name){return list.filter(function(p){return p.by===name;})[0];}
   function own(q){var out={};q.collect(out);return out;}
   /* A pick as the question can show it, or null. */
   function pickIn(q,a){
