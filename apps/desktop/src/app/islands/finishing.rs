@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use ghostex_gx_core::SessionKey;
 use ghostex_islands_core::ContentId;
-use gpui::{Context, Entity};
+use gpui::{AsyncApp, Context, Entity, WeakEntity};
 
 use super::chats::{IslandChat, content_id, shell_id, workspace_key};
 use crate::app::model::TerminalSessionId;
@@ -90,6 +90,7 @@ impl GhostexGpuiApp {
         cx.spawn(async move |app, cx| {
             loop {
                 cx.background_executor().timer(LOOK_EVERY).await;
+                Self::send_what_finishing_chats_hold(&app, cx);
                 let more = app.update(cx, |app, cx| app.let_go_of_finished_chats(cx));
                 if !more.unwrap_or(false) {
                     break;
@@ -97,6 +98,21 @@ impl GhostexGpuiApp {
             }
         })
         .detach();
+    }
+
+    /// A message that waits for its files goes from the paint, and nothing paints these.
+    fn send_what_finishing_chats_hold(app: &WeakEntity<Self>, cx: &mut AsyncApp) {
+        let views = app.update(cx, |app, cx| {
+            let chats = app.islands.finishing.iter();
+            let chats = chats.map(|(_, chat)| (chat.view().clone(), chat.view().read(cx)));
+            let windows = chats.map(|(view, chat)| (view, chat.main_window));
+            windows.collect::<Vec<_>>()
+        });
+        for (view, window) in views.unwrap_or_default() {
+            Self::update_in_chat_window(app, window, cx, move |_, window, cx| {
+                view.update(cx, |view, cx| view.release_held_send(window, cx));
+            });
+        }
     }
 
     fn let_go_of_finished_chats(&mut self, cx: &mut Context<Self>) -> bool {
