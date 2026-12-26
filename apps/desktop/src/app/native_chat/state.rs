@@ -1810,6 +1810,14 @@ impl NativeChatView {
         self.replace_draft(&next, false, false, cx);
     }
 
+    /// The same for a chat the user is not in: the keyboard stays where it is, also when the chat
+    /// is drawn next.
+    pub(crate) fn append_prompt_without_focus(&mut self, content: &str, cx: &mut Context<Self>) {
+        let focus_requested = self.focus_requested;
+        self.append_prompt(content, cx);
+        self.focus_requested = focus_requested;
+    }
+
     pub(super) fn replace_draft(
         &mut self,
         content: &str,

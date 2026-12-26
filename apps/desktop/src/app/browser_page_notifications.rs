@@ -82,7 +82,10 @@ impl GhostexGpuiApp {
                 };
                 // Annotate's Send shares this page's bridge (app/page_annotations.rs).
                 if message["type"] == "annotate" {
-                    let _ = this.update(cx, |this, cx| this.receive_page_annotation(&message, cx));
+                    let _ = this.update(cx, |this, cx| {
+                        let page = this.noted_website(target, cx);
+                        this.receive_page_annotation(&message, page, cx)
+                    });
                     continue;
                 }
                 if message["type"] != "notification" {
