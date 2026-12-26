@@ -39,8 +39,10 @@ pub const DEVICE_TOKEN_RENEW_DOMAIN: &str = "ghostex-device-token-v1";
 /// First line of [`easy_connect_client_keys_payload`].
 pub const EASY_CONNECT_CLIENT_KEYS_DOMAIN: &str = "ghostex-easy-connect-client-keys-v1";
 
-/// First line of [`phone_card_pin_input`].
-pub const PHONE_CARD_PIN_DOMAIN: &str = "ghostex-phone-card-pin-v1";
+/// First line of [`phone_ask_commit_input`].
+pub const PHONE_ASK_COMMIT_DOMAIN: &str = "ghostex-phone-ask-commit-v1";
+/// First line of [`phone_ask_pin_input`].
+pub const PHONE_ASK_PIN_DOMAIN: &str = "ghostex-phone-ask-pin-v1";
 
 /// How many words legacy screens show.
 pub const PAIRING_WORD_COUNT: usize = 3;
@@ -64,11 +66,27 @@ pub fn pairing_pin_input(nonce: &str, device_public_key: &str) -> Vec<u8> {
     format!("{PAIRING_PIN_DOMAIN}\n{nonce}\n{device_public_key}").into_bytes()
 }
 
-/// The bytes whose SHA-256 picks the PIN for a phone that asks to use all of the user's computers:
-/// the domain, a line break and the text of the card it signed. The phone and the app each work it
-/// out from the card.
-pub fn phone_card_pin_input(card: &str) -> Vec<u8> {
-    format!("{PHONE_CARD_PIN_DOMAIN}\n{card}").into_bytes()
+/*
+CDXC:RemotePairing 2026-12-26 WHY:
+A phone that asks to use all of the user's computers and the app that approves it only reach each other through a computer the phone is paired with. That computer has the phone's card, so a PIN made from the card alone let it make cards of its own until one had the same PIN. Therefore, in this order: the phone sends the hash of its card and a random value (`phone_ask_commit_input`), the app answers with a random value of its own, only then the phone says its value, and the PIN comes from all three (`phone_ask_pin_input`). Whoever changes what passes through has to settle on a card before it can know either PIN, so it has one guess for each value of the app. The app gives one value per ask and few in a while; each side takes only the first value it gets.
+SEE-ALSO: apps/desktop/src/app/native_sidebar/device_checks/phone_check.rs, the phone's src/machines/phoneAsk.ts.
+*/
+/// The bytes whose SHA-256 (hex) the phone sends first: its random value and the text of its card.
+pub fn phone_ask_commit_input(card: &str, phone_random: &str) -> Vec<u8> {
+    format!("{PHONE_ASK_COMMIT_DOMAIN}\n{phone_random}\n{card}").into_bytes()
+}
+
+/// The bytes whose SHA-256 picks the PIN of that ask.
+pub fn phone_ask_pin_input(card: &str, phone_random: &str, app_random: &str) -> Vec<u8> {
+    format!("{PHONE_ASK_PIN_DOMAIN}\n{phone_random}\n{app_random}\n{card}").into_bytes()
+}
+
+/// Whether `value` is 32 bytes as lowercase hex: a random value or a hash of such an ask.
+pub fn is_phone_ask_value(value: &str) -> bool {
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 /// The PIN for `digest` (SHA-256 of [`pairing_pin_input`] or

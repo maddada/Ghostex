@@ -18,7 +18,8 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 use gpui_component::{h_flex, v_flex};
-use std::rc::Rc;
+use std::{rc::Rc, time::Duration};
+use web_time::Instant;
 
 pub(crate) const NOTICE_MODAL_WIDTH: f32 = 440.0;
 /// First-frame height only; the window is resized to the measured layout on the first prepaint.
@@ -203,7 +204,15 @@ pub(crate) struct GpuiNoticeModalWindow {
     approve_focus: FocusHandle,
     /// Another notice came to the front: focus it on the next frame ([`opens_on_deny`]).
     refocus: bool,
+    /// Since when the shown notice reads as it does ([`TOO_SOON`]).
+    drawn_at: Instant,
 }
+
+/// CDXC:Security 2026-12-26 WHY:
+/// The words, the PIN and the order of the waiting approvals come from gxservers, and one that lies
+/// could change the shown card under the pointer, so that a click meant for one card said yes to
+/// another. A yes this soon after the shown approval changed was meant for what stood there before.
+const TOO_SOON: Duration = Duration::from_millis(700);
 
 impl GpuiNoticeModalWindow {
     pub(crate) fn new(
@@ -225,6 +234,7 @@ impl GpuiNoticeModalWindow {
             middle_focus: cx.focus_handle().tab_stop(true),
             approve_focus: cx.focus_handle().tab_stop(true),
             refocus: true,
+            drawn_at: Instant::now(),
         };
         this.apply_initial_focus(window, cx);
         this
@@ -248,6 +258,9 @@ impl GpuiNoticeModalWindow {
             self.fit.refit();
             self.copied = None;
             self.refocus = true;
+        }
+        if items.first() != self.items.first() {
+            self.drawn_at = Instant::now();
         }
         self.items = items;
         cx.notify();
@@ -274,7 +287,15 @@ impl GpuiNoticeModalWindow {
         let Some(item) = self.items.first() else {
             return;
         };
-        (self.host)(command(item.id.clone()), cx);
+        let command = command(item.id.clone());
+        let yes = matches!(
+            command,
+            NoticeModalCommand::Act { .. } | NoticeModalCommand::Middle { .. }
+        );
+        if yes && item.tone == NoticeModalTone::Approval && self.drawn_at.elapsed() < TOO_SOON {
+            return;
+        }
+        (self.host)(command, cx);
     }
 
     fn close_current(&mut self, cx: &mut Context<Self>) {
@@ -974,6 +995,7 @@ mod tests {
             });
             cx.update(|window, cx| window.draw(cx).clear(cx));
             let view = slot.borrow_mut().take().expect("the notice view");
+            view.update(cx, |view, _| view.drawn_at -= TOO_SOON);
             (view, cx, sent)
         }
 
@@ -1051,6 +1073,17 @@ mod tests {
                 sent.borrow()[1],
                 NoticeModalCommand::Act { id: "link".into() }
             );
+        }
+
+        #[gpui::test]
+        fn a_yes_right_after_the_card_changed_does_not_count(cx: &mut TestAppContext) {
+            let (view, cx, sent) = open(vec![approval("link", true)], cx);
+            let mut swapped = approval("link", true);
+            swapped.title = "Another question".into();
+            view.update(cx, |view, cx| view.set_items(vec![swapped], cx));
+            let chord = approve_chord(cx);
+            press(cx, chord);
+            assert!(sent.borrow().is_empty());
         }
 
         #[gpui::test]

@@ -14,7 +14,6 @@ use super::mesh_card::names;
 use super::*;
 use ghostex_gx_protocol::{
     approval::{ApprovalRequest, MeshChange},
-    pairing::{pairing_match_pin, phone_card_pin_input},
     plain_ask::pairing_phone,
 };
 use ghostex_pair_route::{
@@ -158,19 +157,24 @@ pub(super) fn only_named(mesh: &Mesh, server: &str, named: &[String]) -> bool {
     })
 }
 
-/// The card `asked` is about in `status`, the answer of the computer that phone is paired with.
-/// It has to be the one whose name and PIN were on the screen.
+/// The card `asked` is about in `status`, the answer of this computer, for a phone whose pairing
+/// card was approved here just before: its key was on that one.
 fn card(status: &Value, asked: &MeshChange, request: &ApprovalRequest) -> Option<Signed> {
     let key = asked.phone_key.as_deref()?;
     let signed: Signed = serde_json::from_value(status["phones"]["cards"][key].clone()).ok()?;
-    let card = Card::open(&signed).ok()?;
-    let pin = pairing_match_pin(&Sha256::digest(phone_card_pin_input(&signed.body)));
-    let id = hex::encode(&Sha256::digest(base64_key(&card.device_key)?)[..16]);
-    (card.device_key == key
+    is_from(&signed, asked, request).then_some(signed)
+}
+
+/// Whether `signed` is the card of the phone that asks, with the name on the screen.
+pub(super) fn is_from(signed: &Signed, asked: &MeshChange, request: &ApprovalRequest) -> bool {
+    let Ok(card) = Card::open(signed) else {
+        return false;
+    };
+    let id = base64_key(&card.device_key).map(|key| hex::encode(&Sha256::digest(key)[..16]));
+    asked.phone_key.as_ref() == Some(&card.device_key)
         && card.name == asked.phone
-        && request.shown_pin() == Some(pin.as_str())
-        && request.asking_key.as_ref() == Some(&id))
-    .then_some(signed)
+        && id.is_some()
+        && request.asking_key == id
 }
 
 fn base64_key(key: &str) -> Option<Vec<u8>> {
@@ -220,18 +224,25 @@ impl Shown {
 }
 
 impl Change {
-    /// Signs that the phone `asked` is about may use all of the computers.
+    /// Signs that the phone `asked` is about may use all of the computers. `just_paired`: its
+    /// pairing card stands for this, too. Otherwise its own card showed a PIN.
     pub(super) async fn let_phone_in(
         &self,
         asked: &MeshChange,
         request: &ApprovalRequest,
+        just_paired: bool,
     ) -> Result<(), String> {
         let (mesh, me) = self.mine().await?;
         let there = match self.card.as_ref().and_then(|card| card.target.clone()) {
             None => self.shown.status.clone(),
             target => super::mesh::call(target, &asked.name, json!({"action":"status"})).await?,
         };
-        let card = card(&there, asked, request).ok_or(NOT_THAT_PHONE)?;
+        let card = if just_paired {
+            card(&there, asked, request)
+        } else {
+            super::phone_check::checked(request)
+        };
+        let card = card.ok_or(NOT_THAT_PHONE)?;
         let mut known = Phones::default();
         for status in [&there, &self.shown.status] {
             if let Ok(phones) = serde_json::from_value(status["phones"]["all"].clone()) {
