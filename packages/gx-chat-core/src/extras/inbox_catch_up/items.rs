@@ -211,13 +211,19 @@ fn ping(state: &ChatState, context: &ChatContext, row: &Value) -> Value {
             "why": text(&value[if display == "codeDisplay" { "reason" } else { "note" }], "text"),
         })
     };
-    let allows = if approval.is_object() {
+    let mut allows = if approval.is_object() {
         allows(approval, "code", "codeDisplay", "codeCut")
     } else if is_approval {
         allows(row, "command", "commandDisplay", "commandCut")
     } else {
         Value::Null
     };
+    let held = [&row["autopilot"], &approval["autopilot"]]
+        .into_iter()
+        .find_map(|line| line["held"].as_str());
+    if let (Some(held), true) = (held, allows.is_object()) {
+        allows["why"] = json!(held);
+    }
     let urgent = is_approval || is_urgent(state, row);
     let (asked, rest) = title_and_rest(text(row, "title"));
     // One ticked in a menu: its choices, sent together through its Reply.

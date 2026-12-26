@@ -110,7 +110,15 @@ fn worded(card: &Value, context: &ChatContext, command: Value) -> Option<Value> 
     });
     // While it decides, not once it left the card for the user: the short Inbox row says only that.
     let deciding = matches!(card["state"].as_str(), Some("looking" | "supervisor"));
-    Some(json!({ "text": text, "leave": leave, "deciding": deciding }))
+    // For the Inbox list, which may be read in another time zone: the line without its time.
+    let held = (card["goesOnAt"].is_string())
+        .then(|| {
+            text.split(". The agent")
+                .next()
+                .map(|held| format!("{held}."))
+        })
+        .flatten();
+    Some(json!({ "text": text, "leave": leave, "deciding": deciding, "held": held }))
 }
 
 /// "Leave it" on a relayed card: the line goes from that card at once and gxserver is told
