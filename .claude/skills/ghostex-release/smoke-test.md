@@ -780,7 +780,8 @@ Written 2026-11-20 from the code; not run yet. Fix what the first run finds.
    Codex login, so most likely not), else a terminal:
    `ghostex create-session smoke-phone-7.2 --start --project-id <id>`.
 3. **The isolated app.** In a shell with that `env.sh` sourced, start the
-   installed app's binary (under `/opt/ghostex`; `ls /opt/ghostex`) on a
+   installed app's binary (under `/opt/ghostex`; `ls /opt/ghostex`) with
+   `<checkout>/tooling/test-slot app <binary>` on a
    display the user doesn't look at: a headless nested compositor with its
    own `WAYLAND_DISPLAY` that cua-driver can drive (check on the first run;
    if none works, ask the coordinator before opening it on the user's

@@ -20,8 +20,8 @@ booted() { [ "$(adb -s "$ANDROID_SERIAL" shell getprop sys.boot_completed 2>/dev
 up() {
   if adb devices | grep -q "^$ANDROID_SERIAL\s*device" && booted; then echo "already up: $ANDROID_SERIAL"; return; fi
   adb start-server >/dev/null
-  # agent-run.sh execs the emulator (low priority on Linux), so $! is the emulator's own pid.
-  nohup "$(git -C "$(dirname "$0")" rev-parse --show-toplevel)/tooling/agent-run.sh" emulator -avd "$GX_AVD_NAME" -port "$GX_EMU_PORT" -no-window -no-audio -gpu swiftshader_indirect \
+  # test-slot waits until another emulator fits, then execs this one, so $! is the emulator's own pid.
+  nohup "$(git -C "$(dirname "$0")" rev-parse --show-toplevel)/tooling/test-slot" emulator emulator -avd "$GX_AVD_NAME" -port "$GX_EMU_PORT" -no-window -no-audio -gpu swiftshader_indirect \
     -no-boot-anim -no-snapshot-save -camera-back none -camera-front none -accel on \
     > "$GX_ANDROID_ROOT/emulator.log" 2>&1 &
   echo $! > "$GX_ANDROID_ROOT/emulator.pid"
