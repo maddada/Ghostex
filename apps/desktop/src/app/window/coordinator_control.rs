@@ -1789,6 +1789,7 @@ impl ControlPanel {
     fn navigation(&self, cx: &Context<Self>) -> AnyElement {
         let mut groups = Vec::new();
         let mut pages = Vec::new();
+        let mut open = None;
         for (i, (title, icon, range)) in GROUPS.into_iter().enumerate() {
             let selected = range.contains(&self.tab);
             groups.push(rail::rail_group(
@@ -1805,7 +1806,7 @@ impl ControlPanel {
                 }),
             ));
             if selected {
-                pages.push(rail::rail_heading(&self.p, title));
+                open = Some(ghostex_i18n::tr(title).into());
                 for index in range {
                     pages.push(
                         rail::rail_page(
@@ -1822,7 +1823,7 @@ impl ControlPanel {
                 }
             }
         }
-        rail::rail_columns(&self.p, groups, pages, true, &self.groups, &self.pages)
+        rail::rail_columns(&self.p, groups, pages, open, &self.groups, &self.pages)
     }
 }
 
