@@ -267,8 +267,14 @@ fn settle_one(
                     }
                 }
             }
-            crate::state::PendingBoardChange::TakeBack { .. } => {
-                if let Some(notice) = &mut state.extras.panels.taken_back_notice {
+            crate::state::PendingBoardChange::TakeBack { id, undo } => {
+                let panels = &mut state.extras.panels;
+                if !undo
+                    && crate::extras::inbox_catch_up::taken_back(&mut panels.inbox_catch_up, &id)
+                {
+                    panels.taken_back_notice = None;
+                }
+                if let Some(notice) = &mut panels.taken_back_notice {
                     notice.done |= notice.toast_id == request_id;
                 }
                 state.core.request_publish();

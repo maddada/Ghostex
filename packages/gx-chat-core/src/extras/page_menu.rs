@@ -317,6 +317,10 @@ pub fn is_older_computer(message: &str) -> bool {
         || words.trim_end_matches('.') == "not found"
 }
 
+/// What the notice says after an answer was taken back.
+pub(super) const TAKEN_BACK: &str = "Answer taken back";
+pub(super) const NOT_TOLD: &str = "The agent wasn't told.";
+
 /// The notice after an answer was taken back, with its Undo, and when it goes.
 pub(super) fn undo_toast(state: &ChatState, now_ms: i64) -> Option<(i64, Value)> {
     let notice = (state.extras.panels.taken_back_notice.as_ref())
@@ -325,8 +329,8 @@ pub(super) fn undo_toast(state: &ChatState, now_ms: i64) -> Option<(i64, Value)>
         notice.until_ms,
         json!({
             "id": notice.toast_id,
-            "label": "Answer taken back",
-            "detail": "The agent wasn't told.",
+            "label": TAKEN_BACK,
+            "detail": NOT_TOLD,
             "undoLabel": "Undo",
             "remainingMs": notice.until_ms - now_ms,
             "command": { "type": "putAnswerBack", "id": notice.id },

@@ -8,6 +8,7 @@ use serde_json::{json, Value};
 
 use super::super::{inbox_hints, page_menu};
 use super::cards::{self, Stand};
+use super::steps::Step;
 use super::{held, started_row, text, CatchUpState, Now, Took};
 use crate::effect::Effect;
 use crate::state::{ChatContext, ChatState};
@@ -257,15 +258,39 @@ fn open_again(run: &mut CatchUpState, id: &str) {
     run.steps.retain(|step| !step.ids.is_empty());
 }
 
+/// The run's items that are the page `page_id`.
+fn of_page<'a>(run: &'a CatchUpState, page_id: &'a str) -> impl Iterator<Item = &'a String> {
+    (run.rows.iter())
+        .filter(move |(_, row)| text(&row["open"]["page"], "pageId").eq_ignore_ascii_case(page_id))
+        .map(|(id, _)| id)
+}
+
 /// The reader took their answers to the page `page_id` back, here or anywhere else.
 pub(crate) fn reopened(run: &mut CatchUpState, page_id: &str) {
-    let of_page: Vec<String> = (run.rows.iter())
-        .filter(|(_, row)| text(&row["open"]["page"], "pageId").eq_ignore_ascii_case(page_id))
-        .map(|(id, _)| id.clone())
-        .collect();
-    for id in of_page {
+    let ids: Vec<String> = of_page(run, page_id).cloned().collect();
+    for id in ids {
         open_again(run, &id);
     }
+}
+
+/// gxserver took the answers to `page_id` back from a press here: a step of the open run, with its
+/// Undo. `false` when the run is closed or does not have the page.
+///
+/// CDXC:Coordinators 2026-12-26 WHY:
+/// The app's own notice stands over the page, and a page under a notice is a still picture of
+/// itself (CDXC:CefRuntime 2026-11-29): for as long as it showed, the page read as answered and
+/// took no clicks. The run's notice stands beside the page.
+pub(crate) fn taken_back(run: &mut CatchUpState, page_id: &str) -> bool {
+    if !run.open || of_page(run, page_id).next().is_none() {
+        return false;
+    }
+    run.steps.push(Step::new(
+        Took::TakenBack,
+        vec![page_id.to_string()],
+        page_menu::TAKEN_BACK,
+        page_menu::NOT_TOLD,
+    ));
+    true
 }
 
 /// Makes the done item `id` open again, back in its place in the list. The card moves only when it
