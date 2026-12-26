@@ -17,6 +17,7 @@ use serde_json::json;
 
 use super::stage::{IslandsStage, on_stage};
 use crate::GhostexGpuiApp;
+use crate::app::connect_computer_lifecycle::saved_machine_name;
 use crate::app::native_chat::state::NativeChatView;
 use crate::app::native_sidebar::drag::SidebarDrag;
 
@@ -179,9 +180,16 @@ impl GhostexGpuiApp {
             None
         };
         let (strip, _) = self.islands_row_for(&session, open, cx);
-        let elsewhere = match strip.name.is_empty() {
-            true => tr("Opens on its own").to_string(),
-            false => tr_args("Opens in {project}", &[("project", &strip.name)]),
+        let project = ("project", strip.name.as_str());
+        let elsewhere = match session.machine.remote_id() {
+            _ if strip.name.is_empty() => tr("Opens on its own").to_string(),
+            // Both computers can have a project of that name.
+            Some(id) => {
+                let computer = saved_machine_name(id);
+                let names = [project, ("computer", computer.as_str())];
+                tr_args("Opens in {project} on {computer}", &names)
+            }
+            None => tr_args("Opens in {project}", &[project]),
         };
         Some(Carried {
             row: row.to_string(),

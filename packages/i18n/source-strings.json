@@ -5611,6 +5611,7 @@
  "Opens as a web page",
  "Opens in any browser",
  "Opens in {project}",
+ "Opens in {project} on {computer}",
  "Opens live in any browser, no app or account",
  "Opens on its own",
  "Opens the Connect a device window with the code a phone scans; Connect a Computer opens the window where two computers swap a code.",
