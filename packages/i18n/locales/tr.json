@@ -9205,5 +9205,9 @@
  "checking…": "denetleniyor…",
  "last seen {time} ago": "son görülme: {time} önce",
  "last seen just now": "son görülme: az önce",
- "just now": "az önce"
+ "just now": "az önce",
+ "Save time": "Zaman kazan",
+ "Risk": "Risk",
+ "Save usage": "Kullanımı azalt",
+ "Do it": "Yap"
 }

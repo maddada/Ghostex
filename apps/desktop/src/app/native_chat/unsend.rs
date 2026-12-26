@@ -32,7 +32,7 @@ const SEND_NOW_HOTKEY: &str = "sendWaitingNow";
 /// The hover group of each button here, for the glyph inside it.
 const GROUP: &str = "native-chat-unsend";
 /// Marks these buttons for the keyboard (`presses_control`).
-const KEY_CONTEXT: &str = "NativeChatUnsend";
+pub(super) const KEY_CONTEXT: &str = "NativeChatUnsend";
 /// What keeps the countdown, which sends, apart from Unsend beside it.
 const APART: f32 = 5.0;
 
@@ -406,8 +406,9 @@ impl NativeChatView {
     }
 }
 
-/// Whether `key` presses the Unsend control the keyboard is on. Everywhere else in the chat Enter
-/// and Space go to the chat box (`composer_background_key`), but here there are only seconds.
+/// Whether `key` presses the Unsend control or the new-chat Coordinator pill the keyboard is on. Everywhere else in the chat Enter
+/// and Space go to the chat box (`composer_background_key`), but an unsend has only seconds, and
+/// the pill opens its explanation for the keyboard, so it answers it too.
 pub(super) fn presses_control(key: &gpui::Keystroke, window: &Window) -> bool {
     matches!(key.key.as_str(), "enter" | "space")
         && !key.modifiers.modified()
