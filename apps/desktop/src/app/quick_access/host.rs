@@ -14,6 +14,7 @@
 
 use std::time::Duration;
 
+use crate::app::window::quick_access::model::QuickAccessUpdate as WindowUpdate;
 use chrono::TimeZone;
 use ghostex_gx_core::{
     MachineId, QuickAccessClock, QuickAccessContext, QuickAccessController, QuickAccessEffect,
@@ -155,7 +156,14 @@ impl GhostexGpuiApp {
 
     /// An answer to a request Quick Access posted (recent projects, a sessions page, transcript
     /// sizes, saved prompts and their tags).
-    pub(crate) fn quick_access_receive(&mut self, message: Value, cx: &mut gpui::Context<Self>) {
+    pub(crate) fn quick_access_receive(
+        &mut self,
+        mut message: Value,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if message["type"] == "recentProjectsResult" {
+            self.gx_store_add_chosen_project_icons(&mut message);
+        }
         let effects = self.with_quick_access(cx, |controller, context| {
             let mut effects = controller.receive(&message, context);
             let mut flush_now = false;
@@ -272,7 +280,12 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) {
         match serde_json::from_value(update.to_json()) {
-            Ok(update) => self.apply_native_quick_access_update(update, cx),
+            Ok(mut update) => {
+                if let WindowUpdate::Snapshot(snapshot) = &mut update {
+                    self.gx_store_draw_chosen_tiles(snapshot);
+                }
+                self.apply_native_quick_access_update(update, cx)
+            }
             Err(error) => crate::support_logs::append(
                 crate::support_logs::GpuiSupportLog::SidebarRefresh,
                 "gpui.quickAccess.invalidSnapshot",

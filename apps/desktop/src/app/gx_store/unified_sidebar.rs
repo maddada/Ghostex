@@ -761,7 +761,11 @@ impl UnifiedSidebarHost {
             .iter()
             .filter_map(|(key, (machine, group_id))| {
                 let group = self.lanes.get(machine)?.cached_groups.get(group_id)?;
-                let icon = ProjectMark::of_context(group.project_context.as_ref())?;
+                let mut icon = ProjectMark::of_context(group.project_context.as_ref())?;
+                if let ProjectMark::Tile(tile) = &mut icon {
+                    // The project's own letter, not the first one of the repository's name.
+                    tile.letter = Some(tile.letter_for(&group.title));
+                }
                 Some((key.clone(), icon))
             })
             .collect();
