@@ -438,7 +438,7 @@ EOF
 	# server/ paid a full non-incremental release compile (~27s). The per-package
 	# overrides in server/local-start/ enable incremental codegen for the server's crates only;
 	# dependencies keep their profile hash and stay served by kache, and
-	# release builds (no GHOSTEX_LOCAL_START) keep the plain release profile.
+	# release builds (no GHOSTEX_LOCAL_START) read server/release-size.toml instead.
 	# SEE-ALSO: apps/desktop/scripts/build-macos-rust.sh does the same for the desktop crate.
 	local -a cargo_profile_args=()
 	if [[ "${GHOSTEX_LOCAL_START:-0}" == "1" ]]; then
@@ -447,6 +447,8 @@ EOF
 		if [[ "${GHOSTEX_START_OPTIMIZED:-0}" != "1" ]]; then
 			cargo_profile_args+=(--config "$GXSERVER_RS_ROOT/local-start/opt0.toml")
 		fi
+	else
+		cargo_profile_args+=(--config "$GXSERVER_RS_ROOT/release-size.toml")
 	fi
 	(
 		cd "$GXSERVER_RS_ROOT"
