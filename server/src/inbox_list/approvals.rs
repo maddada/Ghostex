@@ -59,6 +59,8 @@ fn row(state: &AppState, ask: &OwnerAsk, home: &Home) -> Value {
         "at": request.created_at_ms,
         "unread": true,
         "urgent": true,
+        // Its agent went on without the step, so no "An agent waits for this" beside it.
+        "nobodyWaits": held,
         "detail": request.detail,
         "ownerAnswers": owner_asks::answers(request),
         "approvalRequest": request,
