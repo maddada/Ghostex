@@ -214,6 +214,8 @@ pub(crate) use v2_rollout::rollout_write_generation;
 pub use v2_rollout::*;
 pub use version_upgrades::*;
 pub use versions::*;
+#[cfg(test)]
+pub(crate) use work::write_work_item;
 pub use work::*;
 pub(crate) use work::{
     clear_window_target_for_coordinator, open_window_targets, work_items_active_writers,

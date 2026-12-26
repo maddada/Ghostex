@@ -98,8 +98,211 @@ struct PlannedLaterItem {
     source_label: String,
 }
 
+struct PendingSummaryPage {
+    page_title: String,
+    raw_html: String,
+    summary_fp: String,
+    base_url: String,
+}
+
+/// Side effects of a coordinator import that must run strictly after the SQLite write transaction
+/// commits (and never while holding `presentation_event_sequence` or `BEGIN IMMEDIATE`): updating
+/// in-memory caches, refreshing open-question records on fresh connections, publishing the summary
+/// Live page, and republishing coordinator panels.
+#[derive(Default)]
+pub(crate) struct ImportPostCommit {
+    active: bool,
+    source_key: SessionKey,
+    dest_key: SessionKey,
+    dest_ref: String,
+    handoff_id: Option<String>,
+    needs_you_source_changed: Option<NeedsYouRecord>,
+    needs_you_dest_changed: Option<NeedsYouRecord>,
+    linked_pages: Vec<(String, bool)>,
+    id_lists_changed: bool,
+    repoint_secret_requests: bool,
+    summary_page: Option<PendingSummaryPage>,
+}
+
+impl ImportPostCommit {
+    /// Updates `session_needs_you` caches while the caller still holds `session_needs_you::write_lock()`
+    /// (strictly after `presentation_write` has committed and released `presentation_event_sequence`).
+    pub(crate) fn apply_under_needs_you_lock(&self, state: &AppState, db: &Connection) {
+        if !self.active {
+            return;
+        }
+        if let Some(ref rec) = self.needs_you_source_changed {
+            crate::session_needs_you::notify_changed_without_delta(
+                state,
+                db,
+                &self.source_key.0,
+                &self.source_key.1,
+                rec,
+            );
+        }
+        if let Some(ref rec) = self.needs_you_dest_changed {
+            crate::session_needs_you::notify_changed_without_delta(
+                state,
+                db,
+                &self.dest_key.0,
+                &self.dest_key.1,
+                rec,
+            );
+        }
+    }
+
+    /// Runs post-commit effects with no transaction, no `presentation_event_sequence`, and no
+    /// `session_needs_you::write_lock()` held so secondary DB opens (`refresh`, `note_linked_page`,
+    /// `publish_page`) cannot self-deadlock against `BEGIN IMMEDIATE`.
+    pub(crate) fn apply_after_commit(
+        self,
+        state: &Arc<AppState>,
+        db: &Connection,
+        repository: &DomainRepository<'_>,
+        mut import_result: Option<&mut Value>,
+    ) {
+        if !self.active {
+            return;
+        }
+        crate::server::session_change_committed(
+            state,
+            repository,
+            &self.source_key.0,
+            &self.source_key.1,
+        );
+        crate::server::session_change_committed(
+            state,
+            repository,
+            &self.dest_key.0,
+            &self.dest_key.1,
+        );
+        if self.repoint_secret_requests {
+            crate::secret_requests::repoint_coordinator(
+                &self.source_key.0,
+                &self.source_key.1,
+                &self.dest_key.0,
+                &self.dest_key.1,
+            );
+        }
+        for (linked_id, awaits_seen) in &self.linked_pages {
+            crate::session_chat_open_questions::note_linked_page(
+                state,
+                &self.dest_ref,
+                linked_id,
+                *awaits_seen,
+            );
+        }
+        if self.id_lists_changed {
+            crate::session_chat_open_questions::emit_id_list_changed(
+                state,
+                db,
+                &self.source_key.0,
+                &self.source_key.1,
+            );
+            crate::session_chat_open_questions::emit_id_list_changed(
+                state,
+                db,
+                &self.dest_key.0,
+                &self.dest_key.1,
+            );
+            let _ = crate::session_chat_open_questions::published_page_tags(
+                &state.paths.root_dir,
+                db,
+                &self.source_key,
+            );
+            let _ = crate::session_chat_open_questions::published_page_tags(
+                &state.paths.root_dir,
+                db,
+                &self.dest_key,
+            );
+        }
+        crate::session_chat_open_questions::refresh(
+            state,
+            &self.source_key.0,
+            &self.source_key.1,
+            None,
+        );
+        crate::session_chat_open_questions::refresh(
+            state,
+            &self.dest_key.0,
+            &self.dest_key.1,
+            None,
+        );
+        crate::session_chat_resources::mark_changed();
+        if let Some(pending) = self.summary_page {
+            match crate::visual_pages::prepare_page(&pending.raw_html, Path::new("/")) {
+                Ok(prepared) => match crate::visual_pages::publish_page(
+                    state,
+                    &pending.page_title,
+                    &prepared.html,
+                    Some(&self.dest_ref),
+                    None,
+                    true,
+                ) {
+                    Ok(page_id) => {
+                        let _ = record_imported_item(
+                            db,
+                            &self.source_key,
+                            &self.dest_key,
+                            "summary_page",
+                            &pending.summary_fp,
+                            &page_id,
+                            self.handoff_id.as_deref(),
+                        );
+                        let url = format!("{}/visual/{page_id}", pending.base_url);
+                        if let Some(result) = import_result.as_deref_mut() {
+                            result["summaryPage"] = json!({
+                                "id": page_id,
+                                "title": pending.page_title,
+                                "url": url,
+                            });
+                        }
+                    }
+                    Err(err) => {
+                        if let Some(warnings) = import_result
+                            .as_deref_mut()
+                            .and_then(|v| v.get_mut("warnings"))
+                            .and_then(Value::as_array_mut)
+                        {
+                            warnings.push(json!(format!(
+                                "Could not publish summary Live page: {err:?}"
+                            )));
+                        }
+                    }
+                },
+                Err(err) => {
+                    if let Some(warnings) = import_result
+                        .as_deref_mut()
+                        .and_then(|v| v.get_mut("warnings"))
+                        .and_then(Value::as_array_mut)
+                    {
+                        warnings.push(json!(format!("Could not prepare summary Live page: {err}")));
+                    }
+                }
+            }
+        }
+        for (pid, sid) in refresh_coordinator_panels(db, repository) {
+            crate::server::republish_session_chat(state, &pid, &sid);
+            if (pid.as_str(), sid.as_str())
+                != (self.source_key.0.as_str(), self.source_key.1.as_str())
+                && (pid.as_str(), sid.as_str())
+                    != (self.dest_key.0.as_str(), self.dest_key.1.as_str())
+            {
+                let _ = crate::server::schedule_presentation_session_delta(
+                    state, db, repository, &pid, &sid,
+                );
+            }
+        }
+    }
+}
+
 /// Executes (or previews, when `options.dry_run` is true) importing open work from `source_key`
 /// into `dest_key`.
+///
+/// Lock order for writes: `session_needs_you::write_lock()` -> `presentation_event_sequence` ->
+/// SQLite `BEGIN IMMEDIATE` (via `presentation_write`), matching `presentation_write` and
+/// `session_needs_you` so concurrent updates cannot invert locks, and publishing all events only
+/// after commit succeeds.
 pub(crate) fn run_coordinator_import(
     state: &Arc<AppState>,
     db: &Connection,
@@ -108,11 +311,67 @@ pub(crate) fn run_coordinator_import(
     dest_key: &SessionKey,
     options: &ImportOptions,
 ) -> Result<(Value, Option<OldCoordinatorNote>, Vec<MovedRemoteThread>), DomainStateError> {
-    if !options.dry_run && db.is_autocommit() {
-        let _threads_guard = super::records::CoordinatorThreadsWriteGuard::new();
-        return super::playbook::in_write_transaction(db, |db| {
-            run_coordinator_import(state, db, repository, source_key, dest_key, options)
-        });
+    if options.dry_run {
+        let (result, old_note, moved_remote, _) = run_coordinator_import_in_transaction(
+            state, db, repository, source_key, dest_key, options, None, None,
+        )?;
+        return Ok((result, old_note, moved_remote));
+    }
+    debug_assert!(
+        db.is_autocommit(),
+        "call run_coordinator_import_in_transaction when already inside a transaction"
+    );
+    let needs_you_lock = crate::session_needs_you::write_lock();
+    let threads_guard = super::records::CoordinatorThreadsWriteGuard::new();
+    let (mut result, old_note, moved_remote, post_commit) =
+        crate::server::presentation_write(state, db, |events| {
+            run_coordinator_import_in_transaction(
+                state,
+                db,
+                repository,
+                source_key,
+                dest_key,
+                options,
+                Some(events),
+                Some(&needs_you_lock),
+            )
+        })?;
+    drop(threads_guard);
+    post_commit.apply_under_needs_you_lock(state, db);
+    drop(needs_you_lock);
+    post_commit.apply_after_commit(state, db, repository, Some(&mut result));
+    Ok((result, old_note, moved_remote))
+}
+
+/// Runs coordinator import inside a caller-owned `presentation_write` transaction (or read-only
+/// when `options.dry_run` is true). For writes, the caller MUST hold
+/// `session_needs_you::write_lock()` acquired before `presentation_write`, and MUST run the
+/// returned [`ImportPostCommit`] strictly after the transaction commits.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn run_coordinator_import_in_transaction(
+    state: &Arc<AppState>,
+    db: &Connection,
+    repository: &DomainRepository<'_>,
+    source_key: &SessionKey,
+    dest_key: &SessionKey,
+    options: &ImportOptions,
+    mut events: Option<&mut crate::server::PresentationBatch>,
+    needs_you_lock: Option<&std::sync::MutexGuard<'_, ()>>,
+) -> Result<
+    (
+        Value,
+        Option<OldCoordinatorNote>,
+        Vec<MovedRemoteThread>,
+        ImportPostCommit,
+    ),
+    DomainStateError,
+> {
+    if !options.dry_run {
+        debug_assert!(!db.is_autocommit());
+        debug_assert!(
+            needs_you_lock.is_some(),
+            "session_needs_you::write_lock() must be acquired before presentation_write"
+        );
     }
     if source_key == dest_key {
         return Err(DomainStateError::bad_request(
@@ -384,6 +643,7 @@ pub(crate) fn run_coordinator_import(
     // transferred asks and waits (zero double-tagging).
     let mut moved_pages: Vec<Value> = Vec::new();
     let mut moved_page_ids: Vec<String> = Vec::new();
+    let mut deferred_linked_pages: Vec<(String, bool)> = Vec::new();
     for page in &active_pages {
         let summary = crate::visual_pages::published_page_summary(
             root_dir,
@@ -482,12 +742,7 @@ pub(crate) fn run_coordinator_import(
                             &dest_ref,
                             &source_ref,
                         );
-                        crate::session_chat_open_questions::note_linked_page(
-                            state,
-                            &dest_ref,
-                            linked_id,
-                            lmeta.awaits_seen,
-                        );
+                        deferred_linked_pages.push((linked_id.clone(), lmeta.awaits_seen));
                         let _ = crate::session_chat_open_questions::remove_without_refresh(
                             state,
                             db,
@@ -641,7 +896,7 @@ pub(crate) fn run_coordinator_import(
     let mut needs_you_source_changed: Option<NeedsYouRecord> = None;
     let mut needs_you_dest_changed: Option<NeedsYouRecord> = None;
     {
-        let _lock = crate::session_needs_you::write_lock();
+        let _ = needs_you_lock;
         let fresh_source = repository
             .get_session(&source_key.0, &source_key.1)?
             .unwrap_or_else(|| source_session.clone());
@@ -1081,7 +1336,12 @@ pub(crate) fn run_coordinator_import(
     }
 
     // Clear moved inline form ids & withdraw moved resource entries on source.
+    // All presentation broadcasts, secondary-connection refreshes, panel rebuilds, and summary
+    // page publishing are deferred to `ImportPostCommit` so they run strictly after commit with
+    // no lock inversion or pre-save announcements.
+    let mut id_lists_changed = false;
     if !options.dry_run {
+        id_lists_changed = !moved_page_ids.is_empty() || !form_ids_to_clear.is_empty();
         for fid in &form_ids_to_clear {
             let _ = crate::session_chat_open_questions::remove_without_refresh(
                 state,
@@ -1099,41 +1359,15 @@ pub(crate) fn run_coordinator_import(
         );
         let mut withdraw_ids = moved_page_ids;
         withdraw_ids.extend(form_ids_to_clear);
-
-        if let Some(ref rec) = needs_you_source_changed {
-            crate::session_needs_you::notify_changed(
-                state,
-                db,
-                repository,
-                &source_key.0,
-                &source_key.1,
-                rec,
-            );
-        }
-        if let Some(ref rec) = needs_you_dest_changed {
-            crate::session_needs_you::notify_changed(
-                state,
-                db,
-                repository,
-                &dest_key.0,
-                &dest_key.1,
-                rec,
-            );
-        }
-        crate::session_chat_open_questions::refresh(state, &source_key.0, &source_key.1, None);
-        crate::session_chat_open_questions::refresh(state, &dest_key.0, &dest_key.1, None);
         crate::session_chat_resources::mark_entries_withdrawn(
             db,
             &source_key.0,
             &source_key.1,
             &withdraw_ids,
         );
-        crate::session_chat_resources::mark_changed();
-        for (pid, sid) in refresh_coordinator_panels(db, repository) {
-            crate::server::republish_session_chat(state, &pid, &sid);
-            let _ = crate::server::schedule_presentation_session_delta(
-                state, db, repository, &pid, &sid,
-            );
+        if let Some(events) = events.as_deref_mut() {
+            crate::server::queue_session_change(events, repository, &source_key.0, &source_key.1)?;
+            crate::server::queue_session_change(events, repository, &dest_key.0, &dest_key.1)?;
         }
     }
 
@@ -1187,9 +1421,10 @@ pub(crate) fn run_coordinator_import(
         "totalMoved": total_moved,
     });
 
-    // 8. Build and publish a single v2 summary Live page on destination unless dry-run / --no-page
-    //    / nothing moved, deduplicating retries via `handoff_imported_items`.
+    // 8. Build and (post-commit) publish a single v2 summary Live page on destination unless
+    //    dry-run / --no-page / nothing moved, deduplicating retries via `handoff_imported_items`.
     let mut summary_page: Option<Value> = None;
+    let mut pending_summary_page: Option<PendingSummaryPage> = None;
     let summary_fp = handoff_item_fingerprint(&["summary_page", &source_ref, &dest_ref]);
     if !options.dry_run && !options.no_page && total_moved > 0 {
         if let Some(existing_page_id) =
@@ -1224,38 +1459,12 @@ pub(crate) fn run_coordinator_import(
                 &skipped_policy,
                 &warnings,
             );
-            match crate::visual_pages::prepare_page(&raw_html, Path::new("/")) {
-                Ok(prepared) => match crate::visual_pages::publish_page(
-                    state,
-                    &page_title,
-                    &prepared.html,
-                    Some(&dest_ref),
-                    None,
-                    true,
-                ) {
-                    Ok(page_id) => {
-                        record_imported_item(
-                            db,
-                            source_key,
-                            dest_key,
-                            "summary_page",
-                            &summary_fp,
-                            &page_id,
-                            options.handoff_id.as_deref(),
-                        )?;
-                        let url = format!("{base_url}/visual/{page_id}");
-                        summary_page = Some(json!({
-                            "id": page_id,
-                            "title": page_title,
-                            "url": url,
-                        }));
-                    }
-                    Err(err) => {
-                        warnings.push(format!("Could not publish summary Live page: {err:?}"))
-                    }
-                },
-                Err(err) => warnings.push(format!("Could not prepare summary Live page: {err}")),
-            }
+            pending_summary_page = Some(PendingSummaryPage {
+                page_title,
+                raw_html,
+                summary_fp,
+                base_url: base_url.clone(),
+            });
         }
     }
 
@@ -1359,7 +1568,24 @@ pub(crate) fn run_coordinator_import(
             "pending"
         },
     });
-    Ok((result, old_note, moved_remote_threads))
+    let post_commit = if options.dry_run {
+        ImportPostCommit::default()
+    } else {
+        ImportPostCommit {
+            active: true,
+            source_key: source_key.clone(),
+            dest_key: dest_key.clone(),
+            dest_ref: dest_ref.clone(),
+            handoff_id: options.handoff_id.clone(),
+            needs_you_source_changed,
+            needs_you_dest_changed,
+            linked_pages: deferred_linked_pages,
+            id_lists_changed,
+            repoint_secret_requests: extra.repoint_secret_requests,
+            summary_page: pending_summary_page,
+        }
+    };
+    Ok((result, old_note, moved_remote_threads, post_commit))
 }
 
 /// Delivers the post-import handover note to the source coordinator without failing the import if

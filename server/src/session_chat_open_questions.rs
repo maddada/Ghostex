@@ -633,6 +633,19 @@ fn write_later(
     write_id_list(state, db, project_id, session_id, LATER_KEY, ids)
 }
 
+pub(crate) fn emit_id_list_changed(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    project_id: &str,
+    session_id: &str,
+) {
+    crate::session_chat_queue::bump_inbox_version(project_id, session_id);
+    let repository = DomainRepository::new(db, state.metadata.server_id.as_str());
+    if let Ok(Some(session)) = repository.get_session(project_id, session_id) {
+        crate::session_chat_interactive::emit_session_chat_prompt_state_frame(state, &session);
+    }
+}
+
 fn write_id_list(
     state: &AppState,
     db: &rusqlite::Connection,
@@ -641,6 +654,18 @@ fn write_id_list(
     key: &str,
     ids: &[String],
 ) -> anyhow::Result<()> {
+    let _ = write_id_list_changed(state, db, project_id, session_id, key, ids)?;
+    Ok(())
+}
+
+fn write_id_list_changed(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    project_id: &str,
+    session_id: &str,
+    key: &str,
+    ids: &[String],
+) -> anyhow::Result<bool> {
     let changed = if ids.is_empty() {
         db.execute(
             &format!(
@@ -659,14 +684,10 @@ fn write_id_list(
             rusqlite::params![project_id, session_id, serde_json::to_string(ids)?],
         )?
     };
-    if changed > 0 {
-        crate::session_chat_queue::bump_inbox_version(project_id, session_id);
-        let repository = DomainRepository::new(db, state.metadata.server_id.as_str());
-        if let Some(session) = repository.get_session(project_id, session_id)? {
-            crate::session_chat_interactive::emit_session_chat_prompt_state_frame(state, &session);
-        }
+    if changed > 0 && db.is_autocommit() {
+        emit_id_list_changed(state, db, project_id, session_id);
     }
-    Ok(())
+    Ok(changed > 0)
 }
 
 /// `answerSessionChatPrompt` with `kind: "questionForLater"`: puts a form or page off For later
@@ -1736,7 +1757,9 @@ pub(crate) fn forget_published_pages(
     });
     if published.len() != before {
         let _ = write_id_list(state, db, &key.0, &key.1, PUBLISHED_KEY, &published);
-        let _ = published_page_tags(&state.paths.root_dir, db, key);
+        if db.is_autocommit() {
+            let _ = published_page_tags(&state.paths.root_dir, db, key);
+        }
     }
 }
 
@@ -1758,12 +1781,18 @@ pub(crate) fn note_moved_in_page(
     page_id: &str,
 ) {
     note_published_page(state, db, key, page_id);
-    let _ = crate::coordinators::in_write_transaction(db, |db| {
+    let changed = crate::coordinators::in_write_transaction(db, |db| {
         let mut notified = read_id_list(db, &key.0, &key.1, PUBLISHED_NOTIFIED_KEY);
         notified.push(page_id.to_string());
-        let _ = write_id_list(state, db, &key.0, &key.1, PUBLISHED_NOTIFIED_KEY, &notified);
-        Ok(())
-    });
+        Ok(
+            write_id_list_changed(state, db, &key.0, &key.1, PUBLISHED_NOTIFIED_KEY, &notified)
+                .unwrap_or(false),
+        )
+    })
+    .unwrap_or(false);
+    if changed && db.is_autocommit() {
+        emit_id_list_changed(state, db, &key.0, &key.1);
+    }
 }
 
 /// Records `page_id` as published by `key` via `ghostex show` and updates the cached tag map.
@@ -1775,8 +1804,9 @@ pub(crate) fn note_published_page(
 ) {
     // One write transaction for the read, append and write: Lead workers publish into their
     // Lead's list at the same time, and a plain read-then-write let one drop the other's page.
-    let _ = crate::coordinators::in_write_transaction(db, |db| {
+    let changed = crate::coordinators::in_write_transaction(db, |db| {
         let mut published = read_id_list(db, &key.0, &key.1, PUBLISHED_KEY);
+        let mut wrote = false;
         if !published
             .iter()
             .any(|known| known.eq_ignore_ascii_case(page_id))
@@ -1825,11 +1855,18 @@ pub(crate) fn note_published_page(
                     published.drain(..published.len() - PUBLISHED_LIMIT);
                 }
             }
-            let _ = write_id_list(state, db, &key.0, &key.1, PUBLISHED_KEY, &published);
+            wrote = write_id_list_changed(state, db, &key.0, &key.1, PUBLISHED_KEY, &published)
+                .unwrap_or(false);
         }
-        Ok(())
-    });
-    let _ = published_page_tags(&state.paths.root_dir, db, key);
+        Ok(wrote)
+    })
+    .unwrap_or(false);
+    if changed && db.is_autocommit() {
+        emit_id_list_changed(state, db, &key.0, &key.1);
+    }
+    if db.is_autocommit() {
+        let _ = published_page_tags(&state.paths.root_dir, db, key);
+    }
 }
 
 /// Question tags on unretired pages published by `key` via `ghostex show`, and on the sections
