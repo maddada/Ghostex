@@ -1,32 +1,23 @@
-//! What the user queued from the suggestions (Queue it): one quiet line under the Inbox's
-//! sections, "4 queued", that opens the list. Each one can be taken back, and Send now sends them
-//! all. gxserver keeps the queue and sends it as one message (the user's decision is in
-//! server/src/session_needs_you/suggestion_queue.rs); a click shows here at once.
+//! What the user queued from the suggestions (Queue it): one entry in the chat's own queue, above
+//! the chat box, with that queue's look and buttons. gxserver keeps the queue and sends the entry
+//! as one message (the user's decision is in server/src/session_needs_you/suggestion_queue.rs); a
+//! click shows here at once.
 //!
-//! CDXC:Coordinators 2026-12-26 SEE-ALSO:
-//! apps/desktop/src/app/native_chat/suggestion_queue.rs (the desktop and web line),
-//! apps/mobile/app/src/chat/native/cards/SuggestionQueue.tsx (the phone's), and
-//! `inbox_catch_up/items.rs` `queued` for the Inbox of every project.
+//! CDXC:Coordinators 2026-12-27 SEE-ALSO:
+//! apps/desktop/src/app/native_chat/{queue,queued_prompt_panel}.rs (the desktop's and the web's
+//! row and its popup) and apps/mobile/app/src/chat/native/composer/QueueList.tsx (the phone's).
 
 use ghostex_gx_protocol::suggestion_types;
 use serde_json::{json, Map, Value};
 
 use super::inbox_statuses::{note_key, notes};
+use crate::composer::document::QUEUEING_PROMPT_ID_PREFIX;
+use crate::document::QueuedPrompt;
 use crate::effect::Effect;
-use crate::state::{ChatContext, ChatState, PendingBoardChange};
+use crate::state::{ChatContext, ChatState};
 
 /// The answer a suggestion queued here holds until gxserver's next frame says so.
 pub(super) const QUEUED: &str = suggestion_types::QUEUED;
-
-/// What this chat did to the queue before gxserver's next frame.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct SuggestionQueueState {
-    /// What waited when the list was opened under its line. It is open while any of them does, so
-    /// the next ones start as one line again.
-    pub open_with: Vec<String>,
-    /// Send now is on its way.
-    pub sending: bool,
-}
 
 fn text<'a>(value: &'a Value, key: &str) -> &'a str {
     value.get(key).and_then(Value::as_str).unwrap_or_default()
@@ -55,7 +46,7 @@ pub(super) fn said(state: &ChatState) -> &'static str {
     }
 }
 
-/// Whether `note` is in the queue: neither in the list nor under Recent.
+/// Whether `note` is in the queue: neither in the Inbox's list nor under Recent.
 pub(super) fn is_waiting(state: &ChatState, note: &Value) -> bool {
     let id = text(note, "id");
     let panels = &state.extras.panels;
@@ -87,12 +78,10 @@ pub(super) fn queue_all_action(rows: &[Value]) -> Value {
     if ids.is_empty() {
         return Value::Null;
     }
-    let mut command = command("queueAll");
-    command["statusIds"] = json!(ids);
     json!({
         "label": suggestion_types::QUEUE_ALL,
         "hint": super::inbox_hints::SUGGESTIONS_QUEUE,
-        "command": command,
+        "command": { "type": "inboxStatuses", "op": "queueAll", "statusIds": ids },
     })
 }
 
@@ -131,20 +120,8 @@ pub(super) fn queue_all(
     effects
 }
 
-fn command(op: &str) -> Value {
-    json!({ "type": "inboxStatuses", "op": op })
-}
-
-fn send_now() -> Value {
-    json!({ "label": suggestion_types::SEND_NOW, "command": command("sendQueued") })
-}
-
-fn is_waiting_id(state: &ChatState, id: &str) -> bool {
-    rows(state).iter().any(|row| row["id"] == *note_key(id))
-}
-
-/// Everything that waits, the first one queued first.
-fn rows(state: &ChatState) -> Vec<Value> {
+/// Every suggestion that waits, the first one queued first: `{id, title, suggestionType, takeBack}`.
+pub(super) fn rows(state: &ChatState) -> Vec<Value> {
     let mut waiting: Vec<Value> = notes(state)
         .into_iter()
         .filter(|note| is_waiting(state, note))
@@ -154,120 +131,116 @@ fn rows(state: &ChatState) -> Vec<Value> {
         let at = text(note, "queuedAt");
         (at.is_empty(), at.to_string())
     });
-    waiting
-        .iter()
-        .map(|note| {
-            let kind = text(note, "suggestionType");
-            let id = text(note, "id");
-            json!({
-                "id": note_key(id),
-                "title": suggestion_types::plain_title(text(note, "title"), kind),
-                "suggestionType": suggestion_types::parse(kind).map(|kind| json!({
-                    "id": kind.id,
-                    "word": kind.word,
-                    "icon": kind.icon,
-                })),
-                "at": super::work_cards::at_ms(text(note, "queuedAt")),
-                "takeBack": {
-                    "label": suggestion_types::TAKE_BACK,
-                    "command": { "type": "markInboxUnread", "statusId": id },
-                },
-            })
-        })
-        .collect()
+    let row = |note: &Value| {
+        let mut row = row(
+            text(note, "id"),
+            text(note, "title"),
+            text(note, "suggestionType"),
+        );
+        // gxserver says where it waits, so its queue has the entry or has just let it go.
+        row["placed"] = json!(!text(note, "queuedIn").is_empty());
+        row
+    };
+    waiting.iter().map(row).collect()
 }
 
-/// The dock's `queued`: `{label, count, countLabel, hint, open, toggle, sendNow, rows}`, `null`
-/// with nothing queued.
-pub(super) fn dock_value(state: &ChatState) -> Value {
-    let panel = &state.extras.panels.suggestion_queue;
-    let rows = rows(state);
-    if rows.is_empty() || panel.sending {
-        return Value::Null;
-    }
-    let open = (rows.iter()).any(|row| panel.open_with.iter().any(|id| row["id"] == **id));
+fn row(id: &str, title: &str, kind: &str) -> Value {
     json!({
-        "label": QUEUED,
-        "count": rows.len(),
-        "countLabel": format!("{} queued", rows.len()),
-        "hint": suggestion_types::QUEUE_HINT,
-        "open": open,
-        "toggle": command(if open { "closeQueue" } else { "openQueue" }),
-        "sendNow": send_now(),
-        "rows": rows,
-    })
-}
-
-/// The rows of the line `dock` shows.
-pub(super) fn rows_of(dock: &Value) -> &[Value] {
-    (dock["queued"]["rows"].as_array()).map_or(&[], Vec::as_slice)
-}
-
-/// The queue's rows for the Inbox of every project, each with its own answers.
-pub(super) fn items(dock: &Value) -> Vec<Value> {
-    let rows = rows_of(dock).iter();
-    rows.map(|row| {
-        json!({
-            "id": row["id"],
-            "kind": "queued",
-            "title": row["title"],
-            "suggestionType": row["suggestionType"],
-            "at": row["at"],
-            "answers": [row["takeBack"], send_now()],
-        })
-    })
-    .collect()
-}
-
-/// `inboxStatuses` ops of the queue: `openQueue`, `closeQueue` and `sendQueued`. `None` for any
-/// other op.
-pub(super) fn handle(
-    state: &mut ChatState,
-    params: &Map<String, Value>,
-    next_request_id: &mut impl FnMut() -> u64,
-) -> Option<Vec<Effect>> {
-    let op = params.get("op").and_then(Value::as_str).unwrap_or_default();
-    match op {
-        "openQueue" => {
-            state.extras.panels.suggestion_queue.open_with = (rows(state).iter())
-                .map(|row| text(row, "id").to_string())
-                .collect();
-        }
-        "closeQueue" => state.extras.panels.suggestion_queue.open_with.clear(),
-        "sendQueued" => {}
-        _ => return None,
-    }
-    if op != "sendQueued" {
-        state.core.request_publish();
-        return Some(Vec::new());
-    }
-    if state.extras.panels.suggestion_queue.sending || rows(state).is_empty() {
-        return Some(Vec::new());
-    }
-    state.extras.panels.suggestion_queue.sending = true;
-    // Queue all's Undo is over: they are on their way.
-    let undo = state.extras.panels.last_mark_all_read.as_ref();
-    if undo.is_some_and(|undo| undo.status_ids.iter().any(|id| is_waiting_id(state, id))) {
-        state.extras.panels.last_mark_all_read = None;
-    }
-    state.core.request_publish();
-    let request_id = next_request_id();
-    (state.extras.panels.board_change_requests).insert(request_id, PendingBoardChange::SendQueued);
-    Some(vec![Effect::SendRpc {
-        request_id,
-        method: crate::wire::ChatRpcMethod::CoordinatorBoard,
-        params: Box::new(json!({
-            "projectId": state.identity.project_id,
-            "sessionId": state.identity.session_id,
-            "op": "sendQueued",
-            // The route asks for a status; the op is about all of them.
-            "item": "S0",
+        "id": note_key(id),
+        "title": suggestion_types::plain_title(title, kind),
+        "suggestionType": suggestion_types::parse(kind).map(|kind| json!({
+            "id": kind.id,
+            "word": kind.word,
+            "icon": kind.icon,
         })),
-    }])
+        "takeBack": {
+            "label": suggestion_types::TAKE_BACK,
+            // Whether it was sent meanwhile is gxserver's to say (`settle_note`).
+            "command": { "type": "markInboxUnread", "statusId": id },
+        },
+    })
 }
 
-/// Send now was answered: gxserver's frame says what still waits.
-pub(super) fn sent(state: &mut ChatState) {
-    state.extras.panels.suggestion_queue.sending = false;
-    state.core.request_publish();
+/// Puts the queued suggestions into the chat box's queue: `prompts` are its rows, which `queue` are
+/// on the wire. One taken back here has left its entry already, and one queued here just now is in
+/// the entry it will join, or in a row of its own until gxserver has one.
+pub(crate) fn put_in_queue(state: &ChatState, queue: &[Value], prompts: &mut Vec<QueuedPrompt>) {
+    let waiting = rows(state);
+    let entry_of = |id: &str| {
+        let row = queue.iter().find(|row| text(row, "id") == id)?;
+        row["suggestions"].as_array().map(|items| (row, items))
+    };
+    let known = |id: &Value| {
+        (queue.iter()).any(|row| {
+            let items = row["suggestions"].as_array().into_iter().flatten();
+            items
+                .filter_map(|item| item["id"].as_str())
+                .any(|item| *id == *note_key(item))
+        })
+    };
+    let mut coming: Vec<Value> = (waiting.iter())
+        .filter(|row| row["placed"] == false && !known(&row["id"]))
+        .cloned()
+        .collect();
+    prompts.retain_mut(|prompt| {
+        let Some((entry, items)) = entry_of(&prompt.id) else {
+            return true;
+        };
+        let reopening = &state.extras.panels.status_note_reopening;
+        let mut items: Vec<Value> = (items.iter())
+            .filter(|item| !reopening.contains(&text(item, "id").to_ascii_lowercase()))
+            .map(|item| {
+                row(
+                    text(item, "id"),
+                    text(item, "title"),
+                    text(item, "suggestionType"),
+                )
+            })
+            .collect();
+        let takes_more = prompt.state == "queued"
+            && entry["paused"] != true
+            && entry["startupSend"] != true
+            && text(entry, "errorMessage").is_empty();
+        if takes_more {
+            items.append(&mut coming);
+        }
+        show_entry(prompt, items);
+        !prompt.suggestions.is_empty()
+    });
+    if !coming.is_empty() {
+        let mut prompt = QueuedPrompt {
+            id: format!("{QUEUEING_PROMPT_ID_PREFIX}suggestions"),
+            state: "queued".to_string(),
+            // gxserver has nothing yet that a button could act on.
+            busy: true,
+            ..Default::default()
+        };
+        show_entry(&mut prompt, coming);
+        prompts.push(prompt);
+    }
+}
+
+/// How an entry reads: one line in the queue however many are in it, all of them on a hover (a
+/// press on the phone), and each with its Take back in the popup a click opens.
+fn show_entry(prompt: &mut QueuedPrompt, items: Vec<Value>) {
+    let titles: Vec<&str> = items.iter().map(|item| text(item, "title")).collect();
+    (prompt.preview, prompt.full_text, prompt.detail_title) = match titles.as_slice() {
+        [only] => (
+            format!("Suggestion: {only}"),
+            String::new(),
+            "Queued suggestion".to_string(),
+        ),
+        many => (
+            format!("{} suggestions: {}", many.len(), many.join(" · ")),
+            many.join("\n"),
+            format!("{} queued suggestions", many.len()),
+        ),
+    };
+    // The message the agent gets is not the user's own words: the titles stand for it.
+    prompt.more_lines = String::new();
+    prompt.detail_text = String::new();
+    prompt.detail_markdown = String::new();
+    prompt.detail_references = Vec::new();
+    prompt.remove_label = suggestion_types::TAKE_BACK.to_string();
+    prompt.suggestions = items;
 }

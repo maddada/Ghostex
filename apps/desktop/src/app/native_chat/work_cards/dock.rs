@@ -183,14 +183,11 @@ impl NativeChatView {
         // The pages that ask nothing, in their own section under the asks (inbox_statuses.rs),
         // `null` for none or from a core before it.
         let statuses = dock["statuses"].clone();
-        // What the user queued from the suggestions, on one line (suggestion_queue.rs).
-        let queued = dock["queued"].clone();
         let has_dock_content = !rows.is_empty()
             || statuses.is_object()
             || !snoozed.is_empty()
             || !recent.is_empty()
             || being_built.is_object()
-            || queued.is_object()
             || dock["catchUp"].is_object();
         // Beside the docked Work panel a dock with nothing of its own left goes away: its bar's
         // counts are the panel's.
@@ -267,7 +264,7 @@ impl NativeChatView {
             let hidden = rows.len().saturating_sub(limit);
             let all = hidden > 0 && self.expanded.contains(DOCK_ALL_ROWS);
             let most = (DOCK_MAX_HEIGHT * s).min(window_height * DOCK_WINDOW_SHARE);
-            let list_height = most - self.queued_room(&queued, most);
+            let list_height = most - self.inbox_queue_growth();
             let mut list = div()
                 .id("work-dock-rows")
                 .w_full()
@@ -476,17 +473,7 @@ impl NativeChatView {
                     .inset_0(),
                 )
                 .children(self.inbox_new_pill(waiting_rows + waiting_statuses, p, cx));
-            // What is queued stands over the list, not in it (suggestion_queue.rs).
-            let queued = queued
-                .is_object()
-                .then(|| self.work_dock_queued(&queued, p, cx));
-            let body = div()
-                .w_full()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .children(queued)
-                .child(held);
+            let body = div().w_full().min_w_0().flex().flex_col().child(held);
             surface = surface.child(self.disclosure_body_motion(
                 DOCK_MOTION_KEY,
                 motion,

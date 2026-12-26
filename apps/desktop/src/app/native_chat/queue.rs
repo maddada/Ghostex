@@ -157,7 +157,7 @@ fn queued_text(
                 .line_height(px(20.0 * s))
                 .child(preview),
         );
-    if more_lines.is_empty() || full_text.is_empty() {
+    if full_text.is_empty() {
         return line.into_any_element();
     }
     let (left, right, max_width) = row_tooltip_bounds(composer);
@@ -169,15 +169,17 @@ fn queued_text(
                 .build(window, cx)
         },
     )
-    .child(
-        div()
-            .flex_shrink_0()
-            .whitespace_nowrap()
-            .text_size(px(11.0 * s))
-            .line_height(px(18.0 * s))
-            .text_color(p.muted.opacity(0.75))
-            .child(more_lines),
-    )
+    .when(!more_lines.is_empty(), |line| {
+        line.child(
+            div()
+                .flex_shrink_0()
+                .whitespace_nowrap()
+                .text_size(px(11.0 * s))
+                .line_height(px(18.0 * s))
+                .text_color(p.muted.opacity(0.75))
+                .child(more_lines),
+        )
+    })
     .into_any_element()
 }
 
@@ -215,6 +217,12 @@ fn picture_chip(id: &str, label: String, count: usize, p: &ChatAppearance) -> An
         .into_any_element()
 }
 
+/// A row's line, the room between two, the room under the last, and the most they all take.
+const ROW_LINE: f32 = 26.0;
+const ROW_GAP: f32 = 4.0;
+const QUEUE_FOOT: f32 = 6.0;
+const QUEUE_MOST: f32 = 156.0;
+
 /// The six-dot drag grip, also drawn by the Bot automations feed's channels in Manual order.
 pub(crate) fn grip(p: &ChatAppearance) -> AnyElement {
     div()
@@ -234,13 +242,14 @@ impl NativeChatView {
     fn queue_action(
         &self,
         id: String,
-        label: &'static str,
+        label: impl Into<gpui::SharedString>,
         icon: &'static str,
         disabled: bool,
         command: Value,
         p: &ChatAppearance,
         cx: &Context<Self>,
     ) -> AnyElement {
+        let label = label.into();
         div()
             .id(id)
             .size(px(24.0 * p.scale))
@@ -249,7 +258,7 @@ impl NativeChatView {
             .justify_center()
             .rounded(px(5.0 * p.scale))
             .tooltip(move |window, cx| {
-                crate::app::screenshot_mode::tooltip(label).build(window, cx)
+                crate::app::screenshot_mode::tooltip(label.clone()).build(window, cx)
             })
             .group("native-chat-queue-action")
             .when(disabled, |this| {
@@ -277,6 +286,19 @@ impl NativeChatView {
                     }),
             )
             .into_any_element()
+    }
+
+    /// How tall `render_queue` is.
+    pub(super) fn queue_height(&self) -> f32 {
+        let prompts = self.snapshot["queue"]["prompts"].as_array();
+        let rows = prompts.map_or(0, Vec::len) as f32;
+        if rows == 0.0 {
+            return 0.0;
+        }
+        // A row has a border over and under its line.
+        let all = rows * (ROW_LINE + ROW_GAP) - ROW_GAP + QUEUE_FOOT;
+        (all * ChatAppearance::current(&self.snapshot).scale + 2.0 * rows)
+            .min(QUEUE_MOST * ChatAppearance::current(&self.snapshot).scale)
     }
 
     pub(super) fn render_queue(
@@ -319,29 +341,34 @@ impl NativeChatView {
                         .opacity(0.0)
                         .group_hover("native-chat-queue-row", |style| style.w_auto().opacity(1.0))
                 });
+            // Taking queued suggestions out puts them back in the Inbox.
+            let remove = match text(prompt, "removeLabel") {
+                label if label.is_empty() => ("Delete".to_string(), "titlebar/trash.svg"),
+                label => (ghostex_i18n::tr_sent(&label), "titlebar/arrow-back-up.svg"),
+            };
             for (capability, label, icon, command) in [
                 (
                     "canRetry",
-                    "Retry",
+                    "Retry".to_string(),
                     "titlebar/refresh.svg",
                     json!({"type":"retryQueue","promptId":id}),
                 ),
                 (
                     "canEdit",
-                    "Edit",
+                    "Edit".to_string(),
                     "titlebar/pencil.svg",
                     json!({"type":"removeQueue","promptId":id,"edit":true}),
                 ),
                 (
                     "canSendNow",
-                    "Send now",
+                    "Send now".to_string(),
                     "titlebar/arrow-up.svg",
                     json!({"type":"sendQueue","promptId":id}),
                 ),
                 (
                     "canRemove",
-                    "Delete",
-                    "titlebar/trash.svg",
+                    remove.0,
+                    remove.1,
                     json!({"type":"removeQueue","promptId":id}),
                 ),
             ] {
@@ -386,7 +413,7 @@ impl NativeChatView {
                 .items_center()
                 .min_w_0()
                 .gap(px(4.0 * s))
-                .min_h(px(26.0 * s))
+                .min_h(px(ROW_LINE * s))
                 .child(
                     div()
                         .id(format!("queue-grip:{}", text(prompt, "id")))
@@ -521,9 +548,9 @@ impl NativeChatView {
                 .w_full()
                 .flex()
                 .flex_col()
-                .gap(px(4.0 * s))
-                .max_h(px(156.0 * s))
-                .pb(px(6.0 * s))
+                .gap(px(ROW_GAP * s))
+                .max_h(px(QUEUE_MOST * s))
+                .pb(px(QUEUE_FOOT * s))
                 .overflow_y_scroll()
                 .children(rows)
                 .into_any_element(),

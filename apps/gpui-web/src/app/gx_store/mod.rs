@@ -110,7 +110,7 @@ pub(crate) use cloud_boxes::{
 pub(crate) use computer_icons::computer_picked_short_name;
 pub(crate) use host::GxStoreHost;
 pub(crate) use inbox::{
-    InboxItemRef, InboxSweep, InboxWrite, PageAsk, can_read_pings, can_sweep, offered,
+    InboxItemRef, InboxSweep, InboxWrite, PageAsk, can_read_pings, can_sweep, offered, queued_in,
 };
 #[allow(unused_imports)]
 pub(crate) use primary_launcher::{

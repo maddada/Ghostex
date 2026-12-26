@@ -546,7 +546,7 @@ pub fn note_rows(
     let mut seen = Vec::new();
     for note in notes(state) {
         let id = text(&note, "id");
-        // A queued one is on the queue's own line until it was sent (`suggestion_queue`).
+        // A queued one is in the queue at the chat box until it was sent (`suggestion_queue`).
         if id.is_empty() || super::suggestion_queue::is_waiting(state, &note) {
             continue;
         }
@@ -1394,9 +1394,6 @@ pub fn handle(
         return answer_suggestion(state, params, next_request_id())
             .into_iter()
             .collect();
-    }
-    if let Some(effects) = super::suggestion_queue::handle(state, params, next_request_id) {
-        return effects;
     }
     if matches!(op, "apart" | "together") {
         return super::suggestion_reports::handle(state, params, next_request_id())

@@ -955,6 +955,8 @@ pub(crate) async fn retire_instead_of_retry(
     params.insert("projectId".to_string(), json!(project_id));
     params.insert("sessionId".to_string(), json!(session_id));
     params.insert("promptId".to_string(), json!(prompt_id));
+    // The agent has it: queued suggestions are not brought back (suggestion_queue.rs).
+    params.insert("delivered".to_string(), json!(true));
     let _ = crate::session_chat_queue::handle_session_chat_queue_endpoint(
         &state.paths,
         state.metadata.server_id.as_str(),

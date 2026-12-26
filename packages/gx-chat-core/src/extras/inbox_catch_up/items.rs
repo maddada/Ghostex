@@ -747,9 +747,8 @@ fn suggestion(state: &ChatState, row: &Value) -> Value {
     })
 }
 
-/// `{pings, finished, snoozed, suggestions, queued}` of this chat, or `None` when it has none of
-/// them. `suggestions` and `queued` came later: a client that does not know a field leaves them
-/// out, as before.
+/// `{pings, finished, snoozed, suggestions}` of this chat, or `None` when it has none of them.
+/// `suggestions` came later: a client that does not know the field leaves them out, as before.
 pub fn items(state: &ChatState, context: &ChatContext) -> Option<Value> {
     let dock = super::super::work_cards::dock(state, context);
     let rows = |value: &Value| value.as_array().cloned().unwrap_or_default();
@@ -786,8 +785,7 @@ pub fn items(state: &ChatState, context: &ChatContext) -> Option<Value> {
             })
         })
         .collect();
-    let queued = crate::extras::suggestion_queue::items(&dock);
-    if [&pings, &done, &snoozed, &suggestions, &queued]
+    if [&pings, &done, &snoozed, &suggestions]
         .iter()
         .all(|rows| rows.is_empty())
     {
@@ -798,7 +796,6 @@ pub fn items(state: &ChatState, context: &ChatContext) -> Option<Value> {
         "finished": done,
         "snoozed": snoozed,
         "suggestions": suggestions,
-        "queued": queued,
     }))
 }
 
@@ -809,7 +806,7 @@ pub fn restores(state: &ChatState, context: &ChatContext, id: &str) -> Option<Va
     super::Past {
         recent: &rows(&dock["recent"]),
         snoozed: &rows(&dock["snoozed"]),
-        queued: crate::extras::suggestion_queue::rows_of(&dock),
+        queued: &crate::extras::suggestion_queue::rows(state),
     }
     .way_back(id)
 }
