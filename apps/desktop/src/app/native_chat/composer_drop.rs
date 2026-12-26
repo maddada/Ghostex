@@ -17,6 +17,7 @@ impl NativeChatView {
 
     /// The same for a chat whose pane rests at `pane`, wherever it is drawn at the moment: Ghostex
     /// Flow's panes move while something is dragged over them.
+    #[cfg_attr(ghostex_web, allow(dead_code))]
     pub(crate) fn composer_drop_target_in(
         &self,
         pane: Bounds<Pixels>,
