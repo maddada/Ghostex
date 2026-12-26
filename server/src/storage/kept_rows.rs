@@ -377,3 +377,134 @@ fn read_one<T: KeptTable>(db: &Connection, row: i64) -> Option<Option<T::Row>> {
         None => Some(None),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use super::*;
+    use crate::storage::{pool::borrow_gxserver_database, GxserverDatabase};
+
+    /// Every coordinator row as (rowid, goal): the goal is a number that only goes up, and a
+    /// transaction always writes the same number to a row and to its partner.
+    struct Goals(BTreeMap<i64, i64>);
+
+    impl KeptTable for Goals {
+        type Row = i64;
+        const TABLE: FollowedTable = FollowedTable::Coordinators;
+        const NAME: &'static str = "coordinators";
+        const COLUMNS: &'static str = "goal";
+
+        fn store() -> &'static Store<Self> {
+            static STORE: Store<Goals> = Store::new();
+            &STORE
+        }
+
+        fn read(row: &Row<'_>) -> rusqlite::Result<i64> {
+            row.get("goal")
+        }
+
+        fn shape(rows: &Rows<i64>, _before: Option<&Self>) -> Self {
+            Self(rows.iter().map(|(row, goal)| (*row, **goal)).collect())
+        }
+    }
+
+    fn stored(db: &Connection) -> BTreeMap<i64, i64> {
+        db.prepare_cached("SELECT rowid, goal FROM coordinators")
+            .unwrap()
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap()
+    }
+
+    fn ask(db: &Connection) -> BTreeMap<i64, i64> {
+        kept::<Goals>(db).expect("a pooled connection").0.clone()
+    }
+
+    /// A row kept too long would show an old state for minutes and nobody could tell why, so this
+    /// writes, rolls back, deletes and reads from many connections at once and compares with what
+    /// the database itself says.
+    #[test]
+    fn kept_rows_are_the_rows_the_database_holds() {
+        const PAIRS: i64 = 12;
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("state.db");
+        let open = || -> GxserverDatabase { borrow_gxserver_database(&path, None).unwrap() };
+        open()
+            .execute_batch(
+                "CREATE TABLE coordinators (name TEXT PRIMARY KEY, goal INTEGER NOT NULL);",
+            )
+            .unwrap();
+        let write = |db: &Connection, pair: i64| {
+            for side in 0..2 {
+                db.execute(
+                    "INSERT INTO coordinators VALUES (?1, 1) ON CONFLICT(name) DO UPDATE SET goal = goal + 1",
+                    [format!("{pair}/{side}")],
+                )
+                .unwrap();
+            }
+        };
+        for pair in 0..PAIRS {
+            write(&open(), pair);
+        }
+        let over = AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            for writer in 0..3_i64 {
+                let (write, open, over) = (&write, &open, &over);
+                scope.spawn(move || {
+                    for turn in 0..250_i64 {
+                        let mut db = open();
+                        let transaction = db
+                            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+                            .unwrap();
+                        write(&transaction, (turn * 7 + writer) % PAIRS);
+                        // Nobody else can commit now, so both must see exactly the same rows.
+                        assert_eq!(ask(&transaction), stored(&transaction));
+                        if turn % 5 == 0 {
+                            transaction.rollback().unwrap();
+                        } else {
+                            transaction.commit().unwrap();
+                        }
+                        // Some connections are used again before their marks are released.
+                        if turn % 3 == 0 {
+                            ask(&db);
+                        }
+                    }
+                    over.store(true, Ordering::Relaxed);
+                });
+            }
+            for _ in 0..3 {
+                let (open, over) = (&open, &over);
+                scope.spawn(move || {
+                    while !over.load(Ordering::Relaxed) {
+                        let db = open();
+                        let before = stored(&db);
+                        let rows = ask(&db);
+                        let after = stored(&db);
+                        for (row, goal) in &rows {
+                            assert!(before[row] <= *goal && *goal <= after[row], "an old row");
+                        }
+                        let goals: Vec<i64> = rows.into_values().collect();
+                        assert!(
+                            goals.chunks(2).all(|pair| pair[0] == pair[1]),
+                            "half of a transaction"
+                        );
+                    }
+                });
+            }
+        });
+        let db = open();
+        db.execute("DELETE FROM coordinators WHERE name LIKE '3/%'", [])
+            .unwrap();
+        assert_eq!(ask(&db), stored(&db));
+        assert_eq!(ask(&db).len() as i64, (PAIRS - 1) * 2);
+        {
+            let _renumbering = Renumbering::begin();
+            assert!(kept::<Goals>(&db).is_none());
+            db.execute_batch("VACUUM").unwrap();
+        }
+        assert_eq!(ask(&db), stored(&db));
+        assert!(kept::<Goals>(&Connection::open(&path).unwrap()).is_none());
+    }
+}
