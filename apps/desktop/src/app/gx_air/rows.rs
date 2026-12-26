@@ -148,6 +148,7 @@ impl GhostexGpuiApp {
             .children(dot(asks, scale))
             .on_click(cx.listener(|app, _, window, cx| {
                 cx.stop_propagation();
+                app.gx_air_keep_started_draft();
                 app.run_native_sidebar_chief_command(
                     &json!({ "type": "chief", "op": "open", "machineId": ghostex_gx_core::LOCAL_MACHINE_ID }),
                     window,

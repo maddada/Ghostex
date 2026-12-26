@@ -1,6 +1,6 @@
 //! The projects and chats of the sidebar, kept up to date while Gx Air shows.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -27,6 +27,8 @@ pub(crate) struct AirSidebar {
     pub(super) archived_open: bool,
     /// What Gx AI said last.
     pub(super) ai_line: Option<String>,
+    /// The first coordinator started in a project and not sent yet, by group id.
+    started: HashMap<String, String>,
     /// Runs when a project goes under Archived.
     due: Option<Task<()>>,
 }
@@ -120,7 +122,17 @@ impl GhostexGpuiApp {
         OpenChat { row_id, starting }
     }
 
+    /// The first coordinator of a project that is on screen and not sent yet: a click on the
+    /// project comes back to it instead of starting another.
+    pub(super) fn gx_air_keep_started_draft(&mut self) {
+        let open = self.gx_air_open_chat_place();
+        if let (Some(group_id), Some(row_id)) = (open.starting, open.row_id) {
+            self.gx_air.sidebar.started.insert(group_id, row_id);
+        }
+    }
+
     pub(super) fn gx_air_open_chat(&mut self, row_id: &str, cx: &mut Context<Self>) {
+        self.gx_air_keep_started_draft();
         self.dispatch_native_sidebar_ui(
             json!({ "type": "selectSession", "sessionId": row_id, "mode": "focus" }),
             cx,
@@ -132,13 +144,20 @@ impl GhostexGpuiApp {
     ///
     /// CDXC:GxAir 2026-12-26 DECISION: User: every project has one coordinator, which is who you talk to when you open the project.
     pub(super) fn gx_air_open_project(&mut self, group_id: &str, cx: &mut Context<Self>) {
+        self.gx_air_keep_started_draft();
         let list = self.gx_air.sidebar.list.clone();
         let Some(project) = list.all().find(|project| project.group_id == group_id) else {
             return;
         };
         match project.opens() {
             Some(chat) => self.gx_air_open_chat(&chat.row_id, cx),
-            None => self.start_new_coordinator_draft(Some(group_id.to_string()), cx),
+            None => {
+                let started = self.gx_air.sidebar.started.get(group_id);
+                match started.filter(|draft| project.drafts.contains(draft)) {
+                    Some(draft) => self.gx_air_open_chat(&draft.clone(), cx),
+                    None => self.start_new_coordinator_draft(Some(group_id.to_string()), cx),
+                }
+            }
         }
     }
 

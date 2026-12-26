@@ -50,6 +50,8 @@ pub struct AirProject {
     pub coordinators: Vec<AirChat>,
     /// Every session of the user's own, the newest first.
     pub sessions: Vec<AirChat>,
+    /// The chats nobody wrote in yet, by row id.
+    pub drafts: Vec<String>,
     pub dot: Option<AirDot>,
     pub last_at_ms: Option<i64>,
     /// The other computer it is on, by name.
@@ -217,6 +219,7 @@ pub fn build(sources: &[AirSource<'_>], now_ms: i64) -> AirList {
                 main: None,
                 coordinators: Vec::new(),
                 sessions: Vec::new(),
+                drafts: Vec::new(),
                 dot: None,
                 last_at_ms: None,
                 computer: source
@@ -253,6 +256,11 @@ pub fn build(sources: &[AirSource<'_>], now_ms: i64) -> AirList {
             .iter()
             .filter(|row| is_session(row))
             .map(|row| chat(row))
+            .collect();
+        project.drafts = rows
+            .iter()
+            .filter(|row| row.is_draft)
+            .map(|row| row.sidebar_session_id.clone())
             .collect();
         newest_first(&mut project.coordinators);
         newest_first(&mut project.sessions);
