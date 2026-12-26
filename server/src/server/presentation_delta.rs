@@ -551,8 +551,8 @@ impl FullSnapshotInputs {
 /// revision after, so a list that reads the revision first and its rows after holds every change
 /// up to that revision. It may already hold a newer one, whose own event then repeats it.
 ///
-/// A WebSocket subscriber still holds the sequencer across this call and until its frame is
-/// enqueued, so no event can slip in between the list and the stream that follows it.
+/// A WebSocket subscriber keeps its own events back across this call and until its frame is
+/// queued (`EventClientSender::hold_revisions`), so none can slip in ahead of the list.
 ///
 /// When `prefetched` supplies `(revision_before, data_version_before, total_changes_before, sessions)`
 /// read on the same connection with no local mutations, it is reused on a cache miss only if
