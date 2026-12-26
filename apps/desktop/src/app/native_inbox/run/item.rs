@@ -334,6 +334,11 @@ impl InboxPage {
         let body = text(row, "body");
         let command = text(row, "command").to_string();
         let from = text(row, "from");
+        // The whole answer stands below it, so the row's words are not said twice.
+        let title = match text(row, "kind") {
+            "savedAnswer" => ghostex_i18n::tr("Answer not sent"),
+            _ => text(row, "title"),
+        };
         let why = &row["why"];
         // Its links and numbers, once picked in its ⋯ menu.
         let for_agents = Some(text(row, "forAgents"))
@@ -354,7 +359,7 @@ impl InboxPage {
                             .line_height(at(28.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(hsla(p.foreground))
-                            .child(masked_string(text(row, "title"))),
+                            .child(masked_string(title)),
                     )
                     .when(!from.is_empty(), |head| {
                         head.child(small(masked_string(from)))
