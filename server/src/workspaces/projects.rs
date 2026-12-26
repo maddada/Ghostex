@@ -3,6 +3,7 @@
 
 use serde_json::{json, Map, Value};
 
+use crate::accounts::model::Provider;
 use crate::domain::{DomainRepository, DomainStateError};
 
 use super::store::*;
@@ -494,12 +495,13 @@ pub(crate) fn project_workspace_info(
     Ok(Some((workspace_id, name)))
 }
 
-/// The Claude account(s) the workspace of `project` picked for its agents, if any. Empty while
+/// The account(s) of `provider` the workspace of `project` picked for its agents, if any. Empty while
 /// Workspaces is off or when the workspace is tied to another computer: launches then fall back
 /// to this computer's global Accounts setting.
-pub(crate) fn project_claude_account_ids(
+pub(crate) fn project_account_ids(
     db: &rusqlite::Connection,
     project: &Value,
+    provider: Provider,
 ) -> Result<Vec<String>, DomainStateError> {
     if !super::workspaces_feature_enabled() {
         return Ok(Vec::new());
@@ -509,16 +511,7 @@ pub(crate) fn project_claude_account_ids(
     if !workspace_is_local(&workspaces, &workspace_id) {
         return Ok(Vec::new());
     }
-    Ok(workspace_claude_account_ids(&workspaces, &workspace_id))
-}
-
-/// The first Claude account the workspace of `project` picked for its agents, if any.
-#[allow(dead_code)]
-pub(crate) fn project_claude_account_id(
-    db: &rusqlite::Connection,
-    project: &Value,
-) -> Result<Option<String>, DomainStateError> {
-    Ok(project_claude_account_ids(db, project)?.into_iter().next())
+    Ok(workspace_account_ids(&workspaces, &workspace_id, provider))
 }
 
 fn resolve_project_workspace_id_in(

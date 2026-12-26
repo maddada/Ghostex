@@ -11,6 +11,7 @@ use crate::{
 };
 
 use super::channels::PushChannels;
+use super::relay_registrations::{pairing_stands, ApnsEnvironment, ApnsRoute};
 use super::sounds::PushSounds;
 use super::store::{
     AlertChoice, AlertChoices, PushKinds, PushRegistration, PushRegistrationStore, PushStoreError,
@@ -21,10 +22,19 @@ pub(crate) const MACHINE_ID_MAX: usize = 64;
 pub(crate) const DEVICE_ID_MAX: usize = 128;
 pub(crate) const SESSION_ID_MAX: usize = 64;
 pub(crate) const NOTIFICATION_ID_MAX: usize = 128;
+/// `ghostex server endpoint` lists this when `/api/registerPushToken` takes `apnsToken`,
+/// `apnsEnvironment` and `pairingKey` and this computer sends those phones' alerts through the push
+/// relay (`push/relay_alert.rs`).
+pub(crate) const PUSH_RELAY_ALERTS_CAPABILITY: &str = "pushRelayAlerts";
+/// The pairing key's length in bytes (ChaCha20-Poly1305's key).
+pub(crate) const PAIRING_KEY_BYTES: usize = 32;
 
 const REGISTER_FIELDS: &[&str] = &[
     "action",
     "token",
+    "apnsToken",
+    "apnsEnvironment",
+    "pairingKey",
     "machineId",
     "kinds",
     "deviceId",
@@ -40,6 +50,7 @@ const UNREGISTER_FIELDS: &[&str] = &["action", "machineId"];
 enum PushTokenRequest {
     Register {
         token: String,
+        apns: Option<ApnsRoute>,
         machine_id: String,
         kinds: PushKinds,
         device_id: Option<String>,
@@ -73,6 +84,26 @@ pub(crate) fn is_expo_push_token(value: &str) -> bool {
 /// 1 to `max` printable ASCII characters without spaces.
 pub(crate) fn is_printable_id(value: &str, max: usize) -> bool {
     (1..=max).contains(&value.len()) && value.bytes().all(|byte| (0x21..=0x7e).contains(&byte))
+}
+
+/// An APNs device token as stored: 64 to 512 lowercase hex characters, whole bytes (the push
+/// relay's own limits).
+pub(crate) fn is_apns_token(value: &str) -> bool {
+    (64..=512).contains(&value.len())
+        && value.len().is_multiple_of(2)
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
+/// The 32 bytes of a pairing key sent in standard base64.
+pub(crate) fn pairing_key_bytes(value: &str) -> Option<[u8; PAIRING_KEY_BYTES]> {
+    use base64::Engine as _;
+    base64::engine::general_purpose::STANDARD
+        .decode(value)
+        .ok()?
+        .try_into()
+        .ok()
 }
 
 /// `caller_token_hash` is the SHA-256 of the paired phone's own API token when that token, not the
@@ -120,11 +151,7 @@ fn parse_push_token_request(body: &Value) -> Result<PushTokenRequest, PushTokenE
     match params.get("action").and_then(Value::as_str) {
         Some("register") => {
             reject_unknown_fields(&params, REGISTER_FIELDS)?;
-            let token = params
-                .get("token")
-                .and_then(Value::as_str)
-                .filter(|token| is_expo_push_token(token))
-                .ok_or_else(|| PushTokenError::bad_request("token must be an Expo push token."))?;
+            let (token, apns) = read_push_target(&params)?;
             let machine_id = read_machine_id(&params)?;
             let kinds = params
                 .get("kinds")
@@ -204,7 +231,8 @@ fn parse_push_token_request(body: &Value) -> Result<PushTokenRequest, PushTokenE
                 })?),
             };
             Ok(PushTokenRequest::Register {
-                token: token.to_string(),
+                token,
+                apns,
                 machine_id,
                 kinds,
                 device_id,
@@ -226,6 +254,66 @@ fn parse_push_token_request(body: &Value) -> Result<PushTokenRequest, PushTokenE
             "action must be register or unregister.",
         )),
     }
+}
+
+/// The token pushes go to, and the relay route when it is an APNs device token.
+///
+/// CDXC:Notifications 2026-12-01 WHY: a phone that takes pushes straight from Apple sends its device token (`apnsToken`, hex), the token's `apnsEnvironment` and the `pairingKey` it made for this computer (32 random bytes, standard base64) instead of an Expo `token`; one registration holds one of the two, so a phone is never reached twice. The phone makes the key because its notification service extension looks it up by the computer id each push carries (`data.machineId`, this registration's `machineId`); the key arrives over the paired link with the registration, like the token, and each registration replaces the last, key included. Without a key the phone still gets its alerts, with the relay's fixed words only. A phone that sends neither new field keeps its Expo registration exactly as before.
+fn read_push_target(
+    params: &Map<String, Value>,
+) -> Result<(String, Option<ApnsRoute>), PushTokenError> {
+    let Some(apns_token) = params.get("apnsToken") else {
+        if params.contains_key("apnsEnvironment") || params.contains_key("pairingKey") {
+            return Err(PushTokenError::bad_request(
+                "apnsEnvironment and pairingKey are sent only with apnsToken.",
+            ));
+        }
+        let token = params
+            .get("token")
+            .and_then(Value::as_str)
+            .filter(|token| is_expo_push_token(token))
+            .ok_or_else(|| PushTokenError::bad_request("token must be an Expo push token."))?;
+        return Ok((token.to_string(), None));
+    };
+    if params.contains_key("token") {
+        return Err(PushTokenError::bad_request(
+            "Send either token or apnsToken, not both.",
+        ));
+    }
+    let token = apns_token
+        .as_str()
+        .map(str::to_ascii_lowercase)
+        .filter(|token| is_apns_token(token))
+        .ok_or_else(|| {
+            PushTokenError::bad_request(
+                "apnsToken must be an APNs device token in hex (64 to 512 characters).",
+            )
+        })?;
+    let environment = params
+        .get("apnsEnvironment")
+        .and_then(|value| serde_json::from_value::<ApnsEnvironment>(value.clone()).ok())
+        .ok_or_else(|| {
+            PushTokenError::bad_request("apnsEnvironment must be production or sandbox.")
+        })?;
+    let pairing_key = match params.get("pairingKey") {
+        None => None,
+        Some(value) => Some(
+            value
+                .as_str()
+                .filter(|key| pairing_key_bytes(key).is_some())
+                .ok_or_else(|| {
+                    PushTokenError::bad_request("pairingKey must be 32 bytes in standard base64.")
+                })?
+                .to_string(),
+        ),
+    };
+    Ok((
+        token,
+        Some(ApnsRoute {
+            environment,
+            pairing_key,
+        }),
+    ))
 }
 
 const ALERT_FIELDS: &[&str] = &[
@@ -332,8 +420,9 @@ fn read_machine_id(params: &Map<String, Value>) -> Result<String, PushTokenError
 /// User, approving PR #473's iPhone push: "yes. fix pairing also": a phone removed from Paired devices must stop getting pushes. A phone that calls with its own API token (`caller_device`, every phone paired since per-device tokens) registers and unregisters only as itself: its registration is bound to its own pairing whatever `deviceId` it sends (another phone's id is refused), so removing it deletes that registration, and it cannot unregister another phone's computer id. This supersedes the 2026-10-31 rule that took the device id from the request body.
 /// CDXC:Notifications 2026-10-31 WHY:
 /// A caller with the computer's main token proves no phone, so the computer id and device id it sends are names, not proof of which phone is asking. A registration therefore never takes over what another binding holds: a token or a paired device already registered under another computer id is refused, and a computer id keeps the paired device it was registered with until it is unregistered. The phone unregisters and registers again to change either.
+/// "It cannot unregister another phone's computer id" in the decision above holds for entries that name a paired device, not for those registered without one. Such an entry belongs to no phone: a registration that names one takes it over, and a phone calling with its own token may remove it, whichever phone made it, as with the Live Activity. Otherwise a phone that registered over SSH and paired later could neither change nor end its registration.
 /// A device id must name a phone paired with this computer, checked while the store lock is held; unpairing holds the same lock from deleting that phone's registration until its pairing row is gone, so a registration racing an unpair cannot leave a token behind.
-/// SEE-ALSO: server/src/remote_access/paired_devices.rs (unpair deletes the linked registration).
+/// SEE-ALSO: server/src/remote_access/paired_devices.rs (unpair deletes the linked registration), `owned_by_another` in server/src/live_activity/registration.rs.
 fn apply_push_token_request(
     paths: &GxserverPaths,
     request: PushTokenRequest,
@@ -341,29 +430,48 @@ fn apply_push_token_request(
 ) -> Result<(), PushTokenError> {
     let store = PushRegistrationStore::open(paths);
     let mut data = store.read()?;
+    let stored = data.registrations.len();
+    // Only a pairing known to be gone counts for nothing (`pairing_stands`).
+    data.registrations
+        .retain(|registration| pairing_stands(paths, registration).unwrap_or(true));
     let registrations = &mut data.registrations;
     match request {
         PushTokenRequest::Unregister { machine_id } => {
             if let Some(caller) = caller_device {
                 if registrations.iter().any(|registration| {
                     registration.machine_id == machine_id
-                        && registration.device_id.as_deref() != Some(caller)
+                        && registration
+                            .device_id
+                            .as_deref()
+                            .is_some_and(|device_id| device_id != caller)
                 }) {
                     return Err(PushTokenError::forbidden(
                         "This computer id is registered by another phone.",
                     ));
                 }
             }
-            let before = registrations.len();
+            let held = registrations
+                .iter()
+                .any(|registration| registration.machine_id == machine_id);
             registrations.retain(|registration| registration.machine_id != machine_id);
-            if registrations.len() == before {
-                return Ok(());
+            if registrations.len() != stored {
+                data.sounds.remove(&machine_id);
+                data.channels.remove(&machine_id);
+                store.write(&data)?;
             }
-            data.sounds.remove(&machine_id);
-            data.channels.remove(&machine_id);
+            // While the relay file cannot be read, `held` is an Expo registration. Its removal, once
+            // saved, is confirmed: a released app that hears an error keeps taking itself for
+            // registered and sends nothing when its notifications are turned on again. An earlier
+            // registration of that phone in the unreadable file counts again once it reads. A phone
+            // without an Expo registration may still be in that file: an error, as for an unreadable
+            // push-registrations.json, so it does not take itself for signed off.
+            if data.relay_file.damaged && !held {
+                return Err(PushStoreError::RelayDamaged.into());
+            }
         }
         PushTokenRequest::Register {
             token,
+            apns,
             machine_id,
             kinds,
             device_id,
@@ -374,6 +482,9 @@ fn apply_push_token_request(
             channels,
             quiet_while_active,
         } => {
+            if apns.is_some() && data.relay_file.damaged {
+                return Err(PushStoreError::RelayDamaged.into());
+            }
             let device_id = match (caller_device, device_id) {
                 (Some(caller), Some(sent)) if sent != caller => {
                     return Err(PushTokenError::forbidden(
@@ -386,7 +497,17 @@ fn apply_push_token_request(
             let existing = registrations
                 .iter()
                 .position(|registration| registration.machine_id == machine_id);
-            if existing.is_some_and(|index| registrations[index].device_id != device_id) {
+            // While the paired devices cannot be read, an Expo entry can stand before the relay
+            // file's under the same id (`merge_registrations`). A registration for the relay asks and
+            // replaces both: with an id twice, that file reads as damaged for every phone in it.
+            let reach = existing
+                .filter(|_| apns.is_none())
+                .map_or(registrations.len(), |first| first + 1);
+            if registrations[..reach].iter().any(|held| {
+                held.machine_id == machine_id
+                    && held.device_id.is_some()
+                    && held.device_id != device_id
+            }) {
                 return Err(PushTokenError::conflict(
                     "This computer id is registered with a different pairing. Unregister it, then register again.",
                 ));
@@ -428,13 +549,14 @@ fn apply_push_token_request(
                 hide_project_names,
                 alerts,
                 quiet_while_active,
+                apns,
                 registered_at: chrono::Utc::now()
                     .to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
             };
-            match existing {
-                Some(index) => registrations[index] = registration,
-                None => registrations.push(registration),
-            }
+            let beyond = registrations.split_off(reach);
+            registrations.retain(|held| held.machine_id != machine_id_key);
+            registrations.push(registration);
+            registrations.extend(beyond);
             match sounds {
                 Some(sounds) => data.sounds.insert(machine_id_key.clone(), sounds),
                 None => data.sounds.remove(&machine_id_key),
@@ -443,9 +565,9 @@ fn apply_push_token_request(
                 Some(channels) => data.channels.insert(machine_id_key, channels),
                 None => data.channels.remove(&machine_id_key),
             };
+            store.write(&data)?;
         }
     }
-    store.write(&data)?;
     Ok(())
 }
 
@@ -467,7 +589,10 @@ fn paired_device_with_token(
         })
 }
 
-fn paired_device_exists(paths: &GxserverPaths, device_id: &str) -> Result<bool, PushTokenError> {
+pub(crate) fn paired_device_exists(
+    paths: &GxserverPaths,
+    device_id: &str,
+) -> Result<bool, PushTokenError> {
     let unreadable = |_| PushTokenError::internal("The paired phones could not be read.");
     let db = open_gxserver_database(paths).map_err(unreadable)?;
     RemotePairingRepository::new(&db)
@@ -476,7 +601,7 @@ fn paired_device_exists(paths: &GxserverPaths, device_id: &str) -> Result<bool, 
         .map_err(unreadable)
 }
 
-struct PushTokenError {
+pub(crate) struct PushTokenError {
     status: StatusCode,
     code: &'static str,
     message: String,

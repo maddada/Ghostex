@@ -510,7 +510,7 @@ async fn record_failed_row(state: &AppState, row: FailedRow) {
         &crate::resume_lookup::home_dir(),
     )
     .await;
-    let next = if running {
+    let next = if offers_retry(running, &row.reason) {
         SendFailureNext::RetryOrFix
     } else if never_had_a_conversation(&session) {
         SendFailureNext::StartAgain
@@ -544,6 +544,13 @@ async fn record_failed_row(state: &AppState, row: FailedRow) {
     }
     notify_once(state, &row.project_id, &row.session_id, &session, &failure);
     publish(state, &row.project_id, &row.session_id);
+}
+
+/// Whether the card leads with Retry. A message a Native agent accepted and never recorded
+/// (session_chat_native_watch.rs) always does: nothing is wrong with the agent that a restart would
+/// fix, and right after a crash it may not be running again yet when the row is made.
+fn offers_retry(running: bool, reason: &str) -> bool {
+    running || reason == crate::session_chat_native_watch::NOT_RECORDED
 }
 
 /// Whether the session's agent never named a conversation (no id and no transcript path), as when
@@ -1146,6 +1153,13 @@ mod tests {
             action_ids(SendFailureNext::StartFresh),
             ["startFreshSend", "switchToTerminal"]
         );
+    }
+
+    #[test]
+    fn a_message_the_agent_never_recorded_always_offers_retry() {
+        let lost = crate::session_chat_native_watch::NOT_RECORDED;
+        assert!(offers_retry(false, lost) && offers_retry(true, lost));
+        assert!(!offers_retry(false, "The agent is not running."));
     }
 
     #[test]

@@ -1,5 +1,6 @@
 //! A suggestion's floating card foot (dock_ask_modal.rs): Dismiss and Later as plain text at the
-//! left, Reply and Do it at the right in the card's neutral button look. Reply is every ping's
+//! left, Reply and Queue it (an icon) at the right in the card's neutral button look. Queue it shows the next
+//! suggestion in the same card (suggestion_queue.rs). Reply is every ping's
 //! Reply button (work_actions.rs `reply_answer`): it opens the floating reply box
 //! (reply_popover.rs), which sends the words through the suggestion's own `send`. The buttons and
 //! what they send are the chat core's (gx-chat-core extras/inbox_statuses.rs `suggestion_actions`,
@@ -10,7 +11,8 @@
 //! (apps/mobile/app/src/chat/native/cards/InboxStatuses.tsx).
 
 use super::{
-    appearance::ChatAppearance, state::NativeChatView, tone_card::ToneButton, transcript::text,
+    appearance::ChatAppearance, state::NativeChatView, suggestion_queue::QUEUE_ICON,
+    tone_card::ToneButton, transcript::text,
 };
 use crate::app::native_chat::cursor::ChatCursor as _;
 use gpui::{
@@ -66,23 +68,33 @@ impl NativeChatView {
             p,
             cx,
         );
-        let do_it = actions["doIt"]["command"].clone();
-        let do_it_button = self
-            .dock_tone_button(
-                gpui::SharedString::from(format!("suggestion-do-it:{key}")),
-                ghostex_i18n::tr(&text(&actions["doIt"], "label")),
-                None,
-                ToneButton::Secondary,
-                None,
-                busy,
-                p,
-            )
-            .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
+        // An older gxserver has no queue: there it sends the answer at once and the card closes.
+        let queues = actions["doIt"]["queues"] == true;
+        let queue_it = actions["doIt"]["command"].clone();
+        let own_key = key.to_string();
+        let id = gpui::SharedString::from(format!("suggestion-do-it:{key}"));
+        let label = text(&actions["doIt"], "label");
+        let label = ghostex_i18n::tr(&label);
+        // Queue it is always an icon (CDXC:Coordinators 2026-12-26 DECISION, suggestion_queue.rs).
+        let button = if queues {
+            self.tone_square_icon_button(id, label, QUEUE_ICON, busy, p)
+        } else {
+            self.dock_tone_button(id, label, None, ToneButton::Secondary, None, busy, p)
+        };
+        let button = button
+            .on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
                 cx.stop_propagation();
-                this.invoke(do_it.clone(), cx);
+                if queues {
+                    this.show_next_suggestion(&own_key, window, cx);
+                }
+                this.invoke(queue_it.clone(), cx);
             }))
             .into_any_element();
-        right.push(self.closes_panel(do_it_button, cx));
+        right.push(if queues {
+            button
+        } else {
+            self.closes_panel(button, cx)
+        });
         (left, right)
     }
 }

@@ -55,8 +55,9 @@ pub(crate) enum NewProjectStart {
     Agent(String),
     Terminal,
     Nothing,
-    /// A project made in Gx Air: its first coordinator, which nothing remembers as a pick.
-    Coordinator,
+    /// A project made in Gx Air: its first coordinator, which nothing remembers as a pick, and the
+    /// first message it starts on (a draft without one).
+    Coordinator(Option<String>),
 }
 
 /// Client storage key of the last Start the form made a project with.
@@ -89,10 +90,10 @@ impl NewProjectChoice {
         Some(Self {
             space_id: text("spaceId", 256),
             collection_id: text("collectionId", 256),
-            start: text("start", 160)
-                .as_deref()
-                .map(NewProjectStart::from_wire)
-                .unwrap_or_default(),
+            start: match text("start", 160).as_deref() {
+                Some("coordinator") => NewProjectStart::Coordinator(text("request", 4_000)),
+                start => start.map(NewProjectStart::from_wire).unwrap_or_default(),
+            },
             save_default_folder: text("saveDefaultFolder", 4_096),
         })
     }
@@ -104,7 +105,6 @@ impl NewProjectStart {
         match value {
             "terminal" => Self::Terminal,
             "none" => Self::Nothing,
-            "coordinator" => Self::Coordinator,
             other => other
                 .strip_prefix("agent:")
                 .map(str::trim)
@@ -116,7 +116,7 @@ impl NewProjectStart {
 
     pub(crate) fn wire(&self) -> Option<String> {
         match self {
-            Self::Default | Self::Coordinator => None,
+            Self::Default | Self::Coordinator(_) => None,
             Self::Agent(agent_id) => Some(format!("agent:{agent_id}")),
             Self::Terminal => Some("terminal".to_string()),
             Self::Nothing => Some("none".to_string()),
@@ -187,6 +187,10 @@ impl GhostexGpuiApp {
         let parent = selected.and_then(|project| {
             let loaded = store.core.presentation().loaded(&machine)?;
             let row = loaded.project(&project.project_id)?;
+            // Ghostex's own are in its state folder and the home folder: no place for projects.
+            if row.is_no_project || row.is_home || row.is_help_home {
+                return None;
+            }
             // A worktree's folder sits under its checkout's worktrees folder; its checkout's does not.
             let row = row
                 .worktree

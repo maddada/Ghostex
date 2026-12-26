@@ -102,6 +102,10 @@ struct LastChatSend {
     image_paths: Vec<String>,
     started_at: Instant,
     sent_at_ms: i64,
+    /// When the first try of this same message began, while none of its tries was submitted.
+    first_try_at_ms: i64,
+    /// A try of this message wrote its text to the terminal.
+    typed: bool,
     /// Enter was written. False while the worker is still typing, or when the
     /// interrupt cancelled the send before Enter.
     submitted: bool,
@@ -126,18 +130,60 @@ pub fn record_session_chat_send_started(
     image_paths: &[String],
 ) {
     if let Ok(mut sends) = last_sends().lock() {
+        let key = store_key(project_id, session_id);
+        let now = chrono::Utc::now().timestamp_millis();
+        let (first_try_at_ms, typed) = sends
+            .get(&key)
+            .filter(|last| !last.submitted && last.text == text && last.image_paths == image_paths)
+            .map_or((now, false), |last| (last.first_try_at_ms, last.typed));
         sends.insert(
-            store_key(project_id, session_id),
+            key,
             LastChatSend {
                 text: text.to_string(),
                 image_paths: image_paths.to_vec(),
                 started_at: Instant::now(),
-                sent_at_ms: chrono::Utc::now().timestamp_millis(),
+                sent_at_ms: now,
+                first_try_at_ms,
+                typed,
                 submitted: false,
                 claimed: false,
             },
         );
     }
+}
+
+/// Called once a send's text was written to the terminal, before its Enter.
+pub(crate) fn record_session_chat_send_typed(project_id: &str, session_id: &str) {
+    if let Ok(mut sends) = last_sends().lock() {
+        if let Some(send) = sends.get_mut(&store_key(project_id, session_id)) {
+            send.typed = true;
+        }
+    }
+}
+
+/// A chat message none of whose tries was submitted yet.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct UnfinishedChatSend {
+    /// When its first try began.
+    pub(crate) started_at_ms: i64,
+    /// A try wrote its text to the terminal, so the input box may hold it.
+    pub(crate) typed: bool,
+}
+
+/// The unfinished send of exactly `text` into this session, if that is its last chat send.
+pub(crate) fn unfinished_session_chat_send(
+    project_id: &str,
+    session_id: &str,
+    text: &str,
+) -> Option<UnfinishedChatSend> {
+    let sends = last_sends().lock().ok()?;
+    sends
+        .get(&store_key(project_id, session_id))
+        .filter(|send| !send.submitted && send.text == text)
+        .map(|send| UnfinishedChatSend {
+            started_at_ms: send.first_try_at_ms,
+            typed: send.typed,
+        })
 }
 
 /// Called once the send's Enter reached zmx.

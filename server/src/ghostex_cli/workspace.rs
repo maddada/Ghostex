@@ -172,6 +172,7 @@ fn list(flags: &Flags) -> CliResult<()> {
                 "letter": workspace.get("letter"),
                 "claudeAccountId": workspace.get("claudeAccountId"),
                 "claudeAccountIds": workspace.get("claudeAccountIds"),
+                "codexAccountIds": workspace.get("codexAccountIds"),
                 "homeMachineId": workspace.get("homeMachineId"),
                 "homeMachineName": workspace.get("homeMachineName"),
                 "default": id == default_id,

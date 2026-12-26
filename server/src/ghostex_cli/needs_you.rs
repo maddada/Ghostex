@@ -149,30 +149,42 @@ pub fn needs_you_command(args: &[String]) -> CliResult<()> {
     Ok(())
 }
 
-/// What `suggest` sends, from a chat or a coordinator (session_needs_you/suggestions.rs).
+/// What `suggest` sends, from a chat or a coordinator (session_needs_you/suggestions.rs): a new
+/// suggestion, or (`suggest S715 --same S12`) what one saved before is.
 pub(super) fn suggestion_params(
     parsed: &ParsedArgs,
     params: &mut Map<String, Value>,
 ) -> CliResult<()> {
-    // A bare `--new "Title"` takes the title as its value, so give it back.
-    let (is_new, swallowed) = match parsed.flags.0.get("new") {
+    // `--new "…"` takes the words after it: what is different for a saved one, the title otherwise.
+    let (is_new, after_new) = match parsed.flags.0.get("new") {
         Some(crate::ghostex_cli::args::FlagValue::Text(value)) => (true, Some(value.clone())),
         _ => (parsed.flags.truthy("new"), None),
     };
-    let title = Some(parsed.rest.join(" "))
-        .filter(|title| !title.trim().is_empty())
-        .or(swallowed)
-        .or_else(|| flag(parsed, "title"));
-    let same = flag(parsed, "same");
-    if title.is_none() && same.is_none() {
+    let words = Some(parsed.rest.join(" "))
+        .map(|words| words.trim().to_string())
+        .filter(|words| !words.is_empty());
+    let (card, words) = match words {
+        Some(words) if is_saved_suggestion(&words) => (Some(words), None),
+        words => (None, words),
+    };
+    let title = words.or_else(|| flag(parsed, "title"));
+    let (title, different) = match (&card, title) {
+        (None, None) => (after_new, None),
+        (_, title) => (title, after_new),
+    };
+    let (same, belongs) = (flag(parsed, "same"), flag(parsed, "belongs"));
+    if card.is_none() && title.is_none() && same.is_none() {
         return Err(usage_error("suggest needs one line about what is wrong."));
     }
     params.insert("op".into(), json!("status"));
     params.insert("kind".into(), json!("suggestion"));
     params.insert("isNew".into(), json!(is_new));
     for (key, value) in [
+        ("card", card),
         ("title", title),
         ("same", same),
+        ("belongs", belongs),
+        ("different", different),
         ("suggestionType", flag(parsed, "type")),
         ("detail", flag(parsed, "detail")),
         ("see", flag(parsed, "see")),
@@ -185,52 +197,68 @@ pub(super) fn suggestion_params(
     Ok(())
 }
 
-/// Says what became of a suggestion; one that may be there already was not sent, which is an error
-/// so the agent looks at it.
+fn is_saved_suggestion(words: &str) -> bool {
+    words
+        .strip_prefix(['S', 's'])
+        .is_some_and(|number| !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// Says what became of a suggestion, or asks what a saved one is.
 pub(super) fn print_suggestion(answer: &Value) -> CliResult<()> {
     let text = |value: &Value, key: &str| value[key].as_str().unwrap_or_default().to_string();
     let (id, title) = (text(answer, "id"), text(answer, "title"));
+    let minutes = answer["minutes"].as_u64().unwrap_or(3);
+    let because = Some(text(answer, "reason"))
+        .filter(|reason| !reason.is_empty())
+        .map(|reason| format!(" (\"{reason}\")"))
+        .unwrap_or_default();
     match text(answer, "outcome").as_str() {
         "near" => {
-            let near: Vec<String> = answer["near"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .map(|one| {
-                    let done = if one["open"] == true {
-                        ""
-                    } else {
-                        " (the user is done with it)"
-                    };
-                    format!("  {} \"{}\"{done}", text(one, "id"), text(one, "title"))
-                })
-                .collect();
-            Err(CliError::Other(format!(
-                "Not sent yet: it may be there already.\n{}\nThe same thing? Run `ghostex needs-you suggest --same <S…>`. Something else? Send it again with --new.",
-                near.join("\n")
-            )))
-        }
-        "handled" => {
+            println!("Saved as {id}. These earlier ones are close. Is yours one of them?\n");
+            for one in answer["near"].as_array().into_iter().flatten() {
+                let about = Some(text(one, "about"))
+                    .filter(|about| !about.is_empty())
+                    .map(|about| format!("\n    {}", about.replace('\n', " ")))
+                    .unwrap_or_default();
+                println!(
+                    "  {} ({}): {}{about}",
+                    text(one, "id"),
+                    text(one, "where"),
+                    text(one, "title")
+                );
+            }
             println!(
-                "Nothing sent: the user already {} {id} \"{title}\". Leave it.",
-                if answer["answered"] == true {
-                    "answered"
-                } else {
-                    "dismissed"
-                }
+                "\nAnswer now with one of these:\n  ghostex needs-you suggest {id} --same <ref>     the same problem or wish, also when yours is another example of it\n  ghostex needs-you suggest {id} --belongs <ref>  not the same, but one fix or one decision covers both\n  ghostex needs-you suggest {id} --new            none of them; sharing a screen or a word is new\nJoining loses nothing: the card keeps your words, and the user can take them out again. Without an answer it is shown as new in {minutes} minutes."
             );
-            Ok(())
         }
-        "repeated" => {
-            println!(
-                "It was there already: {id} \"{title}\" now says it came up {} times.",
-                answer["times"].as_u64().unwrap_or(1).max(1)
-            );
-            Ok(())
-        }
+        "different" => println!(
+            "Saved as {id}, but the user dismissed {} \"{title}\" on {}{because}, and yours is close to it. Answer now with one of these:\n  ghostex needs-you suggest {id} --same {}   it is that one: nothing is sent\n  ghostex needs-you suggest {id} --new \"<what is different now>\"   the user sees those words on the card",
+            text(answer, "dismissed"),
+            text(answer, "on"),
+            text(answer, "dismissed"),
+        ),
+        "handled" if answer["answered"] == true => println!(
+            "Nothing sent: the user answered {id} \"{title}\" on {}{because}, so it is being dealt with. Is it back after a fix? Send it again with --new \"<what you saw>\".",
+            text(answer, "on"),
+        ),
+        "handled" => println!(
+            "Nothing sent: the user dismissed {id} \"{title}\" on {}{because}. Leave it.",
+            text(answer, "on"),
+        ),
+        "working" => println!(
+            "{id} \"{title}\" is being worked on. Yours is a step of it now, and the thread on it was told if it is running."
+        ),
+        "repeated" => match answer["times"].as_u64().unwrap_or(1) {
+            // The same agent sent its own one again.
+            0 | 1 => println!("{id} \"{title}\" is in the Inbox already, from you."),
+            times => println!(
+                "Joined {id} \"{title}\": it came up {times} times now, and the card keeps your words."
+            ),
+        },
+        "related" => println!("Joined {id} \"{title}\": yours is inside that card, under \"Belongs with it\"."),
         _ => {
             println!(
-                "{id} is in the Inbox under Suggestions: \"{title}\". Silent; nothing starts until the user presses Do it."
+                "{id} is in the Inbox under Suggestions: \"{title}\". Silent; nothing starts until the user presses Queue it."
             );
             if text(answer, "suggestionType").is_empty() {
                 println!(
@@ -238,9 +266,9 @@ pub(super) fn print_suggestion(answer: &Value) -> CliResult<()> {
                     ghostex_gx_protocol::suggestion_types::names()
                 );
             }
-            Ok(())
         }
     }
+    Ok(())
 }
 
 /// `--review "<what to check>"`: puts a finished report under the Inbox's Review section

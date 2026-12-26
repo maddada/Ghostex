@@ -84,6 +84,32 @@ pub async fn clear_session_chat_composer(
     agent: &str,
     cancelled: &(impl Fn() -> bool + Sync + ?Sized),
 ) -> Result<(), SessionChatSendError> {
+    clear_session_chat_composer_for(
+        project_id, session_id, zmx_name, source, agent, None, cancelled,
+    )
+    .await
+    .map(|_| ())
+}
+
+/// What the clear step left in the input box.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ClearedComposer {
+    Empty,
+    /// The box already holds exactly the message being sent; no key was pressed.
+    HoldsMessage,
+}
+
+/// `clear_session_chat_composer` for a chat message: a box that already holds exactly `outgoing`
+/// is left alone (CDXC:SessionChat 2026-12-26 in session_chat_send/message_in_box.rs).
+pub(super) async fn clear_session_chat_composer_for(
+    project_id: &str,
+    session_id: &str,
+    zmx_name: &str,
+    source: &str,
+    agent: &str,
+    outgoing: Option<&super::OutgoingMessage>,
+    cancelled: &(impl Fn() -> bool + Sync + ?Sized),
+) -> Result<ClearedComposer, SessionChatSendError> {
     let deadline = Instant::now() + Duration::from_millis(SESSION_CHAT_COMPOSER_WAIT_TIMEOUT_MS);
     let agent = crate::agents::identity::normalize_agent_id(Some(agent))
         .unwrap_or_else(|| agent.to_string());
@@ -124,7 +150,13 @@ pub async fn clear_session_chat_composer(
                         matches!(method, Some(ComposerClearMethod::KillLinesBackward))
                             && !backward_burst_sent;
                     if input.is_empty() && !input.shell_mode && !backward_burst_due {
-                        return Ok(());
+                        return Ok(ClearedComposer::Empty);
+                    }
+                    // Never after this step's own Ctrl+C: it may still be on its way to the box.
+                    if !interrupt_sent
+                        && outgoing.is_some_and(|message| message.is_alone_in(&agent, &screen))
+                    {
+                        return Ok(ClearedComposer::HoldsMessage);
                     }
                     if cancelled() {
                         return Err(SessionChatSendError::not_attempted(

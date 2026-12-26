@@ -227,6 +227,54 @@ pub(super) async fn run_session_chat_send_watchdog(
     }
 }
 
+/// Whether the transcript records the sent message before the watchdog's own deadline. `true` at
+/// once for a message no transcript row can be told by (nothing to compare, or a command the CLI
+/// runs itself).
+pub(crate) async fn send_recorded(
+    probe: &SessionChatSendProbe,
+    read_state: &SessionChatWatchdogStateReader,
+) -> bool {
+    let needle = normalize_watchdog_text(&probe.text);
+    if probe.intercepted.is_some() || needle.is_empty() {
+        return true;
+    }
+    let raw_needles: Vec<String> = json_escaped_needle(&probe.text).into_iter().collect();
+    let decoder = session_chat_line_decoder(probe.transcript_agent);
+    let mut watched = Arc::new(probe.clone());
+    let mut cursor = WatchdogCursor {
+        path: probe.transcript_path.clone(),
+        base_offset: probe.transcript_offset,
+        baseline_trusted: false,
+        state: SessionChatIncrementalState::new(),
+        mismatched_input: None,
+        agent_answered_mismatch: false,
+    };
+    cursor.state.rebase(probe.transcript_offset);
+    let started = Instant::now();
+    loop {
+        let (reader, needle, raw_needles) =
+            (read_state.clone(), needle.clone(), raw_needles.clone());
+        let polled = tokio::task::spawn_blocking(move || {
+            follow_conversation(&mut watched, &mut cursor, reader().conversation);
+            let recorded =
+                poll_transcript_for_send(&watched, &mut cursor, decoder, &needle, &raw_needles);
+            (recorded, watched, cursor)
+        })
+        .await;
+        let Ok((recorded, back, moved)) = polled else {
+            return false;
+        };
+        (watched, cursor) = (back, moved);
+        if recorded || started.elapsed() >= WATCHDOG_DEADLINE {
+            return recorded;
+        }
+        tokio::time::sleep(SEND_RECORDED_POLL).await;
+    }
+}
+
+/// How often `send_recorded` reads the transcript.
+const SEND_RECORDED_POLL: std::time::Duration = std::time::Duration::from_millis(300);
+
 /*
 CDXC:AgentScreenDetection 2026-08-19:
 Both escalations take the same single capture and the same verdict order; they
