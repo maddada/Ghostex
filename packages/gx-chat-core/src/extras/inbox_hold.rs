@@ -53,6 +53,23 @@ pub fn hold_rows(held: &[String], live: &[Value]) -> (Vec<Value>, usize) {
     (shown, waiting)
 }
 
+/// A Statuses section's bulk presses (Queue all, Dismiss all, Clear all, Approve all) reach only the
+/// rows it draws (`section["rows"]`): one that waits behind the pill stays.
+pub fn only_drawn(section: &mut Value) {
+    for (ids, field) in [("statusIds", "statusId"), ("pageIds", "pageId")] {
+        let drawn: Vec<Value> = (section["rows"].as_array().into_iter().flatten())
+            .map(|row| row[field].clone())
+            .collect();
+        for all in ["queueAll", "markAllRead"] {
+            let named = (section.get_mut(all))
+                .and_then(|all| all.get_mut("command")?.get_mut(ids)?.as_array_mut());
+            if let Some(named) = named {
+                named.retain(|id| drawn.contains(id));
+            }
+        }
+    }
+}
+
 /// The pill's words: "1 new", "2 new".
 pub fn new_label(waiting: usize) -> String {
     format!("{waiting} new")

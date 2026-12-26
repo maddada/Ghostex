@@ -14,6 +14,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
+use super::attention;
 use super::conversation::{Announcement, Input};
 use super::registry;
 use super::sessions::{self, VoiceState};
@@ -116,14 +117,12 @@ pub(super) fn ensure_running(state: &Arc<AppState>) {
                             format!("{} finished its turn.", row.spoken_title()),
                             "turnFinished",
                         ),
-                        VoiceState::WaitingOnQuestion if was_awake => (
-                            format!("{} is waiting on a question.", row.spoken_title()),
-                            "waitingOnQuestion",
-                        ),
-                        VoiceState::WaitingOnApproval if was_awake => (
-                            format!("{} is waiting for your approval.", row.spoken_title()),
-                            "waitingOnApproval",
-                        ),
+                        VoiceState::WaitingOnQuestion if was_awake => {
+                            (attention::announced(row), "waitingOnQuestion")
+                        }
+                        VoiceState::WaitingOnApproval if was_awake => {
+                            (attention::announced(row), "waitingOnApproval")
+                        }
                         _ => continue,
                     };
                     lines.push(Announcement {

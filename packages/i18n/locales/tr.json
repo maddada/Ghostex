@@ -8617,7 +8617,7 @@
  "Whole": "Tamamı",
  "Whole conversation": "Tüm konuşma",
  "Whole team": "Tüm ekip",
- "Whole: the agent says a question and every option in plain words, summarizing code, paths, commands and links inside them. Summarize: the gist in a few words. Omit: it only says that a question waits; you answer by the option's number or in the app. The provider still gets the question's text. Long questions and options can be shortened. What a session waits on, as the agent lists it, can carry a question's words in full.": "Tamamı: ajan bir soruyu ve her seçeneği düz kelimelerle söyler, içlerindeki kodu, yolları, komutları ve bağlantıları özetler. Özetle: birkaç kelimeyle özü. Atla: yalnızca bir sorunun beklediğini söyler; seçeneğin numarasıyla veya uygulamada yanıtlarsınız. Sağlayıcı yine de sorunun metnini alır. Uzun sorular ve seçenekler kısaltılabilir. Bir oturumun beklediği şey, ajanın listelediği şekliyle, bir sorunun sözlerini tam olarak taşıyabilir.",
+ "Whole: the agent says a question and every option in plain words, summarizing code, paths, commands and links inside them. Summarize: the gist in a few words. Omit: it only says that a question waits; you answer by the option's number or in the app. The provider still gets the question's text. What cards and Needs you to-dos ask is not sent then. Long questions and options can be shortened. What a session waits on, as the agent lists it, can carry a question's words in full.": "Tamamı: ajan bir soruyu ve her seçeneği düz kelimelerle söyler, içlerindeki kodu, yolları, komutları ve bağlantıları özetler. Özetle: birkaç kelimeyle özü. Atla: yalnızca bir sorunun beklediğini söyler; seçeneğin numarasıyla veya uygulamada yanıtlarsınız. Sağlayıcı yine de sorunun metnini alır. Kartların ve Sizi bekliyor yapılacaklarının sorduğu şeyler bu durumda gönderilmez. Uzun sorular ve seçenekler kısaltılabilir. Bir oturumun beklediği şey, ajanın listelediği şekliyle, bir sorunun sözlerini tam olarak taşıyabilir.",
  "Width restored when double-clicking the sidebar resize handle.": "Kenar çubuğunun yeniden boyutlandırma tutamacına çift tıklandığında geri yüklenen genişlik.",
  "Window": "Pencere",
  "Window & Layout": "Pencere ve düzen",
@@ -9238,6 +9238,10 @@
  "Save time": "Zaman kazan",
  "Risk": "Risk",
  "Save usage": "Kullanımı azalt",
+ "Queue it": "Sıraya ekle",
+ "Take back": "Geri al",
+ "Queued": "Sırada",
+ "They go out as one message about a minute after the last one, once the agent isn't busy.": "Sonuncudan yaklaşık bir dakika sonra, ajan meşgul değilken tek bir mesaj olarak gönderilir.",
  "Do it": "Yap",
  "It also lets in {names}.": "{names} de onu kullanabilir.",
  "Phones that use all your computers can use the new ones, too.": "Tüm bilgisayarlarınızı kullanan telefonlar yenilerini de kullanabilir.",
@@ -9266,5 +9270,8 @@
  "Phones and your other computers reach this one only through Tailscale's public relays, not Ghostex's. It counts for this computer only, so pick it on each one. Phones paired earlier keep working.": "Telefonlar ve diğer bilgisayarlarınız bu bilgisayara yalnızca Tailscale'in herkese açık aktarıcılarından ulaşır, Ghostex'inkinden değil. Bu yalnızca bu bilgisayar için geçerlidir, bu yüzden her birinde seçin. Daha önce eşleşen telefonlar çalışmaya devam eder.",
  "How phones and your other computers reach this one: through Ghostex's relay first and Tailscale's public relays when it doesn't answer, public relays only, or a relay you run.": "Telefonların ve diğer bilgisayarlarınızın bu bilgisayara ulaşma yolu: önce Ghostex'in aktarıcısı, yanıt vermezse Tailscale'in herkese açık aktarıcıları, yalnızca herkese açık aktarıcılar veya sizin çalıştırdığınız bir aktarıcı.",
  "{relay} isn't answering, so Tailscale's public relays are used for now.": "{relay} yanıt vermiyor, bu yüzden şimdilik Tailscale'in herkese açık aktarıcıları kullanılıyor.",
- "Phones and your other computers reach this one through {relay} first, then Tailscale's public relays. Phones paired earlier keep working.": "Telefonlar ve diğer bilgisayarlarınız bu bilgisayara şöyle ulaşır: önce {relay}, sonra Tailscale'in herkese açık aktarıcıları. Daha önce eşleşen telefonlar çalışmaya devam eder."
+ "Phones and your other computers reach this one through {relay} first, then Tailscale's public relays. Phones paired earlier keep working.": "Telefonlar ve diğer bilgisayarlarınız bu bilgisayara şöyle ulaşır: önce {relay}, sonra Tailscale'in herkese açık aktarıcıları. Daha önce eşleşen telefonlar çalışmaya devam eder.",
+ "Queue all": "Tümünü sıraya ekle",
+ "Dismiss all": "Tümünü kapat",
+ "Why not? The next agent that finds this reads it…": "Neden olmasın? Bunu bulan sonraki ajan okur…"
 }

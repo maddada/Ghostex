@@ -32,7 +32,7 @@ use super::store::{
     mark_worker_ask_notifications_read, notification_agent_icon,
     update_unread_notification_feed_body, NewNotificationFeedRow,
     NOTIFICATION_FEED_KIND_NEEDS_INPUT, OWNER_ASK_NOTIFICATION_PREFIX,
-    WORKER_ASK_NOTIFICATION_PREFIX,
+    RESET_ASK_NOTIFICATION_PREFIX, WORKER_ASK_NOTIFICATION_PREFIX,
 };
 
 /// Burst window used to coalesce multiple asks from the same worker when its session has no
@@ -242,7 +242,7 @@ pub(crate) fn notify_ghostex_questions(
             subtitle,
             body: format_worker_ask_body(first_title, count, false),
             agent_name: notification_agent_icon(&session),
-            attention_event_id: Some(format!("{WORKER_ASK_NOTIFICATION_PREFIX}{first_tag}")),
+            attention_event_id: Some(format!("{RESET_ASK_NOTIFICATION_PREFIX}{first_tag}")),
         },
     )
     .ok()?;

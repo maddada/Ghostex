@@ -152,7 +152,7 @@ pub(super) fn run_seen(row: &Value) -> Option<Value> {
 
 /// What the bar's Dismiss runs: the item's own, or a suggestion's, which its core lists among its
 /// answers.
-pub(super) fn run_dismiss(row: &Value) -> Option<Value> {
+pub(in crate::app::native_inbox) fn run_dismiss(row: &Value) -> Option<Value> {
     let own = &row["dismiss"];
     if own["command"].is_object() {
         return (text(own, "label") != "Seen").then(|| own["command"].clone());

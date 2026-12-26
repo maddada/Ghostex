@@ -8615,7 +8615,7 @@
  "Whole": "Vollständig",
  "Whole conversation": "Ganze Unterhaltung",
  "Whole team": "Ganzes Team",
- "Whole: the agent says a question and every option in plain words, summarizing code, paths, commands and links inside them. Summarize: the gist in a few words. Omit: it only says that a question waits; you answer by the option's number or in the app. The provider still gets the question's text. Long questions and options can be shortened. What a session waits on, as the agent lists it, can carry a question's words in full.": "Vollständig: Der Agent sagt eine Frage und jede Option in einfachen Worten, wobei er Code, Pfade, Befehle und Links darin zusammenfasst. Zusammenfassen: das Wesentliche in wenigen Worten. Weglassen: Er sagt nur, dass eine Frage wartet; Sie antworten mit der Nummer der Option oder in der App. Der Anbieter erhält weiterhin den Text der Frage. Lange Fragen und Optionen können gekürzt werden. Worauf eine Sitzung wartet, wie der Agent es auflistet, kann die Worte einer Frage vollständig enthalten.",
+ "Whole: the agent says a question and every option in plain words, summarizing code, paths, commands and links inside them. Summarize: the gist in a few words. Omit: it only says that a question waits; you answer by the option's number or in the app. The provider still gets the question's text. What cards and Needs you to-dos ask is not sent then. Long questions and options can be shortened. What a session waits on, as the agent lists it, can carry a question's words in full.": "Vollständig: Der Agent sagt eine Frage und jede Option in einfachen Worten, wobei er Code, Pfade, Befehle und Links darin zusammenfasst. Zusammenfassen: das Wesentliche in wenigen Worten. Weglassen: Er sagt nur, dass eine Frage wartet; Sie antworten mit der Nummer der Option oder in der App. Der Anbieter erhält weiterhin den Text der Frage. Was Karten und „Braucht Sie“-To-dos fragen, wird dann nicht gesendet. Lange Fragen und Optionen können gekürzt werden. Worauf eine Sitzung wartet, wie der Agent es auflistet, kann die Worte einer Frage vollständig enthalten.",
  "Width restored when double-clicking the sidebar resize handle.": "Breite, die beim Doppelklick auf den Größengriff der Seitenleiste wiederhergestellt wird.",
  "Window": "Fenster",
  "Window & Layout": "Fenster & Layout",
@@ -9235,6 +9235,10 @@
  "Save time": "Zeit sparen",
  "Risk": "Risiko",
  "Save usage": "Verbrauch sparen",
+ "Queue it": "In Warteschlange",
+ "Take back": "Zurücknehmen",
+ "Queued": "In der Warteschlange",
+ "They go out as one message about a minute after the last one, once the agent isn't busy.": "Sie gehen etwa eine Minute nach dem letzten als eine Nachricht raus, sobald der Agent nicht beschäftigt ist.",
  "Do it": "Umsetzen",
  "It also lets in {names}.": "Auch {names} kann ihn dann nutzen.",
  "Phones that use all your computers can use the new ones, too.": "Telefone, die alle Ihre Computer nutzen, können auch die neuen nutzen.",
@@ -9263,5 +9267,8 @@
  "Phones and your other computers reach this one only through Tailscale's public relays, not Ghostex's. It counts for this computer only, so pick it on each one. Phones paired earlier keep working.": "Smartphones und Ihre anderen Computer erreichen diesen nur über die öffentlichen Relays von Tailscale, nicht über das von Ghostex. Das gilt nur für diesen Computer, wählen Sie es also auf jedem aus. Zuvor gekoppelte Smartphones funktionieren weiter.",
  "How phones and your other computers reach this one: through Ghostex's relay first and Tailscale's public relays when it doesn't answer, public relays only, or a relay you run.": "Wie Smartphones und Ihre anderen Computer diesen erreichen: zuerst über das Relay von Ghostex und über die öffentlichen Relays von Tailscale, wenn es nicht antwortet, nur über öffentliche Relays oder über ein Relay, das Sie betreiben.",
  "{relay} isn't answering, so Tailscale's public relays are used for now.": "{relay} antwortet nicht, daher werden vorerst die öffentlichen Relays von Tailscale verwendet.",
- "Phones and your other computers reach this one through {relay} first, then Tailscale's public relays. Phones paired earlier keep working.": "So erreichen Smartphones und Ihre anderen Computer diesen: zuerst {relay}, dann die öffentlichen Relays von Tailscale. Zuvor gekoppelte Smartphones funktionieren weiter."
+ "Phones and your other computers reach this one through {relay} first, then Tailscale's public relays. Phones paired earlier keep working.": "So erreichen Smartphones und Ihre anderen Computer diesen: zuerst {relay}, dann die öffentlichen Relays von Tailscale. Zuvor gekoppelte Smartphones funktionieren weiter.",
+ "Queue all": "Alle in Warteschlange",
+ "Dismiss all": "Alle schließen",
+ "Why not? The next agent that finds this reads it…": "Warum nicht? Der nächste Agent, der das findet, liest es …"
 }

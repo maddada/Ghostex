@@ -750,6 +750,7 @@ pub async fn run_gxserver_foreground(
         state.clone(),
         shutdown_tx.subscribe(),
     );
+    crate::session_chat_native_watch::spawn(state.clone(), shutdown_tx.subscribe());
     /*
     CDXC:ZmxWireGeneration 2026-08-23:
     An app or remote-package update replaces the bundled zmx binary underneath
