@@ -866,12 +866,14 @@ const FLOW_RUNTIME_KEYS: &[&str] = &[
 
 /// The `runtimeSettings` keys only gxserver writes, straight into the row, whoever calls: the
 /// record of a chat's earlier agents (joined_chat/record.rs) and the marks of a chat that gets a
-/// project (project_chat/start.rs, no_project/after_turn.rs). An update replaces `runtimeSettings`
+/// project (project_chat/start.rs, no_project/after_turn.rs), and when the user last wrote to it,
+/// which keeps its work from being slowed (free_computers/slow.rs). An update replaces `runtimeSettings`
 /// whole, so it keeps them as stored, and a create starts without them.
 const GXSERVER_RUNTIME_KEYS: &[&str] = &[
     crate::joined_chat::record::JOINED_CHAT_KEY,
     crate::project_chat::PROJECT_CHAT_KEY,
     crate::no_project::GOES_TO_KEY,
+    crate::session_chat_send::sender_mark::LAST_USER_MESSAGE_AT_KEY,
 ];
 
 /// The launch setting that names the Hermes profile a session starts on
