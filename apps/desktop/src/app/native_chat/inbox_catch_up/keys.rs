@@ -31,6 +31,16 @@ impl NativeChatView {
             .is_some_and(|focus| focus.contains_focused(window, cx))
     }
 
+    /// Whether a key that is none of Catch up's stays here instead of going on to the chat it
+    /// covers: an up arrow moved the keyboard to the hidden chat box, and the next key with it.
+    pub(in crate::app::native_chat) fn catch_up_keeps_keys(
+        &self,
+        window: &Window,
+        cx: &gpui::App,
+    ) -> bool {
+        self.catch_up_has_keys(window, cx) && !self.catch_up_writes(window, cx)
+    }
+
     /// Another card came, or Catch up opened or closed: the keyboard goes where it belongs now.
     /// From the chat's draw, before `ensure_input_in_render`, which gives the chat box the keyboard
     /// asked for here in the same draw.

@@ -295,10 +295,15 @@ impl NativeChatView {
             window.prevent_default();
             return;
         }
-        // A letter that is none of its keys stays out of the chat box, which it covers.
-        if catch_up_has_keys
-            && !other_field_focused
-            && super::edit_shortcuts::typed_text(&event.keystroke).is_some()
+        // A letter or an arrow that is none of its keys stays out of the chat, which it covers.
+        // Chords go on (Copy of the card's text), but not into the chat box
+        // (`composer_background_key`).
+        let keys = &event.keystroke;
+        let modifiers = keys.modifiers;
+        let plain = !modifiers.platform && !modifiers.control && !modifiers.alt;
+        if self.catch_up_keeps_keys(window, cx)
+            && (super::edit_shortcuts::typed_text(keys).is_some()
+                || plain && !matches!(keys.key.as_str(), "enter" | "escape" | "tab"))
         {
             cx.stop_propagation();
             window.prevent_default();
