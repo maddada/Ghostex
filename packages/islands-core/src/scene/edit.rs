@@ -374,10 +374,7 @@ impl Scene {
             return false;
         };
         if let Some(i) = tab.filter(|_| tile.tabs.len() > 1) {
-            tile.tabs.remove(i.min(tile.tabs.len() - 1));
-            if tile.active > i || tile.active >= tile.tabs.len() {
-                tile.active = tile.active.saturating_sub(1);
-            }
+            tile.remove(i.min(tile.tabs.len() - 1));
             self.relayout(true);
             return true;
         }

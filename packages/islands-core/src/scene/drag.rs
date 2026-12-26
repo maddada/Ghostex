@@ -514,10 +514,7 @@ impl Scene {
         if index >= tile.tabs.len() {
             return None;
         }
-        let tab = tile.tabs.remove(index);
-        if tile.active > index || tile.active >= tile.tabs.len() {
-            tile.active = tile.active.saturating_sub(1);
-        }
+        let tab = tile.remove(index);
         Some((Tile::of(vec![tab], 0, 1.0), None))
     }
 
