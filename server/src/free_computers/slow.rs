@@ -27,6 +27,8 @@ use crate::session_chat_send::sender_mark::LAST_USER_MESSAGE_AT_KEY;
 pub(crate) const STARTED_FROM_COMPUTER_KEY: &str = "startedFromComputer";
 
 const SLOWED_FILE: &str = "slowed-work.json";
+/// How often the first pass is tried while systemd doesn't answer. A Linux without it never does.
+const FIRST_PASSES: u8 = 20;
 
 #[derive(Default)]
 pub(super) struct Slowed {
@@ -38,6 +40,7 @@ pub(super) struct Slowed {
     written: Option<BTreeSet<String>>,
     /// The first pass takes over what an earlier gxserver slowed before it stopped.
     checked: bool,
+    first_passes: u8,
 }
 
 impl Slowed {
@@ -61,19 +64,20 @@ impl Slowed {
         let trees = if self.checked && names.is_empty() {
             HashMap::new()
         } else {
-            trees()
+            // Nothing changes while the processes can't be listed.
+            let Some(trees) = trees() else {
+                return;
+            };
+            trees
         };
-        if !names.is_empty() && trees.is_empty() {
-            // The processes couldn't be listed.
-            return;
-        }
         if !self.checked {
-            self.checked = true;
             os::free_this_server();
             let own = format!("{}-", state.metadata.server_id);
             let before = os::slowed_before(&own, &file, &trees);
+            self.first_passes += 1;
+            self.checked = before.is_some() || self.first_passes >= FIRST_PASSES;
             self.groups
-                .extend(before.into_iter().map(|group| (group, false)));
+                .extend(before.into_iter().flatten().map(|group| (group, false)));
         }
         let mut wanted: BTreeMap<String, Vec<u32>> = BTreeMap::new();
         for name in &names {
@@ -87,7 +91,7 @@ impl Slowed {
         // Before anything is slowed, so a gxserver that stops right after still leaves word.
         self.groups
             .extend(wanted.keys().map(|group| (group.clone(), false)));
-        self.write_down(&file);
+        let written = self.write_down(&file);
         self.groups.retain(|group, restored_once| {
             if wanted.contains_key(group) {
                 return true;
@@ -97,17 +101,23 @@ impl Slowed {
             *restored_once |= restored;
             !done
         });
-        for (group, pids) in wanted {
-            os::slow(&group, &pids);
+        if written {
+            for (group, pids) in wanted {
+                os::slow(&group, &pids);
+            }
         }
         self.write_down(&file);
     }
 
-    fn write_down(&mut self, file: &Path) {
+    fn write_down(&mut self, file: &Path) -> bool {
         let groups: BTreeSet<String> = self.groups.keys().cloned().collect();
-        if self.written.as_ref() != Some(&groups) && os::write_down(&groups, file) {
+        if self.written.as_ref() != Some(&groups) {
+            if !os::write_down(&groups, file) {
+                return false;
+            }
             self.written = Some(groups);
         }
+        true
     }
 }
 
@@ -158,13 +168,13 @@ struct Tree {
 }
 
 /// Each zmx session's host and the processes below it, by session name.
-fn trees() -> HashMap<String, Tree> {
-    let processes = os::processes();
+fn trees() -> Option<HashMap<String, Tree>> {
+    let processes = os::processes()?;
     let mut children: HashMap<u32, Vec<u32>> = HashMap::new();
     for (pid, parent, _) in &processes {
         children.entry(*parent).or_default().push(*pid);
     }
-    processes
+    let trees = processes
         .iter()
         .filter_map(|(pid, _, command)| Some((*pid, hosted_session(command)?)))
         .map(|(host, name)| {
@@ -181,7 +191,8 @@ fn trees() -> HashMap<String, Tree> {
             found.retain(|pid| *pid != std::process::id());
             (name, Tree { host, pids: found })
         })
-        .collect()
+        .collect();
+    Some(trees)
 }
 
 /// `zmx run <name> …`: the host of session `<name>`.
@@ -195,12 +206,14 @@ fn hosted_session(command: &str) -> Option<String> {
 }
 
 #[cfg(unix)]
-fn ps() -> Vec<(u32, u32, String)> {
+fn ps() -> Option<Vec<(u32, u32, String)>> {
     std::process::Command::new("ps")
         .args(["-axww", "-o", "pid=,ppid=,args="])
         .stdin(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .output()
+        .ok()
+        .filter(|output| output.status.success())
         .map(|output| {
             String::from_utf8_lossy(&output.stdout)
                 .lines()
@@ -214,7 +227,6 @@ fn ps() -> Vec<(u32, u32, String)> {
                 })
                 .collect()
         })
-        .unwrap_or_default()
 }
 
 #[cfg(target_os = "linux")]
@@ -227,7 +239,7 @@ mod os {
 
     const PREFIX: &str = "ghostex-work-";
 
-    pub(super) fn processes() -> Vec<(u32, u32, String)> {
+    pub(super) fn processes() -> Option<Vec<(u32, u32, String)>> {
         super::ps()
     }
 
@@ -255,7 +267,7 @@ mod os {
         own: &str,
         _file: &Path,
         _trees: &HashMap<String, Tree>,
-    ) -> Vec<String> {
+    ) -> Option<Vec<String>> {
         let pattern = format!("{}*", unit(own).trim_end_matches(".scope"));
         Command::new("systemctl")
             .args(["--user", "list-units", "--type=scope", "--state=active"])
@@ -263,6 +275,8 @@ mod os {
             .stdin(Stdio::null())
             .stderr(Stdio::null())
             .output()
+            .ok()
+            .filter(|output| output.status.success())
             .map(|output| {
                 String::from_utf8_lossy(&output.stdout)
                     .lines()
@@ -270,7 +284,6 @@ mod os {
                     .map(str::to_string)
                     .collect()
             })
-            .unwrap_or_default()
     }
 
     /// A gxserver an agent of slowed work started sits in that work's scope, and so would every
@@ -415,7 +428,7 @@ mod os {
     /// A build starts programs while it is being restored; what is new gets another look.
     const PASSES: usize = 5;
 
-    pub(super) fn processes() -> Vec<(u32, u32, String)> {
+    pub(super) fn processes() -> Option<Vec<(u32, u32, String)>> {
         super::ps()
     }
 
@@ -463,7 +476,7 @@ mod os {
         own: &str,
         file: &Path,
         trees: &HashMap<String, Tree>,
-    ) -> Vec<String> {
+    ) -> Option<Vec<String>> {
         let saved = std::fs::read_to_string(file)
             .ok()
             .and_then(|text| serde_json::from_str::<Value>(&text).ok())
@@ -477,13 +490,12 @@ mod os {
             .iter()
             .filter(|(name, _)| name.starts_with(own))
             .filter_map(|(name, tree)| group(name, tree.host));
-        saved
+        let before = saved
             .iter()
             .filter_map(|saved| saved["coalitions"].as_array())
             .flatten()
-            .filter_map(|group| Some(group.as_str()?.to_string()))
-            .chain(running)
-            .collect()
+            .filter_map(|group| Some(group.as_str()?.to_string()));
+        Some(before.chain(running).collect())
     }
 
     /// Only another process can take back what a gxserver inherited from slowed work that
@@ -534,8 +546,8 @@ mod os {
 
     use super::Tree;
 
-    pub(super) fn processes() -> Vec<(u32, u32, String)> {
-        Vec::new()
+    pub(super) fn processes() -> Option<Vec<(u32, u32, String)>> {
+        Some(Vec::new())
     }
     pub(super) fn group(_name: &str, _host: u32) -> Option<String> {
         None
@@ -547,8 +559,8 @@ mod os {
         _own: &str,
         _file: &Path,
         _trees: &HashMap<String, Tree>,
-    ) -> Vec<String> {
-        Vec::new()
+    ) -> Option<Vec<String>> {
+        Some(Vec::new())
     }
     pub(super) fn free_this_server() {}
     pub(super) fn slow(_group: &str, _pids: &[u32]) {}
