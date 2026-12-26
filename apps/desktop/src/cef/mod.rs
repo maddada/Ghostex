@@ -59,7 +59,15 @@ pub use shell::*;
 #[cfg(target_os = "linux")]
 pub(crate) use platform::x11_input_focus_belongs_to_ghostex;
 #[cfg(target_os = "macos")]
-pub(crate) use platform::{current_scroll_wheel_phases, main_menu_takes_current_function_key};
+pub(crate) use platform::{
+    current_scroll_age, current_scroll_wheel_phases, main_menu_takes_current_function_key,
+};
+
+/// Seconds since the scroll being handled now happened; 0 where that is not known.
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn current_scroll_age() -> f64 {
+    0.0
+}
 
 #[cfg(not(target_os = "macos"))]
 pub(crate) fn current_scroll_wheel_phases() -> Option<(u32, u32)> {

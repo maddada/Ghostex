@@ -36,6 +36,9 @@ pub struct Scroll {
     /// The keys for it are held, so it is the lanes' wherever the pointer is.
     pub always: bool,
     pub sideways: Sideways,
+    /// When the fingers did it, on the clock of `Scene::tick`. A frame that takes long draws a whole
+    /// flick at once, and by the time of the frame it would have had no speed at all.
+    pub at: f64,
 }
 
 /// Who a swipe to the side over an island's content is for.
@@ -363,7 +366,7 @@ impl Scene {
             let sum = self.swipe.sum;
             if sum.x.hypot(sum.y) < DECIDED && self.swipe.asked_at.is_none() {
                 if s.phase == Phase::Ended {
-                    self.finish_swipe();
+                    self.lift(s.at);
                 }
                 return Route::Content;
             }
@@ -402,7 +405,7 @@ impl Scene {
             Route::Taken
         };
         if s.phase == Phase::Ended {
-            self.finish_swipe();
+            self.lift(s.at);
         }
         route
     }
@@ -439,7 +442,7 @@ impl Scene {
                     strip.cam.value = rubber_in(raw, 0.0, max, self.view.w * 0.55);
                     strip.cam.velocity = 0.0;
                 }
-                self.swipe.sample(self.now, raw);
+                self.swipe.sample(s.at, raw);
             }
             Track::Lanes { from, raw } => {
                 *raw -= s.dy * LANE_GAIN / self.view.h;
@@ -448,7 +451,7 @@ impl Scene {
                 let last = self.lanes.list().len() as f32 - 1.0;
                 self.lane_pos.value = rubber_in(raw, 0.0, last, 0.35);
                 self.lane_pos.velocity = 0.0;
-                self.swipe.sample(self.now, raw);
+                self.swipe.sample(s.at, raw);
             }
             Track::Steps { x, y } => {
                 *x -= s.dx;
@@ -470,10 +473,14 @@ impl Scene {
         }
     }
 
-    /// The fingers left: rest on the stop the movement was heading for.
     pub(crate) fn finish_swipe(&mut self) {
+        self.lift(self.now);
+    }
+
+    /// The fingers left: rest on the stop the movement was heading for.
+    fn lift(&mut self, at: f64) {
         let track = std::mem::take(&mut self.swipe.track);
-        let speed = self.swipe.speed(self.now);
+        let speed = self.swipe.speed(at);
         if let Some(caught) = self.swipe.caught.take() {
             self.let_strip_go(caught);
         }

@@ -158,6 +158,7 @@ impl IslandsStage {
             shift: keys.shift,
             always: false,
             sideways,
+            at: self.driver.scrolled_at(),
         });
         self.swipe_went(route);
         let taken = route == Route::Taken;
@@ -191,6 +192,7 @@ impl IslandsStage {
             shift: event.modifiers.shift,
             always: true,
             sideways: Sideways::Strip,
+            at: self.driver.scrolled_at(),
         });
         self.wake(window, cx);
     }

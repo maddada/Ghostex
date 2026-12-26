@@ -39,6 +39,7 @@ unsafe extern "C" {
         phase_out: *mut u32,
         momentum_phase_out: *mut u32,
     ) -> bool;
+    fn GhostexGpuiCurrentScrollAge() -> f64;
     fn GhostexGpuiCEFInstallApplicationHooks();
     fn GhostexGpuiCEFStartMessageLoop();
     fn GhostexGpuiCEFCancelMessageLoopStart();
@@ -172,6 +173,11 @@ pub(super) fn prepare_application() {
 
 pub(super) fn system_uses_dark_page_appearance() -> bool {
     unsafe { GhostexGpuiCEFSystemUsesDarkPageAppearance() }
+}
+
+/// Seconds since the scroll being handled now happened; 0 when none is.
+pub(crate) fn current_scroll_age() -> f64 {
+    unsafe { GhostexGpuiCurrentScrollAge() }
 }
 
 /// Offers the key down AppKit is handling, when Fn is held, to the main menu (Start Dictation is
