@@ -51,7 +51,7 @@ impl InboxPage {
     pub(super) fn open_run_secret(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.run_view.secret = None;
         let item = self.run(cx).and_then(|run| self.run_item(&run));
-        let Some((InboxStepId::One(key), row)) = item else {
+        let Some((InboxStepId(key), row)) = item else {
             return;
         };
         let secret = &row["secret"];
@@ -126,7 +126,7 @@ impl InboxPage {
         let Some((on, row)) = self.run_item(&run) else {
             return;
         };
-        let (InboxStepId::One(key), Some(app)) = (&on, self.app.upgrade()) else {
+        let (InboxStepId(key), Some(app)) = (&on, self.app.upgrade()) else {
             return;
         };
         let Some(session) = run.entry(key).and_then(|entry| run.session(entry)) else {

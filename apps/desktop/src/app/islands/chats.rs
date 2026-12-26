@@ -739,7 +739,11 @@ impl GhostexGpuiApp {
         };
         Face {
             title: self.island_title(key).into(),
-            icon: gpui_sidebar_agent_icon(row.agent_icon.as_deref().or(row.agent_id.as_deref())),
+            icon: if row.coordinator_role.as_deref() == Some("coordinator") && !row.is_chief {
+                Some(COORDINATOR_AGENT_ICON)
+            } else {
+                gpui_sidebar_agent_icon(row.agent_icon.as_deref().or(row.agent_id.as_deref()))
+            },
             view_icon: None,
             view_rows: Vec::new(),
             terminal: matches!(body, Some(Body::Terminal(_))),

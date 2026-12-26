@@ -30,9 +30,10 @@ pub(crate) const THREAD_INDENT: f32 = 16.0;
 const COORDINATOR_ICON: &str = "titlebar/users-group.svg";
 /// The coordinator's mark: a three-point outline crown, a 24 px line icon with the 2 px round
 /// stroke of the Tabler set beside it, so one drawing reads at every size from 12 px up.
-pub(crate) const COORDINATOR_ROW_ICON: &str = "titlebar/coordinator-crown-points.svg";
+pub(crate) const COORDINATOR_ROW_ICON: &str =
+    ghostex_gx_core::protocol::coordinator_icon::COORDINATOR_ICON_PATH;
 /// Chief of Staff's row keeps the filled crown coordinators wore before the captain's hat.
-const CHIEF_ROW_ICON: &str = "titlebar/coordinator-crown.svg";
+const CHIEF_ROW_ICON: &str = "titlebar/crown-filled.svg";
 const COORDINATOR_COLOR_DARK: u32 = 0xffffff;
 const COORDINATOR_COLOR_LIGHT: u32 = 0x000000;
 /// A main coordinator's gold: the starred model's star in the chat's model menu
@@ -240,7 +241,7 @@ pub(crate) fn thread_apart_mark(
 /// User: "Can we please show a captain hat icon for coordinators instead of crown? but make it same color as we have now", then, of a hand-drawn cap: "this one looks simpler and uglier please fix" and "im licensed to use that image pls use it directly", then "keep the same hat exactly just make it shown from front I mean it will look better for the icon to be symmetrical" (he picked candidate A in Q2172). The mark is our own front-view drawing of his cap (assets/titlebar/coordinator-captain-hat.PROVENANCE.md), in the crown's colours and dimming; at 17 px and below it draws with slightly thicker lines (`captain_hat_asset`). The user asked it "for coordinators", so Chief of Staff (`chief`) keeps the crown. The chat's pills, cards and work chips and the phone draw the same picture.
 ///
 /// CDXC:Coordinators 2026-11-12 DECISION:
-/// User: "I wanna do crown icon for coordinator again but i want a different svg", then picked A, the three-point outline crown, in Q2650 (eight crowns drawn as line icons). It replaces the captain's hat on every surface the hat had, desktop, web and phone, in the hat's colours (white on dark, black on light) and the row's dimming. It is one 24 px drawing with the Tabler set's 2 px round stroke, so it needs no thicker copy for small sizes (it lands at 1 px or more from 12 px up). Chief of Staff and GBots department leads keep their filled crown (`coordinator-crown.svg`), so the two marks stay apart. This supersedes the 2026-11-10 hat; the hat's drawings stay in assets only for its history.
+/// User: "I wanna do crown icon for coordinator again but i want a different svg", then picked A, the three-point outline crown, in Q2650 (eight crowns drawn as line icons). It replaces the captain's hat on every surface the hat had, desktop, web and phone, in the hat's colours (white on dark, black on light) and the row's dimming. It is one 24 px drawing with the Tabler set's 2 px round stroke, so it needs no thicker copy for small sizes (it lands at 1 px or more from 12 px up). Chief of Staff and GBots department leads keep their filled crown (`crown-filled.svg`), so the two marks stay apart. This supersedes the 2026-11-10 hat; the hat's drawings stay in assets only for its history.
 ///
 /// CDXC:Coordinators 2026-11-12 DECISION:
 /// User: "please dont' show Main for main coordinators, instead make the color of their icon gold". A project's main coordinator on its computer (gxserver's `isMainCoordinator`) draws its coordinator icon in gold (`MAIN_COORDINATOR_GOLD_DARK` on dark themes, `MAIN_COORDINATOR_GOLD_LIGHT` on light ones) and no "Main" tag, in the Project and Unified sidebars; every other coordinator keeps white on dark and black on light. Only the colour follows the rule, so it holds for whichever drawing the icon is. This supersedes the 2026-11-10 "Main" tag.

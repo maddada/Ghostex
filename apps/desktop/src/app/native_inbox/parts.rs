@@ -8,9 +8,11 @@ use gpui::{
 use gpui_component::tooltip::ManagedTooltipExt as _;
 use gpui_component::{Placement, h_flex};
 
+use crate::app::gx_store::InboxSweep;
 use crate::app::native_chat::chat_text_look::PROSE_SIZE;
 use crate::app::native_chat::zoom::chat_scale;
 use crate::app::native_sidebar::status::QUESTION_COLOR;
+use crate::app::native_sidebar::tooltips::compact_card_tooltip;
 use crate::app::window::native_modal_kit::{
     MODAL_RADIUS_CONTROL, ModalPalette, hsla, modal_icon, neutral_button_fills,
     ui_focus_ring_inset, ui_hover_wash,
@@ -35,6 +37,13 @@ pub(super) fn at(length: f32) -> Pixels {
 /// `modal_icon` at the chat's text size, never squeezed by a long title beside it.
 pub(super) fn icon_at(path: &'static str, size: f32, color: Rgba) -> Svg {
     modal_icon(path, size * chat_scale(), color).flex_shrink_0()
+}
+
+/// What a button that takes many rows at once does, said on hover: its name is on it already.
+pub(super) fn hint_tip(
+    sweep: InboxSweep,
+) -> impl Fn(&mut gpui::Window, &mut gpui::App) -> gpui::AnyView + 'static {
+    move |window, cx| compact_card_tooltip(sweep.hint().to_string(), 280.0, window, cx)
 }
 
 /// A small filled button; the caller adds its click.
@@ -132,6 +141,19 @@ pub(super) fn urgent_tile() -> impl IntoElement {
         .child(icon_at("titlebar/flame-filled.svg", 12.0, pink))
 }
 
+/// The suggestions' mark, in the same tile.
+pub(super) fn suggestions_tile(p: &ModalPalette) -> impl IntoElement {
+    div()
+        .flex_shrink_0()
+        .size(at(16.0))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(at(3.0))
+        .bg(hsla(p.raised))
+        .child(icon_at("titlebar/bulb.svg", 12.0, p.muted))
+}
+
 /// How long ago `at` was, in the chat's own words.
 pub(super) fn age(at: Option<i64>) -> String {
     let Some(at) = at else {
@@ -141,4 +163,11 @@ pub(super) fn age(at: Option<i64>) -> String {
         .duration_since(web_time::UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_millis() as i64);
     ghostex_gx_chat_core::transcript::message_time::age_label(now, at)
+}
+
+/// What finished waits for a Catch up of its own; these offer it.
+pub(super) const LOOK_AT_FINISHED: &str = "Look at them";
+
+pub(super) fn finished_to_see(count: usize) -> String {
+    format!("{count} finished to look at")
 }

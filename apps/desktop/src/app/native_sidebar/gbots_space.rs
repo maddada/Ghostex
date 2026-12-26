@@ -456,7 +456,7 @@ impl GhostexGpuiApp {
                             svg()
                                 .flex_shrink_0()
                                 .size(px(12.0 * scale))
-                                .path("titlebar/coordinator-crown.svg")
+                                .path("titlebar/crown-filled.svg")
                                 .text_color(appearance.muted),
                         )
                     }),
