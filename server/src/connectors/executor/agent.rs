@@ -339,8 +339,13 @@ pub(crate) fn resume(request_id: &str, approve: bool) -> Result<Step, String> {
     } else {
         json!({ "action": "decline" })
     };
-    let _call = enter(&snapshot)?;
-    service::forget_pause(request_id);
+    let _call = match snapshot.usable().ok_or(NOT_READY)? {
+        (found, None) => Some(service::enter_to_resume(&found.executable)?),
+        _ => None,
+    };
     let result = resume_rpc(&snapshot, request_id, response)?;
+    if snapshot.local {
+        service::forget_pause(request_id);
+    }
     settle(&snapshot, result)
 }

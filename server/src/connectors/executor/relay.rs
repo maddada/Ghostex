@@ -55,6 +55,8 @@ struct Relay {
 }
 
 static RELAY: Mutex<Option<Arc<Relay>>> = Mutex::new(None);
+/// Replaced relays still finishing what they took.
+static RETIRED: Mutex<Vec<Arc<Relay>>> = Mutex::new(Vec::new());
 
 /// Why a request through the relay failed.
 enum Failure {
@@ -288,13 +290,16 @@ fn start(executable: &Path, host: Option<&str>) -> Result<Arc<Relay>, String> {
 
 /// Stops a relay that no longer reaches the right server, once the requests it took are over.
 fn retire(relay: Arc<Relay>) {
+    lock(&RETIRED).push(relay.clone());
     std::thread::spawn(move || {
         let deadline = Instant::now() + RETIRE_WITHIN;
         loop {
             // First, so a request that already picked this relay is counted.
             std::thread::sleep(Duration::from_secs(1));
             if lock(&relay.pending).is_empty() || Instant::now() >= deadline {
-                return relay.stop();
+                relay.stop();
+                lock(&RETIRED).retain(|other| !Arc::ptr_eq(other, &relay));
+                return;
             }
         }
     });
@@ -389,7 +394,8 @@ pub(super) fn request(
 pub(crate) fn stop() {
     let _start = lock(&START);
     let relay = lock(&RELAY).take();
-    if let Some(relay) = relay {
+    let retired = std::mem::take(&mut *lock(&RETIRED));
+    for relay in relay.into_iter().chain(retired) {
         relay.stop();
     }
 }
