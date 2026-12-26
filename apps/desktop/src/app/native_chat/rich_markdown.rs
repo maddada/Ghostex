@@ -1237,6 +1237,12 @@ impl NativeChatView {
                 .is_some_and(|runtime| runtime.holds_unrecorded_send())
     }
 
+    /// A message is being sent or a picture uploads: this view does it, so it has to stay.
+    #[cfg_attr(ghostex_web, allow(dead_code))]
+    pub(crate) fn has_work_on_its_way(&self) -> bool {
+        self.holds_unrecorded_send() || self.has_unfinished_composer_uploads()
+    }
+
     #[cfg_attr(ghostex_web, allow(dead_code))]
     pub(crate) fn text_view_cache_empty(&self) -> bool {
         self.text_view_cache.borrow().is_empty()

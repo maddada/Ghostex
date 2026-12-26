@@ -234,37 +234,6 @@ fn refused_modes(session: &Value) -> Option<RefusedModes> {
         .and_then(|raw| serde_json::from_str(raw).ok())
 }
 
-/// The queue snapshot's reading of it, so it rides every frame and read the queue does. A direct
-/// read of the three columns: the scheduler takes a snapshot of every queue it ticks.
-pub(crate) fn read_unavailable_modes(
-    db: &rusqlite::Connection,
-    project_id: &str,
-    session_id: &str,
-) -> Vec<UnavailableMode> {
-    let json_column = |row: &rusqlite::Row<'_>, index: usize| -> Value {
-        row.get::<_, String>(index)
-            .ok()
-            .and_then(|raw| serde_json::from_str(&raw).ok())
-            .unwrap_or(Value::Null)
-    };
-    let session = db.query_row(
-        "SELECT agentId, launchSettingsJson, runtimeSettingsJson FROM sessions WHERE projectId = ?1 AND sessionId = ?2",
-        rusqlite::params![project_id, session_id],
-        |row| {
-            Ok(serde_json::json!({
-                "projectId": project_id,
-                "sessionId": session_id,
-                "agentId": row.get::<_, Option<String>>(0)?,
-                "launchSettings": json_column(row, 1),
-                "runtimeSettings": json_column(row, 2),
-            }))
-        },
-    );
-    session
-        .map(|session| unavailable_modes(&session))
-        .unwrap_or_default()
-}
-
 /// Remembers a mode the agent's own cycle left out, when `message` is that refusal.
 pub(crate) fn remember_refusal(
     state: &AppState,

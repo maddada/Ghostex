@@ -517,6 +517,27 @@ pub fn list_open_threads(db: &Connection) -> Result<Vec<ThreadRecord>, DomainSta
     Ok(rows)
 }
 
+/// The sessions of a coordinator's threads, oldest thread first.
+pub(crate) fn list_thread_keys_for(
+    db: &Connection,
+    coordinator: &SessionKey,
+) -> rusqlite::Result<Vec<SessionKey>> {
+    if let Some(kept) = kept::<KeptThreads>(db) {
+        let threads = kept.by_coordinator.get(coordinator).into_iter().flatten();
+        return Ok(threads
+            .map(|(_, thread)| (thread.project_id.clone(), thread.session_id.clone()))
+            .collect());
+    }
+    db.prepare_cached(
+        "SELECT projectId, sessionId FROM coordinator_threads \
+         WHERE coordinatorProjectId = ?1 AND coordinatorSessionId = ?2 ORDER BY createdAt",
+    )?
+    .query_map([&coordinator.0, &coordinator.1], |row| {
+        Ok((row.get(0)?, row.get(1)?))
+    })?
+    .collect()
+}
+
 pub fn list_threads_for(
     db: &Connection,
     coordinator_project_id: &str,

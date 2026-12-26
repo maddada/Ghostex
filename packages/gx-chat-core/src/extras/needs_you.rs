@@ -252,6 +252,25 @@ pub fn reopen(state: &mut ChatState, tag: &str, request_id: u64) -> crate::effec
     }
 }
 
+/// The card of the to-do `tag`, however long ago it was settled, for the chip of a message that
+/// answered it (`reply_cards.rs`): its read-only view, or just the key of its open card.
+pub(super) fn reply_card(state: &ChatState, now_ms: i64, tag: &str) -> Option<Value> {
+    let settled = answered_rows(state, &[], now_ms, i64::MAX, |_, _, _| Value::Null)
+        .into_iter()
+        .map(|(_, row)| row)
+        .find(|row| text(row, "tag").eq_ignore_ascii_case(tag));
+    settled.or_else(|| {
+        let items = state.session.needs_you.as_ref()?["items"].as_array()?;
+        let item = items
+            .iter()
+            .find(|item| text(item, "tag").eq_ignore_ascii_case(tag))?;
+        Some(json!({
+            "key": format!("needs-you:{}", text(item, "tag")),
+            "title": text(item, "title"),
+        }))
+    })
+}
+
 /// Recently answered, done and not needed to-dos for the Inbox's Recent drawer (Q4684 A).
 pub fn answered_rows(
     state: &ChatState,
