@@ -10,10 +10,8 @@ use crate::app::model::focus_and_keyboard::*;
 use crate::app::model::local_workspace_attach::*;
 use crate::app::model::terminal_session_state::*;
 use crate::app::model::workspace_tree::*;
-use crate::prelude::*;
 use crate::shared_settings;
 use crate::support_logs;
-use crate::support_logs::*;
 
 impl GhostexGpuiApp {
     pub(crate) fn focus_agents_pane(

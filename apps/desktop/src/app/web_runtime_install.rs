@@ -7,12 +7,9 @@ use futures::StreamExt as _;
 use futures::channel::mpsc;
 
 use crate::app::core::*;
-use crate::app::helpers::web_runtime::*;
-use crate::app::helpers::web_runtime::*;
 use crate::app::helpers::web_runtime_pending::{
     PendingWebRuntimeChange, cancel_pending_web_runtime_change, mark_pending_web_runtime_change,
 };
-use crate::app::helpers::web_runtime_removed::*;
 use crate::app::helpers::web_runtime_removed::{set_web_runtime_removed, web_runtime_removed};
 use crate::app::model::titlebar_mode::*;
 use crate::cef;
@@ -21,7 +18,6 @@ use crate::cef_component_window;
 use crate::component_store::ComponentStoreProgressPhase;
 use crate::prelude::*;
 use crate::support_logs;
-use crate::support_logs::*;
 
 /// How long a failed download waits before it is tried again, by how many tries in a row have
 /// failed this run; the last one repeats. The next launch starts over.

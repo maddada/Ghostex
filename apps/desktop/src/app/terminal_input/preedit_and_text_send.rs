@@ -11,14 +11,14 @@ use crate::app::consts::*;
 use crate::app::core::*;
 use crate::app::helpers::project::terminal_state_types::*;
 use crate::app::helpers::remote::command_action::*;
+#[cfg(target_os = "macos")]
 use crate::app::model::focus_and_keyboard::*;
 use crate::app::model::terminal_input_handling::*;
 use crate::app::model::terminal_mount_slots::*;
-use crate::app::window::agent_update_password_modal::*;
 use crate::ghostty_vt;
-use crate::prelude::*;
+#[cfg(target_os = "macos")]
 use crate::support_logs;
-use crate::support_logs::*;
+#[cfg(target_os = "windows")]
 use crate::windows_terminal_backend;
 
 impl GhostexGpuiApp {

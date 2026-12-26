@@ -19,11 +19,8 @@ use crate::app::model::focus_and_keyboard::*;
 use crate::app::model::launch_payload::*;
 use crate::app::model::local_workspace_attach::*;
 use crate::app::model::terminal_mount_slots::*;
-use crate::app::window::hey_ghostex_setup_modal::*;
-use crate::prelude::*;
 use crate::shared_settings;
 use crate::support_logs;
-use crate::support_logs::*;
 
 impl GhostexGpuiApp {
     pub(crate) fn prepare_hidden_command_pane_open_height_from_shared_settings(

@@ -10,8 +10,6 @@ use gpui::{Bounds, Hsla, IntoElement, Pixels, Styled as _, Window, canvas, fill,
 
 use crate::app::helpers::project::colors::*;
 use crate::app::helpers::window_glass::*;
-use crate::app::window::agent_update_password_modal::*;
-use crate::prelude::*;
 
 /// CDXC:Terminal 2026-10-14 DECISION:
 /// User: "why is the terminal transparent on macos and linux i believe but not on windows? (i mean ghostty terminal) also can we add settings about this please in settings?", with Ghostty's `background-opacity = 0.75` and a background blur as the example. Terminals were see-through only through window glass (Enable transparency, which defaults to Never on Windows), never through Ghostty's `background-opacity`. The user then chose: Settings > Terminal > Background opacity applies while Enable transparency is on, on all three platforms; terminals are cut out of the work area's glass tint and painted at the work area's strength times this percent, so 100% looks like before; while transparency is off the row is disabled with a note and a Turn on transparency button. Background blur is the window's Blur (`windowGlassBlurRadius`) shown again under Settings > Terminal, because a window has one blur.

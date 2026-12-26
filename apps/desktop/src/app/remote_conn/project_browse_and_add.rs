@@ -9,7 +9,6 @@ use crate::app::helpers::remote::tunnel_and_auth::*;
 use crate::app::model::app_modal_kind::*;
 use crate::prelude::*;
 use crate::support_logs;
-use crate::support_logs::*;
 
 impl GhostexGpuiApp {
     pub(crate) fn open_gpui_remote_gxserver_install_modal(

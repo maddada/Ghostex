@@ -1,5 +1,4 @@
 use crate::app::core::*;
-use crate::app::gx_store::*;
 use crate::app::helpers::agents_hub::agent_hook_status::*;
 use crate::app::helpers::remote::attach::*;
 use crate::app::helpers::remote::types::*;
@@ -10,9 +9,6 @@ use crate::app::model::local_workspace_attach::*;
 use crate::app::model::sidebar_bridge_messages::*;
 use crate::app::model::terminal_mount_slots::*;
 use crate::app::model::terminal_session_state::*;
-use crate::app::os_integration::app_update_remote_control::*;
-use crate::app::window::space_editor_modal::*;
-use crate::prelude::*;
 use crate::shared_settings;
 use serde_json::Value;
 use std::time::{Duration, Instant};

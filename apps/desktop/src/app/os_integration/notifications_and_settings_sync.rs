@@ -27,7 +27,6 @@ use crate::app::helpers::remote::tunnel_and_auth::*;
 use crate::app::helpers::remote::windows_client::*;
 use crate::app::helpers::sidebar::settings_messages_and_width::*;
 use crate::app::model::json_helpers::*;
-use crate::prelude::*;
 use crate::shared_settings;
 
 impl GhostexGpuiApp {

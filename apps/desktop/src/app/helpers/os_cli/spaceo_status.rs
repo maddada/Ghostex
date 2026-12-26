@@ -10,7 +10,6 @@ use std::{
 
 use crate::app::helpers::agents_hub::agent_hook_status::*;
 use crate::app::helpers::agents_hub::catalog_fs_scan::*;
-use crate::app::helpers::agents_hub::sync;
 use crate::app::helpers::os_cli::command_exec::*;
 use crate::app::helpers::os_cli::cua_driver_status::*;
 use crate::app::helpers::os_cli::folder_stats_and_zmx::*;
@@ -18,9 +17,6 @@ use crate::app::helpers::os_cli::spaceo_job::*;
 use crate::app::helpers::os_cli::tool_permissions::*;
 #[cfg(any(target_os = "linux", target_os = "windows", test))]
 use crate::app::helpers::project::open_target_scan::*;
-use crate::app::window::agent_update_password_modal::*;
-use crate::app::window::hey_ghostex_setup_modal::*;
-use crate::prelude::*;
 
 const SPACEO_LATEST_RELEASE_URL: &str = "https://github.com/ParthJadhav/SpaceO/releases/latest";
 /// How long a successful latest-release answer is reused, like cua-driver's own update cache.

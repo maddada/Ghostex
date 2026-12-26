@@ -12,16 +12,16 @@ use std::{
 };
 
 use crate::app::consts::*;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 use crate::app::helpers::agents_hub::agent_hook_status::*;
-use crate::app::helpers::os_cli::command_exec::*;
 use crate::app::helpers::os_cli::folder_stats_and_zmx::*;
 use crate::app::helpers::os_cli::spawn_reaped::*;
 #[cfg(any(target_os = "linux", target_os = "windows", test))]
 use crate::app::helpers::project::open_target_scan::*;
+#[cfg(target_os = "macos")]
 use crate::app::helpers::remote::install::*;
-use crate::app::window::hey_ghostex_setup_modal::*;
-use crate::prelude::*;
 use crate::shared_settings;
+#[cfg(target_os = "windows")]
 use crate::windows_terminal_backend;
 
 pub(crate) fn gpui_prompt_editor_backend_setting_is_monaco() -> bool {

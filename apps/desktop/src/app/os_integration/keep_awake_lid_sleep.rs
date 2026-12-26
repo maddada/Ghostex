@@ -19,7 +19,9 @@ use std::time::Instant;
 
 use crate::app::consts::*;
 use crate::app::core::*;
+#[cfg(target_os = "macos")]
 use crate::app::helpers::os_cli::native_event_queue::*;
+#[cfg(target_os = "macos")]
 use crate::app::model::runtime_state::*;
 use crate::shared_settings;
 

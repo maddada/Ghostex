@@ -3,18 +3,22 @@
 // modules can still reach them). See docs/2026-08-22/repo-restructure/SPLITS.md C1.
 
 use crate::app::core::*;
-use crate::app::element::cef_surface::*;
+#[cfg(target_os = "macos")]
 use crate::app::helpers::manage_docs::terminal_host_shims::*;
+#[cfg(target_os = "macos")]
 use crate::app::helpers::os_cli::keyboard_router::*;
+#[cfg(target_os = "macos")]
 use crate::app::helpers::os_cli::main_menus::*;
+#[cfg(target_os = "macos")]
 use crate::app::helpers::os_cli::native_event_queue::*;
+#[cfg(target_os = "macos")]
 use crate::app::helpers::project::menu_bar_status::*;
+#[cfg(target_os = "macos")]
 use crate::app::model::agents_terminal_startup::runtime_sessions::*;
-use crate::app::model::code_windows::*;
+#[cfg(target_os = "macos")]
 use crate::app::model::focus_and_keyboard::*;
+#[cfg(target_os = "macos")]
 use crate::app::model::runtime_state::*;
-use crate::app::os_integration::app_update_remote_control::*;
-use crate::app::window::agent_update_password_modal::*;
 use crate::prelude::*;
 
 #[cfg(target_os = "macos")]

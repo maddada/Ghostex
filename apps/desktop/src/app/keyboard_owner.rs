@@ -11,11 +11,11 @@ use gpui::Focusable as _;
 use gpui::Window;
 
 use crate::app::core::*;
-use crate::app::element::cef_surface::*;
+#[cfg(target_os = "macos")]
 use crate::app::helpers::os_cli::keyboard_router::*;
 use crate::app::helpers::project::terminal_state_types::*;
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 use crate::app::helpers::titlebar::urls_and_sessions::*;
-use crate::app::helpers::window_glass::*;
 use crate::app::model::agents_terminal_startup::runtime_sessions::*;
 use crate::app::model::browser_tabs::types::*;
 use crate::app::model::focus_and_keyboard::*;
@@ -23,11 +23,9 @@ use crate::app::model::shell_focus_state::*;
 use crate::app::model::terminal_input_handling::*;
 use crate::app::model::terminal_session_state::*;
 use crate::app::model::titlebar_mode::*;
-use crate::app::window::agent_update_password_modal::*;
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 use crate::cef;
-use crate::prelude::*;
 use crate::support_logs;
-use crate::support_logs::*;
 
 impl GhostexGpuiApp {
     /// Move shell focus and hand the keyboard to whatever occupies the target on the next render.
