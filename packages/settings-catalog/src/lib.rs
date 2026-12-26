@@ -12,13 +12,13 @@
 //! To add a setting: give it a default in `data/defaults.rs`, a row in the `general/` or `pages/`
 //! file of the page that shows it, and run `cargo xtask help-generate`.
 
+pub mod agents_in_terminal;
 pub mod availability;
 pub mod built_in_extensions;
 pub mod dark_chrome;
 mod data;
 pub mod default_agent;
 pub mod download_proxy;
-pub mod experience;
 pub mod file_opening;
 pub mod folder_trust;
 mod general;

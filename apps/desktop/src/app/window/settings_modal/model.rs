@@ -131,11 +131,13 @@ pub(crate) enum SettingsTabId {
 ///
 /// CDXC:Settings 2026-12-24 DECISION:
 /// User: "let's please move devices to be on the left on the rail in settings, and the tabs here at the top should be on the left instead of on the top like we have them now". Devices is a rail entry of its own right above Connect, and its tabs (Overview, Pairing & access, Saved computers, This computer, Tailscale, Remote screen, Advanced) are the pages listed beside it; the tab row on the page is gone. Connect keeps Sync, Shared Chats and Share Links. The `remote` id opens Overview and a section's id opens its page, so deep links and saved navigation keep working. Supersedes Devices as Connect's first page and its tab strip (CDXC:RemoteMachines 2026-12-13 in native_sidebar/device_checks/controls.rs).
+///
+/// CDXC:Settings 2026-12-27: Experience is called General since the levels left it (CDXC:Experience 2026-12-27 in packages/settings-catalog/src/agents_in_terminal.rs); its id and place are unchanged. It is one page, not the group the 2026-12-05 decision took away.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum RailTier {
     /// Updates on its own, first on the rail.
     Updates,
-    /// Experience on its own, right under Updates.
+    /// General on its own, right under Updates.
     Experience,
     /// Themes, Text & Fonts, Size & Zoom, Window & Layout, Sidebar, Sessions, Broadcast Mode
     /// (CDXC:Settings 2026-11-18 at `SettingsTabId::tier`).
@@ -600,7 +602,7 @@ impl SettingsTabId {
     pub(crate) fn title(self) -> &'static str {
         match self {
             SettingsTabId::Updates => "Updates",
-            SettingsTabId::Experience => "Experience",
+            SettingsTabId::Experience => "General",
             SettingsTabId::Chat => "Chat",
             SettingsTabId::ChatBox => "Chat Box",
             SettingsTabId::ChatTranscript => "Chat Transcript",
@@ -666,7 +668,7 @@ impl SettingsTabId {
     pub(crate) fn icon(self) -> &'static str {
         match self {
             SettingsTabId::Updates => "modals/settings/circle-arrow-up.svg",
-            SettingsTabId::Experience => "modals/settings/adjustments-horizontal.svg",
+            SettingsTabId::Experience => "titlebar/settings.svg",
             SettingsTabId::Chat => "modals/settings/message-circle.svg",
             SettingsTabId::ChatBox => "titlebar/send.svg",
             SettingsTabId::ChatTranscript => "titlebar/messages.svg",

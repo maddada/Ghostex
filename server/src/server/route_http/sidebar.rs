@@ -113,9 +113,16 @@ pub(super) async fn route_sidebar_http(
                                 let can_install = agent_id.as_deref().and_then(|id| {
                                     crate::agent_cli::catalog::can_install(id, &home)
                                 });
+                                // Settings > Agents and setup leave it out while agents in the
+                                // terminal are hidden (agents/terminal_only.rs).
+                                let terminal_only =
+                                    crate::agents::terminal_only::row_is_terminal_only(entry);
                                 let Some(entry) = entry.as_object_mut() else {
                                     continue;
                                 };
+                                if terminal_only {
+                                    entry.insert("terminalOnly".to_string(), json!(true));
+                                }
                                 if let Some(from) = from {
                                     entry.insert("syncedFrom".to_string(), json!(from));
                                 }

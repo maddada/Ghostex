@@ -8,7 +8,7 @@
 /// `(page id, intro)`, in rail order.
 pub const PAGE_INTROS: &[(&str, &str)] = &[
     ("updates", "Your Ghostex version, newer releases, and the tools Ghostex installs for you, such as Hex."),
-    ("experience", "How many buttons and details Ghostex shows: Chill, Regular or Advanced, for the whole app or each area. Try one on the preview first; nothing changes until you press Apply."),
+    ("experience", "The language Ghostex speaks, and whether it shows agents that run in a terminal."),
     ("chat", "What chats do: the default view, tips on new chats, question cards, Live pages, the Inbox and Read aloud."),
     ("chatBox", "The chat box: its buttons, how it sends, queues and interrupts, and the cards above it, with a preview of every change."),
     ("chatTranscript", "How the chat transcript looks: its width, your messages and the agent's replies, spacing and Quiet View, with a preview of every change."),

@@ -4,15 +4,15 @@
 //! Links (File opening, Editor, Dev Servers); Grok Bot Embed (the Grok Bot view's rows); Browser (Agents, Links, Pages, Web runtime,
 //! Sign-ins: browser.rs); Power & Sleep (When your computer starts, Memory, Auto Sleep, Power). They
 //! share the General search (`GeneralSearch`). Each page's Power User Flags render in a second pass
-//! into a collapsed Power User Flags fold at its bottom, shown on Experience > Advanced or while one
-//! of them is changed (CDXC:Settings 2026-11-27 in search.rs).
+//! into a collapsed Power User Flags fold at its bottom (CDXC:Settings 2026-12-27 in
+//! packages/settings-catalog power_user_flags.rs).
 //! Experimental and Reset to defaults moved to About.
 mod browser;
 mod chat_look;
 mod chat_tools;
 mod commands_pane;
 mod computer_startup;
-mod experience;
+mod first_page;
 mod marked_sections_preview;
 mod memory_guard;
 mod powershell;
@@ -53,8 +53,8 @@ pub(crate) struct GeneralTab {
     /// (web_runtime.rs).
     web_runtime_uninstall_confirm: Option<gpui::FocusHandle>,
     /// The playbook overrides and their editor.
-    /// What the Experience page is trying before Apply.
-    experience: experience::ExperienceDraft,
+    /// The answer General is asking to confirm (leaving Daily; first_page.rs).
+    leaving_agents_in_terminal: Option<ghostex_settings_catalog::agents_in_terminal::Answer>,
     /// How the Sidebar page's preview is moving (sidebar_look/motion.rs).
     sidebar_look: sidebar_look::SidebarLookMotion,
     /// How the Chat Box or Chat Transcript page's preview is moving (chat_look/motion.rs).
@@ -87,7 +87,7 @@ impl GeneralTab {
             web_runtime_uninstall_confirm: (tab == SettingsTabId::Browser
                 && preview_state.as_deref() == Some("browser-runtime-uninstall"))
             .then(|| cx.focus_handle()),
-            experience: Default::default(),
+            leaving_agents_in_terminal: None,
             sidebar_look: Default::default(),
             chat_look: Default::default(),
             pinned: None,
@@ -428,7 +428,7 @@ impl Render for GeneralTab {
                         g: &GeneralCx,
                         window: &mut Window,
                         cx: &mut Context<Self>| match tab {
-            SettingsTabId::Experience => experience::sections(page, g, window, cx),
+            SettingsTabId::Experience => first_page::sections(page, g, window, cx),
             SettingsTabId::Chat => chat_tools::chat_sections(page, g, window, cx),
             SettingsTabId::ChatBox => chat_look::chat_box::sections(page, g, window, cx),
             SettingsTabId::ChatTranscript => chat_look::transcript::sections(page, g, window, cx),

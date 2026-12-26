@@ -132,8 +132,7 @@ they ask for one.
      opacity); `default` puts the theme's own back. To tone
      lines down, lower `border` and `divider` a point or two; to make grey
      text easier to read, raise `mutedText`. The user also finds them in
-     Settings > Themes > Power User Flags > Fine-tune colours (shown on Experience >
-     Advanced, or once one is changed). They change the computer and the
+     Settings > Themes > Power User Flags > Fine-tune colours. They change the computer and the
      web app, not the phone.
    - Only the settings and colours `read` lists can change: say so instead of
      editing files for anything else.

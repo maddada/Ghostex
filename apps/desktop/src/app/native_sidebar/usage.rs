@@ -501,10 +501,12 @@ impl GhostexGpuiApp {
             .relative()
             .w_full()
             .flex_shrink_0()
-            // One card above the meters: a phone's update or away card, else the star request (github_star.rs), else the slim Connect a Phone
+            // One card above the meters: the update's notice about agents in the terminal
+            // (agents_in_terminal_card.rs), a phone's update or away card, else the star request (github_star.rs), else the slim Connect a Phone
             // entry (phone_card.rs).
             .children(
-                self.render_native_sidebar_phone_notice(appearance, cx)
+                self.render_native_sidebar_agents_in_terminal_card(appearance, cx)
+                    .or_else(|| self.render_native_sidebar_phone_notice(appearance, cx))
                     .or_else(|| self.render_native_sidebar_star_request(appearance, cx))
                     .or_else(|| self.render_native_sidebar_connect_phone_entry(appearance, cx)),
             )

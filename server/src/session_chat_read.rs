@@ -936,9 +936,8 @@ pub(crate) async fn handle_read_session_chat_http(
                 crate::acp::dismissed_native_switch_families(map).contains(&family)
             })),
         );
-        let overrides = settings
-            .get("preferredAgentInterfaceOverrides")
-            .and_then(Value::as_object);
+        let overrides =
+            settings_map.and_then(ghostex_settings_catalog::agents_in_terminal::view_overrides);
         let interface_pref = session_agent_id
             .as_deref()
             .and_then(|id| overrides.and_then(|m| m.get(id)).and_then(Value::as_str))
@@ -948,9 +947,7 @@ pub(crate) async fn handle_read_session_chat_http(
                     .and_then(Value::as_str)
             })
             .or_else(|| {
-                settings
-                    .get("preferredAgentInterface")
-                    .and_then(Value::as_str)
+                settings_map.and_then(ghostex_settings_catalog::agents_in_terminal::default_view)
             })
             .unwrap_or("chat");
         result.insert(

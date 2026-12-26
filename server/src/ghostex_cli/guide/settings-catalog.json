@@ -7,9 +7,9 @@
       "title": "Language",
       "subtitle": "The language of Ghostex's own menus and settings. Chats and what agents write stay as they are. Default: English.",
       "tab": "experience",
-      "tabTitle": "Experience",
+      "tabTitle": "General",
       "section": "experience",
-      "sectionTitle": "Experience",
+      "sectionTitle": "General",
       "type": "enum",
       "default": "en",
       "options": [
@@ -61,120 +61,30 @@
       "agentWritable": true
     },
     {
-      "key": "experiencePreset",
-      "title": "Experience",
-      "subtitle": "Pick how much the chat box, chat, sidebar and Settings show. Chill: minimal chat box, one-line status while agents work, and a clean sidebar with names only. Regular: Maximize in the chat box, live tool calls, and full sidebar icons without extra clutter. Advanced: everything in Regular, plus last-active times on sessions and all Power User Flags in Settings. Click a card to preview before applying. Each area below follows it; change one and it says Custom.",
+      "key": "agentsInTerminal",
+      "title": "How often do you use agents in the terminal?",
+      "subtitle": "Daily shows everything about agents that run in a terminal: Copilot, Amp and others that only run there, Switch to Terminal-based, and their settings. Rarely and Sometimes hide it, and idle chats that run in a terminal become native chats. Terminals themselves always stay.",
       "tab": "experience",
-      "tabTitle": "Experience",
+      "tabTitle": "General",
       "section": "experience",
-      "sectionTitle": "Experience",
-      "type": "ui",
+      "sectionTitle": "General",
+      "type": "enum",
+      "default": "",
       "options": [
         {
-          "label": "Chill",
-          "value": "chill"
+          "label": "Rarely",
+          "value": "rarely"
         },
         {
-          "label": "Regular",
-          "value": "regular"
+          "label": "Sometimes",
+          "value": "sometimes"
         },
         {
-          "label": "Advanced",
-          "value": "advanced"
-        },
-        {
-          "label": "Custom",
-          "value": "custom"
+          "label": "Daily",
+          "value": "daily"
         }
       ],
-      "agentWritable": false
-    },
-    {
-      "key": "experienceChatBox",
-      "title": "Chat box",
-      "subtitle": "Chill: the field, the model, the effort, •••, the mic and Send. Regular adds Maximize chat box; the terminal is in •••. Advanced adds the terminal button and the context ring.",
-      "tab": "experience",
-      "tabTitle": "Experience",
-      "section": "experience",
-      "sectionTitle": "Experience",
-      "type": "ui",
-      "options": [
-        {
-          "label": "Chill",
-          "value": "chill"
-        },
-        {
-          "label": "Regular",
-          "value": "regular"
-        },
-        {
-          "label": "Advanced",
-          "value": "advanced"
-        },
-        {
-          "label": "Custom",
-          "value": "custom"
-        }
-      ],
-      "agentWritable": false
-    },
-    {
-      "key": "experienceChat",
-      "title": "Chat",
-      "subtitle": "Chill: Quiet View keeps the running turn as one line with its time and names only reports. Regular and Advanced: Quiet View with the last turn open.",
-      "tab": "experience",
-      "tabTitle": "Experience",
-      "section": "experience",
-      "sectionTitle": "Experience",
-      "type": "ui",
-      "options": [
-        {
-          "label": "Chill",
-          "value": "chill"
-        },
-        {
-          "label": "Regular",
-          "value": "regular"
-        },
-        {
-          "label": "Advanced",
-          "value": "advanced"
-        },
-        {
-          "label": "Custom",
-          "value": "custom"
-        }
-      ],
-      "agentWritable": false
-    },
-    {
-      "key": "experienceSessionsList",
-      "title": "Sessions list",
-      "subtitle": "Chill is the Sidebar's Minimal preset (no project icons, times or git numbers), Regular its Recommended, Advanced its Detailed (with last-active times).",
-      "tab": "experience",
-      "tabTitle": "Experience",
-      "section": "experience",
-      "sectionTitle": "Experience",
-      "type": "ui",
-      "options": [
-        {
-          "label": "Chill",
-          "value": "chill"
-        },
-        {
-          "label": "Regular",
-          "value": "regular"
-        },
-        {
-          "label": "Advanced",
-          "value": "advanced"
-        },
-        {
-          "label": "Custom",
-          "value": "custom"
-        }
-      ],
-      "agentWritable": false
+      "agentWritable": true
     },
     {
       "key": "preferredAgentInterface",
@@ -823,7 +733,7 @@
     {
       "key": "chatQuietViewCalm",
       "title": "Calm Quiet View",
-      "subtitle": "Keep the turn that is running as one line that counts its time (Working · 1m 12s), and have each line name only its reports; open a line to see the tool calls and messages sent inside it. Experience's Chill turns it on.",
+      "subtitle": "Keep the turn that is running as one line that counts its time (Working · 1m 12s), and have each line name only its reports; open a line to see the tool calls and messages sent inside it.",
       "tab": "chatTranscript",
       "tabTitle": "Chat Transcript",
       "section": "chatTranscript",

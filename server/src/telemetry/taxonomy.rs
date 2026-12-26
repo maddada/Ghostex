@@ -428,6 +428,7 @@ pub const ONBOARDING_STEPS: &[&str] = &[
 pub const ONBOARDING_SCREENS: &[&str] = &[
     "agent_setup",
     "agent_sign_in",
+    "agents_in_terminal",
     "done",
     "import_chats",
     "integrations",

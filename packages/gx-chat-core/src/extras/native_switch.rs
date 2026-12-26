@@ -42,9 +42,9 @@ pub const SWITCH_MODES_FOOTER: &str = "Same conversation either way.";
 /// Terminal-based, Switch to Native and the Switch to Native chip.
 pub const SWITCH_MODES_INFO: &str = "Native: Best for most people. Ghostex talks to the agent directly, so it's more stable.\nTerminal-based: Best if you prefer the terminal. Runs the agent's own CLI, with all its options.\nSame conversation either way.";
 
-/// Whether this Native chat offers no way to Terminal-based: the host's Experience is on Regular
-/// (`ComposerRowSettings::switch_to_terminal_based`, CDXC:Experience 2026-12-03 in
-/// packages/settings-catalog/src/experience.rs). On a Native chat every `switchToTerminal` (the
+/// Whether this Native chat offers no way to Terminal-based: the computer hides agents in
+/// the terminal (`ComposerRowSettings::switch_to_terminal_based`, CDXC:Experience 2026-12-27 in
+/// packages/settings-catalog/src/agents_in_terminal.rs). On a Native chat every `switchToTerminal` (the
 /// chat box's terminal control and its ••• row, a card's Terminal view or Open terminal button)
 /// reopens the agent Terminal-based, so all of them go; a Terminal-based chat keeps them, since
 /// there they only show its terminal.

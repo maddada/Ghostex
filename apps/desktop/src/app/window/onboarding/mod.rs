@@ -27,6 +27,7 @@ mod progress;
 pub(crate) use progress::SetupProgress;
 mod setting_up;
 mod sign_in;
+mod terminal_step;
 mod ui;
 mod welcome;
 
@@ -180,6 +181,8 @@ gpui::actions!(gx_onboarding, [FocusNext, FocusPrevious]);
 pub(crate) enum Screen {
     Welcome,
     Look,
+    /// How often do you use agents in the terminal? (terminal_step.rs).
+    Terminal,
     Pick,
     SettingUp,
     SignIn,
@@ -197,6 +200,7 @@ impl Screen {
         match self {
             Self::Welcome => "welcome",
             Self::Look => "look",
+            Self::Terminal => "agents_in_terminal",
             Self::Pick => "pick_agents",
             Self::SettingUp => "agent_setup",
             Self::SignIn => "agent_sign_in",
@@ -383,7 +387,7 @@ impl GpuiOnboardingWindow {
     /// User: "if it's first run ever browser/docs is actually applied as default enabled; for regular current users if they revisit the onboarding by clicking on the setup button in the tips dropdown this shouldn't happen."
     ///
     /// CDXC:Onboarding 2026-11-24 DECISION:
-    /// User: "pls make native chat default for all new useres and dont even offerthem anything about terminal based chat which we're taking out soon". Brand-new users start straight in Native Chat (`preferredAgentInterface = "chat"`) with the first-run Experience preset, while any explicit preference an existing user already saved is kept.
+    /// User: "pls make native chat default for all new useres and dont even offerthem anything about terminal based chat which we're taking out soon". Brand-new users start straight in Native Chat (`preferredAgentInterface = "chat"`) with agents in the terminal hidden (CDXC:Experience 2026-12-27 in packages/settings-catalog/src/agents_in_terminal.rs; the setup asks, and skipping it counts as Rarely), while any explicit preference an existing user already saved is kept.
     ///
     /// CDXC:Spaces 2026-12-12 DECISION:
     /// User: "no need for spaces to be enabled by default". Only a brand-new profile starts
@@ -417,10 +421,12 @@ impl GpuiOnboardingWindow {
                 patch.insert("agentSessionMode".to_string(), modes);
             }
         }
-        for (key, value) in ghostex_settings_catalog::experience::writes_all(
-            ghostex_settings_catalog::experience::FIRST_RUN_PRESET,
-        ) {
-            patch.insert(key.to_string(), value);
+        // Skipping the setup leaves agents in the terminal hidden; an answer already saved stays.
+        if self.settings.agents_in_terminal.is_none() {
+            patch.insert(
+                ghostex_settings_catalog::agents_in_terminal::KEY.to_string(),
+                Value::from(ghostex_settings_catalog::agents_in_terminal::Answer::Rarely.id()),
+            );
         }
         self.update_settings(patch, cx);
     }
@@ -489,6 +495,7 @@ impl GpuiOnboardingWindow {
         let previous = match self.screen {
             Screen::Welcome => return,
             Screen::Look => Screen::Welcome,
+            Screen::Terminal => Screen::Look,
             // The More agents list goes back to the four cards.
             Screen::Pick => {
                 if self.more_open {
@@ -500,7 +507,7 @@ impl GpuiOnboardingWindow {
                 if self.air.is_some() {
                     return;
                 }
-                Screen::Look
+                Screen::Terminal
             }
             // Sign in goes back through the agents it walked before going back to the first screen.
             Screen::SignIn if self.sign_in_index > 0 => {
@@ -647,8 +654,11 @@ impl GpuiOnboardingWindow {
             self.air_scanned(cx);
         }
         self.advance_setup(complete, cx);
-        // The scan answers once per agent; the first two screens draw nothing of it.
-        if !matches!(self.screen, Screen::Welcome | Screen::Look) {
+        // The scan answers once per agent; the first three screens draw nothing of it.
+        if !matches!(
+            self.screen,
+            Screen::Welcome | Screen::Look | Screen::Terminal
+        ) {
             cx.notify();
         }
     }
@@ -837,7 +847,8 @@ impl GpuiOnboardingWindow {
     fn press_primary(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.screen {
             Screen::Welcome => self.go(Screen::Look, cx),
-            Screen::Look => self.go(Screen::Pick, cx),
+            Screen::Look => self.go(Screen::Terminal, cx),
+            Screen::Terminal => self.go(Screen::Pick, cx),
             Screen::Pick => self.start_setup(cx),
             Screen::SettingUp => {
                 if self.setup.offline() {
@@ -914,6 +925,7 @@ impl Render for GpuiOnboardingWindow {
         let (body, footer) = match self.screen {
             Screen::Welcome => self.render_welcome(cx),
             Screen::Look => self.render_look(cx),
+            Screen::Terminal => self.render_terminal_question(cx),
             Screen::Pick if self.air.is_some() => self.render_air_pick(cx),
             Screen::Pick => self.render_pick(cx),
             Screen::SettingUp => self.render_setting_up(cx),
@@ -1008,6 +1020,7 @@ impl GpuiOnboardingWindow {
             }
             Screen::Welcome => ui::app_icon(p, 88.0, false),
             Screen::Look => ui::step_icon(p, "modals/settings/palette.svg"),
+            Screen::Terminal => ui::step_icon(p, "titlebar/terminal-2.svg"),
             Screen::Pick => ui::step_icon(p, "modals/settings/sparkles.svg"),
             Screen::SignIn => ui::step_icon(p, "modals/settings/key.svg"),
             Screen::Integrations => ui::step_icon(p, "modals/settings/puzzle.svg"),

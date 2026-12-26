@@ -272,6 +272,9 @@ pub fn row_hidden(platform: Platform, key: &str, read: impl Fn(&str) -> Option<S
     if crate::built_in_extensions::key_unavailable_on(platform, key) {
         return true;
     }
+    if crate::agents_in_terminal::row_hidden(key, || read(crate::agents_in_terminal::KEY)) {
+        return true;
+    }
     let Some(row) = ROWS.iter().find(|row| row.key == key) else {
         return false;
     };
@@ -299,6 +302,8 @@ pub fn hidden_row_keys(
 ) -> Vec<&'static str> {
     ROWS.iter()
         .map(|row| row.key)
+        .chain(crate::agents_in_terminal::ROW_KEYS.iter().copied())
+        .chain(crate::agents_in_terminal::HOTKEY_IDS.iter().copied())
         .filter(|key| row_hidden(platform, key, &read))
         .collect()
 }

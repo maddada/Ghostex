@@ -354,8 +354,9 @@ pub(super) fn chat_settings() -> ChatSettings {
                 maximize: switch("chatComposerMaximize"),
                 // Regular offers no Switch to Terminal-based (CDXC:Experience 2026-12-03 in
                 // packages/settings-catalog/src/experience.rs).
-                switch_to_terminal_based:
-                    ghostex_settings_catalog::experience::offers_switch_to_terminal_based(object),
+                switch_to_terminal_based: ghostex_settings_catalog::agents_in_terminal::shown(
+                    object,
+                ),
             }
         }),
         offer_compact_before_sending: (!object.is_empty()).then(|| {
@@ -377,16 +378,12 @@ pub(super) fn chat_settings() -> ChatSettings {
                 .to_string()
         }),
         preferred_agent_interface: (!object.is_empty()).then(|| {
-            object
-                .get("preferredAgentInterface")
-                .and_then(Value::as_str)
+            ghostex_settings_catalog::agents_in_terminal::default_view(object)
                 .unwrap_or("chat")
                 .to_string()
         }),
         preferred_agent_interface_overrides: (!object.is_empty()).then(|| {
-            object
-                .get("preferredAgentInterfaceOverrides")
-                .and_then(Value::as_object)
+            ghostex_settings_catalog::agents_in_terminal::view_overrides(object)
                 .map(|map| {
                     map.iter()
                         .filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), s.to_string())))
@@ -395,15 +392,10 @@ pub(super) fn chat_settings() -> ChatSettings {
                 .unwrap_or_default()
         }),
         agent_session_mode: (!object.is_empty()).then(|| {
-            object
-                .get("agentSessionMode")
-                .and_then(Value::as_object)
-                .map(|map| {
-                    map.iter()
-                        .filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), s.to_string())))
-                        .collect()
-                })
-                .unwrap_or_default()
+            ghostex_settings_catalog::agents_in_terminal::session_modes(object)
+                .iter()
+                .filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), s.to_string())))
+                .collect()
         }),
         native_switch_dismissed_agents: (!object.is_empty()).then(|| {
             object

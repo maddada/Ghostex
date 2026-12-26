@@ -640,17 +640,10 @@ impl ThemeTab {
         if t.visible(panels::SCROLLBARS_KEY) {
             rows.push(self.scrollbars_row(t, cx));
         }
-        // Only the search shows this row here: say where the page is without one.
-        let note = (t.searching
-            && !self
-                .store
-                .read(cx)
-                .power_user_flags_shown(SettingsTabId::WindowLayout))
-        .then(|| "To see this page without searching, pick Advanced in Settings > Experience, which turns on Power User Flags.".into());
         settings_section(
             &p,
             t.section_title("windowFrame", "Window frame"),
-            note,
+            None,
             None,
             rows,
         )
@@ -1245,13 +1238,8 @@ impl Render for ThemeTab {
                 .unwrap_or_default();
             let searching = store.is_searching();
             // CDXC:Settings 2026-11-27: while browsing, the page body draws the rows that are not
-            // Power User Flags and the fold's pass the flags (`flags_visible`); a page whose flags
-            // are hidden leaves them out of both and of the search (store.rs `hidden_keys`).
-            let hidden = store.hidden_power_user_flags();
+            // Power User Flags and the fold's pass the flags (`flags_visible`).
             let visible: Rc<dyn Fn(&str) -> bool> = Rc::new(move |key: &str| {
-                if hidden.contains(&key) {
-                    return false;
-                }
                 if searching {
                     // A hit on a light-mode twin row ("Dimming in light mode") shows the row the
                     // page draws for it (CDXC:Theming 2026-12-03 in setups.rs).
@@ -1346,10 +1334,9 @@ impl Render for ThemeTab {
         // The Power User Flags of this page, in the fold at its bottom (CDXC:Settings 2026-11-27 in
         // search.rs). Only the sections that hold a flag are drawn again.
         if !t.searching {
-            let hidden = self.store.read(cx).hidden_power_user_flags();
             let flags = ThemeCx {
                 visible: Rc::new(move |key: &str| {
-                    !hidden.contains(&key) && ghostex_settings_catalog::is_power_user_flag(key)
+                    ghostex_settings_catalog::is_power_user_flag(key)
                 }),
                 flags_pass: true,
                 shown_above_fold: blocks

@@ -28,6 +28,7 @@ pub(crate) fn add_sidebar_hud_launch_defaults(
     let signed_out = crate::accounts::store::signed_out_providers(db);
     let mut installed: Vec<String> = Vec::new();
     if let Some(rows) = hud.get_mut("agents").and_then(Value::as_array_mut) {
+        crate::agents::terminal_only::drop_hidden_rows(rows, &merged_settings);
         for row in rows.iter_mut() {
             let missing = crate::agents::launcher_row_cli_missing(row, home_dir);
             let mut marked_signed_out = false;

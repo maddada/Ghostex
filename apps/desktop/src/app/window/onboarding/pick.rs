@@ -141,11 +141,17 @@ impl GpuiOnboardingWindow {
     }
 
     /// The More agents the list shows: an agent Ghostex has no way to install here only once the
-    /// agent check finds it installed (CDXC:Onboarding 2026-12-09 in model.rs).
+    /// agent check finds it installed (CDXC:Onboarding 2026-12-09 in model.rs), and one that only
+    /// runs in a terminal only for those who use agents there (terminal_step.rs).
     fn more_agents_shown(&self) -> Vec<&MoreAgent> {
+        let terminal_shown = self
+            .settings
+            .agents_in_terminal
+            .is_none_or(|answer| answer.shows_agents_in_terminal());
         self.more_agents
             .iter()
             .flatten()
+            .filter(|agent| terminal_shown || !agent.terminal_only)
             .filter(|agent| {
                 agent.can_install != Some(false)
                     || self

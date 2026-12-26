@@ -1076,13 +1076,6 @@ impl SettingsStore {
         }
         self.search_query = query;
         self.refresh_search();
-        // Only the search listed this page; without it the page is empty.
-        if !self.is_searching()
-            && self.active_tab == SettingsTabId::WindowLayout
-            && !self.window_layout_listed()
-        {
-            self.show_tab(SettingsTabId::Theme, true, cx);
-        }
         self.open_page_of_named_row(cx);
         self.notify_content(cx);
     }
@@ -1125,9 +1118,6 @@ impl SettingsStore {
             ghostex_settings_catalog::Platform::current(),
             |key| Some(self.string(key)),
         ));
-        // CDXC:Settings 2026-11-27: the Power User Flags of every page whose section is hidden
-        // (`power_user_flags_shown`) leave its rows and the search (search.rs `RowTier`).
-        hidden_keys.extend(self.hidden_power_user_flags());
         // CDXC:CefRuntime 2026-12-08: the rows that only matter with the built-in browser, while it
         // is uninstalled (tabs/general/web_runtime.rs `BUILT_IN_BROWSER_SETTING_KEYS`).
         if super::tabs::general::web_runtime::built_in_browser_removed() {
@@ -1509,8 +1499,6 @@ impl SettingsStore {
             let tab = self.page_history[index];
             let hidden = (tab == SettingsTabId::OsIntegration && !self.os_integration_visible())
                 || (tab == SettingsTabId::Connectors && !self.connectors_visible())
-                || (tab == SettingsTabId::WindowLayout
-                    && !self.power_user_flags_shown(SettingsTabId::WindowLayout))
                 || !self.built_in_extension_allows_page(tab);
             if tab != self.active_tab && !hidden {
                 self.page_history_index = index;
@@ -1672,49 +1660,14 @@ impl SettingsStore {
         }));
     }
 
-    /// Whether Experience is on Advanced, which shows every page's Power User Flags.
-    pub(crate) fn power_user_flags_on(&self) -> bool {
-        ghostex_settings_catalog::power_user_flags::level_is_advanced(&|key| self.value(key))
-    }
-
-    /// Whether page `tab` shows its Power User Flags section: on Experience > Advanced, or while
-    /// one of its flags this platform shows differs from its default (CDXC:Settings 2026-12-05 in
-    /// the settings catalog's power_user_flags.rs).
+    /// Whether page `tab` shows its Power User Flags section (the settings catalog's
+    /// power_user_flags.rs): it has a flag this platform shows.
     pub(crate) fn power_user_flags_shown(&self, tab: SettingsTabId) -> bool {
         ghostex_settings_catalog::power_user_flags::page_shown(
             tab.id(),
-            self.power_user_flags_on(),
             ghostex_settings_catalog::Platform::current(),
-            &|key| self.is_modified(key),
             &|key| Some(self.string(key)),
         )
-    }
-
-    /// The flags of the pages whose Power User Flags section is hidden, without the ones a running
-    /// search finds anyway (`power_user_flags::found_by_search`).
-    pub(crate) fn hidden_power_user_flags(&self) -> Vec<&'static str> {
-        let mut hidden = ghostex_settings_catalog::power_user_flags::hidden_keys(
-            self.power_user_flags_on(),
-            ghostex_settings_catalog::Platform::current(),
-            &|key| self.is_modified(key),
-            &|key| Some(self.string(key)),
-        );
-        if self.is_searching() {
-            hidden.retain(|key| !ghostex_settings_catalog::power_user_flags::found_by_search(key));
-        }
-        hidden
-    }
-
-    /// Whether the rail lists Window & Layout: while it shows its Power User Flags, or while a
-    /// search finds one of its rows (rail.rs has the DECISION).
-    pub(crate) fn window_layout_listed(&self) -> bool {
-        self.power_user_flags_shown(SettingsTabId::WindowLayout)
-            || (self.is_searching()
-                && ghostex_settings_catalog::power_user_flags::keys_of(
-                    SettingsTabId::WindowLayout.id(),
-                )
-                .iter()
-                .any(|key| self.general_search.setting_visible("windowLayout", key)))
     }
 
     /// Whether page `tab`'s Advanced fold (a General page's, Autopilot's or Cloud Boxes') is open.

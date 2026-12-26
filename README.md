@@ -88,11 +88,11 @@ The recommended choice is marked, and every question opens with the details behi
 
 Projects, coordinators and their threads in one list. Boosts ask the agent to answer with a page, a chart, a form or a browser run.
 
-![Theme settings with a live preview and artwork, and Experience settings with Chill, Regular and Advanced](media/readme/gx-readme-phones-5.png)
+![Theme settings with a live preview and artwork](media/readme/gx-readme-phones-5.png)
 
 **Make it yours.**
 
-Themes, artwork, and how much each screen shows: Chill, Regular or Advanced.
+Themes and artwork.
 
 **Also in the box:** an on-demand VS Code editor · remote computers over Easy Connect or SSH · Claude and Codex usage with account switching · worktrees, splits and spaces · automations (scheduled prompts) with menu bar and sound notifications · optional extensions such as the Beads board.
 

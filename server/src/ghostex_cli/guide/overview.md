@@ -33,7 +33,7 @@ Run `ghostex guide <chapter>` for the installed chapters:
 - **Work area & Views**: Session grid on the left (each pane shows a chat or terminal) and a project-scoped **View panel** on the right (`Cmd+Option+B`) holding **Changes**, **Files**, **Browser**, **Issues**, **Terminal**, **GitHub/Linear/Jira/Storybook**, plus opt-in **VS Code**, **Beads**, and **Automate** views (**Settings > Extensions**). Drag the divider, expand over sessions (`Cmd+Ctrl+E`), or pop views/sessions out into their own windows.
 - **Search / Quick Access** (`Cmd+K` / `Ctrl+K`): Finds chats and message text, projects, files, Inbox items, commands, settings, and saved prompts (`Cmd+P` Chats, `Cmd+Shift+P` Commands, `Cmd+O` Files).
 - **Settings** (`Cmd+,`): Standalone window with an icon rail and unified search across all pages:
-  - Top standalone pages: **Updates** (with pending count), **Experience** (Chill / Regular / Advanced + Language).
+  - Top standalone pages: **Updates** (with pending count), **General** (Language, and how often you use agents in the terminal).
   - **Interface**: Themes, Text & Fonts, Size & Zoom, Window & Layout, Sidebar, Sessions, **Broadcast Mode** (hides secrets/emails/IPs while streaming or recording).
   - **Working**: Chat, Chat Box, Chat Transcript, Boosts, Terminal, Files & Links, Browser, Browser Profiles, Projects.
   - **Input**: Hotkeys, Dictation (Hex 3 / Hey Ghostex), Voice Agent.

@@ -9,15 +9,12 @@ How to use this file:
 - Rows marked `not agent-writable`, `structured value`, or `Settings UI row` must be changed by the user in Settings. Open the right page with `ghostex settings open <key>`.
 - The desktop app must be running for `set`; it applies the change exactly like a save in the Settings modal.
 
-## Experience (tab `experience`)
+## General (tab `experience`)
 
-### Experience
+### General
 
 - **Language** `language` (one of en | id | ru | zh-CN | ja | fr | de | pt-BR | es | pl | tr; default en): The language of Ghostex's own menus and settings. Chats and what agents write stay as they are. Default: English. Option labels: en = English, id = Bahasa Indonesia, ru = Русский, zh-CN = 简体中文, ja = 日本語, fr = Français, de = Deutsch, pt-BR = Português (Brasil), es = Español, pl = Polski, tr = Türkçe.
-- **Experience** `experiencePreset` (Settings UI row without a settings key; use `ghostex settings open`): Pick how much the chat box, chat, sidebar and Settings show. Chill: minimal chat box, one-line status while agents work, and a clean sidebar with names only. Regular: Maximize in the chat box, live tool calls, and full sidebar icons without extra clutter. Advanced: everything in Regular, plus last-active times on sessions and all Power User Flags in Settings. Click a card to preview before applying. Each area below follows it; change one and it says Custom.
-- **Chat box** `experienceChatBox` (Settings UI row without a settings key; use `ghostex settings open`): Chill: the field, the model, the effort, •••, the mic and Send. Regular adds Maximize chat box; the terminal is in •••. Advanced adds the terminal button and the context ring.
-- **Chat** `experienceChat` (Settings UI row without a settings key; use `ghostex settings open`): Chill: Quiet View keeps the running turn as one line with its time and names only reports. Regular and Advanced: Quiet View with the last turn open.
-- **Sessions list** `experienceSessionsList` (Settings UI row without a settings key; use `ghostex settings open`): Chill is the Sidebar's Minimal preset (no project icons, times or git numbers), Regular its Recommended, Advanced its Detailed (with last-active times).
+- **How often do you use agents in the terminal?** `agentsInTerminal` (one of rarely | sometimes | daily; default (empty)): Daily shows everything about agents that run in a terminal: Copilot, Amp and others that only run there, Switch to Terminal-based, and their settings. Rarely and Sometimes hide it, and idle chats that run in a terminal become native chats. Terminals themselves always stay. Option labels: rarely = Rarely, sometimes = Sometimes, daily = Daily.
 ## Chat (tab `chat`)
 
 ### Chat
@@ -72,7 +69,7 @@ How to use this file:
 - **New chats open in** `sessionChatDetailedView` (boolean, default false): Normal view, or Detailed view: Quiet View with every line open, so all the work between replies shows. More actions > View in a chat picks Summary, Normal or Detailed for that chat.
 - **Other chats open in Quiet View** `chatQuietViewChats` (boolean, default true): Every other chat opens in Quiet View too: the work between two replies folds into one line you can click open. A chat's own choice in More actions > View comes first.
 - **Expand the last turn in Quiet View** `chatQuietViewExpandLast` (boolean, default true): Show the work after the newest reply, or the turn that is running, open instead of as one line. It folds once a newer reply comes.
-- **Calm Quiet View** `chatQuietViewCalm` (boolean, default false) [power user flag]: Keep the turn that is running as one line that counts its time (Working · 1m 12s), and have each line name only its reports; open a line to see the tool calls and messages sent inside it. Experience's Chill turns it on.
+- **Calm Quiet View** `chatQuietViewCalm` (boolean, default false) [power user flag]: Keep the turn that is running as one line that counts its time (Working · 1m 12s), and have each line name only its reports; open a line to see the tool calls and messages sent inside it.
 - **Varied thinking words** `chatVariedWorkingWords` (boolean, default false) [power user flag]: While the agent works, show a different playful word each turn (Pondering, Brewing and the like) instead of Thinking.
 - **Copy on select** `chatCopyOnSelect` (boolean, default false) [power user flag]: Selecting text in a chat message copies it to the clipboard, as Copy on select does in the terminal. The chat box is not affected.
 - **Type to reply** `chatTypeToReply` (boolean, default true) [power user flag]: With text selected in a chat message, start typing to open the Reply box with what you type in it, without clicking Reply first.

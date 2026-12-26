@@ -1,7 +1,7 @@
 //! The General pages' search rows (layout.rs), one function per section.
 mod browser;
 mod chat;
-mod experience;
+mod first_page;
 mod sidebar;
 mod system;
 mod terminal;
@@ -13,7 +13,7 @@ use crate::Platform;
 
 pub fn sections(platform: Platform) -> Vec<Section> {
     vec![
-        experience::experience(),
+        first_page::general(),
         tools::file_opening(),
         tools::grok_web(),
         browser::agents(),

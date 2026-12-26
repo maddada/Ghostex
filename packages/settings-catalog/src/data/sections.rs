@@ -55,7 +55,7 @@ use crate::json::J;
 /// rows that moved onto them (general/theme.rs) and the active pane outline left this list too.
 /// CDXC:Settings 2026-11-27 DECISION:
 /// A page's Power User Flags (`crate::power_user_flags`, the rows the user picked) fold at its
-/// bottom, only on Experience > Advanced; the rows of this list the user did not pick show with
+/// bottom; the rows of this list the user did not pick show with
 /// their page's other rows. What is left here keeps its page's Advanced fold, which always shows
 /// (Autopilot's Supervisor section marks its own rows, pages/autopilot.rs).
 /// CDXC:Coordinators 2026-12-04 DECISION:
@@ -360,16 +360,7 @@ pub const HOTKEY_SETTINGS_SECTIONS: J = J::Arr(&[
 ]);
 
 pub const MAIN_SETTINGS_SCROLL_TARGET_SETTING_KEYS: &[(&str, &[&str])] = &[
-    (
-        "experience",
-        &[
-            "language",
-            "experiencePreset",
-            "experienceChatBox",
-            "experienceChat",
-            "experienceSessionsList",
-        ],
-    ),
+    ("experience", &["language", "agentsInTerminal"]),
     ("agents", &["agentAcceptAllEnabled"]),
     (
         "appearance",
@@ -931,16 +922,7 @@ pub const MAIN_SETTINGS_SCROLL_TARGET_SETTING_KEYS: &[(&str, &[&str])] = &[
 ];
 
 pub const MAIN_SETTINGS_SECTION_SETTING_KEYS: &[(&str, &[&str])] = &[
-    (
-        "experience",
-        &[
-            "language",
-            "experiencePreset",
-            "experienceChatBox",
-            "experienceChat",
-            "experienceSessionsList",
-        ],
-    ),
+    ("experience", &["language", "agentsInTerminal"]),
     ("agents", &["agentAcceptAllEnabled"]),
     (
         "appearance",

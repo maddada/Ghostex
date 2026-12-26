@@ -19,7 +19,7 @@ pub const SETTINGS_SCHEMA_VERSION_KEY: &str = "settingsSchemaVersion";
 
 /// Current startup settings migration schema version. Bump this whenever a new one-time startup
 /// migration is added in `main.rs`.
-pub const CURRENT_SETTINGS_SCHEMA_VERSION: u64 = 2;
+pub const CURRENT_SETTINGS_SCHEMA_VERSION: u64 = 3;
 
 /// Runs `run_migrations` only when the settings file is absent or its `settingsSchemaVersion` is
 /// older than [`CURRENT_SETTINGS_SCHEMA_VERSION`].
@@ -104,7 +104,7 @@ fn all_startup_migration_markers_present() -> bool {
         paths.theme_setups_split_marker_file(),
         paths.native_mode_fresh_default_marker_file(),
         paths.heavy_views_default_marker_file(),
-        paths.experience_level_restore_marker_file(),
+        paths.agents_in_terminal_default_marker_file(),
         paths.cloud_boxes_default_marker_file(),
         paths.delayed_actions_default_marker_file(),
         paths.session_tags_default_marker_file(),

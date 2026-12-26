@@ -3,7 +3,7 @@
 Compact companion to `ghostex guide settings` (generated), `ghostex guide hotkeys` (generated), and `ghostex guide connectors`. For exhaustive CLI flags run `ghostex <command> --help`; for all settings keys run `ghostex settings list`.
 
 - **Turning features on/off**: Many optional features and views live in **Settings > Extensions** and are off by default. Turn them on there or with `ghostex features on <name>` (asks the user to approve) / `ghostex features off <name>` (immediate).
-- **Power User Flags**: Less-common rows live in **Power User Flags** at the bottom of a Settings page and appear only when **Settings > Experience** is **Advanced** (or when changed/searched).
+- **Power User Flags**: Less-common rows live in **Power User Flags** at the bottom of a Settings page in a closed fold; Settings search finds them too.
 - **Settings writes**: `ghostex settings set <key> <value>` saves through the running desktop app (or directly via `gxserver` on headless computers).
 - **Menus & hotkeys**: Right-click and `⋯` menus show single-letter mnemonics on the right (`S` Snooze, `D` Dismiss, `A` Approve, `R` Rename, `C` Copy); they never skip confirmations. Hotkeys render side-by-side without `+`.
 
@@ -77,7 +77,7 @@ Manages projects, workspaces, Spaces, connected computers, session groups, and s
 
 Dedicated command-terminal pane docked below the workspace (or on the right), separate from agent sessions and the side-panel Terminal view.
 
-- **Open / enable**: Always on. Toggle with `Cmd+J` (Mac), `F12`, `Shift+Esc`, or the header button. Change dock side in **Settings > Window & Layout > Panels > Commands pane side** (requires Experience: Advanced).
+- **Open / enable**: Always on. Toggle with `Cmd+J` (Mac), `F12`, `Shift+Esc`, or the header button. Change dock side in **Settings > Window & Layout > Panels > Commands pane side**.
 - **Key capabilities**: Auto-minimizes after 1 min idle by default (configurable in **Settings > Terminal > Power User Flags**); lock icon (**Keep open**) pauses auto-minimize per project; middle-click closes a tab (or all tabs on empty bar space).
 - **CLI & settings**: `ghostex run-in-terminal --project-id <id> -- <cmd>`, `ghostex terminal`. Settings: `commandsPanelAutoMinimize`, `commandsPanelAutoMinimizeDelaySeconds`, `commandsPanelSide`, `commandsPanelDefaultHeightPx`.
 - **Gotchas**: Independent from the side-panel **Terminal** view—tabs are not shared between them.
@@ -158,7 +158,7 @@ Configures built-in, custom, and ACP agents, Native vs. Terminal-based mode, CLI
   - **Supported agents**: Claude Code, Codex, Grok Build, OpenCode (v2 only), Pi, OMP, Antigravity, Hermes, Kiro CLI, Muse Code, fx, ZCode, Freebuff, DeepSeek Harness, Empryo, Neon Hub, plus Custom agents and **Any ACP agent** (`ghostex acp-agents add`). (Cursor CLI and Gemini CLI are retired.)
   - **Hermes's model**: New Hermes chats start on the model in Hermes's own settings (`model.default` in its `config.yaml`), unless a default is set for it in Ghostex (`agentDefaultModels`). Switching the model in one chat changes that chat only.
   - **Neon Hub**: OpenCode on Neon's AI Gateway (neon.com), with its own default model (Kimi K3); off by default (**Settings > Agents > More agents**). First set the gateway up in OpenCode 2 (https://neon.com/guides/opencode-neon-ai-gateway): the token goes in OpenCode's settings, the address in `opencode service set env NEON_AI_GATEWAY_BASE_URL <address>`. Variables set that way reach every Native OpenCode chat. Not the same as Gemini 4 Neon, Antigravity's model.
-  - **Native vs. Terminal-based (`agentSessionMode`)**: Native is default for new installs on supported agents (needs no resume hooks, supports in-chat permission modes and Rewind on Claude/Codex). Switch via `•••` menu (hidden when Experience is Regular). Native Claude checks ask rules and blocks catastrophic `rm -rf`; Native Codex enforces `.codex/config.toml` sandboxes and Ghostex secret folders.
+  - **Native vs. Terminal-based (`agentSessionMode`)**: Native is default for new installs on supported agents (needs no resume hooks, supports in-chat permission modes and Rewind on Claude/Codex). Switch via `•••` menu (only when **Settings > General > How often do you use agents in the terminal?** is **Daily**). Native Claude checks ask rules and blocks catastrophic `rm -rf`; Native Codex enforces `.codex/config.toml` sandboxes and Ghostex secret folders.
   - **CLI install/update & hooks**: Uses official installers (or `mise` if already mise-managed). Claude, Codex, and OpenCode need no hooks (native files read directly); other agents use `ghostex agent-hooks`.
   - **Actions**: Per-project and Global saved terminal commands or browser URLs (Start button + hotkeys Start Action 1–5).
   - **Agents Hub & Agent Sync**: Unified view of instructions (`AGENTS.md`, `CLAUDE.md`, `~/.agents/main.md`), skills (`skills.sh`, GitHub), hooks, subagents, and MCP/Connectors. **Sharing between agents** (`ghostex agent-sync`) symlinks `~/.agents` across agents safely (backs up conflicts to `~/.local/state/ghostex/agent-sync-backups/`).
@@ -670,22 +670,22 @@ Ghostex keeps the previous version on self-updates so **Settings > Updates > Go 
 
 ---
 
-## Experience (Settings > Experience: Chill, Regular, Advanced)
+## Agents in the terminal (Settings > General)
 
-Presets (**Chill**, **Regular** default, **Advanced**, or **Custom** per area) controlling how much detail the chat box, chat transcript, sessions list, and Settings show—with a live interactive preview on desktop.
+**How often do you use agents in the terminal?** decides whether Ghostex shows agents that run in a terminal. The first setup asks it once, before the agents.
 
-- **Open / enable**: **Settings > Experience** (`ghostex settings open --tab experience`; independent on desktop and phone).
-- **Key capabilities**: **Chill** = minimal chat box, one-line working status, clean names-only sidebar. **Regular** = balanced default with live tool calls and full sidebar icons. **Advanced** = adds last-active times, phone context ring, and reveals all **Power User Flags** across Settings pages.
-- **CLI & settings**: `experienceLevel`, `chatComposerTerminalButton`, `chatComposerContextRing`, `chatComposerMaximize`, `chatQuietViewCalm`.
-- **Gotchas**: While the whole app is on **Regular**, Native chats hide **Switch to Terminal-based** (Chill, Advanced, and Custom show it). Power User Flags modified from defaults stay visible even if you switch back to Chill/Regular.
+- **Open / enable**: **Settings > General** (`ghostex settings open --tab experience`).
+- **Key capabilities**: **Daily** shows everything about them: the agents that only run in a terminal (Copilot, Droid, Amp, Rovo Dev, CodeBuddy, Qoder, Kimi, OpenClaude, Command Code, Devin, Mastra, ZCode, Freebuff, Empryo, DeepSeek Harness), **Switch to Terminal-based** in a chat, and their settings. **Rarely** and **Sometimes** hide all of that and every chat is a native chat; we recommend chat, because Coordinators, the Inbox and Live pages work much better there. New chats start as chats with every answer.
+- **CLI & settings**: `agentsInTerminal` (`rarely`, `sometimes`, `daily`).
+- **Gotchas**: Terminals themselves always stay: New Terminal, the Commands panel, the Terminal view, Actions and Run in terminal. Someone who updated and had no agent in a terminal was set to Rarely, with a notice at the bottom of the sidebar. The levels Chill, Regular and Advanced are gone; what they set are ordinary settings now, and everyone keeps the values they had.
 
 ---
 
-## Language (Settings > Experience > Language)
+## Language (Settings > General > Language)
 
 Translates Ghostex's UI into 11 languages: English (`en`, built in), Indonesian (`id`), Russian (`ru`), Simplified Chinese (`zh-CN`), Japanese (`ja`), French (`fr`), German (`de`), Brazilian Portuguese (`pt-BR`), Spanish (`es`), Polish (`pl`), and Turkish (`tr`).
 
-- **Open / enable**: **Settings > Experience > Language** (phone: **Settings > This phone > Experience > Language**). Downloads ~150–200 KB signed language pack on demand.
+- **Open / enable**: **Settings > General > Language** (phone: **Settings > This phone > Experience > Language**). Downloads ~150–200 KB signed language pack on demand.
 - **CLI & settings**: `ghostex settings set language <code>`.
 - **Gotchas**: Chats, agent replies, and project/file names are never translated; Settings search still matches English terms. Behind a proxy, set **Download proxy** in **Settings > Updates** (and `ghostex server restart` if you changed `HTTPS_PROXY`/`NO_PROXY`).
 
@@ -695,7 +695,7 @@ Translates Ghostex's UI into 11 languages: English (`en`, built in), Indonesian 
 
 Themes, dual Dark/Light setups, artwork, window transparency, animated backgrounds, fonts, zoom/scaling, Broadcast Mode, power/sleep, windowless web views, and Debugging.
 
-- **Open / enable**: **Settings > Interface** group: **Themes** (`--tab theme`), **Text & Fonts** (`--tab textFonts`), **Size & Zoom** (`--tab sizeZoom`), **Window & Layout** (`--tab windowLayout`, Advanced), **Sidebar**, **Sessions**, and **Broadcast Mode** (`--tab broadcastMode`). Also **Settings > Power & Sleep**, **Settings > About** (Reset all settings to defaults), and **Settings > Extensions > Debugging** (`--tab debugging`).
+- **Open / enable**: **Settings > Interface** group: **Themes** (`--tab theme`), **Text & Fonts** (`--tab textFonts`), **Size & Zoom** (`--tab sizeZoom`), **Window & Layout** (`--tab windowLayout`), **Sidebar**, **Sessions**, and **Broadcast Mode** (`--tab broadcastMode`). Also **Settings > Power & Sleep**, **Settings > About** (Reset all settings to defaults), and **Settings > Extensions > Debugging** (`--tab debugging`).
 - **Key capabilities**:
   - **Dual Dark/Light setups & Themes**: Separate Dark and Light setups (**Ghostex uses**: Dark / Light / Auto). Built-in **Default**, 8 Dark Art themes, 4 Light Art themes, 4 Agent-made looks, **Community themes** (Catppuccin, Tokyo Night, Solarized, Nord… loaded from GitHub; share yours via **Submit to Community themes…**), **Your themes** (synced via `savedThemes`), **Floating Editor** for live tweaking, and **Design a theme** with Ghostex AI (`ghostex chief design-theme`).
   - **Artwork, Transparency & Fine-tune colours**: Per-setup Artwork (None, theme art, **Your image…**, **Animated** shaders or Your video) with Picture/ASCII/Dither styles, Dimming, and Blur. Window glass transparency (Fully transparent or Wallpaper) pauses while artwork is shown. **Fine-tune colours** (Power User Flag) customizes borders, text, accent, bubbles, and status colors with readability warnings; any agent can restyle via `ghostex theme` with 20-step undo/redo.
