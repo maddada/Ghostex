@@ -197,7 +197,9 @@ pub fn extension_place(owner: &str) -> Option<&'static ExtensionPlace> {
 /// Where rail item or panel `key` is now, for the line beside its Open button.
 pub fn rail_place_line(settings: &Map<String, Value>, key: &str) -> &'static str {
     let layout = rail_layout(settings);
-    if !layout.contains(key) {
+    if crate::sidebar_rail_off::rail_is_off(settings, key) {
+        "Hidden from the rail. Its ⋯ menu has it under Turned off."
+    } else if !layout.contains(key) {
         "Also in the rail's ⋯ menu."
     } else if rail_kept(settings, &layout).contains(key) {
         "Also on the left rail."

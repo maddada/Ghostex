@@ -331,7 +331,9 @@ impl GhostexGpuiApp {
                     if matches!(key, "agentsHub" | "allAutomations") {
                         return false;
                     }
-                    !self.sidebar_rail_item_state(key, cx).available
+                    // Turned off from ⋯, it does not come back in this menu.
+                    !crate::app::sidebar_rail::rail_item_off(key)
+                        && !self.sidebar_rail_item_state(key, cx).available
                 })
             };
             rows.retain(not_on_rail);

@@ -584,30 +584,6 @@ impl GhostexGpuiApp {
                             commit_lines(added, removed, 12.0 * scale, compact_count)
                         }))
                         .when(tick_before_key, |row| row.child(tick()))
-                        // Its x (turn_off.rs), in one column down the menu: a row with nothing
-                        // right of it keeps the pin's place empty.
-                        .when(item.get("turnOff").is_some(), |row| {
-                            row.group(MENU_ROW_GROUP)
-                                .child(self.native_sidebar_menu_turn_off_button(
-                                    (panel_index, item_index),
-                                    item,
-                                    selected || row_menu_open,
-                                    panel.turn_off_is_armed(item),
-                                    MENU_ROW_GROUP,
-                                    foreground,
-                                    hover,
-                                    scale,
-                                    cx,
-                                ))
-                                .when(!has_key && !hover_pin && !row_menu, |row| {
-                                    row.child(div().flex_none().w(px(14.0 * scale)))
-                                })
-                                .on_hover(cx.listener(move |app, hovered: &bool, _, cx| {
-                                    if !*hovered {
-                                        app.disarm_native_sidebar_menu_row(panel_index, None, cx);
-                                    }
-                                }))
-                        })
                         .children(key_cell)
                         // A row's (i) (Remove Active projects' way back): its note as a
                         // tooltip on the icon alone, never a second line under the label.
@@ -724,6 +700,30 @@ impl GhostexGpuiApp {
                                     );
                                 }),
                             )
+                        })
+                        // Its x (turn_off.rs), in one column down the menu: a row without a
+                        // pin keeps the pin's place empty.
+                        .when(item.get("turnOff").is_some(), |row| {
+                            row.group(MENU_ROW_GROUP)
+                                .child(self.native_sidebar_menu_turn_off_button(
+                                    (panel_index, item_index),
+                                    item,
+                                    selected || row_menu_open,
+                                    panel.turn_off_is_armed(item),
+                                    MENU_ROW_GROUP,
+                                    foreground,
+                                    hover,
+                                    scale,
+                                    cx,
+                                ))
+                                .when(!hover_pin, |row| {
+                                    row.child(div().flex_none().w(px(14.0 * scale)))
+                                })
+                                .on_hover(cx.listener(move |app, hovered: &bool, _, cx| {
+                                    if !*hovered {
+                                        app.disarm_native_sidebar_menu_row(panel_index, None, cx);
+                                    }
+                                }))
                         })
                         .when_some(item.get("secondary"), |row, secondary| {
                             let label = menu_text(secondary["label"].as_str().unwrap_or_default());
@@ -893,6 +893,7 @@ impl GhostexGpuiApp {
                                     row,
                                     (panel_index, item_index),
                                     hint,
+                                    px(0.0),
                                     cx,
                                 )
                             },

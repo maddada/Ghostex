@@ -59,7 +59,8 @@ impl GhostexGpuiApp {
                 cx.stop_propagation();
                 app.press_native_sidebar_menu_turn_off(panel_index, item_index, false, window, cx);
             }));
-        self.native_sidebar_menu_row_hint(button, at, hint, cx)
+        // Past the pin and the row's and panel's padding, so the hint covers neither.
+        self.native_sidebar_menu_row_hint(button, at, hint, px(38.0 * scale), cx)
     }
 
     /// A press on the row's x. `keyboard`: Delete, which only ever turns it red; Enter answers.
