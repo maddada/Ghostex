@@ -140,6 +140,9 @@ pub struct CatchUpState {
     pub beside_panel: bool,
     /// What came in while it was open and was not on screen yet.
     pub fresh: Vec<String>,
+    /// The end of the list went back up for those: only they come from here on, so what was passed
+    /// over above does not come along with them. A row opened, or Start from the top, ends it.
+    pub back: bool,
     /// The card on screen, as the last document drew it.
     pub on: Option<String>,
     /// That card was answered here, in a way the run does not hold (a page's own Submit).
@@ -392,7 +395,11 @@ fn now<'a>(
     };
     for (place, id) in order.into_iter().enumerate() {
         // Only the card the reader is on can be one whose page was retired under them.
-        let may_be_gone = place >= from && now.current.is_none();
+        let may_be_gone = place >= from
+            && now.current.is_none()
+            && (!run.back
+                || run.at.as_deref() == Some(id)
+                || run.fresh.iter().any(|new| new == id));
         let stays = |page: bool| {
             is_retired(id)
                 || (run.on.as_deref() == Some(id) && !run.acted && (!page || run.hears_pages))
@@ -602,8 +609,8 @@ pub fn value(
     let here = (now.left.iter()).position(|id| Some(*id) == now.current);
     out["toCome"] = json!((now.left.iter().enumerate())
         .filter(|(place, id)| match here {
-            Some(here) =>
-                *place > here || (*place < here && run.fresh.iter().any(|new| new == *id)),
+            Some(here) if *place > here && !run.back => true,
+            Some(here) => *place != here && run.fresh.iter().any(|new| new == *id),
             None => false,
         })
         .count());
@@ -1225,7 +1232,11 @@ pub fn handle(
                 ..CatchUpState::default()
             };
         }
-        "top" => state.extras.panels.inbox_catch_up.at = None,
+        "top" => {
+            let run = &mut state.extras.panels.inbox_catch_up;
+            run.at = None;
+            run.back = false;
+        }
         "showRead" => {
             let run = &mut state.extras.panels.inbox_catch_up;
             run.show_read = !run.show_read;
@@ -1372,6 +1383,7 @@ pub fn handle(
                 return Vec::new();
             }
             run.at = Some(id);
+            run.back = false;
         }
         // Snooze or Dismiss from the card's bar: noted so the list says so (not "answered"),
         // then the row's own command runs as it would from the Inbox, once its Undo ran out.

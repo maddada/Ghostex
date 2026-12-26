@@ -29,13 +29,14 @@ pub(crate) fn take_in(state: &mut ChatState, dock: &Value) -> bool {
     let statuses = dock["statuses"]["rows"].as_array().unwrap_or(&none);
     let retired = retired_ids(state);
     let run = &mut state.extras.panels.inbox_catch_up;
+    let back = run.back;
     // Before anything joins: the new ones would stand above a card that is still at the top.
     note_card(run, rows, statuses, &retired);
-    if !join(run, rows, statuses) {
-        return false;
+    let joined = join(run, rows, statuses);
+    if joined {
+        note_card(run, rows, statuses, &retired);
     }
-    note_card(run, rows, statuses, &retired);
-    true
+    joined || run.back != back
 }
 
 /// Holds the run at the card on screen, which is not new any more.
@@ -49,6 +50,11 @@ fn note_card(
         .current
         .map(str::to_string);
     if let Some(current) = &current {
+        let order = super::in_order(run, statuses);
+        let place = |id: &str| order.iter().position(|known| *known == id);
+        let went_up = run.fresh.contains(current)
+            && (run.at.as_deref()).is_some_and(|at| place(current) < place(at));
+        run.back |= went_up;
         run.fresh.retain(|id| id != current);
         run.at = Some(current.clone());
     }
