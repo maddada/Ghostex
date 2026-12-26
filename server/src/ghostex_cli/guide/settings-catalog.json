@@ -11835,7 +11835,7 @@
     {
       "key": "coordinatorAwayAfter",
       "title": "I'm away after",
-      "subtitle": "How long without mouse or keyboard input counts as away, 15 minutes unless you change it. A locked or sleeping screen counts at once.",
+      "subtitle": "How long without mouse or keyboard input counts as away, 15 minutes unless you change it. After less than a minute of use, 2 minutes are enough. A locked or sleeping screen counts at once.",
       "tab": "coordinators",
       "tabTitle": "Coordinators",
       "section": "computers",

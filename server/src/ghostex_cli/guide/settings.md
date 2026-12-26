@@ -525,7 +525,7 @@ How to use this file:
 ### Where threads run
 
 - **When agents may start work on each computer** `coordinatorComputers` (Settings UI row without a settings key; use `ghostex settings open`): Always, Only when I'm away or Never, for this computer and every connected one whose agents are shared. While you use a computer set to Only when I'm away, only reading and writing may start there, and work already running slows down.
-- **I'm away after** `coordinatorAwayAfter` (Settings UI row without a settings key; use `ghostex settings open`): How long without mouse or keyboard input counts as away, 15 minutes unless you change it. A locked or sleeping screen counts at once.
+- **I'm away after** `coordinatorAwayAfter` (Settings UI row without a settings key; use `ghostex settings open`): How long without mouse or keyboard input counts as away, 15 minutes unless you change it. After less than a minute of use, 2 minutes are enough. A locked or sleeping screen counts at once.
 - **Keep memory free** `coordinatorKeepMemoryFree` (Settings UI row without a settings key; use `ghostex settings open`): No thread starts on a computer with less memory than this left.
 - **Keep storage free** `coordinatorKeepStorageFree` (Settings UI row without a settings key; use `ghostex settings open`): No thread starts on a computer with less storage than this left.
 - **Accounts threads may use** `coordinatorAccounts` (Settings UI row without a settings key; use `ghostex settings open`): Set on each account in Settings > Accounts.

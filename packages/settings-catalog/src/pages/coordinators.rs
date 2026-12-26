@@ -51,7 +51,7 @@ fn computers() -> Section {
         "Where threads run",
         vec![
             row("coordinatorComputers", "When agents may start work on each computer", "Always, Only when I'm away or Never, for this computer and every connected one whose agents are shared. While you use a computer set to Only when I'm away, only reading and writing may start there, and work already running slows down."),
-            row("coordinatorAwayAfter", "I'm away after", "How long without mouse or keyboard input counts as away, 15 minutes unless you change it. A locked or sleeping screen counts at once."),
+            row("coordinatorAwayAfter", "I'm away after", "How long without mouse or keyboard input counts as away, 15 minutes unless you change it. After less than a minute of use, 2 minutes are enough. A locked or sleeping screen counts at once."),
             row("coordinatorKeepMemoryFree", "Keep memory free", "No thread starts on a computer with less memory than this left."),
             row("coordinatorKeepStorageFree", "Keep storage free", "No thread starts on a computer with less storage than this left."),
             row("coordinatorAccounts", "Accounts threads may use", "Set on each account in Settings > Accounts."),
