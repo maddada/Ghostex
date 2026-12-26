@@ -17,7 +17,7 @@ Several agents and the user work in this folder at the same time. Files changing
 - After you verify a surgical fix, tell the user it should be committed promptly (or commit it when they ask), so other agents can't wipe it.
 - Never switch this folder to another branch: it stays on `main` unless the user explicitly asks. Work on another branch goes in a git worktree of its own (user decision 2026-12-24; `cargo xtask setup-worktree` once in it).
 - A stale git lock: delete it and continue without asking.
-- Never run `git submodule deinit` inside a worktree: worktrees share `.git/config`, so it unregisters the main checkout's submodules too.
+- Never run `git submodule deinit` inside a worktree: worktrees share `.git/config`, so it unregisters the main checkout's submodules too. Any `cargo xtask` command also gives a worktree git hooks that move its libraries (`.dependencies`, `apps/mobile/app`) to their pins after a merge and keep an older pin out of a commit; a library with work of its own is only named. A pull request that takes one back fails its checks unless the description says `Older on purpose: <path>`.
 
 ### Destructive git/file operations
 
@@ -50,7 +50,7 @@ Read `ai/testing.md` before you start a test server, open a window, drive a page
 **Never break the phone apps people already have** (user decision 2026-11-10, "let's please not break the app for users"). Read `ai/phone-apps.md` before you change the phone app or a gxserver or desktop API a phone calls.
 
 - iPhone and Android apps at 11.2.1 and later must keep connecting and working. Add new behaviour beside the old paths: new fields optional; old endpoints, messages and handshakes still answered. Never refuse an older phone; when a fix needs a newer phone, older ones keep today's behaviour. Check against the phone code that release shipped, and say in your report how you proved it.
-- JavaScript-only phone fixes ship over the air (`bun run release:ota`) and must run on the native code already installed. Native changes (Swift, Kotlin, native modules, the Tailcat bridge, dependencies, plugins, native parts of `app.json`) block every later update to installed phones, so they wait on a pushed branch, not `main`, until the next app build is planned. Before landing phone work, check that `node apps/mobile/app/scripts/ota-runtime-version.js ios` and `… android` still print the runtimes at the top of `ai/phone-apps.md`; a release that changes them updates that table.
+- JavaScript-only phone fixes ship over the air (`bun run release:ota`) and must run on the native code already installed. Native changes (Swift, Kotlin, native modules, the Tailcat bridge, dependencies, plugins, native parts of `app.json`) block every later update to installed phones, so they wait on a pushed branch, not `main`, until the next app build is planned. Before landing phone work, check that `node apps/mobile/app/scripts/ota-runtime-version.js ios` and `… android` still print the runtimes at the top of `ai/phone-apps.md`, and that `bunx tsc --noEmit` and `bun test` pass in the phone checkout with its `main` merged in (no check runs on a phone pull request); a release that changes them updates that table.
 
 ### Database changes stay safe to go back from
 

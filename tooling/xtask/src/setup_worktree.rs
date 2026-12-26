@@ -22,7 +22,9 @@ const USAGE: &str = "Usage: cargo xtask setup-worktree [--with <submodule path>]
 Prepares this worktree for `cargo xtask start`, `web-build` and `test-server`:
   - checks out the build submodules (zed, gpui-component, cef-rs, zmx) at their pins, fetched from
     the main checkout's copies when they have the pinned commit, else from GitHub (shallow); the
-    main checkout's .git/config is never written
+    main checkout's submodule settings are never written. A library already here moves to its pin
+    unless it has work of its own
+  - keeps those libraries at their pins after every merge (git hooks in this worktree only)
   - reuses the main checkout's CEF download (apps/desktop/build/cef-cache) and Ghostty's Zig
     package cache, so no build downloads them again
   - macOS: copies the main checkout's built GhosttyKit.xcframework (a copy-on-write clone), which
@@ -60,6 +62,8 @@ pub fn run(args: &[String]) -> Res<i32> {
         None => println!("This is the main checkout; nothing to borrow from."),
     }
 
+    // An already checked-out library follows its pin here; the loop below checks out the missing ones.
+    crate::library_hooks::follow_pins();
     let names = submodule_names()?;
     for path in BUILD_SUBMODULES
         .iter()
@@ -366,7 +370,7 @@ fn build_zmx_release() -> Res {
 }
 
 /// Git run from the repository root, without the repository-location variables a Git hook or an agent's shell may carry: with `GIT_DIR` set, `git -C <submodule>` would read the outer repository instead.
-fn git() -> Command {
+pub(crate) fn git() -> Command {
     let mut git = command("git");
     for variable in [
         "GIT_DIR",
@@ -381,7 +385,7 @@ fn git() -> Command {
     git
 }
 
-fn git_stdout(dir: &Path, args: &[&str]) -> Res<String> {
+pub(crate) fn git_stdout(dir: &Path, args: &[&str]) -> Res<String> {
     let out = output(git().arg("-C").arg(dir).args(args))?;
     if !out.status.success() {
         bail!(
