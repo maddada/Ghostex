@@ -1368,6 +1368,7 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         | "/api/waitConnectorAgentTools"
         | "/api/readConnectorRules"
         | "/api/setConnectorRule"
+        | "/api/setConnectorAppRule"
         | "/api/signInConnectorCli"
         | "/api/cancelConnectorCliSignIn"
         | "/api/signOutConnectorCli"

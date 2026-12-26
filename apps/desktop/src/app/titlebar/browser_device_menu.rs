@@ -7,8 +7,16 @@ use gpui_component::{
 };
 
 use super::popup_menu_builders::titlebar_popup_menu_with_scroll_behavior;
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::actions::*;
+use crate::app::consts::*;
+use crate::app::core::*;
+use crate::app::helpers::titlebar::chrome_colors::*;
+use crate::app::helpers::titlebar::popup_rows::*;
+use crate::app::helpers::titlebar::tooltips_and_popup_geometry::*;
+use crate::app::model::browser_tabs::device_view::*;
+use crate::app::model::browser_tabs::types::*;
+use crate::app::model::titlebar_mode::*;
+use crate::prelude::*;
 
 /// The `modals/settings` copy is the same Tabler icon; it is embedded with the other Ghostex assets.
 pub(super) const BROWSER_ICON_DEVICE_MOBILE: &str = "modals/settings/device-mobile.svg";

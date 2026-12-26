@@ -12,9 +12,12 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use serde_json::Value;
 
-use crate::app::helpers::*;
+use crate::app::core::*;
+use crate::app::helpers::browser::*;
 use crate::app::islands::words::NotedPage;
-use crate::*;
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
+use crate::prelude::*;
+use crate::support_logs;
 
 /// More than this many pictures in one Send are left out (the notes still go).
 const MAX_SCREENSHOTS: usize = 20;

@@ -10,13 +10,24 @@ use std::time::Duration;
 use gpui::Window;
 
 use crate::app::consts::*;
-use crate::app::helpers::*;
-use crate::app::model::*;
+use crate::app::core::*;
+use crate::app::helpers::board_gxserver::gxserver_health_and_daemon::*;
+use crate::app::helpers::os_cli::process_and_constants::*;
+use crate::app::helpers::project::terminal_state_types::*;
+use crate::app::helpers::remote::config::*;
+use crate::app::helpers::remote::machine_urls::*;
+use crate::app::helpers::remote::types::*;
+use crate::app::helpers::remote::websocket_presentation::*;
+use crate::app::helpers::titlebar::urls_and_sessions::*;
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
+use crate::app::model::runtime_state::*;
+use crate::app::model::sidebar_bridge_messages::*;
 use crate::app::session_chat_context_menu::{
     GpuiSessionChatFileResolutionError, resolve_session_chat_file,
 };
-use crate::app::window::*;
-use crate::*;
+use crate::app::window::toast::*;
+use crate::prelude::*;
+use crate::shared_settings;
 
 /// Where a browser link is asked for and opened.
 enum BrowserLinkComputer {

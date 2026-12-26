@@ -1,4 +1,12 @@
-use crate::*;
+use crate::app::consts::*;
+use crate::app::model::browser_tabs::types::*;
+use crate::app::model::command_pane_focus_return::*;
+use crate::app::model::command_pane_geometry::*;
+use crate::app::model::command_pane_ids::*;
+use crate::app::model::command_pane_tab_chrome::*;
+use crate::app::model::command_pane_tree::*;
+use crate::app::model::command_terminal_session::*;
+use crate::app::model::resize_drag_state::*;
 
 pub(crate) struct CommandPaneModel {
     pub(crate) terminal_sessions: Vec<CommandTerminalSession>,

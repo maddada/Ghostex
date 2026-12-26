@@ -5,8 +5,11 @@ use gpui_component::WindowExt;
 use gpui_component::button::ButtonVariant;
 use gpui_component::dialog::DialogButtonProps;
 
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::model::focus_and_keyboard::*;
+use crate::app::model::launch_payload::*;
+use crate::app::model::terminal_mount_slots::*;
+use crate::app::model::terminal_surface_lifecycle::*;
 
 impl GhostexGpuiApp {
     #[cfg(target_os = "macos")]

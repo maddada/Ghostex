@@ -6,8 +6,13 @@
 
 use gpui::{Focusable as _, Window};
 
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::os_cli::keyboard_router::*;
+use crate::app::helpers::project::terminal_state_types::*;
+use crate::app::model::command_pane_focus_return::*;
+use crate::app::model::focus_and_keyboard::*;
+use crate::app::model::terminal_mount_slots::*;
+use crate::app::model::workspace_tree::*;
 
 impl GhostexGpuiApp {
     /// Takes the keyboard out of the focused terminal. Returns false when no terminal had it.

@@ -28,9 +28,13 @@ use std::rc::Rc;
 use super::share_popover_view::{
     self as view, Lifetime, MODES, SHARE_POPOVER_WIDTH, ShareAction, ShareModel, Stage,
 };
+use crate::app::core::*;
 use crate::app::gx_store::gx_rpc;
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::helpers::chrome_palette::*;
+use crate::app::helpers::titlebar::chrome_colors::*;
+use crate::app::helpers::window_glass::*;
+use crate::app::window::titlebar_panels::*;
+use crate::prelude::*;
 use ghostex_gx_core::SessionKey;
 use gpui_component::ElementExt as _;
 use serde_json::{Value, json};

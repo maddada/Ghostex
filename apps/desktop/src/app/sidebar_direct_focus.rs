@@ -1,7 +1,17 @@
-use crate::app::helpers::*;
-use crate::app::model::*;
+use crate::app::core::*;
+use crate::app::helpers::agents_hub::agent_hook_status::*;
+use crate::app::helpers::project::colors::*;
+use crate::app::helpers::sidebar::env_and_bridge::*;
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
+use crate::app::model::command_pane_geometry::*;
+use crate::app::model::focus_and_keyboard::*;
+use crate::app::model::local_workspace_attach::*;
+use crate::app::model::sidebar_bridge_messages::*;
+use crate::app::model::terminal_session_state::*;
+use crate::app::model::titlebar_mode::*;
+use crate::app::model::workspace_tree::*;
 use crate::app::native_sidebar::model::NativeSidebarSession;
-use crate::*;
+use crate::shared_settings;
 use std::sync::Arc;
 
 /// What a row click did in process.

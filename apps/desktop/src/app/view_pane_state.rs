@@ -1,4 +1,7 @@
-use crate::*;
+use crate::app::core::*;
+use crate::app::model::titlebar_mode::*;
+use crate::app::model::view_pane_layouts::*;
+use crate::shared_settings;
 
 impl GhostexGpuiApp {
     fn view_pane_layout_kind(&self) -> GpuiViewPaneLayoutKind {

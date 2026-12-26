@@ -1,8 +1,13 @@
 use gpui::Window;
 
-use crate::app::model::*;
+use crate::app::core::*;
+use crate::app::model::browser_tree::*;
+use crate::app::model::code_windows::*;
+use crate::app::model::focus_and_keyboard::*;
+use crate::app::model::titlebar_mode::*;
+use crate::app::model::view_tabs::*;
 use crate::app::view_strip_order::ViewStripEntry;
-use crate::*;
+use crate::prelude::*;
 
 impl GhostexGpuiApp {
     /// CDXC:Workarea 2026-09-20 WHY:

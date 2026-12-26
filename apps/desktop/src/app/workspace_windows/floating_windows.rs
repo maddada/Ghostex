@@ -2,7 +2,8 @@
 
 use gpui::{Context, Window};
 
-use crate::*;
+use crate::app::core::*;
+use crate::prelude::*;
 
 impl GhostexGpuiApp {
     /// Closes the floating, transient windows drawn over this workspace window. Runs from its

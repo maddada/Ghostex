@@ -15,11 +15,18 @@ use gpui_component::{ElementExt as _, h_flex};
 
 use super::conversation::VoicePhase;
 use super::focus::{VoiceMenuPick, voice_menu_rows};
+use crate::app::actions::*;
 use crate::app::actions::{VoiceCallAboutSession, VoiceCallAllSessions};
 use crate::app::consts::*;
 use crate::app::context_menu::GpuiContextMenu;
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::titlebar::chrome_colors::*;
+use crate::app::helpers::titlebar::header_pins_look::*;
+use crate::app::helpers::titlebar::tooltips_and_popup_geometry::*;
+use crate::app::helpers::titlebar_split_button::*;
+use crate::app::helpers::window_glass::*;
+use crate::app::window::hey_ghostex_setup_modal::*;
+use crate::prelude::*;
 
 const ICON_HEADSET: &str = "titlebar/headset.svg";
 /// The hotkey of "Voice call about this session" (no default key).

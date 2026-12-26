@@ -6,13 +6,25 @@ use gpui::ClipboardItem;
 use gpui::Window;
 
 use crate::app::consts::*;
-use crate::app::helpers::*;
-use crate::app::model::*;
+use crate::app::core::*;
+use crate::app::helpers::agents_hub::open_targets::*;
+use crate::app::helpers::manage_docs_chat_files::*;
+use crate::app::helpers::os_cli::notifications::*;
+use crate::app::helpers::os_cli::open_target::*;
+use crate::app::helpers::project::terminal_state_types::*;
+use crate::app::helpers::source_server::*;
+use crate::app::helpers::titlebar::mode_switcher::*;
+use crate::app::helpers::titlebar::urls_and_sessions::*;
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
+use crate::app::model::project_editor_placeholders::*;
+use crate::app::model::sidebar_bridge_messages::*;
+use crate::app::model::titlebar_mode::*;
 use crate::app::session_chat_context_menu::{
     GpuiResolvedSessionChatFile, GpuiSessionChatFileResolutionError, resolve_session_chat_file,
 };
-use crate::app::window::*;
-use crate::*;
+use crate::app::window::toast::*;
+use crate::prelude::*;
+use crate::shared_settings;
 
 use super::runnable_links::{gpui_path_is_launching_bundle, gpui_path_is_runnable_file};
 

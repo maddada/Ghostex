@@ -12,7 +12,9 @@ use gpui::Window;
 use serde_json::{Value, json};
 
 use super::place::{TakeoverPage, WebPlace};
-use crate::*;
+use crate::app::core::*;
+use crate::app::model::focus_and_keyboard::*;
+use crate::app::model::titlebar_mode::*;
 
 /// The side panel as Claude found it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -34,9 +34,19 @@ use serde_json::{Map, Value};
 use crate::app::claude_web::HeaderControl;
 use crate::app::consts::*;
 use crate::app::context_menu::GpuiContextMenu;
-use crate::app::helpers::*;
-use crate::app::window::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::titlebar::chrome_colors::*;
+use crate::app::helpers::titlebar::header_pins_look::*;
+use crate::app::helpers::titlebar::popup_rows::*;
+use crate::app::helpers::titlebar::tooltips_and_popup_geometry::*;
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
+use crate::app::model::command_pane_action_run::*;
+use crate::app::window::agent_update_password_modal::*;
+use crate::app::window::hey_ghostex_setup_modal::*;
+use crate::app::window::space_editor_modal::*;
+use crate::app::window::titlebar_panels::*;
+use crate::prelude::*;
+use crate::shared_settings;
 
 pub(crate) use crate::app::helpers::{
     CustomizeWorkareaHeaderButtons, HEADER_ICON_BOX, HeaderMoreRow, HeaderSlot,
