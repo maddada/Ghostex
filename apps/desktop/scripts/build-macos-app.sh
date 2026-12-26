@@ -162,7 +162,6 @@ completion_sound_assets=(
 	high-up.mp3
 	low-three-tone.mp3
 	not-moving.mp3
-	notification-pop.mp3
 	phaser-up-5.mp3
 	ping.mp3
 	pingdouble.mp3
@@ -171,7 +170,6 @@ completion_sound_assets=(
 	power-up-8.mp3
 	shamisen.mp3
 	shamisenreverb.mp3
-	success-chime.mp3
 	three-tone-1.mp3
 	three-tone-2.mp3
 	tone-1.mp3

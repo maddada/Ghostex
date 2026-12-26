@@ -164,6 +164,21 @@ impl GhostexGpuiApp {
                                     )
                                     .await
                                 },
+                                |name| async move {
+                                    let answer = crate::app::gx_store::gx_rpc(
+                                        None,
+                                        "/api/ghostexWayAsset",
+                                        serde_json::json!({ "name": name }),
+                                    )
+                                    .await
+                                    .ok()?;
+                                    let encoded = answer.get("bytesBase64")?.as_str()?;
+                                    base64::Engine::decode(
+                                        &base64::engine::general_purpose::STANDARD,
+                                        encoded,
+                                    )
+                                    .ok()
+                                },
                                 window,
                                 cx,
                             )

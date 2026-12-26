@@ -1671,6 +1671,21 @@ pub(super) async fn route_sessions_http(
                 |_, db, _, _| crate::ghostex_way_page::open_ghostex_way_page(&state_clone, db),
             ).await
         }
+        "/api/ghostexWayAsset" => {
+            handle_domain_http(
+                &state,
+                endpoint.path,
+                request_id,
+                &body_json,
+                |_, _, params, _| {
+                    let name = params
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default();
+                    crate::ghostex_way_page::ghostex_way_asset(name)
+                },
+            ).await
+        }
         "/api/openCoordinatorsV2NumbersPage" => {
             let state_clone = state.clone();
             handle_domain_http(

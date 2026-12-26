@@ -48,6 +48,8 @@ pub(crate) struct GpuiGhostexWayModalWindow {
     pub(super) colors: Colors,
     // Leave the thumbnail underneath until GPUI has decoded the full image.
     pub(super) artwork: Vec<Arc<Image>>,
+    // Walkthrough pictures loaded from gxserver so desktop and server do not embed them twice.
+    pub(super) pictures: std::collections::HashMap<&'static str, Arc<Image>>,
     focus_handle: FocusHandle,
     scroll: ScrollHandle,
     pub(super) example: usize,
@@ -59,11 +61,15 @@ pub(crate) struct GpuiGhostexWayModalWindow {
 }
 
 impl GpuiGhostexWayModalWindow {
-    pub(crate) fn new<F: Future<Output = Option<Vec<u8>>> + 'static>(
+    pub(crate) fn new<
+        F: Future<Output = Option<Vec<u8>>> + 'static,
+        P: Future<Output = Option<Vec<u8>>> + 'static,
+    >(
         palette: ModalPalette,
         host: GhostexWayHost,
         motion: bool,
         load: impl FnOnce(&'static str) -> F,
+        load_picture: impl Fn(&'static str) -> P,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -91,10 +97,24 @@ impl GpuiGhostexWayModalWindow {
             }
         })
         .detach();
+        for name in ["delegate", "page-bank", "inbox", "phones"] {
+            let fetched = load_picture(name);
+            cx.spawn(async move |this, cx| {
+                if let Some(bytes) = fetched.await {
+                    let image = Arc::new(Image::from_bytes(ImageFormat::Webp, bytes));
+                    let _ = this.update(cx, |this, cx| {
+                        this.pictures.insert(name, image);
+                        cx.notify();
+                    });
+                }
+            })
+            .detach();
+        }
         let mut view = Self {
             host,
             colors: Colors::new(palette.light),
             artwork,
+            pictures: std::collections::HashMap::new(),
             focus_handle,
             scroll: ScrollHandle::new(),
             example: 0,

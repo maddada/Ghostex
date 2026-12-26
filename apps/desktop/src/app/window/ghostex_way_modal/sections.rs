@@ -283,49 +283,54 @@ impl GpuiGhostexWayModalWindow {
             .relative()
             .rounded(px(12.))
             .overflow_hidden()
-            .shadow_lg();
+            .shadow_lg()
+            .bg(hsla(self.colors.card));
         // Frame the answer and its controls at a readable scale. Coordinates are in the
         // original README screenshots, including the single report in gx-hero-9.webp.
         let desktop = (1600., 1047.);
-        let (path, (w, h), (x, y, crop_w, crop_h)) = match picture {
-            Picture::Threads => (
-                "onboarding/way-delegate.webp",
-                desktop,
-                (580., 185., 780., 375.),
-            ),
-            Picture::Designs => (
-                "onboarding/way-page-bank.webp",
-                desktop,
-                (224., 164., 1152., 748.),
-            ),
-            Picture::Inbox => (
-                "onboarding/way-inbox.webp",
-                desktop,
-                (580., 410., 780., 464.),
-            ),
+        if matches!(picture, Picture::Phones) {
+            let width = width.min(390.);
+            let frame = frame.w(px(width)).h(px(width * 1.037));
+            return match self.pictures.get("phones").cloned() {
+                Some(image) => frame.child(img(image).size_full().object_fit(ObjectFit::Contain)),
+                None => frame,
+            };
+        }
+        let (server_key, embedded_path, (w, h), (x, y, crop_w, crop_h)) = match picture {
+            Picture::Threads => (Some("delegate"), None, desktop, (580., 185., 780., 375.)),
+            Picture::Designs => (Some("page-bank"), None, desktop, (224., 164., 1152., 748.)),
+            Picture::Inbox => (Some("inbox"), None, desktop, (580., 410., 780., 464.)),
             Picture::Report => (
-                "onboarding/way-coordinator.webp",
+                None,
+                Some("onboarding/way-coordinator.webp"),
                 (1920., 1199.),
                 (682., 372., 900., 337.),
             ),
-            Picture::Phones => {
-                let width = width.min(390.);
-                return frame.w(px(width)).h(px(width * 1.037)).child(
-                    img("onboarding/way-phones.webp")
-                        .size_full()
-                        .object_fit(ObjectFit::Contain),
-                );
-            }
+            Picture::Phones => unreachable!(),
         };
         let scale = width / crop_w;
-        frame.w(px(width)).h(px(crop_h * scale)).child(
-            img(path)
-                .absolute()
-                .left(px(-x * scale))
-                .top(px(-y * scale))
-                .w(px(w * scale))
-                .h(px(h * scale)),
-        )
+        let frame = frame.w(px(width)).h(px(crop_h * scale));
+        if let Some(path) = embedded_path {
+            frame.child(
+                img(path)
+                    .absolute()
+                    .left(px(-x * scale))
+                    .top(px(-y * scale))
+                    .w(px(w * scale))
+                    .h(px(h * scale)),
+            )
+        } else if let Some(image) = server_key.and_then(|key| self.pictures.get(key).cloned()) {
+            frame.child(
+                img(image)
+                    .absolute()
+                    .left(px(-x * scale))
+                    .top(px(-y * scale))
+                    .w(px(w * scale))
+                    .h(px(h * scale)),
+            )
+        } else {
+            frame
+        }
     }
 
     pub(super) fn render_finish(&self, cx: &mut Context<Self>) -> Div {
