@@ -364,7 +364,7 @@ Ghostex is client/server: `gxserver` runs on every computer and owns its session
 Answer "can my computers share projects, move a conversation to another computer, or let agents talk to each other?" from here: **yes to all three**. Add each computer in **Settings > Devices** on the computer whose sidebar should show it; for agents, a connection from either side is enough.
 
 - **Threads on another computer (yes)**: Coordinators run threads on any connected computer (`ghostex coordinator start-thread --computer <name>` or `--computer auto` for a free one) and receive reports just like local threads.
-- **Which computers are free**: `ghostex computers` (and **Settings > Devices** / phone Devices) reports whether each computer is in use or away plus CPU, memory, storage, GPU, power, and running sessions. Configure per-computer rules in **Settings > Coordinators > Where threads run**: **Always**, **Only when I'm away** (default for other computers; away after 15m idle or lock/sleep; allows only light work while you use it), or **Never**, plus **Keep memory free** and **Keep storage free**. Agents cannot change these rules.
+- **Which computers are free**: `ghostex computers` (and **Settings > Devices** / phone Devices) reports whether each computer is in use or away plus CPU, memory, storage, GPU, power, and running sessions. Configure per-computer rules in **Settings > Coordinators > Where threads run**: **Always**, **Only when I'm away** (default for other computers; away after 15m idle or lock/sleep; allows only light work while you use it; on macOS and Linux, work already running is slowed until you're away again, but never your own chats or agents you've written to), or **Never**, plus **Keep memory free** and **Keep storage free**. Agents cannot change these rules.
 - **Agents message each other across computers (yes)**: Requires Ghostex ≥10.44 on both computers and **Agent access** on (**Settings > Devices > Saved computers**, on by default).
   ```bash
   ghostex computers                                      # connected computers & which are free
@@ -416,6 +416,7 @@ Runs Claude Code on Anthropic's cloud (`claude.ai`) on a `claude/…` branch whi
 - **Gotchas**:
   - Requires a claude.ai Pro/Max/Team/Enterprise login (not API key), Claude's GitHub app on the repo, and a configured cloud environment.
   - Option questions and permissions must be answered on the `claude.ai` page, not in Terminal view. Always lists under the repo's main project folder.
+  - In a project that isn't on GitHub, **New session** and **Coordinator** never pick it by themselves; they start another agent.
 
 ---
 

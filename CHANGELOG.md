@@ -50,6 +50,7 @@
 - **Dictation in Ghostex Flow stops when you let go of its shortcut,** and files dropped on a chat in the sidebar land in its chat box.
 - **Settings > Accounts opened from a chat in Ghostex Flow** shows which account that chat uses, and can switch it.
 - **The sidebar marks the right chat after a restart.** With a page or a view in front in Ghostex Flow, it marked a chat of another project.
+- **Notices show their whole text in a narrow chat.** The last words were cut off, such as where to paste notes that were copied to the clipboard.
 - **Notes in Ghostex Flow go to the chat beside them.** Notes on files, changes and web pages, and Reference in Session, went to the chat you last used in Ghostex Classic, also one of another project. With no chat of the project open, Ghostex says so.
 - **Annotate works in Ghostex Flow.** Start it with the pen in a website's bar, its shortcut or a row in Storybook's menu, as in Classic. Notes on a page from another project go to a chat of that project, and a card names the chat when you can't see it.
 - **Shortcuts pressed in a popup are for its own chat.** Close After Done, Full Reload, Park, Rename, Dictate, Stash Prompt, Attach and the other chat shortcuts went to the chat in the main window.
@@ -98,6 +99,7 @@
 - **Reply no longer pops in late.** A finished item you bring back with Undo has all its buttons at once, also from another computer.
 - **Live pages in the Inbox open at full size.** A page you click is there at once, with no small card first. It still grows out of its card when it comes after a question or another card.
 - On Linux, a Live page in a chat’s Catch up is the page itself again, to scroll and answer, not a picture of it.
+- **New session and Coordinator no longer pick Claude (cloud) for a project that isn't on GitHub.** They start an agent that works there, or say which one to install. An agent you pick yourself still starts, and says so if it can't.
 - **Easy Connect is back sooner after sleep.** When its link stopped working while your computer slept, Ghostex now notices as the computer wakes and starts a new one. It took up to a minute before.
 - **A tooltip waits until you move the mouse.** When a click changed what is under your mouse, the new button's tooltip opened by itself. In Catch up it covered Undo after a Dismiss.
 - **Dismiss on a suggestion can be taken back** as long as Catch up is open, with Undo or with Restore in the list, as Dismiss in the three dots could.
