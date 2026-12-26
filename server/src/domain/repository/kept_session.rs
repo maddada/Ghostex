@@ -124,6 +124,31 @@ pub(crate) fn read_frame_session(
     .ok()
 }
 
+/// The chat for a caller that does not know this server's id and reads nothing made from it
+/// (`globalRef`, `zmxName`). `None` when there is no such chat or its row cannot be read as one.
+pub(crate) fn read_any_session(
+    db: &Connection,
+    project_id: &str,
+    session_id: &str,
+) -> rusqlite::Result<Option<Arc<Value>>> {
+    let view = kept_rows::view(db);
+    if let Some(kept) = kept_sessions().get(&key(db, project_id, session_id)) {
+        if still_stored(kept, view, None) {
+            return Ok(Some(Arc::clone(&kept.session)));
+        }
+    }
+    let read = db
+        .prepare_cached("SELECT * FROM sessions WHERE projectId = ?1 AND sessionId = ?2")?
+        .query_row(params![project_id, session_id], |row| {
+            Ok(session_row_from_sql(row).ok())
+        })
+        .optional()?;
+    Ok(read
+        .flatten()
+        .and_then(|row| session_from_row("", row).ok())
+        .map(Arc::new))
+}
+
 /// A setting that holds JSON, as the value itself or as its text.
 pub(crate) fn json_setting(runtime: &Value, name: &str) -> Option<Value> {
     match runtime.get(name)? {
