@@ -78,7 +78,7 @@ impl IslandsStage {
     }
 
     /// CDXC:Islands 2026-12-26 DECISION:
-    /// User: "we can move everything under the 3 dots tho except for the actual context %", and of the pictures they picked A. So a pane's three dots have every control of Classic's header that its bar does not, with Classic's groups and pins, then fill, and Customize last. Close is the icon at the bar's start, so only an island with tabs, whose tabs have their own, has it here. Supersedes 2026-12-25, when fill had a button in the bar. From that day stay that the chat's own rows are left out ("ur shownig me the same stuff that's in the chatbox again"), and that the overview, which draws no buttons, has close here and a tab's menu Close tab. Move left, Move right and Join as a tab are gone: "i don't like move left/right items and join as tab we can do those by just drag and drop pls remove those from all the different ones (drop right in the middle of another pane should be join as a tab, and dragging a ta out allows u to untab something". The dragging is islands-core's scene/drag.rs.
+    /// User: "we can move everything under the 3 dots tho except for the actual context %", and of the pictures they picked A. So a pane's three dots have every control of Classic's header that its bar does not, with Classic's groups and pins, then fill, and Customize last. Close is a button in the bar (bar.rs), so it is not here. Supersedes 2026-12-25, when fill had a button in the bar. From that day stay that the chat's own rows are left out ("ur shownig me the same stuff that's in the chatbox again"), and that the overview, which draws no buttons, has close here and a tab's menu Close tab. Move left, Move right and Join as a tab are gone: "i don't like move left/right items and join as tab we can do those by just drag and drop pls remove those from all the different ones (drop right in the middle of another pane should be join as a tab, and dragging a ta out allows u to untab something". The dragging is islands-core's scene/drag.rs.
     pub(super) fn menu_items(&self, of: DragSource, cx: &App) -> Option<Value> {
         let (tile, tab) = match of {
             DragSource::Tile(tile) => (tile, None),
@@ -161,10 +161,9 @@ impl IslandsStage {
             fill["keyLabel"] = json!(terminal_overlay_hotkey_chord_label("cmd+alt+enter"));
             place.push(fill);
         }
-        let tabbed = lane.tile(tile).is_some_and(|tile| tile.tabs.len() > 1);
         if tab.is_some() {
             place.push(row("Close tab", "x", json!({ "do": "close" })));
-        } else if bare || tabbed {
+        } else if bare {
             place.push(row("Close", "x", json!({ "do": "close" })));
         }
         groups.push(place);

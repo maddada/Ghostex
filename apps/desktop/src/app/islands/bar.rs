@@ -1,6 +1,8 @@
 //! An island's bar: which chat, terminal or page it shows and how that is doing, its tabs when it holds several, and
-//! its three dots. The one the user is in has the controls of Classic's header too (`bar_buttons`). With the pointer
-//! on the bar the icon is the button that closes the island.
+//! its three dots and its close button. The one the user is in has the controls of Classic's header too (`bar_buttons`).
+//!
+//! CDXC:Islands 2026-12-26 DECISION:
+//! User: "for the flow panes we should never have them show the close button on the left side, it should always be on the top right pls even no matter the setting about placement of close button". So the close button is last in every bar, after the three dots, also with tabs, and Close buttons on the right (`closeButtonsOnRight`) has no say here. Supersedes the same day's icon at the bar's start that turned into the close button under the pointer.
 
 use ghostex_islands_core::{Action, ContentId, ContentKind, DragSource, Tile, TileId};
 use gpui::{
@@ -39,7 +41,7 @@ const NAME_LEAST: f32 = 120.0;
 const BAR_GROUP: &str = "island-bar";
 
 /// CDXC:Islands 2026-12-25 DECISION:
-/// User: "what i wanted to show in these 3 dots at the top is the stuff related to the pane itself only (i saw these appear when i right clicked on the pane basically)" and "the 3 dots at the top need to come after the maximise/tile button there (from the left)". So they open the very menu a right-click on the bar does (`menu_items` in menu.rs). Supersedes 2026-12-24, when a chat's opened the chat's own menu. Since 2026-12-26 (bar_buttons.rs) every island has them, last in its bar, and fill is a row of theirs.
+/// User: "what i wanted to show in these 3 dots at the top is the stuff related to the pane itself only (i saw these appear when i right clicked on the pane basically)" and "the 3 dots at the top need to come after the maximise/tile button there (from the left)". So they open the very menu a right-click on the bar does (`menu_items` in menu.rs). Supersedes 2026-12-24, when a chat's opened the chat's own menu. Since 2026-12-26 (bar_buttons.rs) every island has them, beside its close button, and fill is a row of theirs.
 pub(super) fn menu_trigger(id: TileId) -> String {
     format!("island-menu:{}", id.0)
 }
@@ -229,7 +231,9 @@ impl IslandsStage {
         // goes last.
         let heard = page.is_some_and(|page| page.sound.is_some());
         let marks = ICON + if heard { ICON_GAP + SPEAKER } else { 0.0 };
-        let free = room - BUTTON - GAP - add_tab_room;
+        // The three dots and the close button.
+        let ends = 2.0 * BUTTON + GAP;
+        let free = room - ends - GAP - add_tab_room;
         let name = match (page, alone) {
             (Some(_), true) => page_controls_least(true) + GAP + room * LEAST,
             (Some(_), false) => page_controls_least(true) + GAP + NAME_LEAST,
@@ -252,7 +256,7 @@ impl IslandsStage {
             .iter()
             .any(|(slot, ..)| *slot == HeaderSlot::SessionDetails);
         let cards = current.then(|| self.cards_hang_from_dots(details_too, cx));
-        let buttons = BUTTON + bar_buttons::width(&slots, named, window);
+        let buttons = ends + bar_buttons::width(&slots, named, window);
         let slots = self.render_bar_slots(tile, &slots, named, window, cx);
         let controls = page_controls_least(true) + outside_room;
         let beside = room - add_tab_room - buttons - 2.0 * GAP - controls;
@@ -281,6 +285,11 @@ impl IslandsStage {
                     let Some(face) = self.face(content) else {
                         return what;
                     };
+                    // A chat without an agent yet has none.
+                    let icon = face_icon(face, ICON).unwrap_or_else(|| {
+                        let path = "titlebar/message-circle.svg";
+                        titlebar_svg_icon(path, ICON, titlebar_icon_color()).into_any_element()
+                    });
                     let shows = page.is_none_or(|page| {
                         // It has the space left of a page's buttons and address, which are in the
                         // middle, and a fifth of the bar at least.
@@ -292,7 +301,7 @@ impl IslandsStage {
                         readable(text_width(&face.title, TEXT, window), title)
                     });
                     what.gap(px(ICON_GAP))
-                        .child(self.icon_that_closes(id, face, cx))
+                        .child(icon)
                         .when(shows, |what| what.child(title(face, TEXT)))
                         .children(face.dot.map(dot))
                         .children(self.speaker(content, face, cx))
@@ -364,39 +373,16 @@ impl IslandsStage {
                                     cards(bounds);
                                 }
                             })
+                    })
+                    .child({
+                        // With tabs the keys close the one in front only.
+                        let keys = if alone { "cmd+w" } else { "" };
+                        button("close", "titlebar/x.svg", 15.0, BUTTON, "Close", keys).on_click(
+                            cx.listener(move |_, _, _, cx| {
+                                cx.emit(CloseAsked(Action::CloseTile(id)));
+                            }),
+                        )
                     }),
-            )
-    }
-
-    /// The icon of what an island shows, and with the pointer on the bar the button that closes it.
-    fn icon_that_closes(&self, id: TileId, face: &Face, cx: &mut Context<Self>) -> Div {
-        // A chat without an agent yet has none.
-        let icon = face_icon(face, ICON).unwrap_or_else(|| {
-            titlebar_svg_icon("titlebar/message-circle.svg", ICON, titlebar_icon_color())
-                .into_any_element()
-        });
-        let beyond = (ICON - BUTTON) * 0.5;
-        let close = button("close", "titlebar/x.svg", 15.0, BUTTON, "Close", "cmd+w");
-        div()
-            .relative()
-            .flex_none()
-            .size(px(ICON))
-            .child(
-                div()
-                    .size_full()
-                    .group_hover(BAR_GROUP, |icon| icon.opacity(0.0))
-                    .child(icon),
-            )
-            .child(
-                close
-                    .absolute()
-                    .top(px(beyond))
-                    .left(px(beyond))
-                    .opacity(0.0)
-                    .group_hover(BAR_GROUP, |close| close.opacity(1.0))
-                    .on_click(cx.listener(move |_, _, _, cx| {
-                        cx.emit(CloseAsked(Action::CloseTile(id)));
-                    })),
             )
     }
 
