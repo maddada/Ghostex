@@ -55,6 +55,7 @@ pub fn quick_access_store_groups(
                     is_favorite: row.is_favorite,
                     favicon_data_url: row.favicon_data_url.clone(),
                     agent_icon: row.agent_icon.clone(),
+                    is_coordinator: row.is_coordinator && !row.is_chief,
                     session_kind: row.session_kind.clone(),
                     // A released Native chat is listed like any idle chat (CDXC:SessionSleep 2026-11-27 in selectors.rs).
                     lifecycle_state: Some(

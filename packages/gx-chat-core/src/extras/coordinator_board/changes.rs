@@ -173,6 +173,24 @@ pub fn settle_change(
     request_id: u64,
     answer: Result<&Value, String>,
 ) -> Option<Vec<crate::effect::Effect>> {
+    let status = match state.extras.panels.board_change_requests.get(&request_id)? {
+        crate::state::PendingBoardChange::MarkNoteSeen { id_lower, .. } => Some(id_lower.clone()),
+        _ => None,
+    };
+    let mut effects = settle_one(state, request_id, answer)?;
+    if let Some(status) = status {
+        effects.extend(crate::extras::inbox_statuses::next_note_call(
+            state, &status,
+        ));
+    }
+    Some(effects)
+}
+
+fn settle_one(
+    state: &mut ChatState,
+    request_id: u64,
+    answer: Result<&Value, String>,
+) -> Option<Vec<crate::effect::Effect>> {
     let pending = state
         .extras
         .panels

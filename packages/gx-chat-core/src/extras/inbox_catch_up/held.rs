@@ -31,7 +31,8 @@ use crate::state::{ChatContext, ChatState};
 use crate::wire::{ChatRpcMethod, RpcOutcome};
 
 use super::super::coordinator_board;
-use super::{Step, Took};
+use super::steps::{self, Step};
+use super::Took;
 
 /// How long an answer can be taken back.
 pub const UNDO_MS: i64 = 5_000;
@@ -130,6 +131,7 @@ fn said(action: &UserAction, how: &str) -> String {
         "snoozed" => "Snoozed".to_string(),
         "dismissed" => "Dismissed".to_string(),
         _ => match action.kind {
+            ActionKind::InboxStatuses if field("answer") == Some("do") => "Do it".to_string(),
             ActionKind::QuestionsReply
             | ActionKind::InlineAnswerText
             | ActionKind::InboxStatuses => "Replied".to_string(),
@@ -140,7 +142,7 @@ fn said(action: &UserAction, how: &str) -> String {
             }
             _ => field("undoLabel")
                 .or_else(|| field("label"))
-                .map(str::to_string)
+                .map(|label| format!("Sent: {label}"))
                 .unwrap_or_else(|| "Answered".to_string()),
         },
     }
@@ -221,13 +223,6 @@ pub(super) fn hold(
         run.settled.push((item.to_string(), how.to_string()));
     }
     run.stand_at(item);
-    run.last = Some(Step {
-        took: Took::Held,
-        ids: vec![item.to_string()],
-        label: format!("{} \u{b7} {title}", said(action, how)),
-        approval: String::new(),
-        from: Some(item.to_string()),
-    });
     run.held = Some(Held {
         item: item.to_string(),
         command: serde_json::to_string(action).unwrap_or_default(),
@@ -236,6 +231,14 @@ pub(super) fn hold(
         read_after,
         until_ms: now + UNDO_MS,
     });
+    let mut step = Step::new(
+        Took::Held,
+        vec![item.to_string()],
+        &said(action, how),
+        title,
+    );
+    step.until_ms = Some(now + UNDO_MS);
+    steps::note(state, context, step.from(Some(item.to_string())));
     state.core.timers.arm(TIMER, context.now_ms, UNDO_MS as f64);
     state.core.request_publish();
     Some(effects)
@@ -259,14 +262,7 @@ pub(crate) fn flush(state: &mut ChatState, context: &ChatContext) -> Vec<Effect>
         return Vec::new();
     };
     state.core.timers.cancel(TIMER);
-    let run = &mut state.extras.panels.inbox_catch_up;
-    if run
-        .last
-        .as_ref()
-        .is_some_and(|last| last.took == Took::Held)
-    {
-        run.last = None;
-    }
+    steps::went_out(state);
     state.core.request_publish();
     let Ok(action) = serde_json::from_str::<UserAction>(&held.command) else {
         return Vec::new();
@@ -370,6 +366,7 @@ fn cancel_call(request_id: u64, hold: &str) -> Effect {
 
 /// The clocks above: the wait ran out, and an Undo that got no answer goes again.
 pub(crate) fn tick(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
+    steps::tick(state);
     let mut effects = if state.core.timer_fired(TIMER) {
         flush(state, context)
     } else {
@@ -506,6 +503,7 @@ pub(crate) fn settle(
             let sent = run.sent.remove(at);
             run.settled.retain(|(settled, _)| *settled != sent.item);
             run.stand_at(&sent.item);
+            steps::forget(state, &sent.item);
             state.core.request_publish();
             Vec::new()
         }

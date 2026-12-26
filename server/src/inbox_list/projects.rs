@@ -1,5 +1,6 @@
 //! Which projects of this computer are muted (out of the Inbox and its count) or left out of the
-//! list by its Projects menu, in one small file.
+//! list by its Projects menu, and which answers to deleted chats were removed from it, in one small
+//! file.
 
 use std::collections::BTreeSet;
 
@@ -14,6 +15,9 @@ const FILE: &str = "inbox-projects.json";
 pub(super) struct Projects {
     pub muted: BTreeSet<String>,
     pub left_out: BTreeSet<String>,
+    /// Rows for an answer whose chat was deleted (`saved-answer:<id>`) that the user removed. The
+    /// answer itself stays in the database.
+    pub removed_answers: BTreeSet<String>,
 }
 
 pub(super) fn read(paths: &GxserverPaths) -> Projects {
@@ -36,11 +40,11 @@ fn change(paths: &GxserverPaths, change: impl FnOnce(&mut Projects)) -> std::io:
     crate::gbots::write_private_file(&paths.app_state_dir.join(FILE), &text)
 }
 
-fn put(set: &mut BTreeSet<String>, project_id: &str, held: bool) {
+fn put(set: &mut BTreeSet<String>, id: &str, held: bool) {
     if held {
-        set.insert(project_id.to_string());
+        set.insert(id.to_string());
     } else {
-        set.remove(project_id);
+        set.remove(id);
     }
 }
 
@@ -51,6 +55,18 @@ pub(crate) fn set_muted(
 ) -> std::io::Result<()> {
     change(paths, |projects| {
         put(&mut projects.muted, project_id, muted)
+    })
+}
+
+pub(crate) fn set_answers_removed(
+    paths: &GxserverPaths,
+    ids: &[String],
+    removed: bool,
+) -> std::io::Result<()> {
+    change(paths, |projects| {
+        for id in ids {
+            put(&mut projects.removed_answers, id, removed);
+        }
     })
 }
 
