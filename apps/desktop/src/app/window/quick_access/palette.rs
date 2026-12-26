@@ -205,8 +205,9 @@ impl QuickAccessPalette {
         if !glass {
             return palette;
         }
-        let fill = crate::app::helpers::frosted_panel_fill(hsla(palette.window));
-        palette.frosted(light, fill.into())
+        // Its window frame draws the background (`GpuiAppModalKind::on_card`).
+        let fill = rgba_of(palette.window, 0.0);
+        palette.frosted(light, fill)
     }
 
     /// Under window glass Quick Access is frosted like the app modals (`ModalPalette::frosted`):

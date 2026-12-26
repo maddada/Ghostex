@@ -450,19 +450,19 @@ impl ModalPalette {
         )
     }
 
-    /// The palette of a notice, and of the Docs and Canvas dialogs, under window glass: the
-    /// dialogs' washes over the theme's own opaque colour. Over an artwork the surface draws the
-    /// Settings window's frosted artwork above that colour
-    /// (`crate::app::helpers::art_window_glass_backdrop`); without one, or while it loads, the
-    /// colour itself shows.
-    ///
-    /// CDXC:AppModal 2026-12-26 DECISION:
-    /// User, of an approval card drawn mid-grey over their dark window: "why is the color of this bg bad?", then, shown live pictures of several looks, picked "Like Settings" (Q2920, and again in Q2921 over a step lighter, more of the picture and a theme tint). A notice looks like the Settings window: the frosted artwork, or the theme's opaque colour without one. Supersedes 2026-11-20's fill lifted toward white ("Lift it", then "Too dark"), which read as a flat grey slab once Settings and its dialogs had moved to the artwork (CDXC:Settings 2026-12-08).
+    /// The palette of a dialog under window glass whose background its frame draws
+    /// (`crate::app::helpers::card_glass`, CDXC:AppModal 2026-12-26 in helpers/frozen_glass.rs): the
+    /// dialogs' washes, and a clear `surface`.
+    pub(crate) fn on_card(self) -> Self {
+        self.frosted_dialog(rgba_of(self.solid_surface, 0.0))
+    }
+
+    /// [`Self::on_card`] for a notice and the Docs and Canvas dialogs.
     ///
     /// CDXC:AppModal 2026-12-26 WHY:
-    /// In dark mode the main button is a step brighter here than in the other dialogs (26% white, not 20%), as in the pictures the user picked from: over the near-black artwork it sat too close to the button beside it.
+    /// In dark mode the main button is a step brighter here than in the other dialogs (26% white, not 20%), as in the pictures the user picked from: over the near-black card it sat too close to the button beside it.
     pub(crate) fn notice_on_glass(self) -> Self {
-        let mut palette = self.frosted_dialog(rgba_of(self.solid_surface, 1.0));
+        let mut palette = self.on_card();
         palette.brighter_main_button = !palette.light;
         palette
     }
@@ -512,15 +512,15 @@ mod tests {
         }
     }
 
-    /// A notice under glass keeps the theme's own colour, opaque, with the dialogs' washes; only its
-    /// dark main button is brighter. The dialogs inside Settings lift 7.5% toward white.
+    /// A notice under glass is clear on its card, with the dialogs' washes; only its dark main button
+    /// is brighter. The dialogs inside Settings lift 7.5% toward white.
     #[test]
-    fn notice_on_glass_keeps_the_theme_colour() {
+    fn notice_on_glass_is_clear_on_its_card() {
         for light in [false, true] {
             let solid = ModalPalette::resolve(light, None).tinted(rgb(0x0e0e0e));
             let notice = solid.notice_on_glass();
             assert!(notice.glass);
-            assert_eq!(notice.surface, rgba_of(solid.solid_surface, 1.0));
+            assert_eq!(notice.surface, rgba_of(solid.solid_surface, 0.0));
             assert_eq!(notice.raised, frosted_dialog_washes(light).raised);
             let (notice, dialog) = (notice.primary_button_fills(), solid.primary_button_fills());
             assert_eq!(notice.rest.a > dialog.rest.a, !light);

@@ -96,7 +96,8 @@ impl FindPalette {
         // buttons' hover at the raised wash, the lines at the hairline.
         let washes = frosted_dialog_washes(light);
         Self {
-            background: crate::app::helpers::frosted_panel_fill(chrome.into()).into(),
+            // Its window frame draws the background (`GpuiAppModalKind::on_card`).
+            background: rgba_of(chrome, 0.0),
             accent: washes.raised_hover,
             button_hover: washes.raised,
             field: washes.raised,

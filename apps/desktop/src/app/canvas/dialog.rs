@@ -26,6 +26,8 @@ pub(crate) struct CanvasDialog {
     pub(crate) file: String,
     pub(crate) kind: CanvasDialogKind,
     pub(crate) error: Option<String>,
+    /// The window behind the dialog, blurred as it opened (helpers/frozen_glass.rs).
+    frozen: Option<crate::app::helpers::FrozenGlass>,
     _subscription: Option<Subscription>,
 }
 
@@ -67,32 +69,44 @@ impl GhostexGpuiApp {
             },
         );
         crate::app::native_docs::actions::focus_and_select_all(&input, window);
+        let frozen = crate::app::ghostex_capture::own_window::freeze_shown_window(window);
         self.canvas.dialog = Some(CanvasDialog {
             project_id: project.id,
             file: file.to_string(),
             kind: CanvasDialogKind::Rename { input },
             error: None,
+            frozen,
             _subscription: Some(subscription),
         });
         self.canvas_sync_page(cx);
     }
 
-    pub(crate) fn canvas_open_delete(&mut self, file: &str, cx: &mut Context<Self>) {
+    pub(crate) fn canvas_open_delete(
+        &mut self,
+        file: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(project) = self.canvas_project() else {
             return;
         };
+        let frozen = crate::app::ghostex_capture::own_window::freeze_shown_window(window);
         self.canvas.dialog = Some(CanvasDialog {
             project_id: project.id,
             file: file.to_string(),
             kind: CanvasDialogKind::Delete,
             error: None,
+            frozen,
             _subscription: None,
         });
         self.canvas_sync_page(cx);
     }
 
     pub(crate) fn canvas_close_dialog(&mut self, cx: &mut Context<Self>) {
-        if self.canvas.dialog.take().is_some() {
+        if let Some(dialog) = self.canvas.dialog.take() {
+            if let Some(frozen) = dialog.frozen {
+                frozen.forget(cx);
+            }
             self.canvas_sync_page(cx);
         }
     }
@@ -188,6 +202,21 @@ impl GhostexGpuiApp {
             |this: &mut Self, window, cx| this.canvas_submit_dialog(window, cx),
             cx,
         );
+        let glass = if p.glass {
+            crate::app::helpers::card_glass(
+                dialog.frozen.as_ref(),
+                hsla(p.solid_surface),
+                px(MODAL_RADIUS_SECTION),
+                p.light,
+                crate::app::helpers::CardPlace::InWindow,
+            )
+        } else {
+            crate::app::helpers::CardGlass {
+                fill: hsla(p.surface),
+                radius: px(MODAL_RADIUS_SECTION),
+                backdrop: None,
+            }
+        };
         let card = div()
             .id("canvas-dialog")
             .w(px(DIALOG_WIDTH))
@@ -198,11 +227,9 @@ impl GhostexGpuiApp {
             .p(px(MODAL_WINDOW_PADDING))
             .rounded(px(MODAL_RADIUS_SECTION))
             .relative()
-            .bg(hsla(p.surface))
-            .children(crate::app::helpers::art_window_glass_backdrop(
-                gpui::Corners::all(px(MODAL_RADIUS_SECTION)),
-                p.light,
-            ))
+            .rounded(glass.radius)
+            .bg(glass.fill)
+            .children(glass.backdrop)
             .border_1()
             .border_color(hsla(p.hairline))
             .shadow_xl()
