@@ -35,22 +35,30 @@ pub(crate) fn read_session_fork_families(
     static CACHE: OnceLock<Mutex<VecDeque<CachedFamilies>>> = OnceLock::new();
     let cache = CACHE.get_or_init(Mutex::default);
     let lookup = |revision: &str| -> Result<Option<Arc<SessionForkFamilies>>, DomainStateError> {
-        let mut cache = cache
-            .lock()
-            .map_err(|_| DomainStateError::corrupt_state("Session fork cache is poisoned."))?;
-        Ok(cache
-            .iter()
-            .position(|entry| {
-                entry.database == database
-                    && entry.server_id == server_id
-                    && entry.revision == revision
-            })
-            .map(|index| {
-                let entry = cache.remove(index).unwrap();
-                let families = entry.families.clone();
-                cache.push_back(entry);
-                families
-            }))
+        let cached = {
+            let mut cache = cache
+                .lock()
+                .map_err(|_| DomainStateError::corrupt_state("Session fork cache is poisoned."))?;
+            cache
+                .iter()
+                .position(|entry| {
+                    entry.database == database
+                        && entry.server_id == server_id
+                        && entry.revision == revision
+                })
+                .map(|index| {
+                    let entry = cache.remove(index).unwrap();
+                    let families = entry.families.clone();
+                    cache.push_back(entry);
+                    families
+                })
+        };
+        Ok(match cached {
+            Some(families) if families.closed_fork_uses_hold(db).map_err(sql_error)? => {
+                Some(families)
+            }
+            _ => None,
+        })
     };
     /*
     CDXC:StateSync 2026-12-26 WHY:

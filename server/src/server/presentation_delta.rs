@@ -411,13 +411,14 @@ pub(crate) fn read_presentation_snapshot_in_sequence(
     state: &AppState,
     db: &rusqlite::Connection,
     server_id: &str,
+    revision: i64,
     sessions: Vec<Value>,
 ) -> std::result::Result<Value, DomainStateError> {
     /*
     The session list arrives from the caller's own sync passes; see
-    CDXC:StateSync on read_presentation_snapshot.
+    CDXC:StateSync on read_presentation_snapshot. `revision` is the one the caller read before that
+    list, so a change committed in between is one the snapshot does not claim to hold.
     */
-    let revision = crate::presentation::read_presentation_revision(db)?;
     let mut snapshot = build_snapshot(
         state,
         db,
