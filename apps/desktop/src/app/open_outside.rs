@@ -14,6 +14,7 @@ use gpui::{AsyncApp, Context, Entity, WeakEntity, Window};
 
 use crate::GhostexGpuiApp;
 use crate::app::element::CefSurface;
+use crate::app::window::visual_page_modal::GpuiVisualPageModalWindow;
 
 /// How long a page has to save what was just typed before it opens outside.
 const SAVE_WAIT: Duration = Duration::from_secs(3);
@@ -154,8 +155,7 @@ impl GhostexGpuiApp {
                     None => why,
                 };
                 let _ = this.update(cx, |this, cx| {
-                    let title = "Couldn't open it outside Ghostex";
-                    this.dispatch_gpui_app_modal_toast("error", title, &why, cx);
+                    this.say_of_opening("error", "Couldn't open it outside Ghostex", &why, cx);
                 });
                 return;
             }
@@ -186,8 +186,21 @@ impl GhostexGpuiApp {
         .detach();
     }
 
+    fn say_of_opening(&mut self, level: &str, title: &str, text: &str, cx: &mut Context<Self>) {
+        let page = self.native_app_modal.as_ref().and_then(|modal| {
+            let view = modal.view.clone();
+            view.downcast::<GpuiVisualPageModalWindow>().ok()
+        });
+        match page {
+            Some(page) => page.update(cx, |page, cx| {
+                page.show_notice(format!("{title}. {text}"), cx)
+            }),
+            None => self.dispatch_gpui_app_modal_toast(level, title, text, cx),
+        }
+    }
+
     fn say_page_stays_open(&mut self, cx: &mut Context<Self>) {
-        self.dispatch_gpui_app_modal_toast(
+        self.say_of_opening(
             "info",
             "Still open in Ghostex too",
             "It opened outside. What you typed here may not be sent or saved yet, so this one stays open.",

@@ -57,8 +57,8 @@ use crate::app::native_chat::minimized_pages::PageOwnerChat;
 use crate::*;
 use gpui::{
     App, Context, Entity, FocusHandle, FontWeight, InteractiveElement as _, IntoElement,
-    KeyDownEvent, ParentElement as _, Render, Styled as _, StyledImage as _, Subscription, Task,
-    Window, div, point, px, size,
+    KeyDownEvent, ParentElement as _, Render, SharedString, Styled as _, StyledImage as _,
+    Subscription, Task, Window, div, point, px, size,
 };
 use gpui_component::tooltip::{ManagedTooltipExt as _, ManagedTooltipPlacement};
 use gpui_component::{h_flex, v_flex};
@@ -117,6 +117,8 @@ pub(crate) const FLUSH_ON_QUIT_WAIT: Duration = Duration::from_millis(150);
 fn view_waits_for_load() -> bool {
     cfg!(target_os = "linux") && !crate::cef::windowless_pages()
 }
+/// How long the band keeps a notice on screen.
+const NOTICE_TIME: Duration = Duration::from_secs(8);
 /// How long a page may take to arrive before the window says why it waits and offers a way out.
 const SLOW_OPEN_AFTER: Duration = Duration::from_secs(4);
 /// The waits between asking for a page that has not arrived again, the last one repeating. They
@@ -238,6 +240,9 @@ pub(crate) struct GpuiVisualPageModalWindow {
     loaded: bool,
     /// The page has taken `SLOW_OPEN_AFTER` without arriving, so the window says why it waits.
     slow_open: bool,
+    /// What the band says for a moment (`show_notice`).
+    notice: Option<SharedString>,
+    _notice_timer: Option<gpui::Task<()>>,
     /// The page's HTML has arrived and been read (`htmlReady` from `page_submit.js`), so the page
     /// is shown while its pictures still load; before it, a wait is gxserver's.
     html_ready: bool,
@@ -444,6 +449,8 @@ impl GpuiVisualPageModalWindow {
             _page_bridge: None,
             loaded: false,
             slow_open: false,
+            notice: None,
+            _notice_timer: None,
             html_ready: false,
             _slow_open_timer: None,
             error: None,
@@ -973,6 +980,19 @@ impl GpuiVisualPageModalWindow {
         }
     }
 
+    /// Says `text` in the band for a while: this window covers the app's own toasts.
+    pub(crate) fn show_notice(&mut self, text: String, cx: &mut Context<Self>) {
+        self.notice = Some(text.into());
+        self._notice_timer = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(NOTICE_TIME).await;
+            let _ = this.update(cx, |this, cx| {
+                this.notice = None;
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
     pub(crate) fn page_surface(&self) -> Option<&Entity<CefSurface>> {
         self.surface.as_ref()
     }
@@ -1186,6 +1206,14 @@ impl GpuiVisualPageModalWindow {
             !self.loaded && self.error.is_none() && web_runtime_download_failure().is_none(),
             |this| this.child(modal_spinner(glass.icon)),
         );
+        let status = status.children(self.notice.clone().map(|notice| {
+            div()
+                .min_w_0()
+                .truncate()
+                .text_size(px(13.0))
+                .text_color(glass.text)
+                .child(notice)
+        }));
         let close = control_button("visual-page-close", ICON_CLOSE, "Close", glass).on_click(
             cx.listener(|this, _, _, cx| {
                 this.close_more_menu(cx);
