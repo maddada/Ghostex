@@ -798,9 +798,7 @@ impl NativeChatView {
         match at {
             Some(at) => self.show_chat_menu_at(rows, at, AUTOPILOT_MENU_WIDTH, window, cx),
             None => {
-                let (anchor, side) = self
-                    .pills_strip
-                    .menu_anchor(self.pill_bounds.cell(id).get());
+                let (anchor, side) = self.pill_menu_anchor(self.pill_bounds.cell(id).get());
                 self.menu_side = Some(side);
                 self.show_chat_menu(rows, anchor, AUTOPILOT_MENU_WIDTH, window, cx);
             }
@@ -825,7 +823,7 @@ impl NativeChatView {
         };
         // Upward from the chat box's top edge, lined up with the pill (`PillsStripCells::menu_anchor`
         // has the user's words).
-        let (mut trigger, side) = self.pills_strip.menu_anchor(pill);
+        let (mut trigger, side) = self.pill_menu_anchor(pill);
         // The work items list opens from the dock's header, so it stands above the dock rather
         // than over the button that opened it.
         if id == super::coordinator_board::BOARD_MENU

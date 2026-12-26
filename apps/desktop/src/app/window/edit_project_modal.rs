@@ -67,6 +67,8 @@ pub(crate) struct ProjectEdit {
     pub(crate) name: String,
     /// The `icon` of `/api/setProjectIcon`; `None` when it was left as it is.
     pub(crate) icon: Option<Value>,
+    /// What to do when it could not be saved.
+    pub(crate) try_again: &'static str,
 }
 
 pub(crate) struct EditProjectModalConfig {
@@ -153,7 +155,9 @@ impl GpuiEditProjectModalWindow {
         };
         this.show_icon(&config.identity_icon);
         this.opened = this.request();
-        if let Some(icon) = config.refused.and_then(|refused| refused.icon) {
+        // Gx Air can keep the icon and change its ghost only (`kind: "keep"`).
+        let refused = config.refused.and_then(|refused| refused.icon);
+        if let Some(icon) = refused.filter(|icon| icon["kind"] != "keep") {
             this.show_icon(&json!({ "icon": icon }));
         }
         this
@@ -237,6 +241,7 @@ impl GpuiEditProjectModalWindow {
         let command = EditProjectModalCommand::Save(ProjectEdit {
             name: self.trimmed_name(cx),
             icon: icon.filter(|icon| Some(icon) != self.opened.as_ref()),
+            try_again: "Choose Edit Project again to retry.",
         });
         window.remove_window();
         (self.host)(command, cx);

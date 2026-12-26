@@ -41,7 +41,7 @@ pub(crate) use model::{
 #[allow(unused_imports)]
 pub(crate) use new_project::{
     AddProjectNewProjectConfig, AddProjectPlaceChoice, AddProjectPlacementOptions, AddProjectStart,
-    AddProjectStartAgent,
+    AddProjectStartAgent, new_project_folder, new_project_name_problem, new_project_parent_beside,
 };
 #[allow(unused_imports)]
 pub(crate) use window::AddProjectModalHost;

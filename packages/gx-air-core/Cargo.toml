@@ -14,3 +14,4 @@ path = "src/lib.rs"
 [dependencies]
 ghostex-gx-core = { path = "../gx-core" }
 ghostex-gx-protocol = { path = "../gx-protocol" }
+serde_json = "1"

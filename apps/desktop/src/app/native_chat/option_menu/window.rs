@@ -70,6 +70,9 @@ pub(in crate::app::native_chat) enum MenuSide {
     /// anchor's sides) and shifted to stay inside the box, these bounds
     /// (`PillsStripCells::menu_anchor` in pills_strip.rs has the user's words).
     Pill(Bounds<Pixels>),
+    /// A row of the details panel docked right of the chat (session_details/air.rs): in the chat
+    /// beside the row, their tops level, as tall as it needs.
+    Row,
 }
 
 /// How the message was going when a menu opened.
@@ -286,7 +289,9 @@ impl ChatOptionMenu {
         let height = height.min(available.size.height - px(24.0 * scale));
         // A menu above its trigger stays above it, as `open_panel_at` placed it.
         let room_above = anchor.top() - px(4.0 * scale) - (available.top() + px(12.0 * scale));
-        let above = depth == 0 && self.side.is_some() && room_above >= px(MIN_ROOM_ABOVE * scale);
+        let above = depth == 0
+            && self.side.is_some_and(|side| side != MenuSide::Row)
+            && room_above >= px(MIN_ROOM_ABOVE * scale);
         let height = if above {
             height.min(room_above)
         } else {
@@ -719,6 +724,8 @@ impl ChatOptionMenu {
         // A composer menu keeps its edge on its trigger's: when the room on that side is too narrow
         // it narrows instead of sliding past the trigger (the clamp below would otherwise push it).
         let side = self.side.filter(|_| depth == 0 && !below);
+        let beside_row = side == Some(MenuSide::Row);
+        let side = side.filter(|_| !beside_row);
         let width = match side {
             Some(MenuSide::Right) => {
                 width.min(anchor.right() - available.left() - px(12.0 * scale))
@@ -729,7 +736,7 @@ impl ChatOptionMenu {
             }
             Some(MenuSide::Left) => width.min(available.right() - px(12.0 * scale) - anchor.left()),
             Some(MenuSide::Pill(within)) => width.min(within.size.width),
-            None => width,
+            Some(MenuSide::Row) | None => width,
         };
         // CDXC:ContextMenus 2026-11-29 SEE-ALSO: a quick row's tiles that don't fit this width at
         // their normal size become rows under it (gx-core sidebar_menu/quick_fit.rs), as in the
@@ -850,6 +857,8 @@ impl ChatOptionMenu {
             } else {
                 anchor.bottom() + px(4.0 * scale)
             }
+        } else if beside_row {
+            anchor.top()
         } else if side.is_some()
             && anchor.top() - px(4.0 * scale) - height >= available.top() + margin
         {
@@ -1397,7 +1406,10 @@ impl NativeChatView {
         cx: &mut Context<Self>,
     ) {
         // Taken first, so a side set for a menu that does not open never reaches the next one.
-        let side = self.menu_side.take();
+        let mut side = self.menu_side.take();
+        if self.air_row_menu(trigger) {
+            side = Some(MenuSide::Row);
+        }
         if rows.is_empty() {
             self.menu_from_pill = false;
             return;

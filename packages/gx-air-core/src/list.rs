@@ -46,6 +46,8 @@ pub struct AirProject {
     pub group_id: String,
     pub title: String,
     pub icon_tile: Option<ProjectIconTile>,
+    /// The colour chosen for its ghost.
+    pub ghost_color: Option<String>,
     pub icon_data_url: Option<String>,
     /// The coordinator a click on the project opens.
     pub main: Option<AirChat>,
@@ -215,6 +217,7 @@ pub fn build(sources: &[AirSource<'_>], now_ms: i64, reading: Option<&str>) -> A
                 group_id: home,
                 title: source.group.title.clone(),
                 icon_tile: project.and_then(|project| project.icon_tile.clone()),
+                ghost_color: project.and_then(|project| project.ghost_color.clone()),
                 icon_data_url: project.and_then(|project| {
                     let found = project.discovered_icon_data_url.clone();
                     project.icon_data_url.clone().or(found)

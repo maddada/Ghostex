@@ -282,6 +282,14 @@ impl GhostexGpuiApp {
                     );
                 }
             }
+            // Gx Air has no Files view.
+            ChatPageOpenTarget::Files if self.gx_air_on() => self.open_resolved_visual_page(
+                ChatPageOpenTarget::Popup,
+                session_id,
+                message,
+                window,
+                cx,
+            ),
             ChatPageOpenTarget::Files => {
                 let Some(url) = text("url")
                     .filter(|url| crate::app::window::visual_page_modal::page_id(url).is_some())
@@ -456,8 +464,17 @@ impl GhostexGpuiApp {
             );
             return;
         }
+        let place = self.gx_air_page_place(message);
+        if self.gx_air_page_already_beside(&url, &place, cx) {
+            visual_page_modal::open_timing::finish("shownAgain");
+            return;
+        }
         // The same page put aside comes back as it was instead of opening a second time.
-        if let Some(key) = self.hidden_visual_page_showing(&url, cx) {
+        if let Some(key) = self.hidden_visual_page_showing(&url, cx)
+            && place.beside.is_some()
+        {
+            self.close_hidden_visual_page(key, cx);
+        } else if let Some(key) = self.hidden_visual_page_showing(&url, cx) {
             visual_page_modal::open_timing::finish("shownAgain");
             self.show_hidden_visual_page(key, cx);
             return;
@@ -496,30 +513,31 @@ impl GhostexGpuiApp {
         let host = self.native_app_modal_host(cx, move |app, command, cx| {
             app.handle_gpui_visual_page_modal_command(command, key, remote_project.clone(), cx);
         });
-        let kind = GpuiAppModalKind::VisualPage;
-        let (width, height) = self.chat_preview_modal_size(cx);
-        self.open_native_app_modal(
-            kind,
-            width,
-            height,
-            move |window, cx| {
-                cx.new(|cx| {
-                    GpuiVisualPageModalWindow::new(
-                        url,
-                        title,
-                        palette,
-                        host,
-                        key,
-                        owner_chat,
-                        remote,
-                        web_runtime_ready,
-                        window,
-                        cx,
-                    )
-                })
-            },
-            cx,
-        );
+        let beside = place.beside.clone();
+        let owner = owner_chat.clone();
+        let build = move |window: &mut Window, cx: &mut gpui::App| {
+            cx.new(|cx| {
+                GpuiVisualPageModalWindow::new(
+                    url,
+                    title,
+                    palette,
+                    host,
+                    key,
+                    owner_chat,
+                    remote,
+                    web_runtime_ready,
+                    place,
+                    window,
+                    cx,
+                )
+            })
+        };
+        if let Some(area) = beside {
+            self.gx_air_show_page_beside(key, owner, area, build, cx);
+        } else {
+            let (width, height) = self.chat_preview_modal_size(cx);
+            self.open_native_app_modal(GpuiAppModalKind::VisualPage, width, height, build, cx);
+        }
         visual_page_modal::open_timing::mark("windowOpened");
         if !web_runtime_ready {
             self.request_cef_runtime(cx);
@@ -538,6 +556,7 @@ impl GhostexGpuiApp {
                 modal.web_runtime_changed(window, cx)
             },
         );
+        self.gx_air_page_web_runtime_changed(cx);
     }
 
     /// Closes the right-click menu open over the page window `page_window`, if one is
@@ -620,6 +639,27 @@ impl GhostexGpuiApp {
             );
             return;
         }
+        let beside = self.gx_air_page_key() == Some(key);
+        if matches!(command, VisualPageModalCommand::MovePlace) {
+            if beside || self.shown_visual_page_key(cx) == Some(key) {
+                self.gx_air_move_page(remote_project, cx);
+            }
+            return;
+        }
+        if beside {
+            match command {
+                VisualPageModalCommand::Close | VisualPageModalCommand::Hide => {
+                    self.gx_air_close_page(cx);
+                    return;
+                }
+                VisualPageModalCommand::OpenInBrowser { url } => {
+                    self.gx_air_close_page(cx);
+                    let _ = gpui_open_external_http_url(&url);
+                    return;
+                }
+                _ => {}
+            }
+        }
         // A page put aside while its answers were on their way closes itself once they are sent,
         // which takes its pill away too (CDXC:SessionChat 2026-11-11 in visual_page_hidden.rs).
         if matches!(command, VisualPageModalCommand::Close)
@@ -628,11 +668,12 @@ impl GhostexGpuiApp {
             self.close_hidden_visual_page(key, cx);
             return;
         }
-        if self.shown_visual_page_key(cx) != Some(key) {
+        if !beside && self.shown_visual_page_key(cx) != Some(key) {
             return;
         }
         let url = match command {
             VisualPageModalCommand::TabChanged
+            | VisualPageModalCommand::MovePlace
             | VisualPageModalCommand::KeepOpen { .. }
             | VisualPageModalCommand::Zoomed { .. }
             | VisualPageModalCommand::PictureStalePage { .. } => return,

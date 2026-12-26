@@ -10,21 +10,18 @@ use ghostex_i18n::tr;
 use serde_json::{Value, json};
 
 const RENAME_PATH: &str = "/api/renameProject";
-const SET_ICON_PATH: &str = "/api/setProjectIcon";
+pub(crate) const SET_ICON_PATH: &str = "/api/setProjectIcon";
 const FIND_ICON_PATH: &str = "/api/findProjectIcon";
 
 impl GhostexGpuiApp {
     /// Edit Project in a project's menu; `group_id` is its sidebar group.
     pub(crate) fn open_edit_project_modal(&mut self, group_id: &str, cx: &mut gpui::Context<Self>) {
-        let Ok(scope) = self.git_scope_for_group(group_id) else {
-            return self.gx_store_create_toast(
-                "error",
-                tr("Could not open the project"),
-                Some(tr(
-                    "Its computer isn't connected right now. Try again once it is.",
-                )),
-                cx,
-            );
+        #[cfg(not(ghostex_web))]
+        if self.gx_air_on() {
+            return self.open_name_and_face(group_id, cx);
+        }
+        let Some(scope) = self.project_edit_scope(group_id, cx) else {
+            return;
         };
         let machine = self
             .gx_store
@@ -76,6 +73,26 @@ impl GhostexGpuiApp {
         );
     }
 
+    /// The project whose name and icon are changed; it says so when its computer is away.
+    pub(crate) fn project_edit_scope(
+        &mut self,
+        group_id: &str,
+        cx: &mut gpui::Context<Self>,
+    ) -> Option<GitScope> {
+        let scope = self.git_scope_for_group(group_id).ok();
+        if scope.is_none() {
+            self.gx_store_create_toast(
+                "error",
+                tr("Could not open the project"),
+                Some(tr(
+                    "Its computer isn't connected right now. Try again once it is.",
+                )),
+                cx,
+            );
+        }
+        scope
+    }
+
     /// Has gxserver look for a logo in the project's folder, and tells the window what it found.
     fn look_for_project_logo(&self, scope: &GitScope, cx: &mut gpui::Context<Self>) {
         let remote = scope.remote.clone();
@@ -112,7 +129,7 @@ impl GhostexGpuiApp {
 
     /// The new name shows at once (CDXC:Projects 2026-12-24 in gx_store/create/projects.rs); the
     /// icon with gxserver's next project update, which every client gets.
-    fn save_project_edit(
+    pub(crate) fn save_project_edit(
         &mut self,
         group_id: &str,
         scope: GitScope,
@@ -163,7 +180,7 @@ impl GhostexGpuiApp {
                         cx,
                     );
                 }
-                let description = refusal(name_error.or(icon_error).as_ref());
+                let description = refusal(name_error.or(icon_error).as_ref(), edit.try_again);
                 this.native_sidebar.refused_project_edit = Some((group_id, edit));
                 this.gx_store_create_toast("error", title, Some(&description), cx);
             });
@@ -172,12 +189,12 @@ impl GhostexGpuiApp {
     }
 }
 
-fn refusal(error: Option<&GxRpcError>) -> String {
+fn refusal(error: Option<&GxRpcError>, try_again: &str) -> String {
     let message = error.map_or("", |error| error.message.as_str());
     // An older gxserver answers "No gxserver endpoint for POST <path>".
     if message.contains(RENAME_PATH) || message.contains(SET_ICON_PATH) {
         return tr("That computer's Ghostex is too old for this. Update it, then try again.")
             .to_owned();
     }
-    format!("{message} {}", tr("Choose Edit Project again to retry."))
+    format!("{message} {}", tr(try_again))
 }

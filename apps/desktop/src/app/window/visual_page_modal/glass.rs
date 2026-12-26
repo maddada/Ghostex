@@ -224,7 +224,7 @@ impl GpuiVisualPageModalWindow {
     ) {
         let light = crate::app::helpers::chrome_uses_light_appearance();
         let controls_on_left = crate::app::window::round_close_button::close_buttons_on_left();
-        let bounds = window.bounds();
+        let bounds = self.bounds_on_screen(window);
         let display_bounds = window.display(cx).map(|display| display.bounds());
         if self.glass.light != light {
             // The other appearance's picture can't stay under this one's text.
@@ -238,7 +238,7 @@ impl GpuiVisualPageModalWindow {
             }) {
             Some(cached.placed(bounds))
         } else {
-            match page_glass(window, cx) {
+            match page_glass(bounds, window, cx) {
                 PageGlassLookup::Ready(glass) => {
                     self.glass.cached_source = Some(CachedGlassSource {
                         jpeg: Arc::clone(&glass.jpeg),
@@ -347,6 +347,16 @@ impl GpuiVisualPageModalWindow {
         }
     }
 
+    /// Where the page's view lies on the screen: the page window, or its part of the main window.
+    fn bounds_on_screen(&self, window: &Window) -> Bounds<Pixels> {
+        let window_bounds = window.bounds();
+        let area = self.page_area(window);
+        if !self.beside() || area.size.width <= px(0.0) {
+            return window_bounds;
+        }
+        Bounds::new(window_bounds.origin + area.origin, area.size)
+    }
+
     /// The picture shown, while the next one can't take its place yet.
     fn shown_page_glass(&self, bounds: Bounds<Pixels>) -> Option<Glass> {
         self.glass
@@ -386,7 +396,7 @@ pub(crate) fn in_window_glass(
     window: &Window,
     cx: &mut App,
 ) -> InWindowGlass {
-    match page_glass(window, cx) {
+    match page_glass(window.bounds(), window, cx) {
         PageGlassLookup::Ready(glass) => {
             let image = match last {
                 Some(last)
@@ -484,11 +494,10 @@ fn decode_backdrop_image(jpeg: &[u8]) -> Option<Arc<gpui::RenderImage>> {
 /// The picture behind the main window's backdrop (Art, Your image, Animated, or Window
 /// transparency's wallpaper/picture), where it lies in the page window `window`, and the tint
 /// over it; `None` while the window is solid or uses a custom video.
-fn page_glass(window: &Window, cx: &mut App) -> PageGlassLookup {
+fn page_glass(bounds: Bounds<Pixels>, window: &Window, cx: &mut App) -> PageGlassLookup {
     if !crate::app::helpers::window_glass_active() {
         return PageGlassLookup::None;
     }
-    let bounds = window.bounds();
     let display_width = window
         .display(cx)
         .map(|display| f32::from(display.bounds().size.width))
@@ -582,7 +591,7 @@ fn page_glass(window: &Window, cx: &mut App) -> PageGlassLookup {
     let desktop = desktop_picture_path(bounds.center());
     let source = picture_source(desktop.as_deref());
     let Some(snapshot) = snapshot else {
-        return match stand_in_glass(window, cx, tint, desktop.as_deref(), &source)
+        return match stand_in_glass(bounds, window, cx, tint, desktop.as_deref(), &source)
             .or_else(|| remembered_glass(bounds.size, tint, &source))
         {
             Some(glass) => PageGlassLookup::Ready(glass),
@@ -656,13 +665,13 @@ fn remembered_glass(window_size: Size<Pixels>, tint: Rgba, source: &str) -> Opti
 /// CDXC:SessionChat 2026-11-20 WHY:
 /// User: "why is this inline html using my old wallpaper? make it use my current one". The user had moved from Wallspace to iWallpaper, whose desktop picture lies in its own sandbox, which macOS will not let Ghostex open (the system log: "could not open ... com.macosgame.iwallpaper/Data/Documents/DesktopImage/<uuid>.png", "Operation not permitted"). The poster was picked from Wallspace's preferences, which still named Wallspace's last wallpaper, so the page showed that old scene. The poster is now taken only when the desktop picture is a Wallspace still, and by that still's own key; any other desktop picture Ghostex can't open is read off the screen instead (`captured_desktop`), when Ghostex already may read the screen.
 fn stand_in_glass(
+    bounds: Bounds<Pixels>,
     window: &Window,
     cx: &App,
     tint: Rgba,
     desktop: Option<&std::path::Path>,
     source: &str,
 ) -> Option<Glass> {
-    let bounds = window.bounds();
     let display = window.display(cx)?.bounds();
     let jpeg = desktop
         .and_then(wallspace_poster)

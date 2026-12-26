@@ -15,7 +15,7 @@ use super::list::OpenChat;
 use super::sidebar::{ROW_RADIUS, gx_air_row_fill, label};
 use crate::GhostexGpuiApp;
 use crate::app::consts::{COMMAND_ICON_CHEVRON_DOWN, COMMAND_ICON_CHEVRON_RIGHT};
-use crate::app::helpers::{chrome_ink, titlebar_svg_icon};
+use crate::app::helpers::{chrome_ink, titlebar_svg_icon, workspace_background_color};
 use crate::app::native_sidebar::appearance::SidebarAppearance;
 use crate::app::native_sidebar::focus_order::SidebarStopPlace;
 use crate::app::native_sidebar::menus::{MenuOwner, record_menu_owner};
@@ -137,7 +137,11 @@ impl GhostexGpuiApp {
             .gap(px(14.0 * scale))
             .rounded(px(ROW_RADIUS * scale))
             .map(|row| gx_air_row_fill(row, selected, appearance))
-            .child(gx_ai_face(appearance.foreground, FACE * scale))
+            .child(gx_ai_face(
+                appearance.foreground,
+                workspace_background_color(),
+                FACE * scale,
+            ))
             .child(two_lines(
                 "Gx AI".into(),
                 Some(masked_string(line)),
@@ -220,7 +224,12 @@ impl GhostexGpuiApp {
             .rounded(px(ROW_RADIUS * scale))
             .map(|row| gx_air_row_fill(row, selected, appearance))
             .when(project.out_of_reach, |row| row.opacity(0.55))
-            .child(project_face(project, appearance.light, FACE * scale))
+            .child(project_face(
+                project,
+                self.gx_air.big_face,
+                appearance.light,
+                FACE * scale,
+            ))
             .child(two_lines(
                 title,
                 line.map(masked_string),

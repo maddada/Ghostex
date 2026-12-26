@@ -8,11 +8,12 @@ use gpui::{
 };
 use gpui_component::h_flex;
 
-use super::faces::{coordinator_face, gx_ai_face, project_face};
+use super::details::OpenFace;
 use crate::GhostexGpuiApp;
 use crate::app::consts::{TITLEBAR_CONTROL_HEIGHT, WORKAREA_HEADER_EDGE_PADDING};
 use crate::app::helpers::{
     chrome_ink, chrome_uses_light_appearance, titlebar_project_text_color, titlebar_tooltip,
+    workspace_background_color,
 };
 use crate::app::screenshot_mode::masked_string;
 
@@ -60,41 +61,14 @@ impl GhostexGpuiApp {
 
     /// The chat's name with its face; a click shows the chat's details.
     fn render_gx_air_name_pill(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let title = self.workarea_header_session_title();
-        let open = self.gx_air_open_chat_place();
-        let row_id = open.row_id;
-        let list = &self.gx_air.sidebar.list;
-        let project = list.all().find(|project| {
-            open.starting.as_ref() == Some(&project.group_id)
-                || row_id
-                    .as_deref()
-                    .is_some_and(|row_id| project.holds(row_id))
-        });
-        let is_main = open.starting.is_some()
-            || project
-                .and_then(|project| project.main.as_ref())
-                .is_some_and(|main| Some(main.row_id.as_str()) == row_id.as_deref());
-        let gx_ai = self
-            .native_sidebar_chief_of(ghostex_gx_core::LOCAL_MACHINE_ID)
-            .is_some_and(|chief| Some(chief.sidebar_session_id.as_str()) == row_id.as_deref());
-        // The main coordinator stands for its project, so it goes by the project's name.
-        let name = match project {
-            Some(project) if is_main => project.title.clone(),
-            _ if gx_ai => "Gx AI".to_string(),
-            _ => title?,
-        };
-        let face = match (project, row_id.as_deref()) {
-            _ if gx_ai => Some(gx_ai_face(titlebar_project_text_color(), PILL_FACE)),
-            (Some(project), Some(row_id)) if !is_main => {
-                Some(coordinator_face(project, row_id, PILL_FACE))
-            }
-            (Some(project), _) => Some(project_face(
-                project,
+        let OpenFace { name, face, .. } = self.gx_air_open_face()?;
+        let face = face.map(|face| {
+            face(
+                workspace_background_color(),
                 chrome_uses_light_appearance(),
                 PILL_FACE,
-            )),
-            _ => None,
-        };
+            )
+        });
         let session = self.session_details_target_session();
         let details = session.is_some_and(|session| {
             self.native_chat_view_for_shell_session(session)

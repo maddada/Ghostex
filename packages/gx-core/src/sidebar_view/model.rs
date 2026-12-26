@@ -1477,6 +1477,7 @@ pub(super) fn project_context(
         path: project.path.clone().unwrap_or_default(),
         icon_data_url: overlay.and_then(|overlay| overlay.icon_data_url.clone()),
         icon_tile: overlay.and_then(|overlay| overlay.icon_tile.clone()),
+        ghost_color: overlay.and_then(|overlay| overlay.ghost_color.clone()),
         discovered_icon_data_url: project.discovered_icon_data_url.clone(),
         worktree,
         repos: project.repos.iter().map(|repo| repo.name.clone()).collect(),

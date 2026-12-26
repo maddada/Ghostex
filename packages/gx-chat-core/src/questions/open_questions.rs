@@ -130,7 +130,7 @@ pub struct QuestionListRow {
     /// When it was asked, as a message's time reads ("14:03", "yesterday at 09:12"); empty when
     /// the transcript does not say.
     pub time: String,
-    /// How long ago (`message_time::age_label`: "now", "4m", "yesterday", "3d") as of this
+    /// How long ago (`message_time::age_label`: "now", "4m", "26h", "3d") as of this
     /// document; empty when the transcript gives no time. The renderers recompute it from `at_ms`.
     #[serde(default)]
     pub age: String,

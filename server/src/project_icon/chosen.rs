@@ -17,7 +17,8 @@ const TILE_SIDE: u32 = 64;
 const PLAIN_COLOR: &str = "#808080";
 
 /// `current` with the icon `request` asks for: `{kind: "automatic"}`, `{kind: "letter", color?}`,
-/// `{kind: "tabler", icon, color?}` or `{kind: "image", dataUrl}`. What else is kept there (an old
+/// `{kind: "tabler", icon, color?}`, `{kind: "image", dataUrl}` or `{kind: "keep"}` (the icon it has).
+/// Each may also carry `ghostColor`, the project's colour in Gx Air. What else is kept there (an old
 /// theme) stays. Empty when nothing is left, which removes the field.
 pub(crate) fn identity_icon_with(
     current: Option<&Value>,
@@ -25,14 +26,23 @@ pub(crate) fn identity_icon_with(
     name: &str,
 ) -> Result<Value, DomainStateError> {
     let mut next = kept(current);
+    if let Some(color) = request.get("ghostColor").and_then(Value::as_str) {
+        next.insert("ghostColor".to_string(), json!(hex_color(color)?));
+    }
     let color = match request.get("color").and_then(Value::as_str) {
-        Some(color) => Some(project_icon_color(color).ok_or_else(|| {
-            DomainStateError::bad_request("Give the icon's color as #rrggbb, for example #3f8fc7.")
-        })?),
+        Some(color) => Some(hex_color(color)?),
         None => None,
     };
     let icon = match request.get("kind").and_then(Value::as_str) {
         Some("automatic") => return Ok(Value::Object(next)),
+        Some("keep") => {
+            for key in ["icon", "iconDataUrl"] {
+                if let Some(value) = current.and_then(|current| current.get(key)) {
+                    next.insert(key.to_string(), value.clone());
+                }
+            }
+            return Ok(Value::Object(next));
+        }
         Some("letter") => json!({ "kind": "letter" }),
         Some("tabler") => {
             let id = request
@@ -68,6 +78,12 @@ pub(crate) fn identity_icon_with(
     }
     draw_into(&mut next, icon, name);
     Ok(Value::Object(next))
+}
+
+fn hex_color(color: &str) -> Result<String, DomainStateError> {
+    project_icon_color(color).ok_or_else(|| {
+        DomainStateError::bad_request("Give the icon's color as #rrggbb, for example #3f8fc7.")
+    })
 }
 
 /// The project whose icon `project` shows because it is that project's worktree
@@ -297,4 +313,13 @@ const GLYPHS: &[(&str, &str)] = &[
     ("upload", glyph!("upload")),
     ("wand", glyph!("wand")),
     ("world", glyph!("world")),
+    ("buildingStore", glyph!("building-store")),
+    ("leaf", glyph!("leaf")),
+    ("map", glyph!("map-2")),
+    ("receipt", glyph!("receipt")),
+    ("camera", glyph!("camera")),
+    ("shoppingCart", glyph!("shopping-cart")),
+    ("music", glyph!("music")),
+    ("home", glyph!("home")),
+    ("star", glyph!("star")),
 ];

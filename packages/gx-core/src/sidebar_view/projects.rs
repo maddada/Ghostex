@@ -20,7 +20,7 @@ use super::view::WorktreeView;
 use crate::project_docs::{
     order_projects_with_worktrees as order_items_with_worktrees, ProjectOrderItem,
 };
-use ghostex_gx_protocol::{project_letter, ProjectIconTile};
+use ghostex_gx_protocol::{project_ghost_color, project_letter, ProjectIconTile};
 
 /// What the projection knows about one project beside its daemon row.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -28,6 +28,7 @@ pub(crate) struct ProjectOverlay {
     pub(crate) icon_data_url: Option<String>,
     /// The letter or icon chosen for it, drawn in place of that picture.
     pub(crate) icon_tile: Option<ProjectIconTile>,
+    pub(crate) ghost_color: Option<String>,
     /// The Hermes profile a bot project stands for (`default` for `HERMES_HOME` itself).
     pub(crate) bot_profile: Option<String>,
     pub(crate) order_index: Option<usize>,
@@ -329,6 +330,7 @@ pub(crate) fn build_project_meta(
             ProjectOverlayPatch {
                 icon_data_url: project_icon_data_url(project),
                 icon_tile: project.get("identityIcon").and_then(ProjectIconTile::read),
+                ghost_color: project.get("identityIcon").and_then(project_ghost_color),
                 order_index: order_index.get(project_id.as_str()).copied(),
                 worktree,
                 ..ProjectOverlayPatch::default()
@@ -418,6 +420,9 @@ fn merge_overlay(
     if let Some(icon_tile) = patch.icon_tile {
         overlay.icon_tile = Some(icon_tile);
     }
+    if let Some(ghost_color) = patch.ghost_color {
+        overlay.ghost_color = Some(ghost_color);
+    }
     if let Some(bot_profile) = patch.bot_profile {
         overlay.bot_profile = Some(bot_profile);
     }
@@ -433,6 +438,7 @@ fn merge_overlay(
 struct ProjectOverlayPatch {
     icon_data_url: Option<String>,
     icon_tile: Option<ProjectIconTile>,
+    ghost_color: Option<String>,
     bot_profile: Option<String>,
     order_index: Option<usize>,
     worktree: Option<WorktreeView>,
@@ -442,6 +448,7 @@ impl ProjectOverlayPatch {
     fn is_empty(&self) -> bool {
         self.icon_data_url.is_none()
             && self.icon_tile.is_none()
+            && self.ghost_color.is_none()
             && self.bot_profile.is_none()
             && self.order_index.is_none()
             && self.worktree.is_none()

@@ -5,6 +5,12 @@
 
 use crate::*;
 
+pub(crate) const NAME_AND_FACE_WIDTH: f32 = 420.0;
+/// First-frame height only; the window is then sized by its layout.
+pub(crate) const NAME_AND_FACE_HEIGHT: f32 = 520.0;
+pub(crate) const AIR_SEARCH_WIDTH: f32 = 520.0;
+pub(crate) const AIR_SEARCH_HEIGHT: f32 = 460.0;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum GpuiAppModalKind {
     AddProject,
@@ -49,6 +55,10 @@ pub(crate) enum GpuiAppModalKind {
     /// A project's name and icon (edit_project_modal_lifecycle.rs). Opened directly by the project's
     /// menu, never by a bridge message.
     EditProject,
+    /// A project's name and face in Gx Air, a new one's too (gx_air/name_and_face.rs).
+    NameAndFace,
+    /// Gx Air's search (gx_air/search.rs).
+    AirSearch,
     SidebarSpaceEditor,
     MermaidDiagram,
     MarkdownTable,
@@ -152,6 +162,8 @@ impl GpuiAppModalKind {
             "deleteWorktree" => Some(Self::DeleteWorktree),
             "renameWorktree" => Some(Self::RenameWorktree),
             "editProject" => Some(Self::EditProject),
+            "nameAndFace" => Some(Self::NameAndFace),
+            "airSearch" => Some(Self::AirSearch),
             "sidebarSpaceEditor" => Some(Self::SidebarSpaceEditor),
             "mermaidDiagram" => Some(Self::MermaidDiagram),
             "markdownTable" => Some(Self::MarkdownTable),
@@ -222,6 +234,8 @@ impl GpuiAppModalKind {
             Self::DeleteWorktree => "deleteWorktree",
             Self::RenameWorktree => "renameWorktree",
             Self::EditProject => "editProject",
+            Self::NameAndFace => "nameAndFace",
+            Self::AirSearch => "airSearch",
             Self::SidebarSpaceEditor => "sidebarSpaceEditor",
             Self::MermaidDiagram => "mermaidDiagram",
             Self::MarkdownTable => "markdownTable",
@@ -289,6 +303,8 @@ impl GpuiAppModalKind {
             Self::DeleteWorktree => "Ghostex Delete Worktree",
             Self::RenameWorktree => "Ghostex Rename Worktree",
             Self::EditProject => "Ghostex Edit Project",
+            Self::NameAndFace => "Name and face",
+            Self::AirSearch => "Search",
             Self::SidebarSpaceEditor => "Ghostex Space",
             Self::MermaidDiagram | Self::MarkdownTable | Self::VisualPage => "",
             Self::Extension(_) => "Ghostex Extension",
@@ -472,6 +488,8 @@ impl GpuiAppModalKind {
                 px(crate::app::window::EDIT_PROJECT_MODAL_WIDTH),
                 px(crate::app::window::EDIT_PROJECT_MODAL_INITIAL_HEIGHT),
             ),
+            Self::NameAndFace => size(px(NAME_AND_FACE_WIDTH), px(NAME_AND_FACE_HEIGHT)),
+            Self::AirSearch => size(px(AIR_SEARCH_WIDTH), px(AIR_SEARCH_HEIGHT)),
             /*
             CDXC:Spaces 2026-09-13 DECISION:
             User: make the New Space / Edit Space modal narrower, with every color swatch still on one line.
@@ -724,6 +742,8 @@ impl GpuiAppModalKind {
             | Self::TerminalPasteConfirm
             | Self::CloseSessionsConfirm
             | Self::EditProject
+            | Self::NameAndFace
+            | Self::AirSearch
             | Self::ChiefNewChat
             | Self::Docs
             | Self::Onboarding => serde_json::json!({

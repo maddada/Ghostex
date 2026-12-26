@@ -4,7 +4,9 @@ use ghostex_settings_catalog::built_in_extensions::GX_AIR;
 use gpui::{Context, Window};
 use serde_json::{Value, json};
 
+use super::faces::BigFace;
 use super::list::AirSidebar;
+use super::page_beside::{PageBeside, PageDrag};
 use crate::GhostexGpuiApp;
 use crate::app::claude_web::TakeoverPage;
 use crate::app::model::{GpuiShellLayoutState, ShellFocusTarget, TitlebarMode};
@@ -25,7 +27,13 @@ pub(crate) struct GxAir {
     max: MaxWindow,
     /// Gx Air shows one chat of a project whose chats are split in Gx Max.
     one_of_split: bool,
+    pub(super) big_face: BigFace,
     pub(super) sidebar: AirSidebar,
+    /// The Live page beside the chat.
+    pub(super) page: Option<PageBeside>,
+    /// The width the user dragged it to.
+    pub(super) page_width: Option<f32>,
+    pub(super) page_drag: Option<PageDrag>,
 }
 
 /// The parts of Gx Max's window that no project remembers.
@@ -57,6 +65,16 @@ impl MaxWindow {
             "flow": self.flow,
         })
     }
+}
+
+fn big_face_setting() -> BigFace {
+    let settings = crate::shared_settings::shared_sidebar_settings_snapshot();
+    BigFace::read(
+        settings
+            .object()
+            .get("gxAirShowBig")
+            .unwrap_or(&Value::Null),
+    )
 }
 
 impl GxAir {
@@ -94,7 +112,11 @@ impl GxAir {
                 .map_or(SIDEBAR_WIDTH, |width| width as f32),
             max,
             one_of_split,
+            big_face: big_face_setting(),
             sidebar: AirSidebar::read(&saved["sidebar"]),
+            page: None,
+            page_width: saved["pageWidth"].as_f64().map(|width| width as f32),
+            page_drag: None,
         }
     }
 
@@ -126,11 +148,13 @@ impl GhostexGpuiApp {
             "max": air.max.json(),
             "oneOfSplit": air.one_of_split,
             "sidebar": air.sidebar.json(),
+            "pageWidth": air.page_width,
         })
     }
 
     /// The settings were read again: Gx Air may have been turned on or off.
     pub(crate) fn gx_air_settings_changed(&mut self, cx: &mut Context<Self>) {
+        self.gx_air.big_face = big_face_setting();
         let available = built_in_extension_enabled(GX_AIR);
         if self.gx_air.available == available {
             return;
@@ -202,6 +226,7 @@ impl GhostexGpuiApp {
     }
 
     fn leave_gx_air(&mut self, cx: &mut Context<Self>) {
+        self.gx_air_put_page_aside(cx);
         self.gx_air_show_whole_split();
         self.gx_air.on = false;
         let max = std::mem::take(&mut self.gx_air.max);

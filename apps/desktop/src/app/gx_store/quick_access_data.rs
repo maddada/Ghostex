@@ -244,7 +244,7 @@ impl GhostexGpuiApp {
         }
     }
 
-    fn quick_access_machines(&self) -> Vec<QuickAccessMachine> {
+    pub(crate) fn quick_access_machines(&self) -> Vec<QuickAccessMachine> {
         self.gx_store_inbox_machines()
             .into_iter()
             .filter_map(|(machine, name, online)| {

@@ -1113,7 +1113,7 @@ mod tests {
         assert_eq!(row_age(&row, 1_000_000 + 30_000), "now");
         assert_eq!(row_age(&row, 1_000_000 + 4 * 60_000), "4m");
         assert_eq!(row_age(&row, 1_000_000 + 2 * 3_600_000), "2h");
-        assert_eq!(row_age(&row, 1_000_000 + 30 * 3_600_000), "yesterday");
+        assert_eq!(row_age(&row, 1_000_000 + 30 * 3_600_000), "30h");
         assert_eq!(row_age(&row, 1_000_000 + 3 * 86_400_000), "3d");
         let unstamped = json!({"age": "5m"});
         assert_eq!(row_age(&unstamped, 9_999_999_999), "5m");

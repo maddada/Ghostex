@@ -57,7 +57,11 @@ pub(super) fn question_rows(state: &ChatState, now_ms: i64) -> Vec<BoardRow> {
                 let title = crate::questions::form_links::plain_words(&asker.title);
                 // Copy reference and Reference in chat name a page itself, or a form's questions
                 // still waiting, as the dock's row does (work_cards/questions.rs `question_rows`).
-                let shown = if title.is_empty() { "Questions for you" } else { title.as_str() };
+                let shown = if title.is_empty() {
+                    "Questions for you"
+                } else {
+                    title.as_str()
+                };
                 let (reference, copied_reference) = if matches!(
                     asker.kind,
                     crate::transcript::open_questions::AskerKind::Page
@@ -67,7 +71,11 @@ pub(super) fn question_rows(state: &ChatState, now_ms: i64) -> Vec<BoardRow> {
                     (link, String::new())
                 } else {
                     let waiting = asker.waiting_tags();
-                    let tags = if waiting.is_empty() { asker.tags.clone() } else { waiting };
+                    let tags = if waiting.is_empty() {
+                        asker.tags.clone()
+                    } else {
+                        waiting
+                    };
                     crate::extras::work_cards::question_links(state, shown, &tags)
                 };
                 (
@@ -81,9 +89,9 @@ pub(super) fn question_rows(state: &ChatState, now_ms: i64) -> Vec<BoardRow> {
                         },
                         detail: if unpasted {
                             if questions == 1 {
-                                "Live page · 1 question · added automatically because the card was not pasted in chat".to_string()
+                                "Live page · 1 question".to_string()
                             } else {
-                                format!("Live page · {questions} questions · added automatically because the card was not pasted in chat")
+                                format!("Live page · {questions} questions")
                             }
                         } else if questions == 1 {
                             "1 question waiting".to_string()

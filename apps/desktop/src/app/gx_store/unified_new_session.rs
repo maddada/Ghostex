@@ -366,12 +366,19 @@ impl GhostexGpuiApp {
             .unified_sidebar
             .carry_coordinator_draft
             .set(true);
-        self.gx_store_create_toast(
-            "info",
-            "Coordinator",
-            Some("Pick a model and effort, then click Send to start this coordinator."),
-            cx,
-        );
+        // Gx Air's message box has no model to pick.
+        #[cfg(not(ghostex_web))]
+        let hint = !self.gx_air_on();
+        #[cfg(ghostex_web)]
+        let hint = true;
+        if hint {
+            self.gx_store_create_toast(
+                "info",
+                "Coordinator",
+                Some("Pick a model and effort, then click Send to start this coordinator."),
+                cx,
+            );
+        }
         match group_id {
             Some(group_id) => self.start_new_agent_session_in_group(group_id, cx),
             None => self.start_new_agent_session(cx),

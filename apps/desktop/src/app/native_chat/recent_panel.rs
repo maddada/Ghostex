@@ -406,7 +406,7 @@ impl NativeChatView {
         let (icon, color) = recent_row_mark(row, p);
         let read_only = &row["readOnly"];
         let age = text(row, "age");
-        // The core's age is "now", "5m", "2h", "yesterday" or "3d": only a duration takes "ago".
+        // The core's age is "now", "5m", "26h" or "3d": only a duration takes "ago".
         // A seen status says "Seen" (gx-chat-core `settledWord`).
         let word = Some(text(row, "settledWord"))
             .filter(|word| !word.is_empty())

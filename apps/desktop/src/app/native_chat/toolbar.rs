@@ -167,6 +167,11 @@ impl NativeChatView {
                     self.show_chat_menu(rows, trigger, 200.0, window, cx)
                 }
             }
+            "photoOrFile" => self.host(
+                "pickAttachments",
+                json!({"requestId":"native-chat-attachments","selection":"files"}),
+                cx,
+            ),
             "stashPrompt" => self.stash_prompt_or_open_saved(cx),
             "sessionNote" => self.invoke(json!({"type":"toggleNote"}), cx),
             "filesLinks" => self.invoke(json!({"type":"filesLinks"}), cx),
@@ -279,14 +284,19 @@ impl NativeChatView {
             .flex_shrink_0()
             .items_center()
             .gap(px(BUTTON_GAP * p.scale));
+        let minimize = self
+            .maximized_window
+            .is_some()
+            .then(|| self.host_button("maximizeComposer", "titlebar/minimize.svg", p, cx));
+        if self.in_gx_air {
+            return self.finish_toolbar(toolbar.children(minimize), p, window, cx);
+        }
         if let Some(v2_button) = self.render_coordinator_v2_toolbar_button(p, cx) {
             toolbar = toolbar.child(v2_button);
         }
-        toolbar = toolbar.child(self.host_button("moreActions", "titlebar/dots.svg", p, cx));
-        if self.maximized_window.is_some() {
-            toolbar =
-                toolbar.child(self.host_button("maximizeComposer", "titlebar/minimize.svg", p, cx));
-        }
+        toolbar = toolbar
+            .child(self.host_button("moreActions", "titlebar/dots.svg", p, cx))
+            .children(minimize);
         for (id, action, _, icon) in COMPOSER_CONTROLS {
             if self.composer_control_overflowed(id) || !self.composer_control_available(id) {
                 continue;
@@ -302,6 +312,17 @@ impl NativeChatView {
                 self.host_button(action, icon, p, cx)
             });
         }
+        self.finish_toolbar(toolbar, p, window, cx)
+    }
+
+    /// The row's end, which every box has: Dictate and Send.
+    fn finish_toolbar(
+        &self,
+        mut toolbar: gpui::Div,
+        p: &ChatAppearance,
+        window: &gpui::Window,
+        cx: &Context<Self>,
+    ) -> AnyElement {
         if self.composer_control_available("dictate") {
             let icon = if self.dictating(cx) {
                 "titlebar/player-stop.svg"

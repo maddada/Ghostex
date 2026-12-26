@@ -411,10 +411,22 @@ impl gpui::RenderOnce for DraftCoordinatorPill {
 }
 
 impl NativeChatView {
+    /// What a pill's menu opens against: the chat box (`PillsStripCells::menu_anchor`), or in Gx Air
+    /// the pill's own row, under which it opens (session_details/air.rs).
+    pub(super) fn pill_menu_anchor(
+        &self,
+        pill: Bounds<Pixels>,
+    ) -> (Bounds<Pixels>, super::option_menu::MenuSide) {
+        if self.in_gx_air {
+            return (pill, super::option_menu::MenuSide::Right);
+        }
+        self.pills_strip.menu_anchor(pill)
+    }
+
     /// The panel pills the core lists for the strip, less the Work pill and the red Blocked pill:
     /// on the computer the dock's header has their counts and the button that opens the list
     /// (work_cards/dock.rs `render_work_dock` has the user's words). The phone keeps both pills.
-    fn strip_pill_ids(&self) -> Vec<&str> {
+    pub(super) fn strip_pill_ids(&self) -> Vec<&str> {
         self.snapshot["workingCard"]["pills"]
             .as_array()
             .into_iter()

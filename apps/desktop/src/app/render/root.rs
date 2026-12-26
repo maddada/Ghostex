@@ -832,7 +832,8 @@ impl Render for GhostexGpuiApp {
                                 .pr(margin)
                                 .pb(margin)
                                 .pl(left)
-                                .child(crate::app::element::work_area_frame_card(card)),
+                                .child(crate::app::element::work_area_frame_card(card))
+                                .children(self.render_gx_air_page(window, cx)),
                         )
                         // The tab keeps the rail's colour with a floating panel open too, which steps
                         // around it (CDXC:Titlebar 2026-12-08 on `floating_reveal_lights_tab`).

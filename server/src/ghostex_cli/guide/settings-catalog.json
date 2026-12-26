@@ -15657,6 +15657,50 @@
       "agentWritable": true
     },
     {
+      "key": "gxAirShowBig",
+      "title": "Gx Air: big picture",
+      "subtitle": "Each project in Gx Air has a ghost and an icon. This picks the big one, for all projects.",
+      "tab": "extensions",
+      "tabTitle": "Extensions",
+      "section": "official",
+      "sectionTitle": "Beta",
+      "type": "enum",
+      "default": "ghost",
+      "options": [
+        {
+          "label": "The ghost",
+          "value": "ghost"
+        },
+        {
+          "label": "The icon",
+          "value": "icon"
+        }
+      ],
+      "agentWritable": true
+    },
+    {
+      "key": "gxAirOpenPages",
+      "title": "Gx Air: open Live pages",
+      "subtitle": "Where a Live page opens in Gx Air: in a popup over the chat, or beside the chat. A button at the top of the page moves it from one to the other.",
+      "tab": "extensions",
+      "tabTitle": "Extensions",
+      "section": "official",
+      "sectionTitle": "Beta",
+      "type": "enum",
+      "default": "popup",
+      "options": [
+        {
+          "label": "Popup",
+          "value": "popup"
+        },
+        {
+          "label": "Beside the chat",
+          "value": "beside"
+        }
+      ],
+      "agentWritable": true
+    },
+    {
       "key": "debuggingHidden",
       "title": "Turn off Debugging",
       "subtitle": "Leave the Debugging page out of Settings. On by default.",

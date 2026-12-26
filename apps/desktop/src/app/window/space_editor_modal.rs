@@ -151,12 +151,29 @@ pub(crate) const SPACE_EDITOR_ICONS: [SpaceEditorIcon; 59] = [
     icon!("world", "Browser", "world"),
 ];
 
+/// The project icons that only Gx Air's Name and face window offers.
+const PROJECT_ONLY_ICONS: [SpaceEditorIcon; 9] = [
+    icon!("buildingStore", "Shop", "building-store"),
+    icon!("leaf", "Leaf", "leaf"),
+    icon!("map", "Map", "map-2"),
+    icon!("receipt", "Receipt", "receipt"),
+    icon!("camera", "Camera", "camera"),
+    icon!("shoppingCart", "Cart", "shopping-cart"),
+    icon!("music", "Music", "music"),
+    icon!("home", "Home", "home"),
+    icon!("star", "Star", "star"),
+];
+
 /// The drawing of a project's icon (`ghostex_gx_protocol::PROJECT_ICON_IDS`, these same ids).
 pub(crate) fn project_icon_asset(id: &str) -> Option<&'static str> {
+    project_icon(id).map(|icon| icon.asset)
+}
+
+pub(crate) fn project_icon(id: &str) -> Option<&'static SpaceEditorIcon> {
     SPACE_EDITOR_ICONS
         .iter()
+        .chain(&PROJECT_ONLY_ICONS)
         .find(|icon| icon.id == id)
-        .map(|icon| icon.asset)
 }
 
 /// The rows of the Icon dropdown, in order (CDXC:Spaces 2026-12-22 DECISION in gx-protocol

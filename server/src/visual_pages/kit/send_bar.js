@@ -94,7 +94,7 @@ function sendBar(root,bar,send,label,count,status,info,panels){
     var said=bar.classList.contains("gx-said");
     return Array.prototype.map.call(bar.children,function(c){
       if(c===more||c.hidden||c===count&&(said||!count.__gxLong)||c===status&&!said||c===info&&(said||closed))return null;
-      var button=c.tagName==="BUTTON",long=c.__gxLong!=null?c.__gxLong:c.textContent.trim();
+      var button=c.tagName==="BUTTON"||c.classList.contains("gx-opens"),long=c.__gxLong!=null?c.__gxLong:c.textContent.trim();
       return{id:c.getAttribute("data-gx-item"),kind:c===info?"info":button?"button":"text",label:c===info?c.getAttribute("aria-label"):long,short:c.__gxShort!=null?c.__gxShort:long,
         tone:c.classList.contains("gx-error")?"error":c.classList.contains("gx-all")?"good":"",disabled:!!c.disabled,tip:c.getAttribute("data-gx-tip")||"",keys:c.getAttribute("data-gx-tip-keys")||"",
         focused:document.activeElement===c&&c.matches(":focus-visible")};

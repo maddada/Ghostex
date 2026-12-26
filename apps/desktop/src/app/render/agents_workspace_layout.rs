@@ -85,12 +85,7 @@ impl GhostexGpuiApp {
                 chat.update(cx, |chat, cx| chat.set_under_workarea_header(under, cx));
             }
         }
-        for chat in self.native_chat_views.values() {
-            if chat.read(cx).in_gx_air != self.gx_air_on() {
-                let on = self.gx_air_on();
-                chat.update(cx, |chat, cx| chat.set_in_gx_air(on, cx));
-            }
-        }
+        self.sync_gx_air_chats(cx);
         self.sync_session_details_chats(cx);
         let top_inset = if floating {
             self.floating_chat_lights_band()

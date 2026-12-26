@@ -2752,6 +2752,7 @@ version = "0.1.0"
 dependencies = [
  "ghostex-gx-core",
  "ghostex-gx-protocol",
+ "serde_json",
 ]
 
 [[package]]

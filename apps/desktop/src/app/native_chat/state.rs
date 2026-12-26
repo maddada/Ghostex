@@ -1325,7 +1325,10 @@ impl NativeChatView {
                 .unwrap_or_default(),
             super::keyboard::tab_queues(),
         );
-        let placeholder = self.page_box_placeholder(placeholder);
+        let placeholder = match self.in_gx_air {
+            true => ghostex_i18n::tr("Message").into(),
+            false => self.page_box_placeholder(placeholder),
+        };
         if self.input_placeholder != placeholder {
             self.input_placeholder = placeholder.into_owned();
             self.input.as_ref().unwrap().update(cx, |input, cx| {

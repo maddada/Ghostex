@@ -4,7 +4,9 @@
 //!
 //! `switch` (which of the two this window shows, and what Gx Max gets back), `list` (the projects and
 //! chats, worked out by `packages/gx-air-core`), `sidebar`, `rows` and `faces` (the sidebar), `header`
-//! (the chat's name over it).
+//! (the chat's name over it), `details` (whose chat the
+//! details panel shows), `name_and_face` and `projects` (making a project, and changing one),
+//! `page_beside` (a Live page beside the chat), `search` (the small search window).
 //!
 //! CDXC:GxAir 2026-12-26 DECISION:
 //! User: "it's 1 app with 2 interfaces basically", "i want it quick to switch and i want continuity between the 2", and of the chat, the Inbox and the Live pages "i dont want to reimplemnet chat transcript or the inbox or the live pages at all for now they are super good state". So nothing here draws a chat, the Inbox or a page: Gx Max's panes stay mounted and only the rail, the sidebar and the header around them are swapped.
@@ -12,10 +14,15 @@
 //! CDXC:GxAir 2026-12-26 DECISION:
 //! User: "put it as disabled beta extension". While Gx Air is off in Settings > Extensions nothing of it runs or is drawn.
 
+mod details;
 mod faces;
 mod header;
 mod list;
+mod name_and_face;
+mod page_beside;
+mod projects;
 mod rows;
+mod search;
 mod sidebar;
 mod switch;
 
