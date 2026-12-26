@@ -147,7 +147,7 @@ pub(crate) fn remote_advanced() -> Section {
         "remoteAdvanced",
         crate::power_user_flags::SECTION_TITLE,
         vec![
-            row("easyConnectRelay", "Relay", "Where phones meet this computer: Ghostex's relay first with Tailscale's public relays as fallback, public relays only, or a relay you run."),
+            row("easyConnectRelay", "Relay", "How phones and your other computers reach this one: through Ghostex's relay first and Tailscale's public relays when it doesn't answer, public relays only, or a relay you run."),
             row(
                 "servedPorts",
                 "Easy Connect served ports",
