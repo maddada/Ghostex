@@ -78,6 +78,8 @@ mod windows {
                 bytes.len()
             ));
         }
+        let prefix_pad = (4 - (offset % 4)) % 4;
+        let aligned_offset = offset + prefix_pad;
         let mut original = zip::ZipArchive::new(Cursor::new(&bytes[offset..]))
             .map_err(|error| format!("Reading Setup.exe's package: {error}"))?;
         let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
@@ -90,6 +92,19 @@ mod windows {
                 .large_file(entry.size() >= u64::from(u32::MAX));
             if let Some(modified) = entry.last_modified() {
                 options = options.last_modified_time(modified);
+            }
+            // CDXC:Release 2026-12-26 WHY:
+            // ARM64 instructions are 4 bytes wide and liblzma's ARM64 BCJ filter scans the XZ
+            // stream only at 4-byte offsets from byte 0. Without ZIP data alignment, variable-length
+            // local file headers shift stored PE files off 4-byte boundaries (in 14.2.0 ARM64,
+            // ghostex-gpui-runtime.exe sat at offset % 4 == 3 and ghostex-screen.exe at % 4 == 2),
+            // making the ARM64 filter a no-op for them. APPNOTE 4.6.11 DataStreamAlignment (0xa11e)
+            // aligns every stored file's data_start to a multiple of 4 bytes inside Setup.exe (and
+            // PE FileAlignment >= 512 keeps .text 4-byte aligned too), cutting the 14.2.0 ARM64
+            // payload from 84.79 to 76.55 MB (-8.24 MB, +523 bytes raw). Both zip 8.6 (Velopack)
+            // and zip 9.8 read 0xa11e natively, so the installer unpacker needs no padding logic.
+            if !entry.is_dir() {
+                options = options.with_alignment(4);
             }
             // zip 9: `name()` reports a name that is not valid UTF-8 as an error.
             let name = entry
@@ -111,7 +126,7 @@ mod windows {
             .finish()
             .map_err(|error| format!("Finishing the package: {error}"))?
             .into_inner();
-        // The rewritten package must hold the same entries with the same contents.
+        // The rewritten package must hold the same entries with the same contents and 4-byte alignment.
         let mut check =
             zip::ZipArchive::new(Cursor::new(&stored)).map_err(|error| error.to_string())?;
         if check.len() != original.len() {
@@ -133,8 +148,27 @@ mod windows {
                     String::from_utf8_lossy(before.name_raw())
                 ));
             }
+            if !after.is_dir() {
+                let data_start = after.data_start().ok_or_else(|| {
+                    format!(
+                        "{} has no local data offset after storing",
+                        String::from_utf8_lossy(after.name_raw())
+                    )
+                })?;
+                let absolute_offset = (aligned_offset as u64)
+                    .checked_add(data_start)
+                    .ok_or("Aligned package data offset overflowed")?;
+                if absolute_offset % 4 != 0 {
+                    return Err(format!(
+                        "{} is not 4-byte aligned in Setup.exe (offset {absolute_offset})",
+                        String::from_utf8_lossy(after.name_raw())
+                    ));
+                }
+            }
         }
         let mut rewritten = bytes[..offset].to_vec();
+        rewritten.resize(aligned_offset, 0);
+        rewritten[header..header + 8].copy_from_slice(&(aligned_offset as u64).to_le_bytes());
         rewritten[header + 8..header + 16].copy_from_slice(&(stored.len() as u64).to_le_bytes());
         rewritten.extend_from_slice(&stored);
         let temporary = setup.with_extension("stored.tmp");
@@ -142,7 +176,7 @@ mod windows {
             .and_then(|()| fs::rename(&temporary, setup))
             .map_err(|error| format!("Writing {}: {error}", setup.display()))?;
         Ok(format!(
-            "Stored the {} package entries of {} uncompressed: {length} -> {} bytes",
+            "Stored the {} package entries of {} uncompressed (4-byte aligned, prefix pad {prefix_pad}): {length} -> {} bytes",
             original.len(),
             setup.display(),
             stored.len()
