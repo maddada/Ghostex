@@ -1,0 +1,260 @@
+//! A session's row of the sidebar dragged onto the strip. It lands where a dragged island would, and
+//! opens there as a click on its row opens it. What can't stand here says where it opens instead.
+//!
+//! CDXC:Islands 2026-12-26 DECISION:
+//! User: "in flow mode i can't drag directly from the sidebar onto the main area to place a sessino from sidebar". A strip has one project's sessions only (flow.rs), so a session of another project gets no place between them: letting go opens it in its own strip.
+//!
+//! SEE-ALSO: apps/desktop/src/app/session_pane_placement.rs, the same drag onto Classic's panes.
+
+use ghostex_gx_core::SessionKey;
+use ghostex_i18n::{tr, tr_args};
+use ghostex_islands_core::{Content, ContentId, LaneId};
+use gpui::{
+    Context, DispatchPhase, DragMoveEvent, Entity, Hitbox, MouseButton, MouseMoveEvent,
+    MouseUpEvent, SharedString, Subscription, Window,
+};
+use serde_json::json;
+
+use super::stage::{IslandsStage, on_stage};
+use crate::GhostexGpuiApp;
+use crate::app::native_sidebar::drag::SidebarDrag;
+
+/// The row that is over the strip.
+pub(super) struct Carried {
+    row: String,
+    /// What it is in the strip, if it is open there.
+    open: Option<ContentId>,
+    /// The strip it opens in, and what is said while another one is in view.
+    lane: LaneId,
+    elsewhere: SharedString,
+    /// It has no place in any strip, and this says what it does instead.
+    instead: Option<&'static str>,
+    /// Kept for as long as the row is over the strip.
+    escape: Option<Subscription>,
+}
+
+/// The release of a row over the strip. `lid` is over the whole stage.
+pub(super) fn listen(stage: &Entity<IslandsStage>, lid: Hitbox, window: &mut Window) {
+    // The drag ended without a release here: something else stopped it.
+    let ended = stage.clone();
+    window.on_mouse_event(move |_: &MouseMoveEvent, phase, window, cx| {
+        if phase == DispatchPhase::Capture && !cx.has_active_drag() {
+            ended.update(cx, |stage, cx| stage.row_left(window, cx));
+        }
+    });
+    let stage = stage.clone();
+    window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
+        if phase != DispatchPhase::Bubble || event.button != MouseButton::Left {
+            return;
+        }
+        let carried = stage.update(cx, |stage, _| stage.carried.take());
+        if !cx.has_active_drag() || !lid.is_hovered(window) {
+            return;
+        }
+        let Some(app) = stage.read(cx).app.upgrade() else {
+            return;
+        };
+        let position = event.position;
+        if app.update(cx, |app, cx| app.drop_row(carried, position, window, cx)) {
+            window.prevent_default();
+            cx.stop_propagation();
+        }
+    });
+}
+
+impl GhostexGpuiApp {
+    /// A drag of the sidebar moved, anywhere in the window.
+    pub(super) fn row_moved(
+        &mut self,
+        event: &DragMoveEvent<SidebarDrag>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let drag = event.drag(cx).clone();
+        let Some(stage) = self.islands_strip().filter(|_| drag.kind == "session") else {
+            return;
+        };
+        let position = event.event.position;
+        if !stage.read(cx).takes_row_at(position, window) {
+            if stage.update(cx, |stage, cx| stage.row_left(window, cx)) {
+                *drag.hint.borrow_mut() = None;
+            }
+            return;
+        }
+        let known = stage.read(cx).carried.as_ref();
+        if known.is_none_or(|carried| carried.row != drag.id) {
+            let Some(mut carried) = self.carried(&drag.id, cx) else {
+                return;
+            };
+            let stage_too = stage.downgrade();
+            let here = window.window_handle().window_id();
+            carried.escape = Some(cx.intercept_keystrokes(move |event, window, cx| {
+                if window.window_handle().window_id() != here || event.keystroke.key != "escape" {
+                    return;
+                }
+                let left = stage_too.update(cx, |stage, cx| stage.row_left(window, cx));
+                if left.unwrap_or(false) {
+                    cx.stop_active_drag(window);
+                    cx.stop_propagation();
+                }
+            }));
+            stage.update(cx, |stage, _| stage.carried = Some(carried));
+        }
+        let hint = stage.update(cx, |stage, cx| stage.row_over(position, window, cx));
+        *drag.hint.borrow_mut() = hint;
+    }
+
+    /// What the row is to the strip; `None` for one that is no session.
+    fn carried(&mut self, row: &str, cx: &mut Context<Self>) -> Option<Carried> {
+        let session = SessionKey::parse_sidebar_session_id(row)?;
+        let open = self.islands.contents.id_of(&session);
+        let popped = open.is_some_and(|id| self.is_popped_out(id));
+        let open = open.filter(|id| self.island_content(*id, cx).is_some());
+        let instead = if popped {
+            Some("Open in its own window")
+        } else if open.is_none() && self.island_kind(&session, None).is_none() {
+            Some("Opens as a web page")
+        } else {
+            None
+        };
+        let (strip, _) = self.islands_row_for(&session, open, cx);
+        let elsewhere = match strip.name.is_empty() {
+            true => tr("Opens on its own").to_string(),
+            false => tr_args("Opens in {project}", &[("project", &strip.name)]),
+        };
+        Some(Carried {
+            row: row.to_string(),
+            open,
+            lane: strip.lane,
+            elsewhere: elsewhere.into(),
+            instead,
+            escape: None,
+        })
+    }
+
+    /// Puts the row's session where it was let go of, if it can stand there, and opens it. Returns
+    /// whether it was one.
+    fn drop_row(
+        &mut self,
+        carried: Option<Carried>,
+        position: gpui::Point<gpui::Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(stage) = self.islands_strip() else {
+            return false;
+        };
+        if !stage.read(cx).takes_row_at(position, window) {
+            stage.update(cx, |stage, cx| stage.row_put_back(window, cx));
+            return false;
+        }
+        // A quick drag begins with the last move before the release, over the row it came from.
+        let carried = carried.or_else(|| {
+            let (kind, row) = self.native_sidebar.dragging.clone()?;
+            (kind == "session").then(|| self.carried(&row, cx))?
+        });
+        let Some(carried) = carried else {
+            return false;
+        };
+        let row = carried.row.clone();
+        let session = SessionKey::parse_sidebar_session_id(&row);
+        let content = session.filter(|_| carried.instead.is_none());
+        let content = content.and_then(|session| {
+            let open = carried.open.and_then(|id| self.island_content(id, cx));
+            open.or_else(|| {
+                let kind = self.island_kind(&session, None)?;
+                Some(self.island_opened(session, kind))
+            })
+        });
+        stage.update(cx, |stage, cx| {
+            stage.row_dropped(carried, content, position, window, cx);
+        });
+        // From here it is a click on the row: it goes there, and wakes it.
+        self.dispatch_native_sidebar_ui(
+            json!({"type": "selectSession", "sessionId": row, "mode": "focus"}),
+            cx,
+        );
+        let _ = self.react_to_native_sidebar_session_click(&row, cx);
+        cx.notify();
+        true
+    }
+}
+
+impl IslandsStage {
+    /// Whether a row of the sidebar can be let go of here: on the strip, and nothing covers it.
+    fn takes_row_at(&self, position: gpui::Point<gpui::Pixels>, window: &Window) -> bool {
+        let lid = self.lid.as_ref();
+        lid.is_some_and(|lid| lid.is_hovered(window))
+            && self.scene.in_reach(on_stage(position, self.origin))
+    }
+
+    /// Shows where the row over the strip would land. Returns what to say of one that does not.
+    fn row_over(
+        &mut self,
+        position: gpui::Point<gpui::Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<SharedString> {
+        self.catch_up();
+        let at = on_stage(position, self.origin);
+        let carried = self.carried.as_ref()?;
+        if let Some(instead) = carried.instead {
+            return Some(tr(instead).into());
+        }
+        // With nothing open the whole strip is its place (`takes_whole_strip`).
+        if self.scene.lanes.list().is_empty() {
+            cx.notify();
+            return None;
+        }
+        let current = self.scene.lanes.current().map(|lane| lane.id);
+        let own = current == Some(carried.lane);
+        let (open, lane) = (carried.open, carried.lane);
+        let elsewhere = carried.elsewhere.clone();
+        let lands = (own || self.scene.in_overview()) && self.scene.carry(open, lane, at);
+        self.wake(window, cx);
+        (!lands && (!own || self.scene.in_overview())).then_some(elsewhere)
+    }
+
+    /// Whether a row let go of now has the empty strip to itself.
+    pub(super) fn takes_whole_strip(&self) -> bool {
+        let carried = self.carried.as_ref();
+        carried.is_some_and(|carried| carried.instead.is_none())
+            && self.scene.lanes.list().is_empty()
+    }
+
+    /// The row is not over the strip any more. Returns whether it was.
+    fn row_left(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let was = self.carried.take().is_some();
+        if was {
+            self.row_put_back(window, cx);
+        }
+        was
+    }
+
+    fn row_put_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.scene.carrying() {
+            self.catch_up();
+            self.scene.drag_cancel();
+        }
+        self.wake(window, cx);
+    }
+
+    fn row_dropped(
+        &mut self,
+        carried: Carried,
+        content: Option<Content>,
+        position: gpui::Point<gpui::Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.carried = Some(carried);
+        self.row_over(position, window, cx);
+        self.carried = None;
+        let at = on_stage(position, self.origin);
+        if content.is_some_and(|content| self.scene.carry_end(content, at)) {
+            self.note_change();
+        }
+        self.row_put_back(window, cx);
+        self.announce(cx);
+    }
+}

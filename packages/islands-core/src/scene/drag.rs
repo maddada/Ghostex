@@ -12,7 +12,10 @@ pub enum DragSource {
 }
 
 pub(crate) struct Drag {
-    source: DragSource,
+    /// `None` is a session of the sidebar that is not open here yet.
+    source: Option<DragSource>,
+    /// The one lane a row of the sidebar can land in. Who drags it draws its card.
+    only: Option<LaneId>,
     start: Point,
     pos: Point,
     /// The pointer moved far enough to mean it.
@@ -25,9 +28,17 @@ pub(crate) struct Drag {
 impl Drag {
     pub(crate) fn lifted_tile(&self) -> Option<TileId> {
         match self.source {
-            DragSource::Tile(id) if self.active => Some(id),
+            Some(DragSource::Tile(id)) if self.active => Some(id),
             _ => None,
         }
+    }
+
+    /// The island it is, or is a tab of.
+    fn tile(&self) -> Option<TileId> {
+        self.source.map(|source| {
+            let (DragSource::Tile(id) | DragSource::Tab(id, _)) = source;
+            id
+        })
     }
 }
 
@@ -77,20 +88,60 @@ impl Scene {
     /// Call on mouse down over something draggable. Nothing shows until the pointer moves a
     /// little, so a click stays a click.
     pub fn drag_begin(&mut self, source: DragSource, pos: Point) {
-        let source = match source {
+        self.pick_up(Some(source), None, pos);
+    }
+
+    fn pick_up(&mut self, source: Option<DragSource>, only: Option<LaneId>, pos: Point) {
+        let source = source.map(|source| match source {
             DragSource::Tab(id, _) if self.lanes.tile(id).is_some_and(|t| t.tabs.len() == 1) => {
                 DragSource::Tile(id)
             }
             s => s,
-        };
+        });
         self.drag = Some(Drag {
             source,
+            only,
             start: pos,
             pos,
             active: false,
             drop: None,
             lift: Spring::unit(0.0, FADE),
         });
+    }
+
+    /// A session's row of the sidebar is over the stage: `open` is what it is here, if it is open.
+    /// It lands in `lane` only, which is its project's. Returns whether it would land here.
+    pub fn carry(&mut self, open: Option<ContentId>, lane: LaneId, pos: Point) -> bool {
+        if !self.carrying() {
+            self.drag_cancel();
+            self.finish_pinch();
+            self.stop_coasting();
+            let place = open.and_then(|id| self.lanes.place(id));
+            let source = place.map(|place| DragSource::Tab(place.tile, place.tab));
+            self.pick_up(source, Some(lane), pos);
+            if let Some(d) = &mut self.drag {
+                d.active = true;
+                d.lift.to(1.0);
+            }
+        }
+        self.drag_move(pos);
+        self.drag.as_ref().is_some_and(|d| d.drop.is_some())
+    }
+
+    /// Whether what is being dragged is a row of the sidebar.
+    pub fn carrying(&self) -> bool {
+        self.drag.as_ref().is_some_and(|d| d.only.is_some())
+    }
+
+    /// Let go of the row: `content` lands where it is over. Returns whether it did.
+    pub fn carry_end(&mut self, content: Content, pos: Point) -> bool {
+        if !self.carrying() {
+            return false;
+        }
+        self.drag_move(pos);
+        self.drag
+            .take()
+            .is_some_and(|d| self.let_go(d, Some(content)))
     }
 
     /// Whether something is being dragged right now (and a mouse up should not count as a click).
@@ -166,18 +217,27 @@ impl Scene {
         if !d.active {
             return false;
         }
-        let from = self.lifted_rect(&d).unwrap_or(ghost_rect(&d));
-        if let Some((to, drop)) = d.drop {
-            self.land(d.source, to, drop, from);
-        } else {
-            self.put_back(&d);
-        }
-        self.relayout(true);
+        self.let_go(d, None);
         true
     }
 
+    /// Returns whether it landed. `new` is what it is when it was not open.
+    fn let_go(&mut self, d: Drag, new: Option<Content>) -> bool {
+        let from = self.lifted_rect(&d).unwrap_or(ghost_rect(&d));
+        let lands = d.drop.is_some();
+        match (d.drop, d.source, new) {
+            (Some((to, drop)), Some(source), _) => self.land(source, to, drop, from),
+            (Some((to, drop)), None, Some(new)) => {
+                self.set_down(Tile::new(&[new], 0, 1.0), None, to, drop, from);
+            }
+            _ => self.put_back(&d),
+        }
+        self.relayout(true);
+        lands
+    }
+
     pub(crate) fn ghost(&self, d: &Drag) -> Option<GhostFrame> {
-        let (content, more) = match d.source {
+        let (content, more) = match d.source.filter(|_| d.only.is_none())? {
             DragSource::Tile(id) => {
                 let tile = self.lanes.tile(id)?;
                 (tile.content(), tile.tabs.len() - 1)
@@ -196,7 +256,7 @@ impl Scene {
     /// Whether something dragged here can land. Over the sidebar and outside the window it lands
     /// nowhere, so letting go there puts it back. The islands' bars are at the window's top, so a
     /// pointer that only slips out past an edge still counts.
-    fn in_reach(&self, pos: Point) -> bool {
+    pub fn in_reach(&self, pos: Point) -> bool {
         const SLIP: f32 = HEADER_H;
         pos.x >= self.view.x - 4.0
             && pos.x <= self.stage.w + SLIP
@@ -208,24 +268,26 @@ impl Scene {
             return None;
         }
         let over = self.in_overview();
+        let only = self.drag.as_ref().and_then(|d| d.only);
         let l = if over {
             // The lane under the pointer; its name counts as part of it.
             self.lanes.get(self.lane_at(pos)?)?
         } else {
             // Beside an ungrouped chat there are only the pages opened from it.
-            let own = self.drag.as_ref().map(|d| match d.source {
-                DragSource::Tile(id) | DragSource::Tab(id, _) => id,
-            });
-            let own = |l: &Lane| own.is_some_and(|id| l.tile(id).is_some());
+            let own = self.drag.as_ref().and_then(Drag::tile);
+            let own = |l: &Lane| only == Some(l.id) || own.is_some_and(|id| l.tile(id).is_some());
             self.lanes.current().filter(|l| !l.ungrouped || own(l))?
         };
+        if only.is_some_and(|only| only != l.id) {
+            return None;
+        }
         let at = |drop| Some((l.id, drop));
         let skip = self.drag.as_ref().and_then(|d| d.lifted_tile());
         // Hit testing uses the row without the opening, so the opening never moves things from
         // under the pointer and back.
         let base = lane_layout(l, self.view.size(), None, skip);
         let p = self.lane_map(l.id).local(pos);
-        let own_tab = match self.drag.as_ref().map(|d| d.source) {
+        let own_tab = match self.drag.as_ref().and_then(|d| d.source) {
             Some(DragSource::Tab(id, _)) => Some(id),
             _ => None,
         };
@@ -288,11 +350,23 @@ impl Scene {
         let Some((tile, from)) = self.take(source) else {
             return;
         };
-        let id = tile.id;
         if away {
             self.moved.extend(tile.tabs.iter().map(|t| t.content.id));
         }
         let from = from.filter(|f| f.0 == to).map(|f| f.1);
+        self.set_down(tile, from, to, drop, from_rect);
+    }
+
+    /// `from` is where the island was in this lane.
+    fn set_down(
+        &mut self,
+        tile: Tile,
+        from: Option<Focus>,
+        to: LaneId,
+        drop: Drop,
+        from_rect: Rect,
+    ) {
+        let id = tile.id;
         let Some(lane) = self.lanes.get_mut(to) else {
             return;
         };

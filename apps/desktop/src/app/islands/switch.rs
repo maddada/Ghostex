@@ -37,6 +37,7 @@ use crate::app::model::{
     TitlebarMode,
 };
 use crate::app::native_inbox::InboxPage;
+use crate::app::native_sidebar::drag::SidebarDrag;
 use crate::app::titlebar::open_targets_and_window_controls::built_in_extension_enabled;
 use crate::cef;
 
@@ -469,6 +470,7 @@ impl GhostexGpuiApp {
         div()
             .relative()
             .size_full()
+            .on_drag_move::<SidebarDrag>(cx.listener(Self::row_moved))
             .child(stage.cached(gpui::StyleRefinement::default().size_full()))
             .child(drawn)
             .children(menu)
