@@ -1,6 +1,19 @@
-use crate::app::helpers::*;
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::agents_hub::agent_hook_status::*;
+use crate::app::helpers::agents_hub::workspace_agent_actions::*;
+use crate::app::helpers::board_gxserver::gxserver_health_and_daemon::*;
+use crate::app::helpers::project::attach_terminal::*;
+use crate::app::helpers::project::terminal_state_types::*;
+use crate::app::helpers::remote::attach::*;
+use crate::app::model::focus_and_keyboard::*;
+use crate::app::model::local_workspace_attach::*;
+use crate::app::model::sidebar_bridge_messages::*;
+use crate::app::model::terminal_session_state::*;
+use crate::app::model::workspace_tree::*;
+use crate::app::os_integration::app_update_remote_control::*;
+use crate::app::window::space_editor_modal::*;
+use crate::prelude::*;
+use crate::shared_settings;
 
 impl GhostexGpuiApp {
     #[cfg(target_os = "windows")]

@@ -8,8 +8,14 @@
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::consts::*;
+use crate::app::helpers::project::terminal_state_types::*;
+use crate::app::model::command_pane::state::*;
+use crate::app::model::command_terminal_session::*;
+use crate::app::model::terminal_session_state::*;
+use crate::app::model::workspace::defaults::*;
+use crate::prelude::*;
+use crate::shared_settings;
 
 pub(crate) fn gpui_keep_awake_agents_working_session_count(workspace: &WorkspaceModel) -> usize {
     workspace

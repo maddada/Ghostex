@@ -8,9 +8,22 @@ use gpui::Focusable as _;
 use gpui::Pixels;
 use gpui::Window;
 
-use crate::app::helpers::*;
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::agents_hub::agent_hook_status::*;
+use crate::app::helpers::os_cli::keyboard_router::*;
+use crate::app::helpers::project::terminal_state_types::*;
+use crate::app::helpers::titlebar::urls_and_sessions::*;
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
+use crate::app::model::command_pane_ids::*;
+use crate::app::model::focus_and_keyboard::*;
+use crate::app::model::sidebar_bridge_messages::*;
+use crate::app::model::terminal_input_handling::*;
+use crate::app::model::terminal_mount_slots::*;
+use crate::app::model::terminal_surface_lifecycle::*;
+use crate::cef;
+use crate::shared_settings;
+use crate::support_logs;
+use crate::terminal_element;
 
 impl GhostexGpuiApp {
     /// The agent action bar reads chat eligibility straight off the app when it

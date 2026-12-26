@@ -3,7 +3,10 @@ use std::{
     process::{Command, Stdio},
 };
 
-use crate::*;
+use crate::app::model::titlebar_panels::*;
+use crate::app::window::hey_ghostex_setup_modal::*;
+use crate::prelude::*;
+use crate::windows_terminal_backend;
 
 pub(crate) fn gpui_parse_native_resource_processes(
     output: &str,

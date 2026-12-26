@@ -6,8 +6,11 @@ use gpui::div;
 use gpui::px;
 
 use crate::app::consts::*;
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::agents_hub::agent_hook_status::*;
+use crate::app::helpers::space_tint::*;
+use crate::app::helpers::window_glass::*;
+use crate::app::model::workspace_tree::*;
 
 impl GhostexGpuiApp {
     /*

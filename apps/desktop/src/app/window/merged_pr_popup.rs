@@ -15,7 +15,7 @@ use gpui::{
 };
 
 use crate::GhostexGpuiApp;
-use crate::app::helpers::*;
+use crate::app::helpers::window_glass::*;
 use crate::app::native_sidebar::work_chips::{
     MERGED_PR_POPUP_GAP, MERGED_PR_POPUP_WIDTH, MergedAnswerHandler, MergedOffer, MergedPopupOpen,
     merged_pr_popup_card,

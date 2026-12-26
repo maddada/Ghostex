@@ -1,8 +1,19 @@
 //! Focusing an agents pane, selecting an agents tab, attention acknowledgement and terminal placeholders.
 
-use crate::app::helpers::*;
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::agents_hub::workspace_agent_actions::*;
+use crate::app::helpers::project::terminal_state_types::*;
+use crate::app::helpers::remote::types::*;
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
+use crate::app::model::command_pane_geometry::*;
+use crate::app::model::focus_and_keyboard::*;
+use crate::app::model::local_workspace_attach::*;
+use crate::app::model::terminal_session_state::*;
+use crate::app::model::workspace_tree::*;
+use crate::prelude::*;
+use crate::shared_settings;
+use crate::support_logs;
+use crate::support_logs::*;
 
 impl GhostexGpuiApp {
     pub(crate) fn focus_agents_pane(

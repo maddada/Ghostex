@@ -1,8 +1,12 @@
 //! Popping a view out of the window. Reordering and pinning live in `view_strip_order.rs`.
 
-use crate::app::helpers::*;
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::titlebar::urls_and_sessions::*;
+use crate::app::model::browser_tabs::types::*;
+use crate::app::model::runtime_state::*;
+use crate::app::model::titlebar_mode::*;
+use crate::app::window::toast::*;
+use crate::prelude::*;
 
 impl GhostexGpuiApp {
     /// CDXC:Workarea 2026-09-20 DECISION:

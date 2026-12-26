@@ -72,100 +72,103 @@ mod windows_updater;
 #[cfg(any(target_os = "windows", test))]
 mod windows_url_scheme;
 
-use std::collections::HashMap;
-use std::collections::HashSet;
-use std::env;
-use std::fs;
-use std::ops::Range;
-use std::path::Path;
-use std::path::PathBuf;
-use std::process::Child;
-use std::process::Command;
-use std::process::Stdio;
-use std::rc::Rc;
-use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::AtomicU64;
-use std::sync::atomic::Ordering;
-use std::thread;
-use std::time::Duration;
-use std::time::Instant;
-use std::time::SystemTime;
+/// What every file of the app may use without naming it. The app's own parts are not in here on purpose: see the note on narrow imports in ai/local-start-performance.md.
+#[allow(unused_imports)]
+mod prelude {
+    pub(crate) use crate::cef::CefBrowser;
+    pub(crate) use anyhow::Result;
+    pub(crate) use futures::StreamExt as _;
+    pub(crate) use futures::channel::mpsc;
+    pub(crate) use gpui::Action;
+    pub(crate) use gpui::AnyElement;
+    pub(crate) use gpui::App;
+    pub(crate) use gpui::AppContext as _;
+    pub(crate) use gpui::Bounds;
+    pub(crate) use gpui::ClipboardEntry;
+    pub(crate) use gpui::ClipboardItem;
+    pub(crate) use gpui::ContentMask;
+    pub(crate) use gpui::DismissEvent;
+    pub(crate) use gpui::Element;
+    pub(crate) use gpui::ElementId;
+    pub(crate) use gpui::Entity;
+    pub(crate) use gpui::FocusHandle;
+    pub(crate) use gpui::Focusable as _;
+    pub(crate) use gpui::FontWeight;
+    pub(crate) use gpui::GlobalElementId;
+    pub(crate) use gpui::Hitbox;
+    pub(crate) use gpui::Hsla;
+    pub(crate) use gpui::Image;
+    pub(crate) use gpui::InteractiveElement as _;
+    pub(crate) use gpui::IntoElement;
+    pub(crate) use gpui::KeyBinding;
+    pub(crate) use gpui::KeyDownEvent;
+    pub(crate) use gpui::Keystroke;
+    pub(crate) use gpui::LayoutId;
+    pub(crate) use gpui::MouseButton;
+    pub(crate) use gpui::MouseDownEvent;
+    pub(crate) use gpui::MouseUpEvent;
+    pub(crate) use gpui::ParentElement as _;
+    pub(crate) use gpui::Pixels;
+    pub(crate) use gpui::Point;
+    pub(crate) use gpui::Render;
+    pub(crate) use gpui::ScrollDelta;
+    pub(crate) use gpui::ScrollHandle;
+    pub(crate) use gpui::Size;
+    pub(crate) use gpui::StatefulInteractiveElement as _;
+    pub(crate) use gpui::Style;
+    pub(crate) use gpui::Styled as _;
+    pub(crate) use gpui::Window;
+    pub(crate) use gpui::WindowBounds;
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    pub(crate) use gpui::WindowControlArea;
+    pub(crate) use gpui::WindowOptions;
+    pub(crate) use gpui::canvas;
+    pub(crate) use gpui::div;
+    pub(crate) use gpui::point;
+    pub(crate) use gpui::prelude::FluentBuilder as _;
+    pub(crate) use gpui::px;
+    pub(crate) use gpui::relative;
+    pub(crate) use gpui::rgb;
+    pub(crate) use gpui::rgba;
+    pub(crate) use gpui::size;
+    pub(crate) use gpui::svg;
+    pub(crate) use gpui_component::Root;
+    pub(crate) use gpui_component::h_flex;
+    pub(crate) use gpui_component::menu::PopupMenu;
+    pub(crate) use gpui_component::scroll::Scrollbar;
+    pub(crate) use gpui_component::v_flex;
+    pub(crate) use raw_window_handle::HasWindowHandle as _;
+    pub(crate) use raw_window_handle::RawWindowHandle;
+    pub(crate) use std::cell::RefCell;
+    pub(crate) use std::collections::HashMap;
+    pub(crate) use std::collections::HashSet;
+    pub(crate) use std::env;
+    pub(crate) use std::fs;
+    pub(crate) use std::ops::Range;
+    pub(crate) use std::path::Path;
+    pub(crate) use std::path::PathBuf;
+    pub(crate) use std::process::Child;
+    pub(crate) use std::process::Command;
+    pub(crate) use std::process::Stdio;
+    pub(crate) use std::rc::Rc;
+    pub(crate) use std::sync::Arc;
+    pub(crate) use std::sync::atomic::AtomicBool;
+    pub(crate) use std::sync::atomic::AtomicU64;
+    pub(crate) use std::sync::atomic::Ordering;
+    pub(crate) use std::thread;
+    pub(crate) use std::time::Duration;
+    pub(crate) use std::time::Instant;
+    pub(crate) use std::time::SystemTime;
+    #[cfg(target_os = "windows")]
+    pub(crate) use windows_sys::Win32::Security::Cryptography::BCRYPT_USE_SYSTEM_PREFERRED_RNG;
+    #[cfg(target_os = "windows")]
+    pub(crate) use windows_sys::Win32::Security::Cryptography::BCryptGenRandom;
+}
+#[allow(unused_imports)]
+pub(crate) use prelude::*;
 
 // RefCell backs cross-platform runtime state (window frame persistence), not
 // just the macOS-only shims that first introduced the import.
-use std::cell::RefCell;
-
-#[cfg(target_os = "windows")]
-use windows_sys::Win32::Security::Cryptography::BCRYPT_USE_SYSTEM_PREFERRED_RNG;
-#[cfg(target_os = "windows")]
-use windows_sys::Win32::Security::Cryptography::BCryptGenRandom;
-
-use anyhow::Result;
-use cef::CefBrowser;
-use futures::StreamExt as _;
-use futures::channel::mpsc;
-use gpui::Action;
-use gpui::AnyElement;
-use gpui::App;
-use gpui::AppContext as _;
-use gpui::Bounds;
-use gpui::ClipboardEntry;
-use gpui::ClipboardItem;
-use gpui::ContentMask;
-use gpui::DismissEvent;
-use gpui::Element;
-use gpui::ElementId;
-use gpui::Entity;
-use gpui::FocusHandle;
-use gpui::Focusable as _;
-use gpui::FontWeight;
-use gpui::GlobalElementId;
-use gpui::Hitbox;
-use gpui::Hsla;
-use gpui::Image;
-use gpui::InteractiveElement as _;
-use gpui::IntoElement;
-use gpui::KeyBinding;
-use gpui::KeyDownEvent;
-use gpui::Keystroke;
-use gpui::LayoutId;
-use gpui::MouseButton;
-use gpui::MouseDownEvent;
-use gpui::MouseUpEvent;
-use gpui::ParentElement as _;
-use gpui::Pixels;
-use gpui::Point;
-use gpui::Render;
-use gpui::ScrollDelta;
-use gpui::ScrollHandle;
-use gpui::Size;
-use gpui::StatefulInteractiveElement as _;
-use gpui::Style;
-use gpui::Styled as _;
-use gpui::Window;
-use gpui::WindowBounds;
-use gpui::WindowOptions;
-use gpui::canvas;
-use gpui::div;
-use gpui::point;
-use gpui::prelude::FluentBuilder as _;
-use gpui::px;
-use gpui::relative;
-use gpui::rgb;
-use gpui::rgba;
-use gpui::size;
-use gpui::svg;
-use gpui_component::Root;
-use gpui_component::h_flex;
-use gpui_component::menu::PopupMenu;
-use gpui_component::scroll::Scrollbar;
-use gpui_component::v_flex;
-use raw_window_handle::HasWindowHandle as _;
-use raw_window_handle::RawWindowHandle;
-
-#[cfg(any(target_os = "windows", target_os = "linux"))]
-use gpui::WindowControlArea;
 
 // C1 wave-1 extraction: brings the stateless helper fns moved into
 // app/helpers/* back into scope for all of main.rs's existing call sites.

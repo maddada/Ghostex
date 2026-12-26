@@ -8,6 +8,9 @@
 //! Send closes the page on the press; this box then lives on by itself (`Outbox`) until the files
 //! on their way are in, and only then is the request posted.
 //!
+//! CDXC:LivePages 2026-12-26 DECISION:
+//! User, on the page "Ask for changes: 8 ways it could look" (Q3014): "B. The chat box, floating", "but with nice animatino please! for fade in and out". Only the box, with an x that closes it, where Submit and Ask for changes floated: no title, no line about picks, no Cancel. The page ends above it instead of running under it, since a page is a native view nothing of the app's may lie over. The hover text and the button's place are in server/src/visual_pages/kit/setup.js.
+//!
 //! CDXC:LivePages 2026-12-24 WHY:
 //! The page's HTML comes from an agent. It never hears what is typed, picked or attached here, and which chat the box belongs to comes from gxserver (`readVisualPageSource`), not from the page's message.
 
@@ -15,21 +18,25 @@ use std::time::Duration;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, App, AppContext as _, AsyncApp, Context, Entity, EventEmitter, Global,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render,
+    Animation, AnimationExt as _, App, AppContext as _, AsyncApp, Context, Entity, EventEmitter,
+    Global, InteractiveElement as _, IntoElement, ParentElement as _, Render,
     StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, div, px,
 };
 use serde_json::{Value, json};
 
 use crate::app::model::GpuiRemoteGxserverRequestTarget;
 use crate::app::native_chat::appearance::ChatAppearance;
-use crate::app::native_chat::cursor::ChatCursor as _;
 use crate::app::native_chat::page_box::PageBoxEvent;
 use crate::app::native_chat::state::{NativeChatConfig, NativeChatEvent, NativeChatView};
 
 /// How long a sent request waits for its files before its words go back to the box.
 const GIVE_UP_AFTER: Duration = Duration::from_secs(10 * 60);
 const LOOK_AGAIN_EVERY: Duration = Duration::from_millis(100);
+/// The box's fade, in and out; the page's own buttons step aside at the same pace
+/// (`data-gx-asking`, server/src/visual_pages/kit.rs).
+const FADE: Duration = Duration::from_millis(180);
+/// How far below its place the box starts and ends.
+const RISE: f32 = 10.0;
 /// After a failed send, long enough for the words to reach the box's stored draft.
 const KEEP_WORDS_FOR: Duration = Duration::from_secs(3);
 
@@ -64,11 +71,14 @@ pub(crate) enum PageChangeBoxEvent {
 pub(crate) struct PageChangeBox {
     view: Entity<NativeChatView>,
     page: ChangePage,
-    hint: String,
     /// What the page says goes along: `draft`, `pickedSoFar` and `images` of a change request.
     answers: Value,
     /// Why the last request was not sent, over the box that has its words back.
     failure: Option<String>,
+    /// It was closed and fades out (`ChangeBoxSlot::leaving`).
+    leaving: bool,
+    /// Bumped by each fade, which starts its animation anew.
+    fades: usize,
     _events: Subscription,
 }
 
@@ -117,6 +127,9 @@ pub(crate) trait PageChangeHost: Sized + 'static {
 #[derive(Default)]
 pub(crate) struct ChangeBoxSlot {
     open: Option<(Entity<PageChangeBox>, Subscription)>,
+    /// The box the reader just closed, until it has faded out. It takes nothing any more, but
+    /// comes back as it is when it is asked for meanwhile.
+    leaving: Option<(Entity<PageChangeBox>, Subscription, Task<()>)>,
     /// The page the box is of, or is being opened for.
     page_id: String,
     page_url: String,
@@ -124,8 +137,13 @@ pub(crate) struct ChangeBoxSlot {
 }
 
 impl ChangeBoxSlot {
-    /// The box to draw under the page.
+    /// The box to draw under the page, fading out included.
     pub(crate) fn shown(&self) -> Option<Entity<PageChangeBox>> {
+        self.opened()
+            .or_else(|| self.leaving.as_ref().map(|(shown, ..)| shown.clone()))
+    }
+
+    fn opened(&self) -> Option<Entity<PageChangeBox>> {
         self.open.as_ref().map(|(shown, _)| shown.clone())
     }
 
@@ -145,9 +163,10 @@ impl ChangeBoxSlot {
         })
     }
 
-    /// Takes the box away; what it holds stays in its own draft. Whether it was open.
+    /// Takes the box away at once; what it holds stays in its own draft. Whether it was open.
     pub(crate) fn close(&mut self) -> bool {
         self.opening = None;
+        self.leaving = None;
         self.page_id.clear();
         self.open.take().is_some()
     }
@@ -171,11 +190,16 @@ pub(crate) fn take_page_message<H: PageChangeHost>(
     let toggle = message["toggle"] == true;
     let slot = host.change_box();
     slot.keep_for(Some(&page.id));
-    if let Some(shown) = slot.shown() {
-        if asks && toggle {
-            close_box(host, cx);
-            return;
-        }
+    if asks && let Some((shown, events, _)) = slot.leaving.take() {
+        slot.open = Some((shown.clone(), events));
+        shown.update(cx, |shown, cx| shown.fade(false, cx));
+        cx.notify();
+    } else if asks && toggle && slot.open.is_some() {
+        close_box(host, cx);
+        return;
+    }
+    let slot = host.change_box();
+    if let Some(shown) = slot.opened() {
         shown.update(cx, |shown, cx| {
             shown.take_message(message, cx);
             if asks {
@@ -256,11 +280,28 @@ impl ChangeBoxState {
     }
 }
 
+/// The reader closed the box: it fades out, and then the page has its height and its buttons back.
+/// Told any sooner, the page would show them above the box and have them jump down with its edge.
 fn close_box<H: PageChangeHost>(host: &mut H, cx: &mut Context<H>) {
-    if host.change_box().close() {
-        host.tell_page(ChangeBoxState::Cancelled, cx);
-        cx.notify();
-    }
+    let slot = host.change_box();
+    slot.opening = None;
+    let Some((closed, events)) = slot.open.take() else {
+        return;
+    };
+    closed.update(cx, |closed, cx| closed.fade(true, cx));
+    let still = cx.reduce_motion();
+    let gone = cx.spawn(async move |host, cx| {
+        if !still {
+            cx.background_executor().timer(FADE).await;
+        }
+        let _ = host.update(cx, |host: &mut H, cx| {
+            host.change_box().close();
+            host.tell_page(ChangeBoxState::Cancelled, cx);
+            cx.notify();
+        });
+    });
+    host.change_box().leaving = Some((closed, events, gone));
+    cx.notify();
 }
 
 /// The box for `page`, once gxserver has said which chat a change request of it goes to. `None`
@@ -395,6 +436,7 @@ impl PageChangeBox {
         let view = cx.new(|cx| {
             let mut view = NativeChatView::new(config, cx);
             view.focus_requested = true;
+            view.page_box_hint = chat.hint;
             view
         });
         let events = cx.subscribe(&view, |this, _, event: &NativeChatEvent, cx| {
@@ -409,9 +451,10 @@ impl PageChangeBox {
         Self {
             view,
             page,
-            hint: chat.hint,
             answers: answers_of(message),
             failure,
+            leaving: false,
+            fades: 0,
             _events: events,
         }
     }
@@ -422,6 +465,12 @@ impl PageChangeBox {
             self.answers = answers_of(message);
             cx.notify();
         }
+    }
+
+    fn fade(&mut self, out: bool, cx: &mut Context<Self>) {
+        self.leaving = out;
+        self.fades += 1;
+        cx.notify();
     }
 
     /// Gives the box the keyboard.
@@ -522,18 +571,6 @@ impl PageChangeBox {
         })
         .detach();
     }
-
-    /// "Your 2 picks are kept.", as the page's own box says; nothing while there are none.
-    fn kept_line(&self) -> Option<String> {
-        match self.answers["pickedSoFar"]
-            .as_object()
-            .map_or(0, serde_json::Map::len)
-        {
-            0 => None,
-            1 => Some("Your pick is kept.".to_string()),
-            picks => Some(format!("Your {picks} picks are kept.")),
-        }
-    }
 }
 
 impl Render for PageChangeBox {
@@ -543,105 +580,61 @@ impl Render for PageChangeBox {
             crate::app::helpers::window_glass_active_in(window),
         );
         let s = p.scale;
-        // Everything around the chat box stands in the box's own centred column.
-        let in_column = |row: gpui::Div, cx: &App| {
-            let column = self.view.read(cx).composer_column(&p, false);
+        // In the box's own centred column, so its edges line up with the box's.
+        let failure = self.failure.clone().map(|why| {
             div()
+                .id("page-change-failure")
+                .role(gpui::Role::Alert)
                 .flex()
                 .w_full()
                 .justify_center()
-                .child(column.child(row))
-        };
-        let line = |words: String| {
-            div()
-                .pb(px(10.0 * s))
-                .text_size(px(12.0 * s))
-                .line_height(px(16.0 * s))
-                .child(words)
-        };
-        let note = match self.failure.clone() {
-            Some(why) => Some(
-                line(format!("Not sent: {why}")).text_color(gpui::rgb(if p.light {
-                    0xb42318
-                } else {
-                    0xf0a3a3
-                })),
-            ),
-            None => self.kept_line().map(|kept| line(kept).text_color(p.muted)),
-        };
-        let note = note.map(|note| {
-            in_column(note, cx)
-                .id("page-change-note")
-                .when(self.failure.is_some(), |note| note.role(gpui::Role::Alert))
+                .child(
+                    self.view.read(cx).composer_column(&p, false).child(
+                        div()
+                            .px(px(4.0 * s))
+                            .pt(px(8.0 * s))
+                            .text_size(px(12.0 * s))
+                            .line_height(px(16.0 * s))
+                            .text_color(gpui::rgb(if p.light { 0xb42318 } else { 0xf0a3a3 }))
+                            .child(format!("Not sent: {why}")),
+                    ),
+                )
         });
+        // No fill, line or title of its own: the box stands on the surface that holds the page,
+        // where the page's Ask for changes and Submit floated.
+        let content = div()
+            .relative()
+            .w_full()
+            .flex()
+            .flex_col()
+            // The chat box brings its own room below it.
+            .pb(px(4.0 * s))
+            .children(failure)
+            .child(self.view.clone());
+        let leaving = self.leaving;
+        let content = if cx.reduce_motion() {
+            content
+                .when(leaving, |content| content.opacity(0.0))
+                .into_any_element()
+        } else {
+            content
+                .with_animation(
+                    ("page-change-fade", self.fades),
+                    Animation::new(FADE).with_easing(gpui::ease_out_quint()),
+                    move |content, delta| {
+                        let there = if leaving { 1.0 - delta } else { delta };
+                        content.opacity(there).top(px(RISE * s * (1.0 - there)))
+                    },
+                )
+                .into_any_element()
+        };
         div()
             .id("page-change-box")
             .flex_shrink_0()
             .w_full()
-            .flex()
-            .flex_col()
-            // No fill of its own: it stands on the surface that holds the page.
+            .overflow_hidden()
             .font_family(p.font.clone())
-            .border_t_1()
-            .border_color(p.border)
-            .child(in_column(
-                div()
-                    .flex()
-                    .items_center()
-                    .w_full()
-                    .gap(px(6.0 * s))
-                    .pt(px(10.0 * s))
-                    .text_size(px(13.0 * s))
-                    .line_height(px(20.0 * s))
-                    .text_color(p.primary)
-                    .child(
-                        div()
-                            .flex_shrink_0()
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .child("Ask for changes"),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_color(p.muted)
-                            .when(!self.hint.is_empty(), |hint| {
-                                hint.child(crate::app::screenshot_mode::masked_string(format!(
-                                    "\u{b7} {}",
-                                    self.hint
-                                )))
-                            }),
-                    )
-                    .child(self.cancel_button(&p, cx)),
-                cx,
-            ))
-            .child(self.view.clone())
-            .children(note)
-    }
-}
-
-impl PageChangeBox {
-    fn cancel_button(&self, p: &ChatAppearance, cx: &Context<Self>) -> AnyElement {
-        let s = p.scale;
-        let hover = p.border;
-        div()
-            .id("page-change-cancel")
-            .role(gpui::Role::Button)
-            .aria_label("Cancel")
-            .chat_cursor_pointer()
-            .flex_shrink_0()
-            .px(px(8.0 * s))
-            // The word ends at the box's right edge; its hover fill reaches past it.
-            .mr(px(-8.0 * s))
-            .py(px(2.0 * s))
-            .rounded(px(6.0 * s))
-            .text_size(px(12.0 * s))
-            .text_color(p.muted)
-            .hover(move |style| style.bg(hover))
-            .child("Cancel")
-            .on_click(cx.listener(|_, _, _, cx| cx.emit(PageChangeBoxEvent::Cancelled)))
-            .into_any_element()
+            .child(content)
     }
 }
 

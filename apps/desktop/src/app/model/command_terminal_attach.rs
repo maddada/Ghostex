@@ -3,7 +3,7 @@
 // C1) into this descriptively named module per its FOLLOW-UPS.md note (pure
 // move, no logic changes).
 
-use crate::*;
+use crate::app::model::local_workspace_attach::*;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct GpuiCommandTerminalCreateInput {

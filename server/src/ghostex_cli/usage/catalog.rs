@@ -67,6 +67,7 @@ Examples:
   ghostex page retire /path/to/old-page.html
   ghostex page card 0123456789abcdef0123456789abcdef Q12 working --thread S1u:P2:G3
   ghostex page card 0123456789abcdef0123456789abcdef Q12 finished --link https://github.com/o/r/pull/7
+  ghostex page numbers 0123456789abcdef0123456789abcdef 2.4
 
 Use it for a page you replaced with another file, or that is out of date. You do not need it after
 publishing a newer version of the same file with ghostex show: the newest card already replaces
@@ -77,6 +78,9 @@ reads Replaced; nothing is sent to you.
 
 page card is for one card the reader sent on its own while the rest of the page stays open: it
 shows on that card whether its work is running, done or left alone.
+
+page numbers says what the numbers on a page stand for (its sections and the
+headings under them), when the reader writes \"make 2.4 smaller\". Without a number it lists them all.
 ";
 
 const READ_SESSION_CHAT_HELP: &str = "
@@ -552,8 +556,8 @@ pub fn usage() -> String {
             "Check and publish a Live page as a chat card (ghostex show --help)",
         ),
         format_help_command(
-            "page retire <page>... | page card <page> <Q12> working|finished|left",
-            "Retire old Live pages or update one card's progress state",
+            "page retire <page>... | page card <page> <Q12> working|finished|left | page numbers <page> [2.4]",
+            "Retire old Live pages, update one card's progress state, or look up a page's section numbers",
         ),
         format_help_command(
             "visual check|build|guide|boosts|export ...",

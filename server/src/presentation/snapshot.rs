@@ -1,7 +1,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use rusqlite::{Connection, OptionalExtension};
@@ -166,6 +166,8 @@ fn build_presentation_snapshot_ws_event(
 
 struct SnapshotCacheEntry {
     key: PresentationSnapshotCacheKey,
+    /// The `SnapshotBuildTurn` that built it.
+    build: u64,
     cached_at: Instant,
     entry: Arc<CachedPresentationSnapshot>,
 }
@@ -244,7 +246,90 @@ pub(crate) fn get_cached_presentation_snapshot(
     hit
 }
 
+#[derive(Default)]
+struct SnapshotBuilds {
+    started: u64,
+    running: bool,
+}
+
+fn snapshot_builds() -> &'static (Mutex<SnapshotBuilds>, Condvar) {
+    static BUILDS: OnceLock<(Mutex<SnapshotBuilds>, Condvar)> = OnceLock::new();
+    BUILDS.get_or_init(Default::default)
+}
+
+/// The right to build the full snapshot, held by one caller at a time and given back on drop.
+pub(crate) struct SnapshotBuildTurn {
+    build: u64,
+}
+
+impl Drop for SnapshotBuildTurn {
+    fn drop(&mut self) {
+        let (builds, finished) = snapshot_builds();
+        builds
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .running = false;
+        finished.notify_all();
+    }
+}
+
+pub(crate) enum SnapshotBuild {
+    Mine(SnapshotBuildTurn),
+    Shared(Arc<CachedPresentationSnapshot>),
+}
+
+/// CDXC:StateSync 2026-12-26 WHY:
+/// Any write to the database changes the cache key, so with many agents at work nearly every
+/// reader missed the cache and built the whole list itself, one after another. A reader may share
+/// a list whose build started after it asked: that build saw everything the reader could have
+/// expected to see, its own writes included. So a burst of readers costs at most two builds,
+/// and nobody gets an older list than if they had built it themselves.
+///
+/// The builder must not take the presentation event sequencer: subscribers wait here holding it.
+pub(crate) fn join_presentation_snapshot_build(db_path: &str, server_id: &str) -> SnapshotBuild {
+    let (builds, finished) = snapshot_builds();
+    let mut state = builds
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let asked_after = state.started;
+    loop {
+        if state.started > asked_after {
+            if let Some(shared) = snapshot_built_after(db_path, server_id, asked_after) {
+                return SnapshotBuild::Shared(shared);
+            }
+        }
+        if !state.running {
+            state.running = true;
+            state.started += 1;
+            return SnapshotBuild::Mine(SnapshotBuildTurn {
+                build: state.started,
+            });
+        }
+        state = finished
+            .wait(state)
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+    }
+}
+
+fn snapshot_built_after(
+    db_path: &str,
+    server_id: &str,
+    asked_after: u64,
+) -> Option<Arc<CachedPresentationSnapshot>> {
+    let cache = snapshot_cache().lock().ok()?;
+    cache
+        .entries
+        .iter()
+        .find(|item| {
+            item.build > asked_after
+                && item.key.db_path == db_path
+                && item.key.server_id == server_id
+        })
+        .map(|item| Arc::clone(&item.entry))
+}
+
 pub(crate) fn put_cached_presentation_snapshot(
+    turn: &SnapshotBuildTurn,
     key: PresentationSnapshotCacheKey,
     snapshot: Value,
 ) -> Arc<CachedPresentationSnapshot> {
@@ -269,6 +354,7 @@ pub(crate) fn put_cached_presentation_snapshot(
         }
         cache.entries.push_back(SnapshotCacheEntry {
             key,
+            build: turn.build,
             cached_at: now,
             entry: Arc::clone(&entry),
         });

@@ -1,4 +1,7 @@
-use crate::*;
+use crate::app::consts::*;
+use crate::app::model::runtime_state::*;
+use crate::app::model::titlebar_mode::*;
+use crate::shared_settings;
 
 pub(crate) fn titlebar_mode_switcher_items(
     availability: ProjectScopedWorkareaAvailability,

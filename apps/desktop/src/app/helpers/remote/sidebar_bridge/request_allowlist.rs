@@ -1,5 +1,5 @@
-use super::*;
-use crate::*;
+use crate::app::helpers::remote::sidebar_bridge::project_and_git_payloads::*;
+use crate::app::model::json_helpers::*;
 
 pub(crate) fn gpui_remote_sidebar_request_path_allowed(path: &str) -> bool {
     matches!(

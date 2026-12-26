@@ -409,63 +409,39 @@ fn look_over(
     ))
 }
 
-// CDXC:Inbox 2026-12-25 DECISION: Q2776, show and copy only. The live chat
-// list omits stopped chats too, so verify absence against storage in the same
-// read as the queue. Never reassign, send or remove a stranded answer.
+/// The user's answers whose chat was deleted before it took them, one row each.
+///
+/// CDXC:Inbox 2026-12-26 DECISION: Q2982, the user picked "One normal row": "One line like the others, with your words in it. Copy and Remove are in its three dots." (Replaces Q2776, 2026-12-25, a taller row with its own buttons.) They are only shown: never reassign or send one.
+///
+/// The live chat list omits stopped chats too, so absence is checked against storage in the same read as the queue. A chat that moved to another project was not deleted: its old address leads to it, and what an older version left waiting there is not listed.
 fn saved_answers(db: &rusqlite::Connection) -> rusqlite::Result<HashMap<String, Vec<Value>>> {
-    use ghostex_gx_chat_core::transcript::page_answers;
     let mut statement = db.prepare(
         "SELECT projectId, sessionId, promptId, text, createdAt
         FROM session_chat_queued_prompts q
-        WHERE state='queued' AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.projectId=q.projectId AND s.sessionId=q.sessionId)
+        WHERE NOT EXISTS (SELECT 1 FROM sessions s WHERE s.projectId=q.projectId AND s.sessionId=q.sessionId)
         ORDER BY createdAt DESC, promptId",
     )?;
     let mut rows = statement.query([])?;
     let mut saved = HashMap::<String, Vec<Value>>::new();
     while let Some(row) = rows.next()? {
-        let words: String = row.get(3)?;
-        let (pages, rest) = page_answers::split_all_page_answers(&words);
-        let mut parts = Vec::new();
-        for page in pages {
-            if !page.outside && !page.autopilot {
-                // Card previews clip long replies. Copy the complete answer, without the envelope.
-                parts.push(page.title);
-                if let Some(fields) = page.answers.as_object() {
-                    for (name, value) in fields {
-                        let answer = value
-                            .as_str()
-                            .map(str::to_owned)
-                            .unwrap_or_else(|| value.to_string());
-                        parts.push(format!("{name}: {answer}"));
-                    }
-                } else {
-                    parts.push(
-                        page.answers
-                            .as_str()
-                            .map(str::to_owned)
-                            .unwrap_or_else(|| page.answers.to_string()),
-                    );
-                }
-            }
-        }
-        if crate::coordinators::answers_question(&rest)
-            && crate::session_chat_queue_undelivered::agent_message_reply_to(&rest).is_none()
-        {
-            parts.push(rest);
-        }
-        if parts.is_empty() {
+        let (project, session): (String, String) = (row.get(0)?, row.get(1)?);
+        if crate::no_project::has_moved(&project, &session) {
             continue;
         }
+        let words: String = row.get(3)?;
+        let Some(answer) = crate::session_chat_queue_stranded::user_answer(&words) else {
+            continue;
+        };
         let when: String = row.get(4)?;
         let at = chrono::DateTime::parse_from_rfc3339(&when)
             .ok()
             .map(|t| t.timestamp_millis());
         let id: String = row.get(2)?;
-        let session: String = row.get(1)?;
-        saved.entry(row.get(0)?).or_default().push(json!({
+        saved.entry(project).or_default().push(json!({
             "id": format!("saved-answer:{id}"), "sessionId":session, "kind":"savedAnswer",
-            "title":"Answer not sent", "detail":"This chat was deleted. You can still copy your answer.",
-            "at":at, "unread":false, "command":parts.join("\n\n"),
+            "title":format!("Not sent: {}", answer.line),
+            "detail":"This chat was deleted. You can still copy your answer.",
+            "at":at, "unread":false, "command":answer.words,
             "menu":[{"action":"copyCommand","label":"Copy answer"}],
             // `op: "removeAnswers"` takes the row away and brings it back.
             "removable":true

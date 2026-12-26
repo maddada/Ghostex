@@ -1,5 +1,12 @@
-use super::*;
-use crate::*;
+use crate::app::consts::*;
+use crate::app::helpers::agents_hub::workspace_agent_actions::*;
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
+use crate::app::model::resize_drag_state::*;
+use crate::app::model::tab_groups::*;
+use crate::app::model::terminal_session_state::*;
+use crate::app::model::terminal_surface_lifecycle::*;
+use crate::app::model::workspace::defaults::*;
+use crate::app::model::workspace_tree::*;
 
 impl WorkspaceModel {
     pub(crate) fn add_mounting_session_to_pane(

@@ -18,9 +18,12 @@ use std::collections::HashSet;
 
 use serde_json::{Value, json};
 
-use crate::app::helpers::*;
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::os_cli::cli_status::*;
+use crate::app::helpers::os_cli::process_and_constants::*;
+use crate::app::helpers::titlebar::resource_monitor::*;
+use crate::app::model::titlebar_panels::*;
+use crate::prelude::*;
 
 impl GhostexGpuiApp {
     /// The snapshot `ghostex resources` prints.

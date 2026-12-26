@@ -1239,6 +1239,17 @@ impl NativeChatView {
                             .spread_radius(px(3.0 * s)),
                     ])
                 })
+                // A Live page's box floats at the page's end (page_box.rs).
+                .when(self.is_page_box() && !self.composer_drop_hover, |this| {
+                    this.shadow(vec![
+                        gpui::BoxShadow::new(
+                            px(0.0),
+                            px(6.0 * s),
+                            gpui::black().opacity(if p.light { 0.14 } else { 0.35 }),
+                        )
+                        .blur_radius(px(18.0 * s)),
+                    ])
+                })
                 .bg(p.composer_background)
                 .when(maximized, |this| this.flex_1().min_h_0())
                 .children(pills_strip)

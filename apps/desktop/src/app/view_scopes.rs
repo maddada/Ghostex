@@ -1,4 +1,7 @@
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::titlebar::mode_switcher::*;
+use crate::app::model::titlebar_mode::*;
+use crate::shared_settings;
 use ghostex_gx_core::hud::active_project_space_refs;
 use serde_json::Value;
 use std::collections::HashMap;

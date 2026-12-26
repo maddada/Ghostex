@@ -7,7 +7,9 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use crate::app::helpers::*;
+use crate::app::helpers::agents_hub::catalog_builder::*;
+use crate::app::helpers::agents_hub::catalog_fs_scan::*;
+use crate::app::helpers::manage_docs_chat_files::*;
 
 /// One skill folder (or link) found in one agent skill root.
 pub(crate) struct GpuiAgentsHubSkillCopy {

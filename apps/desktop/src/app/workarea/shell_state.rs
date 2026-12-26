@@ -1,9 +1,11 @@
 //! Shell-layout persistence and the project-scoped availability read the rest of this
 //! directory starts from. Moved verbatim out of `app/workarea.rs` on 2026-09-20.
 
-use crate::app::helpers::*;
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::board_gxserver::focus_state::*;
+use crate::app::helpers::sidebar::settings_messages_and_width::*;
+use crate::app::model::runtime_state::*;
+use crate::app::model::workspace_shell_state::*;
 
 impl GhostexGpuiApp {
     /// Marks the shell layout dirty; one task saves it at most once a second while it is (gx_store/layout_persist.rs).

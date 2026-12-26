@@ -115,9 +115,9 @@ impl SendBar {
         }
     }
 
-    /// Whether the page's bar has an Ask for changes button.
-    pub(super) fn has_ask(&self) -> bool {
-        self.items.iter().any(|item| item.id == "ask")
+    /// Whether the page has a send bar: a page with questions, which has Ask for changes too.
+    pub(super) fn has_items(&self) -> bool {
+        !self.items.is_empty()
     }
 
     /// Whether the ⋯ menu has to offer Ask for changes, which the row has no room for.

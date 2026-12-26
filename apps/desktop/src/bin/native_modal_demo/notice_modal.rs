@@ -76,7 +76,7 @@ fn case(state: &str) -> NoticeModalItem {
         // Settings > Permissions' "Require Touch ID or your password to approve" is on.
         "approval-presence" => approval(
             "approval-presence",
-            "Pair an iPhone that calls itself \"Mo's iPhone\". Approve only if the phone shows the same three words: harbor · koala · angle.",
+            "Pair an iPhone that calls itself \"Mo's iPhone\". Approve only if the phone shows PIN: H4W8.",
             "A new phone",
             "This computer",
             "Approve asks for Touch ID or your password first.",
@@ -98,6 +98,32 @@ fn case(state: &str) -> NoticeModalItem {
             }),
             ..item(
                 "approval-pairing",
+                Approval,
+                "Let m7-arch connect to M7-Desktop?",
+                "",
+                Some("Approve"),
+                None,
+            )
+        },
+        // The same from a computer whose Ghostex is older than 13.7.0: it has no PIN to show.
+        "approval-older" => NoticeModalItem {
+            source: Vec::new(),
+            message: Some("It can then open your chats and terminals on M7-Desktop.".to_string()),
+            middle_label: None,
+            middle_lasts: false,
+            pairing: Some(NoticeModalPairing {
+                name: String::new(),
+                kind_label: String::new(),
+                phone: false,
+                pin: None,
+                words: vec!["harbor".into(), "koala".into(), "angle".into()],
+                check: format!(
+                    "Approve only if m7-arch shows the same words. {}",
+                    ghostex_gx_protocol::plain_ask::OLDER_SHOWS_WORDS
+                ),
+            }),
+            ..item(
+                "approval-older",
                 Approval,
                 "Let m7-arch connect to M7-Desktop?",
                 "",
@@ -352,7 +378,7 @@ fn case(state: &str) -> NoticeModalItem {
         ),
         _ => approval(
             "approval-remote",
-            "Pair an iPhone that calls itself \"Mo's iPhone\". Approve only if the phone shows the same three words: harbor · koala · angle.",
+            "Pair an iPhone that calls itself \"Mo's iPhone\". Approve only if the phone shows PIN: H4W8.",
             "A new phone",
             "studio-mac",
             "",

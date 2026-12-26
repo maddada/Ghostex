@@ -5,7 +5,10 @@ use std::{
     time::Duration,
 };
 
-use crate::*;
+use crate::app::helpers::agents_hub::sync;
+use crate::app::helpers::titlebar::resource_monitor::*;
+use crate::app::model::titlebar_panels::*;
+use crate::prelude::*;
 
 pub(crate) fn gpui_collect_native_resource_process_tree(
     seeds: &[GpuiNativeResourceProcess],

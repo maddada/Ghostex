@@ -8,7 +8,7 @@ use serde_json::{Map, Value, json};
 
 use super::store::*;
 use crate::app::claude_web::WebPlace;
-use crate::*;
+use crate::app::core::*;
 
 /// A new link id, unique enough for one person's links.
 fn new_link_id() -> String {

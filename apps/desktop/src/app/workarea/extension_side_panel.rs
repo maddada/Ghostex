@@ -14,8 +14,11 @@ use gpui::{
 };
 use gpui_component::v_flex;
 
+use crate::app::core::*;
+use crate::app::helpers::titlebar::chrome_colors::*;
+use crate::app::helpers::window_glass::*;
+use crate::app::model::titlebar_mode::*;
 use crate::app::native_sidebar::appearance::SidebarAppearance;
-use crate::*;
 
 impl GhostexGpuiApp {
     /// Whether `id` is a sidebar extension that offers a side panel view right now.

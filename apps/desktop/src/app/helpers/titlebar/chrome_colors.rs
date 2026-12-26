@@ -3,8 +3,11 @@ use std::sync::atomic::Ordering;
 use gpui::{App, Hsla, px, rgb};
 use gpui_component::{Theme, ThemeMode};
 
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::consts::*;
+use crate::app::helpers::space_tint::*;
+use crate::app::helpers::theme_roles::*;
+use crate::app::helpers::window_glass::*;
+use crate::cef;
 
 pub(crate) static CHROME_LIGHT_APPEARANCE: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);

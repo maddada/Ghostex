@@ -1,5 +1,7 @@
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::model::runtime_state::*;
+use crate::app::model::titlebar_mode::*;
+use crate::prelude::*;
 
 impl GhostexGpuiApp {
     pub(crate) fn titlebar_view_mode_for_index(&self, index: u64) -> Option<TitlebarMode> {
