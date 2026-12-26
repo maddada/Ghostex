@@ -2,7 +2,7 @@
 //! the answers under the card.
 
 use ghostex_gx_chat_core::extras::inbox_hints;
-use ghostex_gx_core::{InboxRun, InboxRunEntry, InboxRunStep, InboxStepId};
+use ghostex_gx_core::{InboxMark, InboxRun, InboxRunEntry, InboxRunStep, InboxStepId};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, ClipboardItem, Context, FontWeight, InteractiveElement as _, IntoElement as _,
@@ -111,6 +111,7 @@ impl InboxPage {
         }
         let entry = step.entry;
         Some(match self.run_restores(run, entry, cx) {
+            Ok(()) if entry.mark == Some(InboxMark::Answered) => inbox_hints::ANSWERED_PAGE.into(),
             Ok(()) => inbox_hints::DONE.into(),
             Err(inbox_hints::STAYS_ANSWERED) => {
                 let answer = (run.done_as(&entry.key))

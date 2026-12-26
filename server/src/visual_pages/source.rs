@@ -156,6 +156,14 @@ pub(crate) fn handle_read_http(
         // Answered anywhere: a hidden page's pill goes (desktop `note_answered`, the
         // phone's hiddenPages.ts).
         "answered": answered,
+        // `sent` or `takenBack`, for Take back answer and Put answer back in the page's menu
+        // (added 2026-12-26; an older gxserver leaves it out).
+        "answerState": record.as_deref().and_then(|record| {
+            super::take_back::answer_state(
+                record,
+                questions.as_ref().is_some_and(|questions| !questions.is_empty()),
+            )
+        }),
         "questionsAnswered": counts.map(|(answered, _)| answered),
         "questionsTotal": counts.map(|(_, total)| total),
         "questionsSent": record.as_deref().filter(|_| !answered).map_or(0, super::cards::sent_count),

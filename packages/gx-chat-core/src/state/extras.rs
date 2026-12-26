@@ -217,6 +217,7 @@ pub struct PanelsState {
     /// Pages whose gxserver explicitly reported `answered: true` on `readVisualPageSource`,
     /// lowercased by page id, so a remote or compacted chat clears them from Needs you right away.
     pub answered_page_ids: std::collections::BTreeSet<String>,
+    pub taken_back_notice: Option<TakenBackNotice>,
     /// The page count reads in flight, by request id.
     pub page_count_requests: std::collections::BTreeMap<u64, String>,
     /// Each answered page's questions as its gxserver said (`readVisualPageSource` `questions`),
@@ -314,6 +315,7 @@ impl Default for PanelsState {
             board_answer_resent: Default::default(),
             page_question_counts: Default::default(),
             answered_page_ids: Default::default(),
+            taken_back_notice: None,
             page_count_requests: Default::default(),
             page_forms: Default::default(),
             page_forms_revision: 0,
@@ -451,6 +453,21 @@ pub enum PendingBoardChange {
         id_lower: String,
         previous: Option<PendingPageUpdate>,
     },
+    /// Take back answer, or with `undo` Put answer back.
+    TakeBack {
+        id: String,
+        undo: bool,
+    },
+}
+
+/// The answers the reader took back last here, for the notice with its Undo.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TakenBackNotice {
+    pub id: String,
+    pub toast_id: u64,
+    pub until_ms: i64,
+    /// gxserver has done it; the notice shows only then.
+    pub done: bool,
 }
 
 impl PanelsState {

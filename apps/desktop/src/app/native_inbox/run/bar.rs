@@ -111,6 +111,7 @@ impl InboxPage {
             let entry = step.entry;
             let restores = self.run_restores(run, entry, cx).is_ok();
             let key = entry.key.clone();
+            let (label, hint, _) = Self::run_restore_words(entry);
             return bar()
                 .child(
                     RunButton::new("Back")
@@ -128,10 +129,10 @@ impl InboxPage {
                 )
                 .when(restores, |bar| {
                     bar.child(
-                        RunButton::new("Restore")
+                        RunButton::new(label)
                             .key(key_of("catchUpRead"))
                             .look(Look::Primary)
-                            .tip(inbox_hints::RESTORE)
+                            .tip(hint)
                             .draw("inbox-run-restore", p)
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.restore_run_item(key.clone(), cx)

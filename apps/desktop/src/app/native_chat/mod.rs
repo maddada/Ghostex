@@ -200,6 +200,8 @@ mod message_spacing;
 mod page_answers;
 pub(crate) mod page_box;
 mod page_card;
+#[cfg(ghostex_web)]
+pub(crate) use page_card::exported_page_url;
 mod permission_card;
 mod plan_card;
 mod reply_arrival;

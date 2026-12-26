@@ -9,6 +9,7 @@ use serde_json::{json, Value};
 
 use crate::state::{ChatContext, ChatState};
 
+use super::super::page_menu::{self, PageAnswer};
 use super::{Past, Took};
 
 /// How long gxserver holds an approval back (`UNDO_WAIT_MS`, server/src/session_needs_you/review.rs),
@@ -20,7 +21,8 @@ const TIMER: &str = "extras.catchUpApproved";
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Step {
     pub took: Took,
-    /// The items it was about: page ids, note keys or an ask's key.
+    /// The items it was about: page ids, note keys or an ask's key. A page's own id for answers
+    /// taken back, which no item has.
     pub ids: Vec<String>,
     /// "Read".
     pub what: String,
@@ -71,6 +73,20 @@ impl Step {
 /// Whether the newest step took several items at once.
 pub(super) fn took_many(steps: &[Step]) -> bool {
     steps.last().is_some_and(|step| step.ids.len() > 1)
+}
+
+/// The run's steps without the newest ones that are over: answers taken back that were sent again
+/// or put back since.
+pub(super) fn standing(state: &ChatState) -> &[Step] {
+    let steps = &state.extras.panels.inbox_catch_up.steps;
+    let over = (steps.iter().rev())
+        .take_while(|step| {
+            step.took == Took::TakenBack
+                && (step.ids.iter())
+                    .all(|id| page_menu::answer_of(state, id) != PageAnswer::TakenBack)
+        })
+        .count();
+    &steps[..steps.len() - over]
 }
 
 /// Notes `step`, and has the notice drawn again when its Undo is over.
