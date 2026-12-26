@@ -20,7 +20,8 @@
 //! User, of the "⌥↵ to compact then send (saves tokens)" pill an idle Codex chat showed here, over the Boost pill's edge: "please don't show this pill for compaction, it' shuouldn't be shown here fam". The strip carries no shortcut hints; Send's menu names Compact & Send's key (send_popup.rs). Supersedes the 2026-11-14 hint.
 //!
 //! No pill covers or cuts another: in a band too narrow for what never folds, the pinned chips
-//! drop their labels, then Boost, then the where pill keeps its icons alone (`plan_band`).
+//! drop their labels, then Boost, then the where pill keeps its icons alone, then the
+//! chips step aside (`plan_band`).
 //!
 //! First of all, at the strip's left end, the where pill of a running session (where_pill.rs),
 //! which alone is enough to show the strip once the chat has rows. It counts in the fit
@@ -115,9 +116,13 @@ pub(super) struct PillsStripCells {
     remote_screen_room: Rc<Cell<f32>>,
     /// What the labels dropped at `SQUEEZE_CHIPS` and `SQUEEZE_BOOST` take (unscaled), drawn or not.
     labels: Cell<[f32; 2]>,
-    /// The widths (unscaled) of the two groups pinned at the left beside the where pill: the draft
-    /// toggle pills and the chips.
-    pinned: [Rc<Cell<f32>>; 2],
+    /// The widths (unscaled) of the groups pinned at the left beside the where pill: the draft
+    /// toggle pills, the Saved draft pill and the chips.
+    pinned: [Rc<Cell<f32>>; 3],
+    /// What the chips' labels take of `labels[0]`, and the chips' width without them as last drawn
+    /// (unscaled), which `SQUEEZE_OFFERS` frees.
+    offer_labels: Cell<f32>,
+    offers_bare: Rc<Cell<f32>>,
     /// The "+N" pill's width at its last paint (unscaled).
     overflow_width: Rc<Cell<Option<f32>>>,
     /// The pills in the "+N" pill's list, as the core described them.
@@ -157,15 +162,18 @@ pub(super) struct StripPlan {
     where_tier: super::where_pill::WhereTier,
     /// Whether the Remote screen button gives up its place (`remote_screen_fits`).
     remote_screen_dropped: bool,
-    /// Which labels that otherwise always show are dropped, 0 to `SQUEEZE_WHERE` (`plan_band`).
+    /// Which labels that otherwise always show are dropped, 0 to `SQUEEZE_OFFERS` (`plan_band`).
     squeeze: usize,
 }
 
 /// The squeezes of a band too narrow for what never folds, each on top of the one before: the
-/// pinned chips drop their labels, Boost drops its own, the where pill keeps its icons alone.
+/// pinned chips drop their labels, Boost drops its own, the where pill keeps its icons alone,
+/// the chips go.
 pub(super) const SQUEEZE_CHIPS: usize = 1;
 pub(super) const SQUEEZE_BOOST: usize = 2;
 const SQUEEZE_WHERE: usize = 3;
+/// Last, the chips that only offer or state something (v2, Switch to Native, the view) step aside.
+const SQUEEZE_OFFERS: usize = 4;
 /// The spare room (unscaled) a squeeze is undone at, so a label measured a little off never flips
 /// the band back and forth.
 const SQUEEZE_SLACK: f32 = 12.0;
@@ -323,12 +331,13 @@ struct BandFit {
 
 /// `plan_strip_with_where` at the least squeeze that cuts nothing. `room` is what the where pill, the
 /// Remote screen button and the pills share as drawn at the squeeze `drawn`; `labels` is what
-/// `SQUEEZE_CHIPS` and `SQUEEZE_BOOST` free.
+/// `SQUEEZE_CHIPS` and `SQUEEZE_BOOST` free, `offers` what `SQUEEZE_OFFERS` does.
 #[allow(clippy::too_many_arguments)]
 fn plan_band(
     room: f32,
     drawn: usize,
     labels: [f32; 2],
+    offers: f32,
     where_widths: Option<[f32; 4]>,
     button: f32,
     fixed: &[f32],
@@ -336,7 +345,14 @@ fn plan_band(
     overflow: f32,
 ) -> BandFit {
     use super::where_pill::WhereTier;
-    let freed = |squeeze: usize| labels.iter().take(squeeze).sum::<f32>();
+    let freed = |squeeze: usize| {
+        labels.iter().take(squeeze).sum::<f32>()
+            + if squeeze >= SQUEEZE_OFFERS {
+                offers
+            } else {
+                0.0
+            }
+    };
     let mut squeeze = 0;
     loop {
         let slack = if squeeze < drawn { SQUEEZE_SLACK } else { 0.0 };
@@ -350,7 +366,7 @@ fn plan_band(
             room - button
         };
         let (where_tier, plan) = match where_widths {
-            Some(widths) if squeeze == SQUEEZE_WHERE => (
+            Some(widths) if squeeze >= SQUEEZE_WHERE => (
                 WhereTier::Glyphs,
                 plan_strip_tiers(
                     shared - widths[WhereTier::Glyphs.index()] - BAND_GAP,
@@ -364,7 +380,7 @@ fn plan_band(
         };
         let where_room = where_widths.map_or(0.0, |widths| widths[where_tier.index()] + BAND_GAP);
         let fits = where_room + plan_total(fixed, pills, plan, overflow, PILL_GAP) <= shared + 0.5;
-        if fits || squeeze == SQUEEZE_WHERE {
+        if fits || squeeze == SQUEEZE_OFFERS {
             return BandFit {
                 where_tier,
                 pills: plan,
@@ -943,12 +959,21 @@ impl NativeChatView {
             return None;
         }
         self.pills_strip.labels.set([0.0; 2]);
-        let (draft_pills, where_pill, chips, pills) = if shown {
+        let (draft_pills, where_pill, saved_draft, chips, pills) = if shown {
             let draft_pills = self.draft_toggle_pills(p, cx);
+            let saved_draft = self.saved_draft_pill_element(p, cx);
+            let others = self.pills_strip.labels.get()[0];
             let mut chips: Vec<AnyElement> = self.coordinator_v2_chip(p, cx).into_iter().collect();
             chips.extend(self.native_switch_chip(p, cx));
-            chips.extend(self.saved_draft_pill_element(p, cx));
             chips.extend(self.view_chips(p, cx));
+            self.pills_strip
+                .offer_labels
+                .set(self.pills_strip.labels.get()[0] - others);
+            if chips.is_empty() {
+                self.pills_strip.offers_bare.set(0.0);
+            } else if self.pills_strip.plan.borrow().squeeze >= SQUEEZE_OFFERS {
+                chips.clear();
+            }
             self.pills_strip
                 .where_widths
                 .set(self.where_pill_widths(p, cx));
@@ -974,11 +999,12 @@ impl NativeChatView {
                         .children(where_pill)
                         .children(remote_screen)
                 }),
+                saved_draft,
                 chips,
                 self.strip_pills(p, cx),
             )
         } else {
-            (Vec::new(), None, Vec::new(), Vec::new())
+            (Vec::new(), None, None, Vec::new(), Vec::new())
         };
         // History (sent_history.rs) first, the leftmost pill that always shows, then a coordinator's
         // Low effort warning (chat_pills.rs `coordinator_quality_pill`). The ↓ is never in
@@ -1041,7 +1067,8 @@ impl NativeChatView {
                     // stay pinned left; the pills fit in what is left beside them.
                     .children(self.pinned_group(0, draft_pills, s))
                     .children(where_pill)
-                    .children(self.pinned_group(1, chips, s))
+                    .children(self.pinned_group(1, saved_draft.into_iter().collect(), s))
+                    .children(self.pinned_group(2, chips, s))
                     // The pills' room: they sit at the right, whole, never scrolled or faded.
                     .child(
                         div()
@@ -1189,6 +1216,8 @@ impl NativeChatView {
         let button = cells.remote_screen_room.get();
         let labels = cells.labels.get();
         let pinned = cells.pinned.clone();
+        let offer_labels = cells.offer_labels.get();
+        let offers_bare = cells.offers_bare.clone();
         let notify_target = self
             .composer_host
             .as_ref()
@@ -1197,6 +1226,16 @@ impl NativeChatView {
             .unwrap_or_else(|| cx.entity_id());
         canvas(
             move |band, _, cx| {
+                let drawn = plan.borrow().squeeze;
+                let offers = pinned[2].get();
+                if offers > 0.0 {
+                    let labels = if drawn < SQUEEZE_CHIPS {
+                        offer_labels
+                    } else {
+                        0.0
+                    };
+                    offers_bare.set(offers - labels + BAND_GAP);
+                }
                 // What the where pill, the Remote screen button and the pills share.
                 let pinned: f32 = pinned
                     .iter()
@@ -1230,6 +1269,7 @@ impl NativeChatView {
                             room,
                             current.squeeze,
                             labels,
+                            offers_bare.get(),
                             where_widths,
                             button,
                             &fixed,
