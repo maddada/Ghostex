@@ -96,7 +96,7 @@ pub(crate) struct NativeRemoteScreenViewer {
     mouse: Option<Point<Pixels>>,
     slid_at: Instant,
     _poller: gpui::Task<()>,
-    _focus: [gpui::Subscription; 2],
+    _focus: [gpui::Subscription; 3],
 }
 
 impl NativeRemoteScreenViewer {
@@ -230,6 +230,7 @@ impl NativeRemoteScreenViewer {
             _poller: poller,
             _focus: [
                 cx.on_blur(&focus, window, |viewer, _, _| viewer.let_go()),
+                Self::take_shortcuts(window, cx),
                 cx.observe_window_activation(window, |viewer, window, _| {
                     if !window.is_window_active() {
                         viewer.let_go();
@@ -473,18 +474,46 @@ impl NativeRemoteScreenViewer {
         }
     }
 
+    /// The app's own shortcuts are for that computer too while the person types there, and they are
+    /// looked up before a view gets the key.
+    fn take_shortcuts(window: &mut Window, cx: &mut Context<Self>) -> gpui::Subscription {
+        let viewer = cx.weak_entity();
+        let own = window.window_handle();
+        cx.intercept_keystrokes(move |event, window, cx| {
+            if window.window_handle() != own {
+                return;
+            }
+            let taken = viewer.update(cx, |viewer, cx| {
+                let typing = viewer.focus_handle.is_focused(window)
+                    && viewer.info.connected
+                    && !viewer.info.read_only;
+                if typing {
+                    viewer.key_down(&event.keystroke, cx);
+                }
+                typing
+            });
+            if taken.unwrap_or(false) {
+                cx.stop_propagation();
+            }
+        })
+    }
+
     fn handle_key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        self.key_down(&event.keystroke, cx);
+    }
+
+    fn key_down(&mut self, keystroke: &gpui::Keystroke, cx: &mut Context<Self>) {
         // A password manager's copy is not shared by itself, so a paste brings it along.
-        if (event.keystroke.modifiers.control || event.keystroke.modifiers.platform)
-            && event.keystroke.key.eq_ignore_ascii_case("v")
+        if (keystroke.modifiers.control || keystroke.modifiers.platform)
+            && keystroke.key.eq_ignore_ascii_case("v")
             && self.info.clipboard
             && clipboard_sync::shared()
             && let Some(text) = cx.read_from_clipboard().and_then(|item| item.text())
         {
             self.send(format!("c,{text}"));
         }
-        self.modifiers_now(event.keystroke.modifiers);
-        self.with_keys(|keys, send| keys.down(&event.keystroke, send));
+        self.modifiers_now(keystroke.modifiers);
+        self.with_keys(|keys, send| keys.down(keystroke, send));
     }
 
     fn handle_key_up(&mut self, event: &KeyUpEvent, _: &mut Window, _: &mut Context<Self>) {

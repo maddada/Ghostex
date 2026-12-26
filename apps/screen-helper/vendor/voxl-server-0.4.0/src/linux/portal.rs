@@ -103,9 +103,17 @@ pub fn spawn_clipboard(
     mode: crate::linux::desktop::ClipboardMode,
 ) -> Option<ClipboardHandle> {
     let session = active_session().ok().filter(|s| s.clipboard)?;
-    super::portal_clipboard::spawn(&session.conn, &session.session_handle, hub, mode)
-        .map_err(|e| log::warn!("portal clipboard: {e}"))
-        .ok()
+    // zbus's blocking calls run a Tokio runtime of their own, which panics inside `serve`'s.
+    std::thread::scope(|scope| {
+        scope
+            .spawn(|| {
+                super::portal_clipboard::spawn(&session.conn, &session.session_handle, hub, mode)
+            })
+            .join()
+    })
+    .unwrap_or_else(|_| Err("its thread ended".into()))
+    .map_err(|e| log::warn!("portal clipboard: {e}"))
+    .ok()
 }
 
 static ACTIVE_SESSION: Mutex<Option<Arc<PortalSession>>> = Mutex::new(None);

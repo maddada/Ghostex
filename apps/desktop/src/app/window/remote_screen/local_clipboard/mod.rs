@@ -214,17 +214,18 @@ mod offered {
         {
             return Found::Nothing;
         }
-        if let Some(format) = TEXT.into_iter().find(|format| has(format)) {
-            return match ask(format) {
+        // Some programs offer a format they then don't hand over, so the next one is asked for.
+        for format in TEXT.into_iter().filter(|format| has(format)) {
+            match ask(format) {
                 Ok(text) => {
                     let html = has("text/html")
                         .then(|| ask("text/html").ok().map(html_text))
                         .flatten();
-                    text_found(String::from_utf8_lossy(&text).into_owned(), html)
+                    return text_found(String::from_utf8_lossy(&text).into_owned(), html);
                 }
-                Err(NotTaken::TooLarge) => Found::TooLarge,
-                Err(NotTaken::Failed) => Found::Nothing,
-            };
+                Err(NotTaken::TooLarge) => return Found::TooLarge,
+                Err(NotTaken::Failed) => {}
+            }
         }
         let picture = if has("image/png") {
             Some("image/png")
