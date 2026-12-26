@@ -1048,21 +1048,12 @@ impl<'a> DomainRepository<'a> {
 
     /// Whether a `running` session's trimmed `agentId` is `agent_id`: the rows a
     /// `list_sessions_with_lifecycle_state("running")` caller keeps with
-    /// `read_session_text(session, "agentId") == Some(agent_id)`, read from the lifecycle index
-    /// and one column instead of hydrating every running row.
+    /// `read_session_text(session, "agentId") == Some(agent_id)`.
     pub fn has_running_session_with_agent(&self, agent_id: &str) -> DomainResult<bool> {
-        let mut statement = self
-            .db
-            .prepare_cached("SELECT agentId FROM sessions WHERE lifecycleState = 'running'")
-            .map_err(sql_error)?;
-        let mut rows = statement.query([]).map_err(sql_error)?;
-        while let Some(row) = rows.next().map_err(sql_error)? {
-            let stored: Option<String> = row.get(0).map_err(sql_error)?;
-            if stored.as_deref().map(str::trim) == Some(agent_id) {
-                return Ok(true);
-            }
-        }
-        Ok(false)
+        let chats = super::session_marks::session_marks(self.db).map_err(sql_error)?;
+        Ok(chats.iter().any(|chat| {
+            chat.lifecycle == "running" && chat.agent_id.as_deref().map(str::trim) == Some(agent_id)
+        }))
     }
 
     /// Full session rows whose recorded agent conversation is `agent_session_id`, in `list_sessions` order.
