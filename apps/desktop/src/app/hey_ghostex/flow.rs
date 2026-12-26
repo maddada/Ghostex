@@ -557,7 +557,8 @@ impl GhostexGpuiApp {
                     self.cancel_hey_ghostex(cx);
                 } else if quiet < CHOICE_PAUSE {
                 } else if words::goes_ahead(&talk.words) {
-                    self.confirm_hey_ghostex(*picked, cx);
+                    let picked = *picked;
+                    self.confirm_hey_ghostex(picked, cx);
                 } else if let Some(target) = words::chosen(&talk.words, targets)
                     .or_else(|| words::called(&talk.words, &talk.targets))
                     .or_else(|| words::named(&talk.words, &talk.targets))

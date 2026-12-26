@@ -20,7 +20,7 @@ pub(super) struct CardWindow {
     /// The screen it is on, kept for the whole talk.
     screen: Option<Bounds<Pixels>>,
     /// The user clicked: keys go to the card as soon as it is there.
-    keyboard: bool,
+    pub(super) keyboard: bool,
     /// The list of chats.
     pub(super) rows: ScrollHandle,
 }
