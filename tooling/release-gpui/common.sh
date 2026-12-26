@@ -190,8 +190,11 @@ release_gpui_linux_rpm_arch() {
 # and ghostex://. Unregister the app before detaching, while its path still resolves. Best effort.
 release_gpui_forget_mounted_app() {
 	local lsregister=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
-	[[ -x "$lsregister" && -d "$1/Ghostex.app" ]] || return 0
-	"$lsregister" -u "$1/Ghostex.app" >/dev/null 2>&1 || true
+	[[ -x "$lsregister" ]] || return 0
+	local app
+	for app in "$1/Ghostex.app" "$1/Install Ghostex.app"; do
+		[[ ! -d "$app" ]] || "$lsregister" -u "$app" >/dev/null 2>&1 || true
+	done
 }
 
 release_gpui_require_command() {
