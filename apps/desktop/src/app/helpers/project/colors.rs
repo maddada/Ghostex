@@ -11,8 +11,25 @@ use gpui::{
     div, px, rgb,
 };
 
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::consts::*;
+use crate::app::helpers::board_gxserver::command_terminal_sessions::*;
+use crate::app::helpers::browser::*;
+use crate::app::helpers::chrome_palette::*;
+use crate::app::helpers::project::terminal_state_types::*;
+use crate::app::helpers::sidebar::env_and_bridge::*;
+use crate::app::helpers::theme_roles::*;
+use crate::app::helpers::titlebar::chrome_colors::*;
+use crate::app::helpers::titlebar::chrome_tints::*;
+use crate::app::helpers::titlebar::tooltips_and_popup_geometry::*;
+use crate::app::helpers::window_glass::*;
+use crate::app::model::command_terminal_session::*;
+use crate::app::model::focus_and_keyboard::*;
+use crate::app::model::local_workspace_attach::*;
+use crate::app::model::terminal_session_state::*;
+use crate::app::model::workspace_tree::*;
+use crate::cef;
+use crate::shared_settings;
+use crate::terminal_ghostty_surface;
 
 static SHOW_ACTIVE_PANE_OUTLINE: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);

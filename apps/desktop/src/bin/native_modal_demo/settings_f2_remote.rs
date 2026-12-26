@@ -9,7 +9,7 @@
 //! (RemoteSshAccessOff, Easy Connect expanded), `remote-ssh-link` (SSH off on the Tailscale page,
 //! its "turn it on in Current machine" link just followed), `remote-ssh-popover` (SSH off with the Windows
 //! instructions open), `remote-ec-off` (RemoteEasyConnectOff, expanded), `remote-ec-off-waiting` (Easy Connect
-//! off, nothing paired yet, a phone that signs in over SSH waiting with its three words),
+//! off, nothing paired yet, a phone that signs in over SSH waiting with its PIN),
 //! `remote-tailscale`,
 //! `remote-tailscale-manual` (Tailscale expanded, typed values shown), `remote-tailscale-qr`
 //! (Tailscale's code in the Show QR dialog), `remote-machines` (the Remote machines tab),
@@ -279,6 +279,7 @@ fn fixture_for(state: &str) -> RemoteFixture {
                 "id": "pd_story",
                 "name": "Gregg's iPhone",
                 "platform": "ios",
+                "pin": "T8R3YE",
                 "words": ["teapot", "rabbit", "sparrow"],
                 "approvalId": "apr_story",
                 "requestedAtMs": 0,

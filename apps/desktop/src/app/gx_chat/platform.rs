@@ -31,7 +31,7 @@ pub(super) fn uuid_v4() -> String {
 /// Read from the OS at most once a minute, so a changed region or 24-hour switch shows within a
 /// minute without the chat reading the OS on every turn. The default (the old day/month, 12-hour
 /// look) when the OS answers nothing.
-pub(super) fn clock_format() -> ghostex_gx_chat_core::ClockFormat {
+pub(crate) fn clock_format() -> ghostex_gx_chat_core::ClockFormat {
     use std::sync::Mutex;
     use std::time::{Duration, Instant};
     static CACHE: Mutex<Option<(Instant, ghostex_gx_chat_core::ClockFormat)>> = Mutex::new(None);

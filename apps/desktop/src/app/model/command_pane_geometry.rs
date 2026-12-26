@@ -276,7 +276,7 @@ pub(crate) fn command_pane_content_height(window: &Window) -> f32 {
     (window.bounds().size.height.as_f32() - workarea_header_bottom_y()).max(1.0)
 }
 
-pub(crate) fn command_pane_workspace_width(window: &Window, sidebar_extent: f32) -> f32 {
+pub(crate) fn command_pane_workspace_width(window: &Window, sidebar_extent: f32, rail: f32) -> f32 {
     /*
     CDXC:CommandPane 2026-08-16:
     Collapsing the sidebar removes both the sidebar and its divider from the
@@ -286,8 +286,7 @@ pub(crate) fn command_pane_workspace_width(window: &Window, sidebar_extent: f32)
     sidebar that is not on screen. `sidebar_extent` is what is left of it
     (`sidebar_extent_at_rest`).
     */
-    // The rail stays beside the sidebar, shown or hidden (app/sidebar_rail/).
-    let rail = crate::app::sidebar_rail::RAIL_WIDTH;
+    // The rail (`sidebar_rail_width`) stays beside the sidebar, shown or hidden (app/sidebar_rail/).
     (window.bounds().size.width.as_f32() - sidebar_extent - rail).max(0.0)
 }
 

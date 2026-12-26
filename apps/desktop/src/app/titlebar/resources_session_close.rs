@@ -1,7 +1,7 @@
 //! Close for a Resources panel session row, whether or not a pane owns it.
 
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::project::colors::*;
 
 impl GhostexGpuiApp {
     pub(crate) fn close_gpui_titlebar_resource_session(

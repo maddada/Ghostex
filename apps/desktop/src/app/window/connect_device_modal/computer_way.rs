@@ -97,7 +97,7 @@ pub(crate) struct JoinFailure {
 pub(crate) enum JoinStep {
     /// Asking the other computer to let this one in.
     Asking,
-    /// The 4-character PIN (or legacy three words); waiting for Approve there.
+    /// The PIN (or legacy three words); waiting for Approve there.
     Waiting {
         pending_id: String,
         pin: Option<String>,
@@ -1320,7 +1320,7 @@ impl GpuiConnectDeviceWindow {
             .child(self.agents_line())
             .child(self.numbered_step(
                 4,
-                "Compare the 4-character PIN on both screens, then approve: type y in its terminal while it has no owner yet; once it has one, approve in Ghostex on a computer or phone that owns it (its terminal names them).",
+                "Compare the PIN on both screens, then approve: type y in its terminal while it has no owner yet; once it has one, approve in Ghostex on a computer or phone that owns it (its terminal names them).",
             ))
             .into_any_element()
     }
@@ -1411,12 +1411,13 @@ impl GpuiConnectDeviceWindow {
                             .child(modal_icon(ICON_COMPUTER, 16.0, p.foreground))
                             .child(name.clone()),
                     )
-                    .child(pairing_code_boxes(&p, pin.as_deref(), &words, false))
+                    .child(pairing_code_boxes(&p, pin.as_deref(), &words, CodeSize::Big))
                     // CDXC:Security 2026-11-17 at `approvers_here` in server/src/server/security_http.rs:
                     // the Approve is wherever {name}'s owners are, not necessarily on its screen.
                     .child(self.muted(format!(
                         "Approve in Ghostex on a computer or phone that owns {name}. It asks \"Let {this_computer} connect to {name}?\" with {code_phrase}. If you ran ghostex computer-code on {name}, its terminal says where, or asks you to type y there."
                     )))
+                    .when(!has_pin, |ask| ask.child(self.muted(older_there(&name))))
                     .child(self.progress_list(vec![
                         ("Waiting for you to approve".to_string(), Some(false)),
                         (opens, None),
@@ -1525,11 +1526,7 @@ impl GpuiConnectDeviceWindow {
                         })
                         .into_any_element(),
                     code => {
-                        let trimmed = code.trim();
-                        let is_pin = trimmed.len() == ghostex_gx_protocol::pairing::PAIRING_PIN_LENGTH
-                            && trimmed
-                                .chars()
-                                .all(|ch| ch.is_ascii_uppercase() || ch.is_ascii_digit());
+                        let is_pin = own_ask_is_pin(code);
                         v_flex()
                             .w_full()
                             .gap(px(8.0))
@@ -1537,18 +1534,8 @@ impl GpuiConnectDeviceWindow {
                                 "{name}'s terminal asks \"Let {this_computer} manage {name}?\". Type y there if it shows {}:",
                                 if is_pin { "this PIN" } else { "these words" }
                             )))
-                            .child(if is_pin {
-                                pairing_pin(&p, trimmed, false)
-                            } else {
-                                pairing_words(
-                                    &p,
-                                    &trimmed
-                                        .split_whitespace()
-                                        .map(str::to_string)
-                                        .collect::<Vec<_>>(),
-                                    false,
-                                )
-                            })
+                            .child(own_ask_boxes(&p, code, CodeSize::Big))
+                            .when(!is_pin, |ask| ask.child(self.muted(older_there(&name))))
                             .into_any_element()
                     }
                 }))

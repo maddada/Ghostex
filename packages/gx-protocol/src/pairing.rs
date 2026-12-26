@@ -1,4 +1,4 @@
-//! Pairing v2 (GitHub #495, 11.0.1): device keys, a Pending step and three matching words.
+//! Pairing v2 (GitHub #495, 11.0.1): device keys, a Pending step and a matching PIN (three words with a Ghostex older than 13.7.0).
 //!
 //! A phone that scans the computer's Show QR sheet sends its own public device key with the
 //! one-time nonce from the QR. gxserver keeps it Pending and shows three words on the computer
@@ -21,12 +21,15 @@ pub const DEVICE_KEY_ALGORITHM: &str = "ecdsaP256Sha256";
 
 /// First line of the bytes hashed into the match words (legacy 11.2.1+ phones).
 pub const PAIRING_WORDS_DOMAIN: &str = "ghostex-pairing-words-v1";
-/// First line of the bytes hashed into the 4-character match PIN.
+/// First line of the bytes hashed into the match PIN.
 ///
-/// CDXC:Security 2026-12-17 DECISION:
-/// User (W593, Q1837 "4 letters + numbers (K7M4, no 0/O/1/I/L)"): replace 3-word and 4-word
-/// pairing/approval codes everywhere with 4-character unambiguous alphanumeric PINs (paired with
-/// 3-minute expiry, max 3 attempts per 15 min, and 15-minute lockout after 3 denials/failures).
+/// CDXC:Security 2026-12-26 DECISION:
+/// User (W1124, Q3020, asked whether the PIN should have 4 or 8 characters): "6 chars is ok 8 is
+/// overboard honestly". Supersedes the 4 characters of 2026-12-17 (Q1837); the alphabet (no
+/// 0/O/1/I/L) and a pairing's 3-minute expiry, 3 attempts per 15 minutes and 15-minute lockout
+/// after 3 denials or failures stay. A Ghostex from 13.7.0 until then knows 4 characters only: the side
+/// that asks says it knows six (`supportsFullPin`), and the first four of the six are its PIN of
+/// four, so an older app that approves still shows characters the asking screen shows too.
 /// `PAIRING_WORDS` stays on the wire for backwards compatibility with older phones (11.2.1+).
 pub const PAIRING_PIN_DOMAIN: &str = "ghostex-pairing-pin-v1";
 /// First line of the payload a pending phone signs to read its pairing status.
@@ -42,13 +45,15 @@ pub const PHONE_CARD_PIN_DOMAIN: &str = "ghostex-phone-card-pin-v1";
 /// How many words legacy screens show.
 pub const PAIRING_WORD_COUNT: usize = 3;
 /// How many characters both screens show for a pairing or owner-key PIN.
-pub const PAIRING_PIN_LENGTH: usize = 4;
+pub const PAIRING_PIN_LENGTH: usize = 6;
+/// How many a Ghostex from 13.7.0 until the PIN of six shows: the first ones of the same PIN.
+pub const SHORT_PAIRING_PIN_LENGTH: usize = 4;
 /// Unambiguous uppercase alphanumeric alphabet (31 characters, skipping `0/O/1/I/L`).
 /// Never reorder or edit: the phone's copy (`apps/mobile/app/src/machines/pairingWords.ts`)
 /// must match index for index.
 pub const PAIRING_PIN_ALPHABET: &[u8; 31] = b"23456789ABCDEFGHJKMNPQRSTUVWXYZ";
 
-/// The bytes whose SHA-256 picks the 4-character pairing PIN:
+/// The bytes whose SHA-256 picks the pairing PIN:
 ///
 /// ```text
 /// ghostex-pairing-pin-v1
@@ -66,9 +71,9 @@ pub fn phone_card_pin_input(card: &str) -> Vec<u8> {
     format!("{PHONE_CARD_PIN_DOMAIN}\n{card}").into_bytes()
 }
 
-/// The 4-character PIN for `digest` (SHA-256 of [`pairing_pin_input`] or
-/// [`crate::approval::owner_key_pin_input`]): four consecutive big-endian `u32` slices modulo
-/// [`PAIRING_PIN_ALPHABET`].len() (31), giving 923,521 uniform combinations with no `0/O/1/I/L`.
+/// The PIN for `digest` (SHA-256 of [`pairing_pin_input`] or
+/// [`crate::approval::owner_key_pin_input`]): six consecutive big-endian `u32` slices modulo
+/// [`PAIRING_PIN_ALPHABET`].len() (31), giving 887,503,681 uniform combinations with no `0/O/1/I/L`.
 pub fn pairing_match_pin(digest: &[u8]) -> String {
     let mut out = String::with_capacity(PAIRING_PIN_LENGTH);
     let len = PAIRING_PIN_ALPHABET.len() as u32;
@@ -77,6 +82,27 @@ pub fn pairing_match_pin(digest: &[u8]) -> String {
         out.push(PAIRING_PIN_ALPHABET[(value % len) as usize] as char);
     }
     out
+}
+
+/// `pin` as a Ghostex that knows [`SHORT_PAIRING_PIN_LENGTH`] characters shows it.
+pub fn short_pairing_pin(pin: &str) -> &str {
+    pin.get(..SHORT_PAIRING_PIN_LENGTH).unwrap_or(pin)
+}
+
+/// The PIN `computed` here for a device that says which PINs it knows; `None` when it knows only
+/// words.
+pub fn pin_for_asker(computed: &str, supports_pin: bool, supports_full_pin: bool) -> Option<&str> {
+    match (supports_full_pin, supports_pin) {
+        (true, _) => Some(computed),
+        (false, true) => Some(short_pairing_pin(computed)),
+        (false, false) => None,
+    }
+}
+
+/// Whether `theirs`, the PIN another Ghostex answered with, is the one `computed` here: whole, or
+/// its first four from one that knows no more.
+pub fn is_same_pin(computed: &str, theirs: &str) -> bool {
+    theirs == computed || theirs == short_pairing_pin(computed)
 }
 
 /// The bytes whose SHA-256 picks the match words:
@@ -210,8 +236,8 @@ pub struct PendingDevice {
     pub id: String,
     pub name: String,
     pub platform: String,
-    /// 4-character alphanumeric match PIN (CDXC:Security 2026-12-17, Q1837). Absent from older
-    /// gxservers and legacy phones that predate PIN support.
+    /// The match PIN, as long as the device that asks shows it ([`pin_for_asker`]). Absent from
+    /// older gxservers and for legacy phones that predate PIN support.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pin: Option<String>,
     pub words: Vec<String>,

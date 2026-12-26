@@ -34,7 +34,7 @@ impl Admission {
         match lane {
             TailcatLane::Public => Some(&mut self.knocked_public),
             TailcatLane::Relay => Some(&mut self.knocked_relay),
-            TailcatLane::Door | TailcatLane::Group => None,
+            TailcatLane::Door | TailcatLane::Group | TailcatLane::GroupBackup => None,
         }
     }
 

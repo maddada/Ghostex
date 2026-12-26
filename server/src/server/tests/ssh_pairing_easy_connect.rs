@@ -325,6 +325,47 @@ fn pairing_for_easy_connect_replaces_the_phones_ssh_only_entry() {
     assert_eq!(devices[0].tailcat_client_key.as_deref(), Some(TAILCAT_KEY));
 }
 
+/// CDXC:RemotePairing 2026-12-26 WHY: a phone updated while its request waited asked again with a PIN and got the waiting
+/// request back, whose card shows words: the phone showed a PIN and the computer words, so nobody could compare them.
+#[test]
+fn a_phone_updated_while_it_waits_never_shows_a_pin_against_words() {
+    let (_one_at_a_time, computer) = Computer::new();
+    let phone = Phone::new();
+    let ask = |supports_pin: bool| {
+        let db = crate::storage::open_gxserver_database(&computer.state.paths).unwrap();
+        let mut body = phone.body(false);
+        body["supportsPin"] = json!(supports_pin);
+        begin_ssh_pairing(
+            &db,
+            &computer.state.remote_pairing_runtime,
+            &computer.state.security,
+            parse_ssh_pairing_params(&body).expect("params"),
+            &asks(),
+        )
+        .expect("begin")
+    };
+    let card_pin = |pending_id: &str| {
+        crate::remote_access::waiting_devices(
+            &computer.state.remote_pairing_runtime,
+            &computer.state.security,
+        )
+        .iter()
+        .find(|device| device.id == pending_id)
+        .map(|device| device.pin.clone())
+        .expect("the card waits")
+    };
+    let words = ask(false);
+    assert!(card_pin(&words.started.pending_id).is_none());
+    assert!(ask(false).reused, "the same ask keeps its request");
+    let pin = ask(true);
+    assert!(!pin.reused);
+    assert_eq!(
+        card_pin(&pin.started.pending_id),
+        Some(pin.started.pin.clone())
+    );
+    assert!(ask(true).reused);
+}
+
 #[test]
 fn easy_connect_needs_both_keys_and_an_older_body_keeps_its_meaning() {
     let phone = Phone::new();

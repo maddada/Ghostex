@@ -54,7 +54,7 @@ pub(crate) enum SecurityNoticeRowStatus {
     Waiting,
     Paired,
     /// Scanned the new code and waits for the owner's approval (pairing v2): the row shows the
-    /// three words and Approve.
+    /// PIN and Approve.
     Pending,
     /// Nothing to do: a computer reached over SSH, shown only to say so.
     Info,
@@ -88,7 +88,7 @@ pub(crate) struct SecurityNoticeRow {
     /// "iPhone · used 2 hours ago", "Mac · connected today".
     pub(crate) detail: String,
     pub(crate) status: SecurityNoticeRowStatus,
-    /// A `Pending` phone's 4-character PIN (or legacy words), and its approval request.
+    /// A `Pending` phone's PIN (or legacy words), and its approval request.
     pub(crate) pin: Option<String>,
     pub(crate) words: Vec<String>,
     pub(crate) approval_id: Option<String>,
@@ -195,10 +195,10 @@ impl SecurityUpgradeModalState {
 /// What the notice asks its host to do. The notice removes its own window before `Later`, `Done`
 /// and `OpenRemoteSettings`; the others keep it open.
 pub(crate) enum SecurityUpgradeModalCommand {
-    /// Approve a device waiting with its three words (Touch ID / Windows Hello / the system
+    /// Approve a device waiting with its PIN (Touch ID / Windows Hello / the system
     /// password, then the signed approval).
     ApprovePending(String),
-    /// Deny a device waiting with its three words (its pending id).
+    /// Deny a device waiting with its PIN (its pending id).
     DenyPending(String),
     /// Pair with the Easy Connect computer `machine_id`, with the code pasted from it.
     PairComputer {
@@ -707,7 +707,7 @@ impl GpuiSecurityUpgradeModalWindow {
 
     /// The pairing PIN (or legacy words), dots while Broadcast mode is on as in `pairing_code_boxes`.
     fn code_block(&self, pin: Option<&str>, words: &[String]) -> AnyElement {
-        pairing_code_boxes(&self.palette, pin, words, false)
+        pairing_code_boxes(&self.palette, pin, words, CodeSize::Big)
     }
 
     /// The PIN/words and Deny / Approve of a device waiting for the owner.
@@ -723,6 +723,9 @@ impl GpuiSecurityUpgradeModalWindow {
         self.panel()
             .child(self.centered(ask))
             .child(self.code_block(row.pin.as_deref(), &row.words))
+            .when(row.pin.is_none(), |ask| {
+                ask.child(self.note(older_shows_words()))
+            })
             .child(
                 h_flex()
                     .gap(px(8.0))
@@ -861,6 +864,9 @@ impl GpuiSecurityUpgradeModalWindow {
                         "Approve this computer on {computer}, in Settings \u{203a} Devices \u{203a} Pairing & access, if it shows {code_label}:"
                     )))
                     .child(self.code_block(pin.as_deref(), words))
+                    .when(code_label != "this PIN", |ask| {
+                        ask.child(self.note(older_there(computer)))
+                    })
                     .child(self.note(format!("Waiting for approval on {computer}\u{2026}")))
                     .into_any_element();
             }
@@ -1032,7 +1038,7 @@ impl GpuiSecurityUpgradeModalWindow {
             NoticeDevice::SshPhone => self
                 .panel()
                 .child(self.centered(
-                    "Open Ghostex on the phone. It asks to pair with this computer and shows a 4-character PIN.",
+                    "Open Ghostex on the phone. It asks to pair with this computer and shows a PIN.",
                 ))
                 .child(self.note("Waiting for the phone\u{2026}"))
                 .child(self.note(

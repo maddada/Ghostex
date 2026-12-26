@@ -24,9 +24,19 @@ use gpui_component::tooltip::ManagedTooltipPlacement;
 use gpui_component::v_flex;
 
 use crate::app::consts::*;
-use crate::app::helpers::*;
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::element::window_corner_pane::*;
+use crate::app::helpers::project::colors::*;
+use crate::app::helpers::titlebar::chrome_colors::*;
+use crate::app::helpers::window_glass::*;
+use crate::app::model::browser_tabs::types::*;
+use crate::app::model::command_pane::state::*;
+use crate::app::model::command_pane_docks::*;
+use crate::app::model::command_pane_ids::*;
+use crate::app::model::command_pane_tab_chrome::*;
+use crate::app::model::command_terminal_session::*;
+use crate::app::model::terminal_mount_slots::*;
+use crate::app::model::workspace_tree::*;
 
 impl GhostexGpuiApp {
     pub(crate) fn render_command_pane_leaf(

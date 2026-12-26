@@ -2,8 +2,14 @@ use std::{process::Stdio, time::Instant};
 
 use anyhow::Result;
 
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::consts::*;
+use crate::app::helpers::os_cli::command_exec::*;
+use crate::app::helpers::os_cli::source_code_server_port_holder::*;
+use crate::app::helpers::remote::source_code_server::*;
+use crate::app::helpers::source_server::*;
+use crate::app::model::runtime_state::*;
+use crate::prelude::*;
+use crate::windows_terminal_backend;
 
 /// CDXC:CodeEditor 2026-10-16 WHY:
 /// An editor orphaned by an app crash kept port 3777 occupied, so every subsequent Code launch failed.

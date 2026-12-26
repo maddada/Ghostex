@@ -18,9 +18,10 @@ use std::time::Instant;
 // just the macOS-only shims that first introduced the import.
 
 use crate::app::consts::*;
-use crate::app::helpers::*;
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::os_cli::native_event_queue::*;
+use crate::app::model::runtime_state::*;
+use crate::shared_settings;
 
 impl GhostexGpuiApp {
     #[cfg(target_os = "macos")]

@@ -10,10 +10,27 @@ use gpui::Focusable as _;
 use gpui::Window;
 
 use crate::app::consts::*;
+use crate::app::core::*;
+use crate::app::element::cef_surface::*;
 use crate::app::ffi::*;
-use crate::app::helpers::*;
-use crate::app::model::*;
-use crate::*;
+use crate::app::helpers::os_cli::keyboard_router::*;
+use crate::app::helpers::os_cli::main_menus::*;
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
+use crate::app::model::browser_tabs::types::*;
+use crate::app::model::browser_tree::*;
+use crate::app::model::code_windows::*;
+use crate::app::model::focus_and_keyboard::*;
+use crate::app::model::hotkeys_and_palette::*;
+use crate::app::model::runtime_state::*;
+use crate::app::model::shell_focus_state::*;
+use crate::app::model::terminal_mount_slots::*;
+use crate::app::model::terminal_session_state::*;
+use crate::app::model::titlebar_mode::*;
+use crate::app::model::workspace_tree::*;
+use crate::cef;
+use crate::prelude::*;
+use crate::support_logs;
+use crate::support_logs::*;
 
 impl GhostexGpuiApp {
     pub(crate) fn set_shell_focus(&mut self, focus: ShellFocusTarget) {

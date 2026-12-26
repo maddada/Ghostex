@@ -99,10 +99,10 @@ struct OwnerSession {
     door_only: bool,
     /// When `token` was opened: a door session lapses (`DOOR_SESSION_REFRESH`).
     opened_at: Option<Instant>,
-    /// The 4-character PIN (or legacy words from older servers) of this app's waiting "act as you"
+    /// The PIN (or legacy words from older servers) of this app's waiting "act as you"
     /// request there, which its card shows too.
     key_words: Option<String>,
-    /// True when `key_words` holds a 4-character PIN rather than legacy words.
+    /// True when `key_words` holds a PIN rather than legacy words.
     key_is_pin: bool,
     /// The server id that computer gave when this app asked there (review round 3, R3-4: the
     /// waiting message names the computer and id this app means, the card there names its own).
@@ -914,6 +914,7 @@ fn open_owner_session(transport: &Transport, may_ask: bool) -> Result<String, St
             "key": key_json(&public_key, &public_key, "Ghostex app"),
             "scope": ghostex_gx_protocol::approval::OWNER_SCOPE_DOOR,
             "supportsPin": true,
+            "supportsFullPin": true,
         });
         // The approver key goes along, so the one approval that lets this app act as the owner
         // there also lets it answer requests there (server/src/server/security_http.rs,
@@ -1931,7 +1932,7 @@ fn build_trusted_manager_proof(transport: &Transport, params: &Value) -> Option<
         .flatten()
 }
 
-/// Keeps the 4-character PIN (or legacy words from older servers) of this app's own "act as you"
+/// Keeps the PIN (or legacy words from older servers) of this app's own "act as you"
 /// request on `transport`, worked out here from the request's nonce and the key id it names.
 fn note_key_words(transport: &Transport, request: &ApprovalRequest) {
     let Some(key_id) = request.target.as_deref() else {
@@ -1943,10 +1944,12 @@ fn note_key_words(transport: &Transport, request: &ApprovalRequest) {
             &ring::digest::SHA256,
             &ghostex_gx_protocol::approval::owner_key_pin_input(&request.nonce, key_id),
         );
-        (
-            ghostex_gx_protocol::approval::owner_key_pin(digest.as_ref()),
-            true,
-        )
+        let mut pin = ghostex_gx_protocol::approval::owner_key_pin(digest.as_ref());
+        // A gxserver that knows four characters shows those.
+        if request.full_pin.is_none() {
+            pin = ghostex_gx_protocol::pairing::short_pairing_pin(&pin).to_string();
+        }
+        (pin, true)
     } else {
         let digest = ring::digest::digest(
             &ring::digest::SHA256,
@@ -2230,8 +2233,13 @@ pub(crate) fn answerer_for(transport: &Transport, request: &ApprovalRequest) -> 
         can_ask: !asked && flooded.is_none(),
         note: flooded.or_else(|| {
             words.filter(|_| asked).map(|words| {
-                let kind = if is_pin { "PIN" } else { "the key words" };
-                format!("Approve that ask only if it shows {kind} {words} and names {there}.")
+                if is_pin {
+                    format!("Approve that ask only if it shows PIN {words} and names {there}.")
+                } else {
+                    format!(
+                        "{there} has an older Ghostex, so that ask shows words instead of a PIN: approve it only if they are {words} and it names {there}. Update Ghostex there to get a PIN."
+                    )
+                }
             })
         }),
     }

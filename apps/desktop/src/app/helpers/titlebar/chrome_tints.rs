@@ -5,7 +5,7 @@
 //! CDXC:Theming 2026-11-14 SEE-ALSO: packages/settings-catalog/src/theme_colours.rs.
 #![allow(dead_code)]
 
-use super::*;
+use crate::app::helpers::titlebar::chrome_colors::*;
 
 pub(crate) fn sidebar_titlebar_gradient_stops(background: u32) -> (u32, u32) {
     ghostex_settings_catalog::theme_colours::sidebar_titlebar_gradient_stops(background)

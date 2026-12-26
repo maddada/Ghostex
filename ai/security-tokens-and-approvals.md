@@ -151,9 +151,9 @@ whenever its key was enrolled, because the scope isn't signed (CDXC:Security 202
 `security.json`), lapses after 12 hours (`DOOR_SESSION_TTL_MS`, the app opens another), and is
 known only on `DOOR_SESSION_ENDPOINTS` (pairing codes, approvals, paired devices, the connect-back
 signature, `securityStatus`); every other route, socket and relay answers 401. The "act as you"
-card ends with four words from SHA-256 of the request's own nonce (made by gxserver for that
+card ends with a PIN (four words for an app older than 13.7.0, which has no PIN) from SHA-256 of the request's own nonce (made by gxserver for that
 request) and the key id (`approval::owner_key_words_input`); the asking app gets the request back
-and shows the same words. The card says what the key may do (door only, or everything for an
+and shows the same one. The card says what the key may do (door only, or everything for an
 older app's key without a scope). It names the computer and its server id, and the asking app names the
 computer and id it means. A request carrying this start's one-time value (this computer's app) is
 never capped or pushed out; past three waiting (`OWNER_KEY_REQUESTS_WAITING`) a new request pushes
@@ -277,7 +277,7 @@ Security's "What still asks" shows): `skips_approval` reads it, so the page and 
 
 | Action | Asks when | Who can approve |
 | --- | --- | --- |
-| `pairingApproveDevice` | a phone or computer asks to pair (three matching words) | you |
+| `pairingApproveDevice` | a phone or computer asks to pair (a matching PIN) | you |
 | `collabApproveGuestMessage` | each guest message in Approve mode | you |
 | `easyConnectEnable` | an agent's session token turns Easy Connect on, the first time (remembered for good in `security.json` `rememberedApprovals`; an allow-list that already holds a device counts) | you |
 | `easyConnectAllowList` | an agent's session token adds a device to the allow-list (emptying it closes it, so never asks) | you |
@@ -471,7 +471,15 @@ Code: `server/src/remote_access/pair_device.rs`, `packages/gx-protocol/src/pairi
 - `/api/pairDevice` (public) takes `deviceKey` (P-256, `ecdsaP256Sha256`) and optionally the
   phone's `approverKey`, consumes the code, and answers `{ status: "pending", pendingId, words }`.
   It creates a `pairingApproveDevice` approval request (target: the pending id; the detail names
-  the three words) with `Principal::Anonymous` as requester. Nothing is granted yet.
+  the PIN) with `Principal::Anonymous` as requester. Nothing is granted yet.
+- PIN: SHA-256 of `ghostex-pairing-pin-v1\n<nonce>\n<deviceKey.publicKey>`, six characters of
+  `PAIRING_PIN_ALPHABET` (31, no 0, O, 1, I or L), worked out on both sides. The asker sends
+  `supportsPin: true` and `supportsFullPin: true`; from a Ghostex that sends only the first (13.7.0
+  until the PIN of six) both sides show its first four. An approval request carries those four as
+  `pin`, which older apps read, and all six as `fullPin`. Every screen shows it with
+  `native_modal_kit/pairing_code.rs` (desktop, browser), `PairingCode.tsx` (phone) and
+  `ghostex_cli/code_boxes.rs` (terminal). Without it (a Ghostex older than 13.7.0) both sides show
+  the words below and say to update the older one. Never show a PIN on one side and words on the other.
 - Words: SHA-256 of `ghostex-pairing-words-v1\n<nonce>\n<deviceKey.publicKey>`, first three bytes,
   each an index into `PAIRING_WORDS` (256 words). The phone computes them itself.
 - `/api/pairingStatus` (public) `{ pendingId, timestampMs, signature }`, signed by the device key

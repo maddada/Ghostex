@@ -4,8 +4,12 @@ use std::time::Duration;
 use std::time::SystemTime;
 
 use crate::app::consts::*;
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
+use crate::app::model::command_pane_delayed_send::*;
+use crate::app::model::command_pane_focus_return::*;
+use crate::app::model::command_pane_ids::*;
+use crate::app::model::command_pane_tab_chrome::*;
 
 impl GhostexGpuiApp {
     pub(crate) fn toggle_gpui_command_close_after_done_for_focused_command_pane(

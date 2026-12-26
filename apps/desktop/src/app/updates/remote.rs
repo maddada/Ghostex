@@ -21,8 +21,10 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use crate::GhostexGpuiApp;
-use crate::app::helpers::*;
+use crate::app::helpers::remote::config::*;
+use crate::app::helpers::remote::ide_open::*;
 use crate::app::model::GpuiRemoteGxserverRequestTarget;
+use crate::prelude::*;
 
 /// The computer id of this computer's own items.
 pub(crate) const THIS_COMPUTER: &str = "local";
@@ -531,6 +533,7 @@ pub(crate) fn remote_ids_by_computer(ids: &[String]) -> BTreeMap<String, Vec<Str
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::helpers::remote::types::GpuiRemoteExecutionTarget;
 
     #[test]
     fn a_remote_items_id_names_its_computer_and_the_id_it_knows() {

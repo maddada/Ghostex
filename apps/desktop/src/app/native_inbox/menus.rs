@@ -103,7 +103,16 @@ pub(super) fn item_menu(
     if row["finished"] != true && !gone {
         chat["ask"] = row["id"].clone();
     }
-    let own_page = (on_screen && row["page"].is_object()).then(|| {
+    let page_on_screen = on_screen && row["page"].is_object();
+    let done = |rows: Vec<Value>| {
+        let rows = headed(rows);
+        if page_on_screen && on_this_client(PageAction::Reload) {
+            add_reload(rows)
+        } else {
+            rows
+        }
+    };
+    let own_page = page_on_screen.then(|| {
         let mut page = command("page");
         page["url"] = row["page"]["url"].clone();
         json!({ "label": "Open page on its own", "icon": "external-link", "command": page })
@@ -144,7 +153,7 @@ pub(super) fn item_menu(
             .flatten();
         let (_, page) = page_menu::row_entries(row);
         let elsewhere = json!({ "label": page_menu::ELSEWHERE, "heading": true });
-        return headed(
+        return done(
             (dismiss.into_iter())
                 .chain([elsewhere])
                 .chain(item("Show in chat", "message-share", chat))
@@ -205,7 +214,18 @@ pub(super) fn item_menu(
             _ => page_rows(std::slice::from_ref(entry)).pop(),
         }
     });
-    headed(rows.chain(own_page).chain(for_agents).collect())
+    // Beside the item's own menu, as on the phone: a client from before it would draw a dead row.
+    let remove = (row["removable"] == true).then(|| {
+        let mut remove = command("removeAnswer");
+        remove["item"] = row["id"].clone();
+        json!({ "label": "Remove", "icon": "trash", "command": remove })
+    });
+    done(
+        rows.chain(own_page)
+            .chain(for_agents)
+            .chain(remove)
+            .collect(),
+    )
 }
 
 /// The right-click menu of a done row in Catch up's list. `restore` names the item when it can be
@@ -266,9 +286,28 @@ fn page_rows(entries: &[Value], session: &SessionKey, row: &Value) -> Vec<Value>
         .collect()
 }
 
-/// Share link and Import answers need the app.
+/// Puts Reload last under More, as the open page's own menu has it (`page_menu::more`).
+fn add_reload(mut rows: Vec<Value>) -> Vec<Value> {
+    let action = PageAction::Reload;
+    let more = (rows.iter_mut()).find(|row| row["label"] == PageAction::More.label());
+    if let Some(more) = more.and_then(|more| more["children"].as_array_mut()) {
+        more.push(json!({
+            "label": action.label(),
+            "iconPath": action.icon(),
+            "tooltip": action.hint(),
+            "command": { "type": "inboxMenu", "op": "reloadPage" },
+        }));
+    }
+    rows
+}
+
+/// Share link, Import answers and Reload need the app.
 pub(crate) fn on_this_client(action: PageAction) -> bool {
-    !cfg!(ghostex_web) || !matches!(action, PageAction::ShareLink | PageAction::Import)
+    !cfg!(ghostex_web)
+        || !matches!(
+            action,
+            PageAction::ShareLink | PageAction::Import | PageAction::Reload
+        )
 }
 
 /// Leaves out a heading with nothing under it, and the only one there is.
@@ -564,7 +603,23 @@ impl GhostexGpuiApp {
                 };
                 self.write_in_inbox_run(text(command, "key"), write, cx);
             }
+            "removeAnswer" => {
+                let session = SessionKey {
+                    machine,
+                    project_id,
+                    session_id: text(command, "sessionId").to_string(),
+                };
+                let row = json!({ "id": command["item"] });
+                self.gx_store_remove_inbox_answer(session, &row, cx);
+            }
             "forAgents" => self.toggle_inbox_run_for_agents(text(command, "key"), cx),
+            #[cfg(not(ghostex_web))]
+            "reloadPage" => {
+                let inbox = self.islands_inbox().or(self.inbox_takeover.as_ref());
+                if let Some(inbox) = inbox.cloned() {
+                    inbox.update(cx, |inbox, cx| inbox.reload_live_page(cx));
+                }
+            }
             "restore" => self.inbox_run_restore(text(command, "key"), cx),
             "pageMenu" => self.run_inbox_page_action(machine, command, cx),
             "copy" => {

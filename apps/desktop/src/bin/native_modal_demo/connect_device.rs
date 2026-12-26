@@ -1,6 +1,6 @@
 //! Preview of the Connect a phone window. States: `code` (default: the QR, waiting for a phone),
 //! `preparing` (turning Easy Connect on, never answers), `failed` (turning on failed), `ask` (a phone
-//! scanned: its three words and Approve), `connected` (after Approve), `computer` (Connect a
+//! scanned: its PIN and Approve), `connected` (after Approve), `computer` (Connect a
 //! computer's code), `presence` (`ask` with Approve asking for Touch ID first), `helper` (the
 //! Easy Connect helper isn't installed: Install runs a pretend install, then the code shows),
 //! `helper-failed` (its install failed), `helper-installing` (an install that already runs),
@@ -75,14 +75,14 @@ fn with_view_window(
 const OTHER_CODE: &str = "ghostex-ec1:eyJ2IjoxLCJhZGRyZXNzIjoidGNEYW1CMGhNYWdibU05aDdCTERBbmo1d0U0cjdKLUdmUTdCWTBUay1Ya2dWUHh1cmxvc0EwUTFNWDV4MUxNRCIsIm5hbWUiOiJNYWNCb29rIFBybyIsInVzZXIiOiJtYWRkYSIsInBvcnQiOjU4NzQ0LCJzc2hQb3J0IjoyMiwic2VjcmV0IjoiUHZOcUtlSndMeEJIM195dFY5c0E2cFIifQ";
 
 /// What this app answers while its owner key waits for an Approve (`owner_refusal`).
-const REFUSAL: &str = "This computer already has an owner. On your phone, approve \"Let Mohamad's Laptop (Ghostex app) show the pairing code of …\" once, only if it shows the key words candle cobalt river pony; then Ghostex here can show the code and approve devices.";
+const REFUSAL: &str = "This computer already has an owner. On your phone, approve \"Let Mohamad's Laptop (Ghostex app) show the pairing code of …\" once, only if it shows PIN R9P2VN; then Ghostex here can show the code and approve devices.";
 
 /// How Connect both ways ends in the `computer-both*` states: what `link_computers::ask_refusal`
 /// answers when that computer hasn't let this app manage it yet, or runs a Ghostex from before
 /// the owner's ask.
 fn back_end_of(state: &str) -> Result<Option<BackStep>, String> {
     match state {
-        "computer-both-approval" => Err("In Ghostex on MacBook Pro approve \"Let Mohamad's Laptop manage MacBook Pro?\" first, only if it shows the words candle cobalt river pony. Then try again.".to_string()),
+        "computer-both-approval" => Err("In Ghostex on MacBook Pro approve \"Let Mohamad's Laptop manage MacBook Pro?\" first, only if it shows PIN R9P2VN. Then try again.".to_string()),
         "computer-both-update" => Err("Update Ghostex on MacBook Pro first, then try again.".to_string()),
         _ => Ok(None),
     }
@@ -122,7 +122,7 @@ fn poll_answer(state: &str) -> ConnectPoll {
             name: "Mo's iPhone".to_string(),
             kind_label: "iPhone".to_string(),
             phone: true,
-            pin: Some("H4W8".to_string()),
+            pin: Some("H4W8PC".to_string()),
             words: Vec::new(),
             approval_id: "approval-1".to_string(),
             sets_up_ssh: false,
@@ -346,7 +346,7 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                         modal.join_started(
                             Ok((
                                 "pd_demo".to_string(),
-                                Some("K7M4".to_string()),
+                                Some("K7M4QX".to_string()),
                                 Vec::new(),
                                 JoinTarget {
                                     name: "MacBook Pro".to_string(),

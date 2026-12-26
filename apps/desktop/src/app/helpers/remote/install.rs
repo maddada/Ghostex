@@ -13,8 +13,24 @@ use std::{
 
 use futures::channel::mpsc;
 
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::helpers::agents_hub::catalog_fs_scan::*;
+use crate::app::helpers::board_gxserver::daemon_status_and_install::*;
+use crate::app::helpers::os_cli::folder_stats_and_zmx::*;
+use crate::app::helpers::os_cli::process_and_constants::*;
+use crate::app::helpers::remote::connect::*;
+use crate::app::helpers::remote::ssh_connection_share::*;
+use crate::app::helpers::remote::ssh_exec::*;
+use crate::app::helpers::remote::ssh_process::*;
+use crate::app::helpers::remote::types::*;
+use crate::app::helpers::remote::windows::*;
+#[cfg(windows)]
+use crate::app::helpers::remote::windows_client::*;
+use crate::app::window::hex_setup_modal::*;
+use crate::app::window::hey_ghostex_setup_modal::*;
+use crate::app::window::new_coordinator_modal::*;
+use crate::prelude::*;
+use crate::support_logs;
+use crate::support_logs::*;
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) struct GpuiRemoteGxserverInstallProbe {

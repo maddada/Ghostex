@@ -4,8 +4,13 @@
 // loaded on, every page of the project's own views (Code, its windows, Files) stays
 // until its view is put to sleep.
 
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
+use crate::app::model::code_windows::*;
+use crate::app::model::runtime_state::*;
+use crate::app::model::titlebar_mode::*;
+use crate::prelude::*;
+use crate::shared_settings;
 use std::time::{Duration, Instant};
 
 /// A Code, Kanban, Automate, or Docs page that was visible when its project was left, kept loaded

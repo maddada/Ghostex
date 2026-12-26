@@ -5,10 +5,16 @@ use gpui::Pixels;
 use gpui::Window;
 
 use crate::app::actions::*;
+use crate::app::consts::*;
 use crate::app::context_menu::GpuiContextMenu;
-use crate::app::model::*;
+use crate::app::core::*;
+use crate::app::helpers::titlebar::mode_switcher::*;
+use crate::app::model::app_modal_kind::*;
+use crate::app::model::titlebar_mode::*;
+use crate::app::model::view_tabs::*;
 use crate::app::project_views::ProjectViewCommand;
-use crate::*;
+use crate::app::view_scopes::*;
+use crate::shared_settings;
 
 impl GhostexGpuiApp {
     /// Every view this project could show, in the user's `titlebarViewOrder`, whether or not its

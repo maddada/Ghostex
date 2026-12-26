@@ -28,6 +28,7 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 
 use super::args::parse_args;
+use super::code_boxes::code_lines;
 use super::output::print_json;
 use super::rpc::{call_gxserver_rpc, CliError, CliResult};
 
@@ -47,7 +48,7 @@ Connect on (ghostex tailcat enable).
 
 Once this computer has an owner (the Ghostex app on one of your other computers, or a paired
 phone), the code prints at once, and each computer or phone that uses it shows here with its
-4-character PIN. Approve it in Ghostex on one of them, where it asks \"Let <it> connect to <this
+PIN. Approve it in Ghostex on one of them, where it asks \"Let <it> connect to <this
 computer>?\" with the same PIN; this terminal names them. You don't need this computer's screen.
 When this computer's only owner is its own Ghostex app, a computer that joins can be let in here
 instead (y). It gets the connection only, and signs in with your SSH login here; once it has, it
@@ -164,11 +165,11 @@ pub fn run(args: &[String]) -> CliResult<()> {
             if !seen.insert(device.approval_id.clone()) {
                 continue;
             }
-            let check = match device.pin.as_deref() {
-                Some(pin) => format!("PIN: {pin}"),
-                None => format!("words: {}", device.words.join(" ")),
-            };
-            println!("\n{} wants to connect. {check}", device.name);
+            println!(
+                "\n{} wants to connect.\n{}",
+                device.name,
+                code_lines(device.pin.as_deref(), &device.words.join(" "))
+            );
             let phone = matches!(device.platform.as_str(), "ios" | "android");
             if hands_over && !answers_here && interactive && !phone {
                 println!(
@@ -484,13 +485,13 @@ struct WaitingDevice {
 
 /// After this terminal let `name` in on a computer only its own app owned: waits (ten minutes at
 /// most) for `name`'s app to sign in over SSH and ask to manage `here`, and approves it on y with
-/// matching words. Only asks a joined computer proved through its SSH login show here
+/// a matching PIN. Only asks a joined computer proved through its SSH login show here
 /// (`terminalHandovers`, CDXC:Security 2026-11-17 DECISIONs at `terminal_may_approve` in
 /// server/src/security/policy.rs); any other app's ask waits for the app or a phone.
 fn hand_over(name: &str, here: &str, flags: &super::args::Flags) {
     println!("Let in: {name}. It signs in with your SSH login for {here}.");
     println!(
-        "Waiting for {name} to sign in and ask to manage {here}: it shows the PIN (or words on older versions) to check there. (Ctrl+C to skip; {name} still connects.)"
+        "Waiting for {name} to sign in and ask to manage {here}: it shows the PIN to check there. (Ctrl+C to skip; {name} still connects.)"
     );
     let started = Instant::now();
     let mut seen: HashSet<String> = HashSet::new();
@@ -537,11 +538,10 @@ fn hand_over(name: &str, here: &str, flags: &super::args::Flags) {
                 continue;
             };
             println!("\n{}", ask.question);
-            let check = match ask.pin.as_deref() {
-                Some(pin) => format!("PIN: {pin}"),
-                None => format!("words: {}", ask.words.join(" ")),
-            };
-            println!("Asked through {joined}'s SSH login here. {check}");
+            println!(
+                "Asked through {joined}'s SSH login here.\n{}",
+                code_lines(ask.pin.as_deref(), &ask.words.join(" "))
+            );
             let prompt = if ask.pin.is_some() {
                 format!("Does this PIN match {joined}? Approve it? [y/N] ")
             } else {

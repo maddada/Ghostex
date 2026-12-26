@@ -3,7 +3,11 @@
 // C1) into this descriptively named module per its FOLLOW-UPS.md note (pure
 // move, no logic changes).
 
-use crate::*;
+use crate::app::model::browser_tabs::types::*;
+use crate::app::model::command_pane_ids::*;
+use crate::app::model::resize_drag_state::*;
+use crate::app::model::tab_groups::*;
+use crate::app::model::workspace_tree::*;
 
 pub(crate) fn collect_command_tabs(
     node: &CommandPaneNode,

@@ -1455,7 +1455,7 @@ pub fn recover_session_chat_queue_after_restart(
 // Storage
 // ---------------------------------------------------------------------------
 
-fn with_write_tx<T>(
+pub(crate) fn with_write_tx<T>(
     db: &Connection,
     f: impl FnOnce(&Connection) -> Result<T, DomainStateError>,
 ) -> Result<T, DomainStateError> {

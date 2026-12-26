@@ -7,11 +7,19 @@ use gpui_component::{
 use std::cell::Cell;
 use std::rc::Rc;
 
+use crate::app::consts::*;
+use crate::app::core::*;
+use crate::app::helpers::menu_letters::*;
 use crate::app::helpers::menu_letters::{menu_key_cell, menu_row_key};
-use crate::app::helpers::*;
+use crate::app::helpers::titlebar::chrome_colors::*;
+use crate::app::helpers::titlebar::tooltips_and_popup_geometry::*;
 use crate::app::titlebar::menu_picks::MenuPick;
 use crate::app::titlebar::popup_menu_builders::titlebar_popup_menu_with_scroll_behavior;
-use crate::*;
+use crate::app::window::agent_update_password_modal::*;
+use crate::app::window::native_modal_kit::scale::*;
+use crate::app::window::space_editor_modal::*;
+use crate::app::window::titlebar_panels::*;
+use crate::prelude::*;
 
 /// A row's label or subtitle as the menu draws (and sizes) it: masked while Broadcast mode is on,
 /// so a menu naming a project, session, worktree or path never shows it in full. The row's action

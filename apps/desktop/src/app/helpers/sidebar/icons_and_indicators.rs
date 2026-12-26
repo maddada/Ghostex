@@ -9,8 +9,9 @@
 // RefCell backs cross-platform runtime state (window frame persistence), not
 // just the macOS-only shims that first introduced the import.
 
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::helpers::sidebar::sidebar_defaults_types::*;
+use crate::app::model::command_pane_ids::*;
+use crate::app::model::terminal_surface_lifecycle::*;
 
 pub(crate) fn gpui_strict_sidebar_agent_icon(candidate: &str) -> Option<&str> {
     // "acp": a custom agent that works like "Any ACP agent" (the robot; acp/local_command.rs).

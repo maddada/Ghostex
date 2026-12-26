@@ -6,10 +6,20 @@ use std::time::Duration;
 
 use futures::StreamExt as _;
 
+use crate::app::core::*;
+use crate::app::extensions::permissions::*;
+use crate::app::extensions::types::*;
+use crate::app::helpers::board_gxserver::gxserver_health_and_daemon::*;
+use crate::app::helpers::os_cli::cli_install::*;
+use crate::app::helpers::os_cli::command_exec::*;
+use crate::app::helpers::project::project_settings::*;
 use crate::app::helpers::{
     gpui_background_command, gpui_bundled_ghostex_cli_resource_dir, gpui_gxserver_rpc_result,
 };
-use crate::*;
+use crate::app::window::agent_update_password_modal::*;
+use crate::app::window::hey_ghostex_setup_modal::*;
+use crate::cef;
+use crate::prelude::*;
 
 use super::{
     GpuiExtensionBridgeResponder, GpuiExtensionCloseHandler, GpuiExtensionPermission,

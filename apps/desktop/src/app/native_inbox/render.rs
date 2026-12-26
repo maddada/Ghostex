@@ -18,7 +18,7 @@ use super::parts::{
     LOOK_AT_FINISHED, ROW_TEXT, at, clear_button, finished_to_see, icon_at, icon_button,
     small_button, suggestions_tile, urgent_tile,
 };
-use super::rows::text;
+use super::rows::{ages_width, text};
 use crate::app::element::count_badge;
 use crate::app::gx_store::{InboxSweep, can_sweep};
 use crate::app::helpers::floating_glass_active;
@@ -923,6 +923,23 @@ impl InboxPage {
                 project.rows().any(|row| !grouped(row))
             })
             .collect();
+        // The rows that show: neither a folded project's or group's, nor finished ones put away.
+        let open = |key: &str| !self.folded.contains(key);
+        let grouped = [(Group::Urgent, &urgent), (Group::Suggestions, &suggestions)]
+            .into_iter()
+            .filter(|(group, _)| open(group.key()))
+            .flat_map(|(_, rows)| rows.iter().map(|(_, row)| *row));
+        let own = (shown.iter())
+            .filter(|project| open(&project.key()))
+            .flat_map(|project| {
+                let finished = match self.finished.contains(&project.key()) {
+                    true => project.finished.as_slice(),
+                    false => &[],
+                };
+                project.pings.iter().chain(&project.review).chain(finished)
+            })
+            .filter(|row| urgent.is_empty() || row["urgent"] != true);
+        self.ages_width = ages_width(grouped.chain(own), cx);
         let under = !suggestions.is_empty() || foot.is_some();
         if !urgent.is_empty() {
             let line_under = !shown.is_empty() || under;

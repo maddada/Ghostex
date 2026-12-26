@@ -8,8 +8,8 @@
 use ghostex_gx_core::{InboxProject, InboxStepId};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, Context, InteractiveElement as _, IntoElement as _, ParentElement as _, Rgba,
-    SharedString, StatefulInteractiveElement as _, Styled as _, div, px,
+    AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement as _, ParentElement as _,
+    Pixels, Rgba, SharedString, StatefulInteractiveElement as _, Styled as _, div, px,
 };
 use gpui_component::{h_flex, v_flex};
 use serde_json::Value;
@@ -20,21 +20,25 @@ use super::page::{InboxPage, row_key, session_of};
 use super::parts::{
     COMMAND_TEXT, PILL_TEXT, ROW_TEXT, age, at, icon_at, icon_button, small_button,
 };
+use crate::app::native_chat::fonts::label_width;
 use crate::app::native_sidebar::status::{APPROVAL_COLOR, QUESTION_COLOR};
 use crate::app::screenshot_mode::{masked_command, masked_string};
 use crate::app::window::native_modal_kit::{ModalPalette, hsla, ui_hover_wash};
+use crate::ui_fonts::UI_FONT;
 
 /// A command longer than this shows its start and says there is more.
 const SHORT_LINES: usize = 3;
 const SHORT_CHARS: usize = 240;
-/// The width the ages take, so every row's buttons end on one line.
+/// The least width the ages take ([`ages_width`]).
 const AGE_WIDTH: f32 = 40.0;
 /// The least room a title keeps beside the buttons; with less they take a line of their own.
 const TITLE_ROOM: f32 = 180.0;
+/// The least a one-line row's icon and title take; past it the project's name is cut.
+const TITLE_LEAST: f32 = 45.0;
 
 pub(super) fn text<'a>(value: &'a Value, key: &str) -> &'a str {
     let words = value[key].as_str().unwrap_or_default();
-    if value["kind"] == "savedAnswer" && matches!(key, "title" | "detail") {
+    if value["kind"] == "savedAnswer" && key == "detail" {
         ghostex_i18n::tr(words)
     } else {
         words
@@ -124,6 +128,17 @@ fn short(code: &str) -> (String, bool) {
     (out, cut)
 }
 
+/// The width the ages of `rows`, the list's rows on screen, take: the widest one's ("yesterday"), so
+/// every row's buttons end on one line and none is under an age.
+pub(super) fn ages_width<'a>(rows: impl Iterator<Item = &'a Value>, cx: &gpui::App) -> Pixels {
+    let size = f32::from(at(ROW_TEXT));
+    rows.map(|row| {
+        let age = age(row["at"].as_i64());
+        px(label_width(&age, UI_FONT, FontWeight::NORMAL, size, cx).ceil())
+    })
+    .fold(at(AGE_WIDTH), Pixels::max)
+}
+
 /// Where a row's title starts, and the middle of its line.
 const TITLE_AT: (f32, f32) = (55.0, 18.0);
 
@@ -139,11 +154,10 @@ impl InboxPage {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let key = row_key(project, row);
-        let saved = row["kind"] == "savedAnswer";
-        let notice = is_notice(row);
         // Why an answer did not go through is on a notice's card.
+        let notice = is_notice(row);
         let refused = if notice { "" } else { text(row, "refused") }.to_string();
-        let extra = saved || !refused.is_empty();
+        let extra = !refused.is_empty();
         let height = (!extra).then_some(36.0);
         if let Some(space) = rows.space(row_name(&key), TITLE_AT, height) {
             return space;
@@ -161,7 +175,7 @@ impl InboxPage {
         let quiet = if finished {
             !review.is_object() || review["opened"] == true
         } else {
-            !saved && row["unread"] == false
+            row["kind"] != "savedAnswer" && row["unread"] == false
         };
         // The computer that holds the chat names the row, and one from before 2026-12-25 still names
         // every row (Pictures, Page, To check; gx-chat-core `extras/inbox_review.rs`).
@@ -180,11 +194,18 @@ impl InboxPage {
             (false, "") => from.clone(),
             (false, detail) => format!("{from}\n\n{}", masked_string(detail)),
         };
+        // The whole answer, which its one line may cut.
+        let saved = row["kind"] == "savedAnswer";
+        let tip = match saved {
+            true => format!("{}\n\n{tip}", masked_string(text(row, "command"))),
+            false => tip,
+        };
         let wash = ui_hover_wash(p.foreground);
         let open_key = key.clone();
         let menu = item_menu(&session, row, &key, false, false, false);
         let more = menu.clone();
         let menu_name = format!("inbox-row-menu-{key}");
+        let (press_name, press_menu) = (menu_name.clone(), menu.clone());
         let group = SharedString::from(format!("inbox-row-group-{key}"));
         let line = v_flex()
             .id(SharedString::from(format!("inbox-row-{key}")))
@@ -215,8 +236,9 @@ impl InboxPage {
                             .aria_label(title.clone())
                             .tab_index(0)
                             .flex_1()
-                            .when(extra, |title| title.flex_basis(at(TITLE_ROOM)))
-                            .min_w_0()
+                            .when(extra, |title| title.flex_basis(at(TITLE_ROOM)).min_w_0())
+                            // Its icon and the start of the title, which nothing ever covers.
+                            .when(!extra, |title| title.min_w(at(TITLE_LEAST)))
                             .h(at(36.0))
                             .gap(at(10.0))
                             .cursor_pointer()
@@ -244,16 +266,28 @@ impl InboxPage {
                             .tooltip(move |window, cx| {
                                 crate::app::screenshot_mode::tooltip(tip.clone()).build(window, cx)
                             })
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                let id = InboxStepId(open_key.clone());
-                                this.with_app(cx, move |app, cx| app.open_in_inbox_run(id, cx));
-                            })),
+                            .on_click(cx.listener(
+                                move |this, event: &gpui::ClickEvent, window, cx| {
+                                    // Its chat is gone, so there is nothing to open but what it can do.
+                                    if saved {
+                                        let at = gpui::Bounds::new(
+                                            event.position(),
+                                            gpui::size(px(1.0), px(1.0)),
+                                        );
+                                        let (name, rows) = (press_name.clone(), press_menu.clone());
+                                        this.show_menu(name, rows, at, None, window, cx);
+                                        return;
+                                    }
+                                    let id = InboxStepId(open_key.clone());
+                                    this.with_app(cx, move |app, cx| app.open_in_inbox_run(id, cx));
+                                },
+                            )),
                     )
                     .child(
                         h_flex()
-                            .flex_shrink_0()
                             .max_w_full()
-                            .when(extra, |line| line.flex_wrap())
+                            .when(extra, |line| line.flex_shrink_0().flex_wrap())
+                            .when(!extra, |line| line.min_w_0())
                             .justify_end()
                             .ml_auto()
                             .min_h(at(36.0))
@@ -275,7 +309,7 @@ impl InboxPage {
                             .when(named, |line| {
                                 line.child(
                                     div()
-                                        .flex_shrink_0()
+                                        .min_w_0()
                                         .max_w(at(180.0))
                                         .truncate()
                                         .text_size(at(ROW_TEXT))
@@ -289,13 +323,14 @@ impl InboxPage {
                                 h_flex()
                                     .relative()
                                     .flex_shrink_0()
-                                    .w(at(AGE_WIDTH))
+                                    .w(self.ages_width)
                                     .h(at(26.0))
                                     .justify_end()
                                     .text_size(at(ROW_TEXT))
                                     .text_color(hsla(p.muted))
                                     .child(
                                         div()
+                                            .whitespace_nowrap()
                                             .group_hover(group.clone(), |age| age.invisible())
                                             .child(age(row["at"].as_i64())),
                                     )
@@ -311,21 +346,6 @@ impl InboxPage {
                             ),
                     ),
             )
-            .when(saved, |line| {
-                let words = match short(text(row, "command")).0 {
-                    preview if preview.is_empty() => detail.to_string(),
-                    preview => format!("{detail}\n{preview}"),
-                };
-                line.child(
-                    div()
-                        .pl(at(55.0))
-                        .pr(at(8.0))
-                        .pb(at(8.0))
-                        .text_size(at(COMMAND_TEXT))
-                        .text_color(hsla(p.muted))
-                        .child(masked_string(words)),
-                )
-            })
             .when(!refused.is_empty(), |row| {
                 row.child(
                     div()
@@ -427,33 +447,8 @@ impl InboxPage {
         let id = |name: &str| SharedString::from(format!("inbox-{name}-{key}"));
         let title = text(row, "title").to_string();
         let mut buttons = Vec::new();
+        // Copy and Remove are in its menu (CDXC:Inbox 2026-12-26 DECISION, inbox_list/read.rs).
         if row["kind"] == "savedAnswer" {
-            let answer = text(row, "command").to_string();
-            buttons.push(
-                icon_button(
-                    id("copy-answer"),
-                    "titlebar/copy.svg",
-                    ghostex_i18n::tr("Copy answer"),
-                    p,
-                )
-                .on_click(cx.listener(move |_, _, _, cx| {
-                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(answer.clone()))
-                }))
-                .into_any_element(),
-            );
-            if row["removable"] == true {
-                let row = row.clone();
-                buttons.push(
-                    icon_button(id("remove-answer"), "titlebar/trash.svg", "Remove", p)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            let (session, row) = (session.clone(), row.clone());
-                            this.with_app(cx, move |app, cx| {
-                                app.gx_store_remove_inbox_answer(session, &row, cx)
-                            });
-                        }))
-                        .into_any_element(),
-                );
-            }
             return buttons;
         }
         if row["busy"] == true {

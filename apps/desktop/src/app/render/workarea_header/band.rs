@@ -285,8 +285,11 @@ impl GhostexGpuiApp {
     }
 
     fn workarea_header_row_width_with_reserve(&self, window: &Window, reserve: f32) -> f32 {
-        let band_width = (command_pane_workspace_width(window, self.sidebar_extent_at_rest())
-            - reserve)
+        let band_width = (command_pane_workspace_width(
+            window,
+            self.sidebar_extent_at_rest(),
+            self.sidebar_rail_width(),
+        ) - reserve)
             .max(0.0);
         if !self.workarea_header_hosts_view_tab_strip() {
             #[cfg(any(target_os = "windows", target_os = "linux"))]
@@ -316,8 +319,11 @@ impl GhostexGpuiApp {
         let frame =
             self.work_area_gutter_at_rest() + WORK_AREA_FRAME_MARGIN + 2.0 * WORK_AREA_FRAME_BORDER;
         let row = self.workarea_header_row_width_at_rest(window);
-        let band = command_pane_workspace_width(window, self.sidebar_extent_at_rest())
-            - self.workarea_header_trailing_dock_reserve_at_rest(window);
+        let band = command_pane_workspace_width(
+            window,
+            self.sidebar_extent_at_rest(),
+            self.sidebar_rail_width(),
+        ) - self.workarea_header_trailing_dock_reserve_at_rest(window);
         if !self.workarea_header_hosts_view_tab_strip() {
             return ((row - frame).max(0.0), 0.0);
         }
