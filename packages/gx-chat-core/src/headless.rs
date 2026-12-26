@@ -11,14 +11,12 @@
 use serde_json::{json, Value};
 
 use crate::effect::Effect;
-use crate::event::Event;
 use crate::extras::inbox_catch_up::items;
-use crate::state::{ChatContext, ChatState, ReadKind};
+use crate::state::{ChatContext, ChatState};
 use crate::wire::{ChatRpcMethod, RpcOutcome};
-use crate::{turn, UserAction};
+use crate::UserAction;
 
-/// How many effects may follow from one event, past which something loops.
-const MAX_STEPS: usize = 40;
+mod inbox_turn;
 
 /// A call a command makes, for the caller to carry out and [`HeadlessChat::settle`].
 #[derive(Clone, Debug)]
@@ -64,7 +62,7 @@ impl HeadlessChat {
         now_ms: f64,
         ids: [u128; 2],
     ) -> Option<Box<Self>> {
-        crate::session::reads::parse_read(result)?;
+        let read = crate::session::reads::parse_read(result)?;
         let mut state = Box::new(ChatState::default());
         state.identity.project_id = project_id.to_string();
         state.identity.session_id = session_id.to_string();
@@ -75,26 +73,13 @@ impl HeadlessChat {
             ..Default::default()
         }
         .with_random_ids(ids);
-        let Effect::SendRpc { request_id, .. } =
-            crate::session::reads::issue_read(&mut state, &context, ReadKind::Seed, None)
-        else {
-            return None;
-        };
-        let mut chat = Box::new(Self {
+        inbox_turn::read(&mut state, &read, &context);
+        state.questions.press_guard.card_was_read();
+        Some(Box::new(Self {
             chat: state,
             context,
             refusal: None,
-        });
-        // What a chat with a window asks for next (its catalog, its menus) nobody needs here.
-        chat.drive(Event::RpcSettled {
-            request_id,
-            outcome: Box::new(RpcOutcome::Ok {
-                result: result.clone(),
-            }),
-        });
-        chat.refusal = None;
-        chat.chat.state_mut().questions.press_guard.card_was_read();
-        Some(chat)
+        }))
     }
 
     /// `{pings, finished, snoozed}` (`extras/inbox_catch_up/items.rs`), or `None` with nothing open.
@@ -124,7 +109,10 @@ impl HeadlessChat {
             command
         };
         match serde_json::from_value::<UserAction>(command.clone()) {
-            Ok(action) => self.drive(Event::Action(Box::new(action))),
+            Ok(action) => {
+                let effects = inbox_turn::press(self.chat.state_mut(), &action, &self.context);
+                self.calls(effects)
+            }
             Err(_) => Vec::new(),
         }
     }
@@ -132,10 +120,8 @@ impl HeadlessChat {
     /// Hands a call's answer back, and gives the calls that follow from it (a to-do's answer is
     /// recorded first and then sent to the agent).
     pub fn settle(&mut self, id: u64, outcome: RpcOutcome) -> Vec<Call> {
-        self.drive(Event::RpcSettled {
-            request_id: id,
-            outcome: Box::new(outcome),
-        })
+        let effects = inbox_turn::answered(self.chat.state_mut(), id, outcome, &self.context);
+        self.calls(effects)
     }
 
     /// Why the last command did not go through, in the words the chat would have shown.
@@ -143,58 +129,28 @@ impl HeadlessChat {
         self.refusal.as_deref()
     }
 
-    /// One event, as [`crate::ChatCore::handle`] runs it for a chat with a window, without the
-    /// document, the search, the voice and the timers that only a window has.
-    fn turn(&mut self, event: Event) -> Vec<Effect> {
-        let state = self.chat.state_mut();
-        let mut effects = turn::dispatch(state, event, &self.context);
-        turn::refresh(state, &self.context);
-        effects.extend(turn::ask_missing(state, &self.context));
-        effects
-    }
-
-    fn drive(&mut self, event: Event) -> Vec<Call> {
+    /// The calls among `effects`, with a refusal among them kept. The rest is for a window: nothing
+    /// is stored or drawn for this chat, and no row's flow waits on either.
+    fn calls(&mut self, effects: Vec<Effect>) -> Vec<Call> {
         let mut calls = Vec::new();
-        let mut effects = self.turn(event);
-        for _ in 0..MAX_STEPS {
-            if effects.is_empty() {
-                break;
+        for effect in effects {
+            match effect {
+                Effect::SendRpc {
+                    request_id,
+                    method,
+                    params,
+                } => calls.push(Call {
+                    id: request_id,
+                    method: ChatRpcMethod::as_str(&method).to_string(),
+                    params: *params,
+                }),
+                Effect::Toast { level, message }
+                    if matches!(level.as_str(), "error" | "warning") =>
+                {
+                    self.refusal = Some(message);
+                }
+                _ => {}
             }
-            let mut next = Vec::new();
-            for effect in std::mem::take(&mut effects) {
-                let follow = match effect {
-                    Effect::SendRpc {
-                        request_id,
-                        method,
-                        params,
-                    } => {
-                        calls.push(Call {
-                            id: request_id,
-                            method: ChatRpcMethod::as_str(&method).to_string(),
-                            params: *params,
-                        });
-                        continue;
-                    }
-                    Effect::Toast { level, message } => {
-                        if matches!(level.as_str(), "error" | "warning") {
-                            self.refusal = Some(message);
-                        }
-                        continue;
-                    }
-                    // Nothing is stored for a chat with no window; its flow goes on as if it was.
-                    Effect::WriteStorage { key, .. } => Event::StorageWritten { key, error: None },
-                    Effect::FlushStorage { store } => Event::StorageWritten {
-                        key: crate::StorageKey {
-                            store,
-                            suffix: String::new(),
-                        },
-                        error: None,
-                    },
-                    _ => continue,
-                };
-                next.extend(self.turn(follow));
-            }
-            effects = next;
         }
         calls
     }

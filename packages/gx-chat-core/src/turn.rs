@@ -1,5 +1,6 @@
 //! One event's work on a chat's state: everything a turn does except drawing it. [`crate::ChatCore`]
-//! follows it with the document, and a chat with no window (`crate::headless`) stops here.
+//! follows it with the document. A chat with no window (`crate::headless`) takes only
+//! [`note_answer`] and [`refresh`]: what it can be asked to do is a few of the actions.
 //!
 //! CDXC:Inbox 2026-12-26 WHY:
 //! gxserver runs chats with no window for the Inbox of every project. While they went through
@@ -11,6 +12,7 @@ use crate::dispatch::events;
 use crate::effect::Effect;
 use crate::event::Event;
 use crate::state::{ChatContext, ChatState};
+use crate::wire::RpcOutcome;
 
 /// Routes one event to its owners and returns what the host must do.
 pub(crate) fn dispatch(
@@ -19,22 +21,7 @@ pub(crate) fn dispatch(
     context: &ChatContext,
 ) -> Vec<Effect> {
     if let Event::RpcSettled { outcome, .. } = &mut event {
-        crate::session::reads::humanize_unreachable(
-            outcome,
-            crate::session::computer::unreachable_message(state),
-        );
-        // Any call the service answers, not only a transcript read, says it is back; the
-        // composer's own calls are often the first through once a busy gxserver recovers.
-        let answered = match &**outcome {
-            crate::wire::RpcOutcome::Ok { .. } => true,
-            crate::wire::RpcOutcome::Err { code, .. } => {
-                !crate::session::reads::is_unreachable(code.as_deref())
-            }
-        };
-        crate::session::unreachable_grace::note(state, context, answered);
-        if answered && state.messages.unreachable_since_ms.is_some() {
-            crate::session::reads::note_reachable(state, context, true);
-        }
+        note_answer(state, outcome, context);
     }
     // Index zero of the turn's clock reads is `now_ms` itself.
     state.core.clock_cursor = 1;
@@ -60,6 +47,25 @@ pub(crate) fn dispatch(
     // family made it (a form answer, Send now), before this turn's document is built.
     crate::menus::draft_worktree::note_first_message(state, false, &effects);
     effects
+}
+
+/// What any answer says about the service, whichever family asked: that it is there, or in what
+/// words it is not.
+pub(crate) fn note_answer(state: &mut ChatState, outcome: &mut RpcOutcome, context: &ChatContext) {
+    crate::session::reads::humanize_unreachable(
+        outcome,
+        crate::session::computer::unreachable_message(state),
+    );
+    // Any call the service answers, not only a transcript read, says it is back; the
+    // composer's own calls are often the first through once a busy gxserver recovers.
+    let answered = match outcome {
+        RpcOutcome::Ok { .. } => true,
+        RpcOutcome::Err { code, .. } => !crate::session::reads::is_unreachable(code.as_deref()),
+    };
+    crate::session::unreachable_grace::note(state, context, answered);
+    if answered && state.messages.unreachable_since_ms.is_some() {
+        crate::session::reads::note_reachable(state, context, true);
+    }
 }
 
 /// What every later turn reads of the state an event left: the messages as they are drawn, and
