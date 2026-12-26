@@ -2,6 +2,7 @@
 use super::super::inbox_pings::dock_header_all_button;
 use super::super::work_cards::{dock_group_label, dock_row_mark, status_look};
 use super::*;
+use ghostex_gx_chat_core::extras::inbox_hints;
 
 pub(super) const LIST_WIDTH: f32 = 252.0;
 
