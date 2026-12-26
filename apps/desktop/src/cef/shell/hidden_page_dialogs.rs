@@ -141,11 +141,35 @@ thread_local! {
         RefCell::new(HashMap::new());
 }
 
-/// Whether `browser`'s page is not on screen (its view is hidden).
+thread_local! {
+    /// The pages that were opened before the reader gets to them, by browser id
+    /// (`CefBrowser::set_waiting`).
+    static WAITING_PAGES: RefCell<HashSet<i32>> = RefCell::new(HashSet::new());
+}
+
+/// CDXC:Inbox 2026-12-26 WHY:
+/// The Inbox opens the next Live pages before the reader gets to them, and such a page is laid out, so not hidden, for a moment. Whatever its script asks of the app then (a link, another app, the system's player, a dialog, a question) is not the reader's, so all of it is refused until the page is reached.
+pub(crate) fn page_is_waiting(browser_id: i32) -> bool {
+    WAITING_PAGES.with(|pages| pages.borrow().contains(&browser_id))
+}
+
+pub(crate) fn note_page_waiting(browser_id: i32, waiting: bool) {
+    WAITING_PAGES.with(|pages| {
+        let mut pages = pages.borrow_mut();
+        if waiting {
+            pages.insert(browser_id);
+        } else {
+            pages.remove(&browser_id);
+        }
+    });
+}
+
+/// Whether `browser`'s page is not on screen: its view is hidden, or the reader has not got to it.
 pub(crate) fn browser_is_off_screen(browser: &cef::Browser) -> bool {
-    browser
-        .host()
-        .is_some_and(|host| cef_native_view_is_hidden(host_view_key(&host)))
+    page_is_waiting(browser.identifier())
+        || browser
+            .host()
+            .is_some_and(|host| cef_native_view_is_hidden(host_view_key(&host)))
 }
 
 /// Holds a hidden page's download until the page is shown. Returns false when the page is on
@@ -159,7 +183,7 @@ pub(crate) fn hold_hidden_page_download(
         return HeldDownload::NotHidden;
     };
     let native_view = host_view_key(&host);
-    if !cef_native_view_is_hidden(native_view) {
+    if !browser_is_off_screen(browser) {
         return HeldDownload::NotHidden;
     }
     HELD_DOWNLOADS.with(|held| {

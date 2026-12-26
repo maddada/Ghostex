@@ -282,6 +282,8 @@ impl InboxPage {
             Some(note) => Some(gone_note(note, p)),
             None => self.run_refused(&entry.row, gone, p),
         };
+        #[cfg(not(ghostex_web))]
+        self.bring_page(&session, url, p.light, notice.is_none(), cx);
         let card = PageCard {
             url,
             page_id: String::new(),

@@ -657,6 +657,10 @@ impl CefSurface {
         self.browser.go_forward();
     }
 
+    pub(crate) fn set_waiting(&mut self, waiting: bool) {
+        self.browser.set_waiting(waiting);
+    }
+
     pub(crate) fn set_muted(&mut self, muted: bool) {
         self.browser.set_muted(muted);
     }

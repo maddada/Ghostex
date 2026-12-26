@@ -1002,6 +1002,11 @@ impl Render for InboxPage {
         if run.is_none() {
             self.note_no_run(!split.moving(), window, cx);
         }
+        #[cfg(not(ghostex_web))]
+        let page = {
+            self.keep_pages_ahead(window, cx);
+            page.children(self.pages_being_opened())
+        };
         let alone = (run.is_none() || split.moving()).then(|| self.render_alone(&split, &p, cx));
         let top = self.render_top(run.as_ref().map(|run| run.phase), split.comes, &p, cx);
         let undo = run
