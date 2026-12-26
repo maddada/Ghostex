@@ -8,6 +8,8 @@ use ghostex_gx_protocol::ProjectIconTile;
 
 /// How long after the user's last message a project goes under Archived.
 pub const ARCHIVE_AFTER_MS: i64 = 3 * 24 * 60 * 60 * 1000;
+/// How soon after it was left a project that is due goes under Archived.
+const LEFT_AFTER_MS: i64 = 60 * 1000;
 
 /// How many of a project's sessions show before Show more.
 pub const SESSIONS_SHOWN: usize = 3;
@@ -194,7 +196,8 @@ fn home_of(index: usize, sources: &[AirSource<'_>]) -> String {
 }
 
 /// `sources`: every project of every computer, in the sidebar's order.
-pub fn build(sources: &[AirSource<'_>], now_ms: i64) -> AirList {
+/// `reading` is the project on screen: it doesn't go under Archived until the user leaves it.
+pub fn build(sources: &[AirSource<'_>], now_ms: i64, reading: Option<&str>) -> AirList {
     let mut projects: Vec<(AirProject, Vec<&SessionRow>)> = Vec::new();
     // Projects first, so a worktree that comes before its project still finds it.
     let homes = |own: bool| {
@@ -287,6 +290,12 @@ pub fn build(sources: &[AirSource<'_>], now_ms: i64) -> AirList {
             Some(at) if at + ARCHIVE_AFTER_MS > now_ms => {
                 let ends = at + ARCHIVE_AFTER_MS;
                 list.next_change_ms = Some(list.next_change_ms.map_or(ends, |next| next.min(ends)));
+                list.projects.push(project);
+            }
+            Some(_) if reading == Some(project.group_id.as_str()) => {
+                let again = now_ms + LEFT_AFTER_MS;
+                list.next_change_ms =
+                    Some(list.next_change_ms.map_or(again, |next| next.min(again)));
                 list.projects.push(project);
             }
             // A project without a chat is new or empty: it stays where the user put it.

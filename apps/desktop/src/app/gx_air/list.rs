@@ -80,7 +80,13 @@ impl GhostexGpuiApp {
             .flat_map(|source| &source.rows)
             .find(|row| Some(&row.sidebar_session_id) == ai.as_ref())
             .and_then(|row| Some(row.last_message.as_ref()?.0.clone()));
-        let list = build(&sources, now);
+        let open = self.gx_air_open_chat_place().row_id;
+        let shown = &self.gx_air.sidebar.list.projects;
+        let reading = shown
+            .iter()
+            .find(|project| open.as_deref().is_some_and(|open| project.holds(open)))
+            .map(|project| project.group_id.clone());
+        let list = build(&sources, now, reading.as_deref());
         let due = list
             .next_change_ms
             .map(|at| (at - now).max(0) as u64 + 1000);
