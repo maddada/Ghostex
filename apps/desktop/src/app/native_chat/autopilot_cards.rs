@@ -17,6 +17,9 @@ const MENU_TRIGGER: &str = "autopilot-row-menu";
 /// The size of the words under a title.
 const SMALL: f32 = 12.5;
 
+/// One line of the words Autopilot adds to a card.
+const LINE_HEIGHT: f32 = 20.0;
+
 /// A row's glyph: the plane for what Autopilot did, the block for what it declined or left.
 fn row_icon(icon: &str) -> &'static str {
     if icon == "block" {
@@ -140,14 +143,21 @@ impl NativeChatView {
                         .flex_basis(px(200.0 * s))
                         .min_w_0()
                         .flex()
-                        .items_center()
+                        .items_start()
                         .gap(px(8.0 * s))
+                        // Beside the first line, however many the words take.
                         .child(
-                            gpui::svg()
-                                .path("titlebar/plane.svg")
-                                .size(px(13.0 * s))
+                            div()
                                 .flex_shrink_0()
-                                .text_color(p.card_muted),
+                                .h(px(LINE_HEIGHT * s))
+                                .flex()
+                                .items_center()
+                                .child(
+                                    gpui::svg()
+                                        .path("titlebar/plane.svg")
+                                        .size(px(13.0 * s))
+                                        .text_color(p.card_muted),
+                                ),
                         )
                         .child(
                             div()
@@ -155,6 +165,7 @@ impl NativeChatView {
                                 .min_w_0()
                                 .whitespace_normal()
                                 .text_size(px(12.5 * s))
+                                .line_height(px(LINE_HEIGHT * s))
                                 .text_color(p.card_muted)
                                 .child(words),
                         ),

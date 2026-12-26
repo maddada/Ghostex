@@ -1,5 +1,6 @@
 //! What agents ask gxserver itself for and only the user may allow (a higher daily limit of the
-//! cloud boxes, a box without a known price, a project's first box): each stands in the Inbox of the
+//! cloud boxes, a box without a known price, a project's first box) and the steps Autopilot held for them
+//! (autopilot/held.rs): each stands in the Inbox of the
 //! chat it belongs to as a blocked line, with its answers, until it is answered or nobody waits for
 //! it any more.
 //!
@@ -28,12 +29,12 @@ mod tell;
 use std::hash::{Hash, Hasher};
 use std::sync::{RwLock, RwLockReadGuard};
 
-use ghostex_gx_protocol::approval::ApprovalRequest;
+use ghostex_gx_protocol::approval::{ApprovalRequest, SensitiveAction};
 use serde_json::{json, Map, Value};
 
 use crate::coordinators::SessionKey;
 
-pub(crate) use homes::Home;
+pub(crate) use homes::{home_chat, Home};
 pub(crate) use sync::{ended, sync};
 pub(crate) use tell::note_read;
 
@@ -80,15 +81,20 @@ pub(crate) fn waits_for_user(session: &Value) -> bool {
     else {
         return false;
     };
+    // Its agent went on without a step Autopilot held (autopilot/held.rs).
     asks()
         .iter()
+        .filter(|ask| ask.request.action != SensitiveAction::AutopilotHeldStep)
         .any(|ask| ask.request.is_asked_by(project_id, session_id))
 }
 
 /// The same for a thread on another computer, from what that one answers about its chat.
 pub(crate) fn waits_in_chat(chat: Option<&Value>) -> bool {
     chat.and_then(|chat| chat["ownerAsks"].as_array())
-        .is_some_and(|rows| !rows.is_empty())
+        .is_some_and(|rows| {
+            let held = |row: &Value| row["request"]["action"] == "autopilotHeldStep";
+            rows.iter().any(|row| !held(row))
+        })
 }
 
 /// The answers a client draws as buttons; each goes through `/api/approveApprovalRequest` or
@@ -106,7 +112,12 @@ pub(crate) fn answers(request: &ApprovalRequest) -> Vec<Value> {
         command["choice"] = json!(choice.id);
         answers.push(json!({ "label": choice.label, "command": command }));
     }
-    answers.push(json!({ "label": "Deny", "command": command(false) }));
+    let deny = if request.action == SensitiveAction::AutopilotHeldStep {
+        "Leave it out"
+    } else {
+        "Deny"
+    };
+    answers.push(json!({ "label": deny, "command": command(false) }));
     answers
 }
 
