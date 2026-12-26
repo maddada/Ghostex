@@ -22,7 +22,8 @@ const UNDO_SHOWN_MS: u64 = 10_000;
 #[derive(Clone)]
 pub(crate) struct PageAnswerChange {
     pub(crate) page_id: String,
-    /// The page's computer; `None` is this one.
+    /// The page's computer, and the way to it (`None` for this one).
+    pub(crate) machine: MachineId,
     pub(crate) remote: Option<GpuiRemoteGxserverRequestTarget>,
     pub(crate) put_back: bool,
     /// The done item of Catch up it was pressed on, and how it was done.
@@ -192,9 +193,7 @@ impl GhostexGpuiApp {
                 id: "page-answer-taken-back".to_string(),
                 level: GpuiAppToastLevel::Success,
                 title: "Answer taken back".to_string(),
-                description: Some(
-                    "The agent wasn't told. Change it and send it again.".to_string(),
-                ),
+                description: Some("The agent wasn't told.".to_string()),
                 copy_text: None,
                 action: Some(GpuiAppToastAction::ChatUndo(Box::new(GpuiChatUndoToast {
                     chat: gpui::WeakEntity::new_invalid(),
@@ -235,6 +234,7 @@ impl GhostexGpuiApp {
             "takeBack" | "putBack" => {
                 let change = PageAnswerChange {
                     page_id: id,
+                    machine,
                     remote,
                     put_back: action == "putBack",
                     run_item: None,

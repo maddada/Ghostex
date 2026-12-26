@@ -5,7 +5,7 @@
 use std::rc::Rc;
 
 use ghostex_gx_core::{
-    InboxMark, InboxRun, InboxRunEntry, InboxRunKind, InboxRunPhase, InboxStepId, MachineId,
+    InboxMark, InboxRun, InboxRunEntry, InboxRunKind, InboxRunPhase, InboxStepId,
 };
 use serde_json::Value;
 use web_time::{Duration, Instant};
@@ -404,6 +404,7 @@ impl GhostexGpuiApp {
             };
             let change = crate::app::native_inbox::PageAnswerChange {
                 page_id,
+                machine: item.session.machine.clone(),
                 remote,
                 put_back: false,
                 run_item: Some((key.to_string(), mark)),
@@ -430,11 +431,7 @@ impl GhostexGpuiApp {
                 self.inbox_run_undo_landed();
             }
         }
-        let machine = match &change.remote {
-            Some(remote) => MachineId::Remote(remote.machine_id.clone()),
-            None => MachineId::Local,
-        };
-        self.gx_store_read_inbox(machine, RETRY_FIRST, true, cx);
+        self.gx_store_read_inbox(change.machine.clone(), RETRY_FIRST, true, cx);
         cx.notify();
     }
 

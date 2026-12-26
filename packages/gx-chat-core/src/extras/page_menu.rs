@@ -326,7 +326,7 @@ pub(super) fn undo_toast(state: &ChatState, now_ms: i64) -> Option<(i64, Value)>
         json!({
             "id": notice.toast_id,
             "label": "Answer taken back",
-            "detail": "The agent wasn't told. Change it and send it again.",
+            "detail": "The agent wasn't told.",
             "undoLabel": "Undo",
             "remainingMs": notice.until_ms - now_ms,
             "command": { "type": "putAnswerBack", "id": notice.id },

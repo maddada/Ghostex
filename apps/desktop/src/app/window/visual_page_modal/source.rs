@@ -209,11 +209,10 @@ impl GpuiVisualPageModalWindow {
             return;
         }
         self.refresh_more_menu(cx);
-        if matches!(
-            (was, answer),
-            (PageAnswer::Sent, PageAnswer::TakenBack) | (PageAnswer::TakenBack, PageAnswer::Sent)
-        ) {
-            self.reload_page(cx);
+        match (was, answer) {
+            (PageAnswer::Sent, PageAnswer::TakenBack) => self.reload_page(cx),
+            (PageAnswer::TakenBack, PageAnswer::Sent) => self.reload_page_if_open(cx),
+            _ => {}
         }
     }
 
@@ -250,6 +249,18 @@ impl GpuiVisualPageModalWindow {
             });
         })
         .detach();
+    }
+
+    /// Reloads the page unless it shows itself answered: one sent again from here says what came of
+    /// it ("Nothing changed"), which a reload would lose.
+    fn reload_page_if_open(&mut self, cx: &mut Context<Self>) {
+        if let Some(surface) = &self.surface {
+            surface.update(cx, |surface, _| {
+                surface.execute_app_owned_script(&format!(
+                    "if(!document.getElementById(\"gx-answered\")){{{RELOAD_AFTER_FLUSH}}}"
+                ))
+            });
+        }
     }
 
     /// Reloads the page where the reader was, after it saved its draft (an import answered it,

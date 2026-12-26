@@ -26,6 +26,7 @@ use crate::app::window::frosted_host::{
 };
 use futures::FutureExt as _;
 use ghostex_gx_chat_core::extras::page_menu::{PageAction, PageAnswer, PageOffers};
+use ghostex_gx_core::MachineId;
 use ghostex_gx_core::pending_actions::PendingActionKind;
 use ghostex_gx_protocol::snooze::{SNOOZE_CHOICES, SnoozeFor};
 use gpui::{Bounds, Context, Pixels, Window, point, px, size};
@@ -579,6 +580,10 @@ impl GpuiVisualPageModalWindow {
         self.flush_draft(cx);
         let change = PageAnswerChange {
             page_id,
+            machine: match &self.remote {
+                Some(remote) => MachineId::Remote(remote.machine_id.clone()),
+                None => MachineId::Local,
+            },
             remote: self.remote.clone(),
             put_back,
             run_item: None,
