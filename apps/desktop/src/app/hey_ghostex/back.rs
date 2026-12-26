@@ -239,6 +239,7 @@ impl GhostexGpuiApp {
         }
         self.hold_hey_ghostex_message(cx);
         self.ask_where_hey_ghostex_goes(message, Why::Again, cx);
+        self.give_hey_ghostex_keyboard(cx);
     }
 
     /// Opens the list of chats for `message`.
