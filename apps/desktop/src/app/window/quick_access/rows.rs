@@ -14,6 +14,7 @@ use super::palette::{
     QUICK_ACCESS_ROW_HEIGHT, QUICK_ACCESS_ROW_PADDING_X, QUICK_ACCESS_ROW_RADIUS,
     QuickAccessPalette, hsla, parse_css_color,
 };
+use crate::app::native_sidebar::project_tile::{glass_tile, project_picture};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, ClickEvent, Context, FontWeight, HighlightStyle, InteractiveElement as _,
@@ -106,6 +107,19 @@ fn glyph_tile(p: &QuickAccessPalette, icon: &QuickAccessIcon) -> AnyElement {
             .bg(hsla(p.keycap))
             .child(quick_access_icon(icon, 14.0, p.item))
             .into_any_element(),
+    }
+}
+
+/// A project's glyph: its picture as the sidebar draws it (project_tile.rs), else as every row's.
+fn project_glyph(p: &QuickAccessPalette, icon: &QuickAccessIcon) -> AnyElement {
+    let picture = match icon {
+        QuickAccessIcon::Image { url } => crate::app::native_sidebar::images::sidebar_image(url),
+        QuickAccessIcon::Tile { tile } => return glass_tile(Some(tile), "", p.light, 22.0),
+        _ => None,
+    };
+    match picture {
+        Some(picture) => project_picture(picture, p.light, 22.0),
+        None => glyph_tile(p, icon),
     }
 }
 
@@ -405,7 +419,7 @@ pub(crate) fn quick_access_row<V: 'static>(
                 let tooltip = tooltip.clone();
                 move |window, cx| quick_access_tooltip(tooltip.clone(), window, cx)
             })
-            .child(glyph_tile(p, icon))
+            .child(project_glyph(p, icon))
             .child(row_text(p, title, &home_relative(tooltip)))
             .child(
                 accessories()
@@ -502,7 +516,7 @@ pub(crate) fn quick_access_row<V: 'static>(
                 let tooltip = tooltip.clone();
                 move |window, cx| quick_access_tooltip(tooltip.clone(), window, cx)
             })
-            .child(glyph_tile(p, &glyph))
+            .child(project_glyph(p, &glyph))
             .child(row_text(p, title, project_name))
             .child(
                 accessories()

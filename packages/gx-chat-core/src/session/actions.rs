@@ -43,7 +43,7 @@ pub fn handle(state: &mut ChatState, action: &UserAction, context: &ChatContext)
             }
             Vec::new()
         }
-        ActionKind::ComputerRetry => crate::session::computer::retry(state),
+        ActionKind::ComputerRetry => crate::session::computer::retry(state, context),
         _ => Vec::new(),
     }
 }
