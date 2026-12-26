@@ -3,7 +3,12 @@
 // C1) into this descriptively named module per its FOLLOW-UPS.md note (pure
 // move, no logic changes).
 
-use crate::*;
+use crate::app::consts::*;
+use crate::app::helpers::browser::*;
+use crate::app::helpers::drag_ghost::*;
+use crate::app::helpers::project::colors::*;
+use crate::app::model::browser_tabs::types::*;
+use crate::prelude::*;
 
 impl Render for CommandTabDragPreview {
     fn render(&mut self, _window: &mut Window, _cx: &mut gpui::Context<Self>) -> impl IntoElement {

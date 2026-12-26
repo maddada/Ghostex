@@ -3,7 +3,8 @@
 
 use std::sync::atomic::Ordering;
 
-use crate::app::helpers::*;
+use crate::app::helpers::titlebar::chrome_colors::*;
+use crate::app::helpers::titlebar::chrome_tints::*;
 
 /// The Live slot value that plays the user's own video (`windowGlassVideoDark` /
 /// `windowGlassVideoLight`) instead of one of the animations.

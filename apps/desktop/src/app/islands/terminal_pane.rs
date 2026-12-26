@@ -15,8 +15,13 @@ use gpui::{
 use gpui_component::input::InputState;
 
 use crate::GhostexGpuiApp;
-use crate::app::helpers::*;
-use crate::app::model::*;
+use crate::app::helpers::project::colors::*;
+use crate::app::helpers::project::terminal_state_types::*;
+use crate::app::helpers::window_glass::*;
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
+use crate::app::model::command_pane_geometry::*;
+use crate::app::model::runtime_state::*;
+use crate::app::model::terminal_session_state::*;
 use crate::app::render::sleeping_card::{sleeping_card, sleeping_card_layer};
 use crate::app::render::terminal_content_layout::terminal_content_frame;
 use crate::app::render::terminal_placeholders_and_editor_shell::{

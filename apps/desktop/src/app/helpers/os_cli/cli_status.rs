@@ -5,7 +5,17 @@ use std::{
 
 use anyhow::Result;
 
-use crate::app::helpers::*;
+use crate::app::helpers::agents_hub::agent_hook_status::*;
+use crate::app::helpers::agents_hub::catalog_fs_scan::*;
+use crate::app::helpers::os_cli::cli_install::*;
+use crate::app::helpers::os_cli::cli_settings_actions::*;
+use crate::app::helpers::os_cli::cua_driver_skill::*;
+use crate::app::helpers::os_cli::cua_driver_status::*;
+use crate::app::helpers::os_cli::folder_stats_and_zmx::*;
+use crate::app::helpers::os_cli::install_job::*;
+use crate::app::helpers::os_cli::spaceo_status::*;
+use crate::app::window::agent_update_password_modal::*;
+use crate::prelude::*;
 
 pub(crate) fn gpui_status_generated_at() -> String {
     gpui_iso8601_utc(SystemTime::now())

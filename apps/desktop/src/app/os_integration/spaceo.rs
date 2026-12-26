@@ -3,8 +3,11 @@
 
 use gpui::Window;
 
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::os_cli::cli_settings_actions::*;
+use crate::app::helpers::os_cli::install_job::*;
+use crate::app::helpers::os_cli::spaceo_job::*;
+use crate::app::helpers::os_cli::spaceo_status::*;
 
 impl GhostexGpuiApp {
     pub(crate) fn handle_gpui_spaceo_install_or_update(

@@ -15,8 +15,16 @@ use gpui::{AnyWindowHandle, Bounds, Context, Pixels, px, size};
 use super::render::SidePanelWindowKind;
 use super::saved;
 use crate::GhostexGpuiApp;
+use crate::app::core::*;
 use crate::app::ghostex_capture::platform;
-use crate::app::model::*;
+use crate::app::helpers::window_glass::*;
+use crate::app::model::browser_tabs::runtime_policy::*;
+use crate::app::model::browser_tabs::types::*;
+use crate::app::model::browser_tree::*;
+use crate::app::model::titlebar_mode::*;
+use crate::app::screenshot_mode::*;
+use crate::app::window::agent_update_password_modal::*;
+use crate::prelude::*;
 
 const DEFAULT_WIDTH: f32 = 760.0;
 const MIN_WIDTH: f32 = 360.0;

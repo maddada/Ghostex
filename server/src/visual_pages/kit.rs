@@ -422,21 +422,30 @@ html[data-gx-theme=light] .gx-ref.gx-ref-skill{color:var(--gx-ref-skill)}
 .gx-ask-changes:disabled{opacity:.5;cursor:default}
 .gx-box[aria-readonly=true].gx-empty{opacity:.5;cursor:default}
 .gx-send-button,.gx-ask-changes{position:relative}
-.gx-change-drawer{display:flex;flex-direction:column;gap:8px;padding:12px 14px;border:1px solid var(--gx-card-border);border-radius:14px;background:var(--gx-footer);box-shadow:var(--gx-glass-shadow);-webkit-backdrop-filter:blur(22px) saturate(1.15);backdrop-filter:blur(22px) saturate(1.15);font-size:13px;color:var(--gx-fg)}
-.gx-change-drawer[hidden]{display:none}
-.gx-change-head{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:12.5px;color:var(--gx-muted)}
-.gx-change-head b{color:var(--gx-fg);font-weight:600}
-.gx-change-input{width:100%;min-height:68px;box-sizing:border-box;resize:vertical;padding:9px 11px;border-radius:10px;border:1px solid var(--gx-line-strong);background:var(--gx-option);color:var(--gx-fg);font:13.5px/1.45 var(--font-sans);outline:none}
-.gx-change-input:focus{border-color:var(--gx-pick)}
-.gx-change-foot{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12.5px;color:var(--gx-muted)}
-.gx-change-hint{flex:1;min-width:140px}
+/* The page's own box, where no app draws its chat box under the page: it stands where the buttons floated (`data-gx-asking`, kit/setup.js) and fades both ways. */
+.gx-change-drawer{position:fixed;z-index:42;left:max(16px,var(--gx-view-left,0px));right:max(16px,var(--gx-view-right,0px));bottom:calc(var(--gx-bar-bottom,0px) + var(--gx-keyboard,0px) + max(20px,env(safe-area-inset-bottom,0px)));max-width:var(--gx-text-width);max-height:calc(100vh - 62px - var(--gx-bar-bottom,0px) - var(--gx-keyboard,0px));margin:0 auto;box-sizing:border-box;display:flex;flex-direction:column;gap:6px;padding:8px;border:1px solid var(--gx-line-strong);border-radius:18px;background:color-mix(in srgb,var(--gx-fg) 5%,var(--gx-bg));box-shadow:0 10px 32px rgba(5,5,5,.32);color:var(--gx-fg);font:13px/1.45 var(--font-sans);transition:opacity .18s ease,transform .18s ease}
+html[data-gx-theme=light] .gx-change-drawer{background:#fff;box-shadow:0 10px 32px rgba(5,5,5,.16)}
+.gx-change-drawer:focus-within{border-color:color-mix(in srgb,var(--gx-fg) 30%,transparent)}
+/* It shows at once and only hides late: an invisible box cannot take the keyboard. */
+.gx-change-drawer[hidden]{opacity:0;visibility:hidden;transform:translateY(10px);transition:opacity .18s ease,transform .18s ease,visibility 0s .18s}
+.gx-change-input{width:100%;min-height:52px;box-sizing:border-box;resize:none;field-sizing:content;max-height:40vh;padding:6px 8px;border:0;background:none;color:var(--gx-fg);font:14px/1.5 var(--font-sans);outline:none}
+.gx-change-foot{display:flex;align-items:center;gap:8px}
+.gx-change-hint{flex:1;min-width:0;color:var(--gx-muted);overflow-wrap:anywhere}
 .gx-change-hint.gx-error{color:var(--destructive)}
-.gx-change-cancel,.gx-change-send{display:inline-flex;align-items:center;height:28px;box-sizing:border-box;padding:0 11px;font:inherit;font-size:13px;font-weight:500;border-radius:8px;cursor:pointer;white-space:nowrap;flex:none}
-.gx-change-cancel{border:1px solid var(--gx-line-strong);background:var(--gx-option);color:var(--gx-fg)}
-.gx-change-cancel:hover:not(:disabled){background:color-mix(in srgb,var(--gx-fg) 10%,var(--gx-option))}
-.gx-change-send{border:1px solid var(--gx-control);background:var(--gx-control);color:var(--gx-bg)}
+.gx-change-cancel,.gx-change-send{display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px;box-sizing:border-box;padding:0;border:0;border-radius:15px;cursor:pointer;flex:none}
+.gx-change-cancel{background:none;color:var(--gx-muted)}
+.gx-change-cancel:hover:not(:disabled){background:color-mix(in srgb,var(--gx-fg) 10%,transparent);color:var(--gx-fg)}
+.gx-change-send{background:var(--gx-control);color:var(--gx-bg)}
 .gx-change-send:hover:not(:disabled){opacity:.9}
 .gx-change-send:disabled,.gx-change-cancel:disabled{opacity:.5;cursor:default}
+.gx-change-cancel:focus-visible,.gx-change-send:focus-visible{outline:2px solid var(--gx-muted);outline-offset:1px}
+/* On a phone it stands in for the whole bar. */
+html[data-gx-bar=bottom] .gx-change-drawer{bottom:calc(var(--gx-keyboard,0px) + max(8px,env(safe-area-inset-bottom,0px)))}
+html[data-gx-bar=bottom] body>.gx-send{transition:opacity .18s ease}
+html[data-gx-bar=bottom][data-gx-asking] body>.gx-send{opacity:0;visibility:hidden;transition:opacity .18s ease,visibility 0s .18s}
+html[data-gx-bar=bottom] :is(.gx-change-cancel,.gx-change-send){width:40px;height:40px;border-radius:20px}
+html[data-gx-tight] .gx-change-drawer{bottom:calc(var(--gx-keyboard,0px) + 3px);max-height:calc(100vh - var(--gx-keyboard,0px) - 6px);gap:4px;padding:4px 8px}
+html[data-gx-tight] .gx-change-input{flex:1 1 24px;min-height:24px;padding:2px 8px}
 /* A flex row, so the (i) icon sits on the count's centre line instead of on the text baseline. */
 .gx-send-status{display:flex;align-items:center;flex:1 1 auto;min-width:0;font-size:12.5px;color:var(--gx-muted)}
 .gx-send-status.gx-error{color:var(--destructive)}
@@ -582,11 +591,11 @@ body>.gx-send>:is(.gx-ask-changes,.gx-bar-more){background:color-mix(in srgb,var
 body>.gx-send>:is(.gx-ask-changes,.gx-bar-more):hover:not(:disabled){background:color-mix(in srgb,var(--gx-fg) 16%,transparent)}
 html[data-gx-theme=light] body>.gx-send>:is(.gx-ask-changes,.gx-bar-more){background:rgba(0,0,0,.07)}
 html[data-gx-theme=light] body>.gx-send>:is(.gx-ask-changes,.gx-bar-more):hover:not(:disabled){background:rgba(0,0,0,.12)}
-body>.gx-send>:is(.gx-ask-changes,.gx-bar-more,.gx-send-button,.gx-send-info):focus-visible,.gx-float>.gx-send-button:focus-visible{outline:2px solid var(--gx-muted);outline-offset:1px}
+body>.gx-send>:is(.gx-ask-changes,.gx-bar-more,.gx-send-button,.gx-send-info):focus-visible,.gx-float>:focus-visible{outline:2px solid var(--gx-muted);outline-offset:1px}
 body>.gx-send>.gx-send-info{width:22px;height:26px;margin-right:6px;cursor:pointer}
 body>.gx-send>.gx-bar-more{display:none;width:26px;padding:0;align-items:center;justify-content:center;cursor:pointer}
 body>.gx-send.gx-has-more>.gx-bar-more{display:inline-flex}
-body>.gx-send:not([data-gx-fold="0"])>.gx-send-info,body>.gx-send:not([data-gx-fold="0"],[data-gx-fold="1"])>.gx-ask-changes,html[data-gx-ask-menu] body>.gx-send>.gx-ask-changes{display:none}
+body>.gx-send:not([data-gx-fold="0"])>.gx-send-info,body>.gx-send:not([data-gx-fold="0"],[data-gx-fold="1"])>.gx-ask-changes,html[data-gx-ask-menu]:not([data-gx-ask-bar]) body>.gx-send>.gx-ask-changes{display:none}
 html[data-gx-bar=bottom] body>.gx-send>:is(.gx-send-count,.gx-send-status){margin-right:auto;font-size:13px}
 html[data-gx-bar=bottom] body>.gx-send>:is(.gx-ask-changes,.gx-send-button,.gx-bar-more){height:40px;padding:0 16px;border-radius:12px;font-size:14px;line-height:40px}
 html[data-gx-bar=bottom] body>.gx-send>.gx-bar-more{width:40px;padding:0}
@@ -599,16 +608,11 @@ html[data-gx-bar=window][data-gx-scrolled] .gx-bar-line{display:block;position:f
 .gx-bar-panels{position:fixed;z-index:41;top:4px;right:8px;width:min(400px,calc(100% - 16px));display:flex;flex-direction:column;align-items:flex-end;gap:6px;pointer-events:none;font:13px/1.45 var(--font-sans)}
 .gx-bar-panels>*{pointer-events:auto;box-sizing:border-box;width:100%;border:1px solid var(--gx-line-strong);border-radius:14px;background:color-mix(in srgb,var(--gx-fg) 5%,var(--gx-bg));box-shadow:var(--gx-glass-shadow);-webkit-backdrop-filter:none;backdrop-filter:none;color:var(--gx-text)}
 .gx-bar-panels>[hidden]{display:none}
-/* However tall the reader drags the box, it shrinks to keep Send to agent in the window. */
-.gx-bar-panels>.gx-change-drawer{max-height:calc(100vh - 62px - var(--gx-bar-bottom,0px) - var(--gx-keyboard,0px))}
 html[data-gx-controls=right] .gx-bar-panels{left:8px;right:auto;align-items:flex-start}
 html[data-gx-bar=top] .gx-bar-panels{top:46px}
 html[data-gx-bar=bottom] .gx-bar-panels{top:auto;left:var(--gx-view-left,0px);right:var(--gx-view-right,0px);bottom:calc(var(--gx-bar-bottom,57px) + var(--gx-keyboard,0px) + 8px);width:min(720px,calc(100% - var(--gx-view-left,0px) - var(--gx-view-right,0px) - 28px));margin:0 auto;align-items:flex-end}
 /* No room for both: what opened lies over the bar until it closes. */
 html[data-gx-bar=bottom][data-gx-tight] .gx-bar-panels{bottom:calc(var(--gx-keyboard,0px) + 3px)}
-html[data-gx-tight] .gx-bar-panels>.gx-change-drawer{max-height:calc(100vh - var(--gx-keyboard,0px) - 6px);gap:4px;padding:4px 8px}
-html[data-gx-tight] .gx-change-drawer>.gx-change-head{display:none}
-html[data-gx-tight] .gx-change-drawer>.gx-change-input{flex:1 1 24px;min-height:24px;padding:2px 8px}
 .gx-bar-note{padding:10px 14px;overflow-wrap:anywhere}
 .gx-bar-note.gx-error{border-color:color-mix(in srgb,var(--destructive) 45%,transparent);color:var(--gx-fg)}
 .gx-bar-panels>.gx-bar-menu{width:210px;padding:5px;display:flex;flex-direction:column}
@@ -619,9 +623,19 @@ html[data-gx-tight] .gx-change-drawer>.gx-change-input{flex:1 1 24px;min-height:
 html[data-gx-bar=bottom] .gx-bar-menu button{padding:12px 14px;font-size:15px}
 /* Submit on a computer: over the page, its right edge in line with the cards' (`--gx-float-right`, measured in kit/send_bar.js). The page ends with an empty strip as tall as it, with the same air above and below. */
 html{--gx-float-low:max(24px,env(safe-area-inset-bottom,0px));--gx-float-room:calc(var(--gx-float-tall,34px) + var(--gx-float-low) + 24px)}
-.gx-float{position:fixed;z-index:39;right:var(--gx-float-right,max(var(--gx-gutter),(100% - var(--gx-text-width))/2));bottom:var(--gx-float-low);display:flex;max-width:calc(100% - 32px)}
+.gx-float{position:fixed;z-index:39;right:var(--gx-float-right,max(var(--gx-gutter),(100% - var(--gx-text-width))/2));bottom:var(--gx-float-low);display:flex;gap:8px;max-width:calc(100% - 32px);transition:opacity .18s ease,transform .18s ease}
+html[data-gx-asking] .gx-float{opacity:0;visibility:hidden;transform:translateY(6px);transition:opacity .18s ease,transform .18s ease,visibility 0s .18s}
+/* The app's box takes its room from the page at once, so the buttons go at once too instead of jumping up while they fade. */
+html[data-gx-asking=app] .gx-float{transition:none}
+/* What the page's own box covers can be scrolled clear of it. */
+html[data-gx-asking=page][data-gx-float=""] body{border-bottom-width:170px}
+@media (prefers-reduced-motion:reduce){html .gx-float,html .gx-change-drawer,html[data-gx-bar=bottom] body>.gx-send{transition:none!important}}
 .gx-float[hidden]{display:none}
-.gx-float>.gx-send-button{height:34px;margin:0;padding:0 16px;border:0;border-radius:17px;font:500 13.5px/34px var(--font-sans);white-space:nowrap;box-shadow:0 5px 16px rgba(5,5,5,.28)}
+.gx-float>:is(.gx-ask-changes,.gx-send-button){height:34px;margin:0;padding:0 16px;border:0;border-radius:17px;font:500 13.5px/34px var(--font-sans);white-space:nowrap;box-shadow:0 5px 16px rgba(5,5,5,.28)}
+/* Solid: the page scrolls under it. */
+.gx-float>.gx-ask-changes{display:block;background:color-mix(in srgb,var(--gx-fg) 14%,var(--gx-bg));color:var(--gx-fg)}
+.gx-float>.gx-ask-changes:hover:not(:disabled){background:color-mix(in srgb,var(--gx-fg) 20%,var(--gx-bg))}
+.gx-float>.gx-ask-changes:disabled{opacity:1;color:var(--gx-muted)}
 .gx-float>.gx-send-button:hover:not(:disabled){opacity:1;background:color-mix(in srgb,var(--gx-control) 90%,var(--gx-bg))}
 .gx-float>.gx-send-button:disabled{opacity:1;background:color-mix(in srgb,var(--gx-control) 50%,var(--gx-bg))}
 html[data-gx-float]{scroll-padding-bottom:calc(var(--gx-float-room) - 12px)}
@@ -631,9 +645,9 @@ html[data-gx-float=inside][data-gx-bar] body gx-questions{padding-bottom:var(--g
 html[data-gx-bar=top] :is(gx-page,body>gx-questions){padding-top:14px}
 html[data-gx-bar=top]:not([data-gx-app])>body:not(:has(gx-page,gx-questions:not([data-gx-seen]))){padding-top:14px}
 html[data-gx-bar] :is(gx-page,body>gx-questions){padding-bottom:28px}
-html[data-gx-thumbnail] :is(.gx-send,.gx-bar-panels,.gx-bar-line,.gx-float){display:none!important}
+html[data-gx-thumbnail] :is(.gx-send,.gx-bar-panels,.gx-bar-line,.gx-float,.gx-change-drawer){display:none!important}
 html[data-gx-thumbnail] body{border-top:0!important;border-bottom:0!important}
-@media print{body>.gx-send,.gx-bar-panels,.gx-bar-line,.gx-float{display:none!important}html[data-gx-bar] body{border-top:0;border-bottom:0}}
+@media print{body>.gx-send,.gx-bar-panels,.gx-bar-line,.gx-float,.gx-change-drawer{display:none!important}html[data-gx-bar] body{border-top:0;border-bottom:0}}
 /* Outside answerer chips and per-person read-only preview (CDXC:Sharing 2026-11-24). */
 .gx-outside-bar{position:fixed;top:calc(14px + var(--gx-bar-top,0px));right:18px;z-index:25;display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:6px;max-width:min(480px,calc(100vw - 36px))}
 html[data-gx-controls=right] .gx-outside-bar{left:auto;right:var(--gx-controls-inset,18px);justify-content:flex-end;max-width:min(480px,calc(100% - 2*var(--gx-controls-inset,18px)))}
@@ -657,6 +671,7 @@ gx-question.gx-outside-preview .gx-choice[aria-checked=true] .gx-mark{border-col
 [data-gx-preview-hidden]{display:none!important}
 "#,
     include_str!("kit/send_one.css"),
+    include_str!("kit/section_numbers.css"),
     "</style>",
 );
 
@@ -1441,6 +1456,7 @@ function setupTabs(){
 "#,
     include_str!("kit/mentions.js"),
     include_str!("kit/example.js"),
+    include_str!("kit/section_numbers.js"),
     r#"/* SEEN_FOOTER: a page that asks nothing, published to wait until the reader has looked at it (`awaitsSeen`, server/src/visual_pages/publish.rs), ends with a reply box and Archive (which switches live to Send to agent when the reader types a reply), sending `{"seen": true, "reply": …}` as its answers. It goes at the very end of the page, so the reader reaches the end to press it. CDXC:Coordinators 2026-12-23 DECISION: User, on the Catch up page, picked "One Reply and one Read for a Live page": a Catch up whose own bar has both opens the page with `gx-bar=1`, and the page leaves its own out. An older app opens it without, so its page keeps them. */
 function seenFooter(){var r=document.createElement("gx-questions");r.setAttribute("data-gx-seen","");r.setAttribute("submit","Seen");(document.querySelector("gx-page")||document.body).append(r);setup(r);}
 /* CDXC:SessionChat 2026-12-12 DECISION:
@@ -1463,7 +1479,7 @@ function setupFailed(root,err){
   var show=function(){status.classList.add("gx-error");status.textContent=msg;};show();
   document.querySelectorAll(".gx-send-button").forEach(function(b){b.addEventListener("click",function(){show();status.scrollIntoView({block:"nearest"});});});
 }
-function init(){followPaint();addThemeSwitch();setupTabs();setupExamples();if(window.__gxReadOnly)readOnlyInfo();var root=document.querySelector("gx-questions");if(root){try{setup(root);}catch(e){setupFailed(root,e);}}else if(window.ghostex&&ghostex.awaitsSeen&&!/[?&]gx-bar=1(&|$)/.test(location.search))seenFooter();setupMentions();}
+function init(){followPaint();addThemeSwitch();setupTabs();setupExamples();if(window.__gxReadOnly)readOnlyInfo();var root=document.querySelector("gx-questions");if(root){try{setup(root);}catch(e){setupFailed(root,e);}}else if(window.ghostex&&ghostex.awaitsSeen&&!/[?&]gx-bar=1(&|$)/.test(location.search))seenFooter();drawSectionNumbers();setupMentions();}
 if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",init);else init();
 addEventListener("load",followPaint);
 })();</script>"#,

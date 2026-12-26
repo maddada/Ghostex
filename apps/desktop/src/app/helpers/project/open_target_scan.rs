@@ -6,7 +6,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crate::app::helpers::*;
+use crate::app::helpers::agents_hub::open_targets::*;
+use crate::app::helpers::os_cli::open_target::*;
+use crate::prelude::*;
 
 /*
 CDXC:OsIntegration 2026-10-31 WHY:

@@ -1998,6 +1998,7 @@
  "Ports aren't valid": "Porty są nieprawidłowe",
  "Press Allow, so the microphone button can hear you.": "Naciśnij Zezwól, aby przycisk mikrofonu mógł Cię słyszeć.",
  "Press Approve on {name}. PIN: {pin}": "Naciśnij Zatwierdź na {name}. PIN: {pin}",
+ "Press Approve on {name} if it shows this PIN.": "Naciśnij Zatwierdź na {name}, jeśli widać tam ten PIN.",
  "Press Enter. It answers in its chat and can take you to the right part of the docs.": "Naciśnij Enter. Odpowie w swoim czacie i może Cię zabrać do właściwej części dokumentacji.",
  "Press it again when you're done.": "Naciśnij go ponownie, gdy skończysz.",
  "Press the microphone in any chat, and talk.": "Naciśnij mikrofon w dowolnym czacie i mów.",
@@ -9255,5 +9256,8 @@
  "{name} (remove it there too)": "{name} (usuń go też tam)",
  "{phone} can use {computer} now": "{phone} może teraz używać {computer}",
  "You approved it for all your computers": "Zatwierdzono go dla wszystkich Twoich komputerów",
- "Remove it in Settings › Devices if you don't want that.": "Usuń go w Ustawienia › Urządzenia, jeśli tego nie chcesz."
+ "Remove it in Settings › Devices if you don't want that.": "Usuń go w Ustawienia › Urządzenia, jeśli tego nie chcesz.",
+ "One of the two has an older Ghostex, so both show words. Update it to get a PIN instead.": "Jedno z urządzeń ma starszy Ghostex, więc oba pokazują słowa. Zaktualizuj go, aby zamiast nich był PIN.",
+ "{name} has an older Ghostex, so both show words. Update Ghostex there to get a PIN instead.": "{name} ma starszy Ghostex, więc oba urządzenia pokazują słowa. Zaktualizuj tam Ghostex, aby zamiast nich był PIN.",
+ "PIN hidden in Broadcast mode": "PIN ukryty w trybie Broadcast"
 }

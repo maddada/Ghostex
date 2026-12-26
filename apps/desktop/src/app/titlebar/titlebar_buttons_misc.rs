@@ -35,9 +35,16 @@ use gpui_component::tooltip::ManagedTooltipExt as _;
 use gpui_component::tooltip::ManagedTooltipPlacement;
 
 use crate::app::consts::*;
-use crate::app::helpers::*;
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::indicator_animation::*;
+use crate::app::helpers::remote::editor_daemon::*;
+use crate::app::helpers::titlebar::chrome_colors::*;
+use crate::app::helpers::titlebar::progress_indicators::*;
+use crate::app::helpers::titlebar::tooltips_and_popup_geometry::*;
+use crate::app::model::titlebar_mode::*;
+use crate::app::window::hey_ghostex_setup_modal::*;
+use crate::app::window::titlebar_panels::*;
+use crate::prelude::*;
 
 impl GhostexGpuiApp {
     /// The titlebar update affordance: renders while a Ghostex update is available or downloading,

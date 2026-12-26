@@ -7,7 +7,10 @@ use gpui::Pixels;
 use gpui::Point;
 
 use super::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::element::window_corner_pane::*;
+use crate::app::helpers::work_area_frame::*;
+use crate::prelude::*;
 
 unsafe extern "C" {
     fn GhostexGpuiNativeSidebarRevealRequest(

@@ -5,9 +5,19 @@
 
 use gpui::Window;
 
-use crate::app::helpers::*;
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::agents_hub::resource_urls_and_drop_actions::*;
+use crate::app::helpers::project::terminal_state_types::*;
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
+use crate::app::model::browser_tabs::types::*;
+use crate::app::model::command_pane_ids::*;
+use crate::app::model::drag_transfer::*;
+use crate::app::model::focus_and_keyboard::*;
+use crate::app::model::terminal_session_state::*;
+use crate::app::model::titlebar_mode::*;
+use crate::app::model::workspace_tree::*;
+use crate::terminal_element;
+use crate::terminal_gpui_engine;
 
 impl GhostexGpuiApp {
     pub(crate) fn begin_browser_tab_drag(&mut self, cx: &mut gpui::Context<Self>) {

@@ -23,7 +23,7 @@ pub(crate) use after_turn::{
 pub(crate) use move_chat::{
     handle_check_project_move, handle_move_session_to_project, MOVED_FROM_NO_PROJECT_KEY,
 };
-pub(crate) use moved_refs::follow_moved_refs;
+pub(crate) use moved_refs::{follow_moved_refs, has_moved};
 pub use project::NO_PROJECT_ALIAS;
 pub(crate) use project::{
     ensure_no_project_project, is_no_project_path, is_no_project_project, place_create_alias,

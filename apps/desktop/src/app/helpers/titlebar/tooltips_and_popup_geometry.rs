@@ -1,6 +1,8 @@
 use gpui::{Bounds, Hsla, IntoElement, Pixels, Styled as _, Window, point, px, size, svg};
 
-use crate::*;
+use crate::app::consts::*;
+use crate::app::hotkeys::*;
+use crate::app::window::titlebar_panels::*;
 
 pub(crate) fn titlebar_svg_icon(
     path: &'static str,
