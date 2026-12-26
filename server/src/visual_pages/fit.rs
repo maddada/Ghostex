@@ -18,11 +18,15 @@
 //!    size instead of being squashed. A scroller that centres its content centres it only while it
 //!    fits (`safe center`), so a wide mockup's left side can still be scrolled to.
 //!
+//! 5. In a wide band, the tab bar, words and buttons above or under a mockup that is narrower than
+//!    the band start where the page's text does, or at the mockup's left edge when that is further
+//!    left, instead of at the band's own far left.
+//!
 //! The style also keeps every `.gx-frame` inside its column whatever width the page gave it (the
 //! frame is what scrolls; its mockup keeps its own width inside it).
 //!
 //! What it did is kept in `window.__ghostexFit` (`stacked`, `widened`, `nowrap`, `scroll`,
-//! `overflow`), which `ghostex visual check` reads to tell the agent what to fix in its page.
+//! `aligned`, `overflow`), which `ghostex visual check` reads to tell the agent what to fix in its page.
 //!
 //! CDXC:SessionChat 2026-10-28 DECISION:
 //! User, on an agent's page opened on their Android phone (a column two thirds of the screen wide, mockups running off the right edge, pills breaking mid-word, a narrow question card): "The inline html u sent doesn't look good at phone at all please fix this for customers and all future inline htmls like we did previously for light dark etc". So the kit fits every page to a phone instead of trusting each agent's CSS.
@@ -30,6 +34,8 @@
 //! The phone's page sheet is an Android WebView in overview mode (react-native-webview's `scalesPageToFit`, on by default): when anything makes the document wider than the screen it zooms the whole page out to fit, and Chrome's text autosizer then inflates the text, which is what made the column narrow and the pills wrap. So the page must never be wider than the screen: a too-wide block scrolls inside its own box (the user's standing rule for mockups: "horizontal scrolling is fine, a squashed or wrapped screen is broken"), rather than being scaled down, which would turn 13px mockup text into unreadable 7px text; and on a phone the root clips sideways overflow as the last guard.
 //! CDXC:SessionChat 2026-11-15 DECISION:
 //! User, with a screenshot of a page on their Android foldable (two option cards side by side where their mockups did not fit, so the mockups ran past the cards' edges and were cut, and the kit then made the whole row scroll sideways; stat values drawn over each other): "Please also make sure inline htmls don't look like this where stuff is over flowing and overlapping." The page had set its frames' `min-width` to its mockup's width, wider than its column at that size (about 750 CSS px). Fixed at the cause for every page, at every width rather than only on a phone: a `.gx-frame` never grows past its column (the page's own `min-width` loses), an options or cards row gives each column the width its widest mockup needs so it wraps to fewer columns, and the kit's stat values wrap (kit.rs).
+//! CDXC:LivePages 2026-12-27 DECISION:
+//! User, of a page whose tab bar started far left of the text while the headings and the mockups under it were centred: "bug in this live page. please fix for future live pages somehow if possible". A block of a wide band grows to the whole band when its mockups wrap (a wrapped flex row is as wide as the room it got), so its left edge says nothing about where its content starts. Only the drawn boxes do, which CSS cannot read, so `alignLeads` measures them. A tab bar takes one place that suits every tab, so it never moves under the pointer when a tab is pressed.
 //! SEE-ALSO: kit.rs (the template's column and the question card), apps/mobile/app/src/chat/native/cards/PageSheet.tsx (the phone's page sheet), server/src/ghostex_cli/visual_page_check.rs (reads `window.__ghostexFit`), server/src/ghostex_cli/visual_guide.md (teaches agents to write pages that need none of this).
 
 /// The fit's look; after the kit's style, so its narrow-screen rules win over the kit's defaults.
@@ -49,6 +55,7 @@ html:not([data-gx-app]) :is(gx-page,gx-questions):not([hidden],[data-gx-seen]){d
 .gx-fit-grow{min-width:max-content!important}
 .gx-fit-scroll{overflow-x:auto!important;overscroll-behavior-x:contain;max-width:100%;min-width:0;box-sizing:border-box}
 .gx-fit-safe{justify-content:safe center!important}
+@media screen{.gx-fit-lead{margin-left:var(--gx-fit-lead)!important;max-width:var(--gx-fit-lead-width)!important;box-sizing:border-box}}
 .gx-frame{overscroll-behavior-x:contain;min-width:0!important;max-width:100%!important;box-sizing:border-box}
 :where(gx-page,gx-questions,html:not([data-gx-app])>body:not(:has(gx-page,gx-questions:not([data-gx-seen])))) :where(iframe,pre,table){max-width:100%}
 .gx-send-status{min-width:20px}
@@ -99,7 +106,7 @@ pub(super) const FIT_SCRIPT: &str = r##"<script>(function(){
   document.addEventListener("DOMContentLoaded",function(){seen.disconnect();all();});
 })();
 var MARK="data-gx-fit",PHONE=640,CHIP_CHARS=24,lastWidth=-1,queued=0,running=false,watched=new WeakSet();
-var report={width:0,autoColumn:false,stacked:[],widened:[],nowrap:[],scroll:[],overflow:[]};
+var report={width:0,autoColumn:false,stacked:[],widened:[],nowrap:[],scroll:[],aligned:[],overflow:[]};
 window.__ghostexFit=report;
 function isAutoColumn(){return !document.documentElement.hasAttribute("data-gx-app")&&!document.querySelector("gx-page,gx-questions:not([data-gx-seen])");}
 function isAutoWrapper(e){return isAutoColumn()&&e.parentElement===document.body&&!!e.querySelector(":scope>gx-wide");}
@@ -113,7 +120,8 @@ function undo(){
     if(e.getAttribute(MARK)==="wrap"){var child=e.firstElementChild;if(child)e.replaceWith(child);else e.remove();return;}
     var v=e.getAttribute(MARK+"-var");
     if(v){var was=e.getAttribute(MARK+"-was");if(was)e.style.setProperty(v,was);else e.style.removeProperty(v);e.removeAttribute(MARK+"-var");e.removeAttribute(MARK+"-was");}
-    e.classList.remove("gx-fit-nowrap","gx-fit-stack","gx-fit-scroll","gx-fit-grow","gx-fit-safe","gx-more-left","gx-more-right");e.removeAttribute(MARK);
+    e.style.removeProperty("--gx-fit-lead");e.style.removeProperty("--gx-fit-lead-width");
+    e.classList.remove("gx-fit-nowrap","gx-fit-stack","gx-fit-scroll","gx-fit-grow","gx-fit-safe","gx-fit-lead","gx-more-left","gx-more-right");e.removeAttribute(MARK);
   });
 }
 function mark(e,kind){if(!e.hasAttribute(MARK))e.setAttribute(MARK,kind);}
@@ -241,6 +249,75 @@ function contain(){
   });
   Array.prototype.forEach.call(document.querySelectorAll(".gx-frame,pre"),function(e){if(!e.hasAttribute(MARK)){mark(e,"fade");}fade(e);});
 }
+/* Where the drawn content of `e` starts and ends: its outermost painted boxes, pictures and tables of a mockup's size. Null when it holds only words and small controls. */
+function drawn(e){
+  if(e.nodeType!==1||/^(SCRIPT|STYLE|TEMPLATE|P|H[1-6]|BUTTON|A|UL|OL)$/.test(e.tagName))return null;
+  var cs=getComputedStyle(e);if(cs.display==="none"||cs.visibility==="hidden"||cs.position==="absolute"||cs.position==="fixed")return null;
+  var r=e.getBoundingClientRect();
+  if(/^(IMG|SVG|CANVAS|VIDEO|IFRAME|PICTURE|TABLE|PRE|GX-QUESTION)$/i.test(e.tagName)||e.shadowRoot||painted(e)||cs.backgroundImage!=="none"||cs.boxShadow!=="none")return r.width>=200&&r.height>=60?{left:r.left,right:r.right}:null;
+  var all=null;
+  Array.prototype.forEach.call(e.children,function(c){var d=drawn(c);if(d)all=all?{left:Math.min(all.left,d.left),right:Math.max(all.right,d.right)}:d;});
+  return all;
+}
+/* The words and controls of `e` as drawn, whatever the width of the boxes around them. */
+function inkOf(e){
+  var all=null,range=document.createRange();
+  function add(r){if(r.width<1||r.height<1)return;all=all?{left:Math.min(all.left,r.left),right:Math.max(all.right,r.right)}:{left:r.left,right:r.right};}
+  if(painted(e))add(e.getBoundingClientRect());
+  var walker=document.createTreeWalker(e,NodeFilter.SHOW_TEXT|NodeFilter.SHOW_ELEMENT),n;
+  while((n=walker.nextNode())){
+    if(n.nodeType===3){if(n.data.trim()){range.selectNodeContents(n);Array.prototype.forEach.call(range.getClientRects(),add);}}
+    else if(/^(BUTTON|INPUT|SELECT|IMG|SVG)$/i.test(n.tagName))add(n.getBoundingClientRect());
+  }
+  return all;
+}
+function moveLead(e,box,target,end){
+  var ink=inkOf(e);if(!ink)return;
+  var r=e.getBoundingClientRect(),cs=getComputedStyle(e),long=ink.right-r.left>end-target;
+  /* A bar too long for the place it should have goes as far as it can. */
+  var to=long&&(painted(e)||cs.whiteSpace==="nowrap")?Math.min(target,box.right-(ink.right-r.left)):target;
+  if(ink.left>=to-8||to-r.left<8||ink.left-r.left>40||cs.textAlign==="center"||cs.textAlign==="right"||cs.textAlign==="end")return;
+  if(Math.abs((ink.left-box.left)-(box.right-ink.right))<12&&r.width-(ink.right-ink.left)>24)return;
+  e.style.setProperty("--gx-fit-lead",Math.round(parseFloat(cs.marginLeft)+to-r.left)+"px");
+  e.style.setProperty("--gx-fit-lead-width",Math.round(Math.max(end,to+(painted(e)?r.width:0))-to)+"px");
+  e.classList.add("gx-fit-lead");mark(e,"lead");report.aligned.push(entry(e));
+}
+/* One block of a wide band, top to bottom: what is only words and controls lines up with `text` or with what is drawn. A row, a card and a kit part keep their own layout. */
+function alignStack(e,text,plain,depth){
+  var cs=getComputedStyle(e),box=e.getBoundingClientRect();
+  if(kitOwned(e)||painted(e)||e.matches(".gx-options,.gx-grid,table,pre,p,ul,ol,h1,h2,h3,h4,h5,h6")||box.left>=text.left-8)return;
+  if(!/^(block|flow-root|list-item)$/.test(cs.display)&&!(cs.display==="flex"&&cs.flexDirection==="column"))return;
+  var art=drawn(e);if(!art&&!plain)return;
+  var target=art?Math.min(text.left,art.left):text.left,end=Math.max(text.right,art?art.right:0);
+  Array.prototype.forEach.call(e.children,function(c){
+    if(/^(SCRIPT|STYLE|TEMPLATE)$/.test(c.tagName)||c.matches("gx-tabs>.gx-seg"))return;
+    var look=getComputedStyle(c);if(look.display==="none"||look.position==="absolute"||look.position==="fixed")return;
+    if(c.tagName==="GX-TABS")alignTabs(c,text);
+    else if(drawn(c)){if(depth<4)alignStack(c,text,false,depth+1);}
+    else if(look.display!=="inline"&&look.display!=="contents")moveLead(c,box,target,end);
+  });
+}
+/* Every tab is measured, shown for a moment before anything is painted. */
+function alignTabs(tabs,text){
+  var bar=tabs.querySelector(":scope>.gx-seg"),least=-Infinity;
+  var panes=Array.prototype.filter.call(tabs.children,function(c){return c.hasAttribute("data-tab");}),hidden=panes.map(function(p){return p.hidden;});
+  if(!panes.length)return;
+  panes.forEach(function(p,i){
+    panes.forEach(function(q,j){q.hidden=j!==i;});
+    var art=drawn(p);least=Math.max(least,art?art.left:text.left);
+    alignStack(p,text,true,1);
+  });
+  panes.forEach(function(p,i){p.hidden=hidden[i];});
+  if(bar&&bar.getClientRects().length)moveLead(bar,tabs.getBoundingClientRect(),Math.min(text.left,least),text.right);
+}
+function alignLeads(){
+  Array.prototype.forEach.call(document.querySelectorAll("gx-wide"),function(wide){
+    var page=wide.parentElement,cs=getComputedStyle(page),tracks=cs.gridTemplateColumns.split(/\s+/);
+    if(kitOwned(wide)||cs.display!=="grid"||tracks.length!==3||!wide.getClientRects().length)return;
+    var left=page.getBoundingClientRect().left+parseFloat(cs.borderLeftWidth)+parseFloat(cs.paddingLeft)+parseFloat(tracks[0]),text={left:left,right:left+parseFloat(tracks[1])};
+    Array.prototype.forEach.call(wide.children,function(c){if(c.tagName==="GX-TABS")alignTabs(c,text);else alignStack(c,text,false,0);});
+  });
+}
 /* Whatever still reaches past the window's right edge, outside any scroller: what `ghostex visual check` warns about. */
 function leftovers(){
   var limit=document.documentElement.clientWidth+1,found=[],all=document.body?document.body.querySelectorAll("*"):[],n=Math.min(all.length,8000);
@@ -256,9 +333,9 @@ function leftovers(){
 function fit(){
   if(running||!document.body||document.readyState==="loading")return;running=true;
   try{
-    undo();report.stacked=[];report.widened=[];report.nowrap=[];report.scroll=[];
+    undo();report.stacked=[];report.widened=[];report.nowrap=[];report.scroll=[];report.aligned=[];
     lastWidth=document.documentElement.clientWidth;report.width=lastWidth;report.autoColumn=isAutoColumn();
-    keepChipsWhole(document.body,false);widenColumns();stackGrids();contain();safeCentres();
+    keepChipsWhole(document.body,false);widenColumns();stackGrids();contain();safeCentres();alignLeads();
     report.overflow=leftovers();
   }finally{running=false;}
 }

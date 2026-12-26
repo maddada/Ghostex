@@ -301,6 +301,13 @@ pub fn check_page_command(
             println!("  - {warning}");
         }
     }
+    let adrift = adrift_findings(&results);
+    if !adrift.is_empty() {
+        println!("Out of line:");
+        for warning in adrift {
+            println!("  - {warning}");
+        }
+    }
     if results
         .first()
         .is_some_and(|result| auto_column(&result.report))
@@ -372,6 +379,8 @@ pub(crate) struct PublishGateReport {
     pub(crate) picks: Vec<String>,
     /// Page-wide colours on a v2 page, which Ghostex does not show (visual_page_fill.rs).
     pub(crate) fill: Vec<String>,
+    /// Words and controls left at the far side of a wide block (`adrift_findings`).
+    pub(crate) adrift: Vec<String>,
 }
 
 /// Whether a headless Chrome/Chromium binary is available on this machine.
@@ -442,11 +451,13 @@ fn publish_gate_report(results: &[PageCheckResult]) -> PublishGateReport {
         blocking.extend(pick_findings(&result.report));
     }
     let fill = super::visual_page_fill::findings_across(results);
+    let adrift = adrift_findings(results);
     PublishGateReport {
         blocking,
         phone,
         picks,
         fill,
+        adrift,
     }
 }
 
@@ -748,6 +759,8 @@ return new Promise(function(done){
 ///   scrolled to its end, where the kit gives it room;
 /// - `offcentre`: a block of a `<gx-wide>` band, or an option card in it, whose mockups fill only
 ///   one side of it, as when a second column wrapped under the first;
+/// - `adrift`: words or controls (a tab bar, a caption) that start at the far left of a block wider
+///   than the page's text, left of both the text and the mockups they belong to;
 /// - `ink`: how many of the page's characters show (`blank_finding`).
 ///
 /// Each of the others names the element by a CSS selector unique in the page.
@@ -814,7 +827,7 @@ function worst(e,left,right,leftOnly){
 }
 function name(node){if(node.nodeType!==3)return selector(node);var t=textSaid(node);return /"/.test(t)?"its text "+t:"its text \""+t+"\"";}
 function problems(){
-  var out={spill:[],clipped:[],unreachable:[],overlap:[],offcentre:offcentre()};if(!document.body)return out;
+  var out={spill:[],clipped:[],unreachable:[],overlap:[],offcentre:offcentre(),adrift:adrift()};if(!document.body)return out;
   var all=document.body.querySelectorAll("*"),n=Math.min(all.length,LIMIT);
   for(var i=0;i<n;i++){
     var e=all[i];if(SKIP.test(e.tagName)||svgPart(e)||e.tagName==="svg")continue;
@@ -886,22 +899,22 @@ function problems(){
   out.ink=ink();
   return out;
 }
+function painted(e){
+  if(/^(IMG|SVG|CANVAS|VIDEO|IFRAME|PICTURE)$/i.test(e.tagName)||e.shadowRoot)return true;
+  var cs=getComputedStyle(e),b=rgba(cs.backgroundColor);
+  return !!(b&&b.a>0.02)||cs.backgroundImage!=="none"||cs.boxShadow!=="none"||(parseFloat(cs.borderLeftWidth)>0&&parseFloat(cs.borderRightWidth)>0);
+}
+function collect(e,into){
+  Array.prototype.forEach.call(e.children,function(c){
+    if(SKIP.test(c.tagName)||/^(P|H[1-6]|BUTTON|A|UL|OL|TABLE|PRE|GX-QUESTION)$/.test(c.tagName)||!visible(c))return;
+    var cs=getComputedStyle(c);if(cs.position==="absolute"||cs.position==="fixed")return;
+    if(painted(c)){var r=c.getBoundingClientRect();if(r.width>=240&&r.height>=80)into.push(r);}
+    else collect(c,into);
+  });
+}
 /* Blocks of a wide band whose mockups (the outermost painted boxes or pictures of a mockup's size) leave one side empty. Text and small controls may start at the left; a mockup that does so beside empty room looks lost. */
 function offcentre(){
   var found=[];
-  function painted(e){
-    if(/^(IMG|SVG|CANVAS|VIDEO|IFRAME|PICTURE)$/i.test(e.tagName)||e.shadowRoot)return true;
-    var cs=getComputedStyle(e),b=rgba(cs.backgroundColor);
-    return !!(b&&b.a>0.02)||cs.backgroundImage!=="none"||cs.boxShadow!=="none"||(parseFloat(cs.borderLeftWidth)>0&&parseFloat(cs.borderRightWidth)>0);
-  }
-  function collect(e,into){
-    Array.prototype.forEach.call(e.children,function(c){
-      if(SKIP.test(c.tagName)||/^(P|H[1-6]|BUTTON|A|UL|OL|TABLE|PRE|GX-QUESTION)$/.test(c.tagName)||!visible(c))return;
-      var cs=getComputedStyle(c);if(cs.position==="absolute"||cs.position==="fixed")return;
-      if(painted(c)){var r=c.getBoundingClientRect();if(r.width>=240&&r.height>=80)into.push(r);}
-      else collect(c,into);
-    });
-  }
   Array.prototype.forEach.call(document.querySelectorAll("gx-wide>*,gx-wide>.gx-options>*"),function(e){
     if(found.length>=SHOWN||!visible(e)||e.matches(".gx-options"))return;
     var cs=getComputedStyle(e),r=e.getBoundingClientRect();
@@ -912,6 +925,37 @@ function offcentre(){
     if(t-l>=(right-left)*0.8||Math.abs(before-after)<80)return;
     found.push({element:selector(e),text:said(e),width:Math.round(right-left),filled:Math.round(t-l),left:Math.round(before),right:Math.round(after)});
   });
+  return found;
+}
+/* Words and controls left behind at the edge of a block wider than the text column, while the column and the block's own mockups start further right. The kit lines these up inside a wide band (`alignLeads`, visual_pages/fit.rs), so this finds the page's own wide blocks and the rest. */
+function adrift(){
+  var found=[],page=document.querySelector("gx-page,gx-questions:not([data-gx-seen])")||document.body,ps=getComputedStyle(page),tracks=ps.gridTemplateColumns.split(/\s+/);
+  if(ps.display!=="grid"||tracks.length!==3)return found;
+  var start=page.getBoundingClientRect().left+parseFloat(ps.borderLeftWidth)+parseFloat(ps.paddingLeft)+parseFloat(tracks[0]),column=parseFloat(tracks[1]);
+  function visit(e,depth){
+    if(found.length>=SHOWN||SKIP.test(e.tagName)||svgPart(e)||!visible(e))return;
+    var cs=getComputedStyle(e),r=e.getBoundingClientRect();
+    if(e!==page){
+      if(painted(e)||cs.position==="absolute"||cs.position==="fixed"||cs.overflowX==="auto"||cs.overflowX==="scroll"||e.matches("gx-question,.gx-options,.gx-grid,p,h1,h2,h3,h4,h5,h6,ul,ol,table,pre"))return;
+      if(r.left<start-40&&r.width>column+40&&(/^(block|flow-root)$/.test(cs.display)||(cs.display==="flex"&&cs.flexDirection==="column")))leads(e,r);
+    }
+    if(depth<8)Array.prototype.forEach.call(e.children,function(c){visit(c,depth+1);});
+  }
+  function leads(e,box){
+    var boxes=[];collect(e,boxes);if(!boxes.length)return;
+    var from=Math.min(start,Math.min.apply(null,boxes.map(function(b){return b.left;})));
+    Array.prototype.forEach.call(e.children,function(c){
+      if(found.length>=SHOWN||SKIP.test(c.tagName)||svgPart(c)||!visible(c)||c.matches("table,pre,gx-tabs"))return;
+      var look=getComputedStyle(c),inside=[],r=c.getBoundingClientRect();if(look.position==="absolute"||look.position==="fixed"||look.textAlign==="center")return;
+      if(painted(c)&&r.width>=240&&r.height>=80)return;
+      collect(c,inside);if(inside.length)return;
+      var left=Infinity,right=-Infinity,w=document.createTreeWalker(c,NodeFilter.SHOW_TEXT),t;
+      while((t=w.nextNode()))if(t.data.trim())textRects(t).forEach(function(x){left=Math.min(left,x.left);right=Math.max(right,x.right);});
+      if(left>=from-40||Math.abs((left-box.left)-(box.right-right))<24)return;
+      found.push({element:selector(c),text:said(c),past:Math.round(from-left)});
+    });
+  }
+  visit(page,0);
   return found;
 }
 /* How much of the page's own text a reader can see (characters, spaces aside): text that is hidden, see-through, the colour of what is behind it, or placed off the page does not count; the kit's own controls are left out. `media` is whether a picture, chart or frame shows. */
@@ -1188,6 +1232,37 @@ pub(crate) fn problem_findings(report: &Value) -> Vec<String> {
         over(pill_at_end),
     ));
     findings.extend(blank_finding(problems.get("ink")));
+    findings
+}
+
+/// Words and controls that start far left of the page's text and of the mockups they belong to
+/// (`adrift` in `INSPECT`), each named once, at the first size that shows it. A warning, never a
+/// refusal: the page still reads.
+pub(crate) fn adrift_findings(results: &[PageCheckResult]) -> Vec<String> {
+    let mut named = Vec::new();
+    let mut findings = Vec::new();
+    for result in results {
+        let items = result
+            .report
+            .pointer("/problems/adrift")
+            .and_then(Value::as_array)
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        for item in items {
+            let text = |key: &str| item.get(key).and_then(Value::as_str).unwrap_or_default();
+            let element = text("element").to_string();
+            if named.contains(&element) {
+                continue;
+            }
+            findings.push(format!(
+                "{}: `{element}` (\"{}\") starts {:.0}px left of the page's text and of what it belongs to. Put the block in <gx-wide>, where Ghostex lines it up, or start it at the text column: margin-left:max(0px,(100% - var(--gx-text-width))/2).",
+                screen_label(result.width, result.text_scale),
+                text("text"),
+                item.get("past").and_then(Value::as_f64).unwrap_or(0.0),
+            ));
+            named.push(element);
+        }
+    }
     findings
 }
 

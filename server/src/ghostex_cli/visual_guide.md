@@ -543,6 +543,11 @@ carry the area, as in the skeleton). `ghostex show --title "…"` overrides
   Columns you lay out yourself in it must also look right when they wrap to
   one: size the tracks to the mockup and add `justify-content: center`.
   `ghostex visual check` fails a wide block whose mockups fill one side only.
+  In `<gx-wide>` Ghostex lines up a tab bar, switch, legend or caption with
+  the page's text, or with the mockup's left edge when that is further left,
+  so give those no side margins. A wide block of your own outside `<gx-wide>`
+  gets no such help; the check warns when its tabs or words start far left of
+  the text.
 - A mockup keeps its real size: give the mockup itself a fixed width and put
   it inside a `.gx-frame`, which scrolls sideways on a narrow window instead
   of squeezing it. Put notes and captions above or below it, never beside it.
