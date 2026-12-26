@@ -2,7 +2,7 @@
 function drawSectionNumbers(){
   function put(at,text){
     if(!at||at.querySelector(":scope>.gx-n,:scope>.gx-n-line>.gx-n"))return;
-    var n=el("span","gx-n",text),first=at.firstChild;n.dir="ltr";
+    var n=el("span","gx-n",text+" "),first=at.firstChild;
     while(first&&first.nodeType===3&&!first.data.trim())first=first.nextSibling;
     /* In a row of parts (a heading with its Pick button) the number stays on the first line of the words. */
     if(first&&first.nodeType===3&&/flex|grid/.test(getComputedStyle(at).display)){
@@ -10,7 +10,7 @@ function drawSectionNumbers(){
       while(first&&(first.nodeType===3||first.nodeType===1&&/^(A|B|I|EM|STRONG|CODE|MARK|S|U)$/.test(first.tagName))){var next=first.nextSibling;line.append(first);first=next;}
       at=line;first=at.firstChild;
     }
-    at.insertBefore(n,first);n.after(document.createTextNode(" "));
+    at.insertBefore(n,first);
   }
   Array.prototype.forEach.call(document.querySelectorAll("[data-gx-n]:not([data-gx-own])"),function(e){
     var text=e.getAttribute("data-gx-n"),at=e;

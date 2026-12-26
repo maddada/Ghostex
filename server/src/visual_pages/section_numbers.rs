@@ -730,7 +730,14 @@ impl Page {
                 continue;
             };
             let listed = link.in_contents || same_words(&link.text, &self.items[target].text);
-            if listed && !link.text.is_empty() && own_number(&link.text).is_none() {
+            let said = match own_number(&link.text) {
+                Some(Own::Marked(number)) => Some(number.to_string()),
+                Some(Own::Bare(number)) if given.own => Some(number.to_string()),
+                Some(Own::Dotted(own)) => Some(joined(&own)),
+                _ => None,
+            };
+            let says_it = said.as_ref() == Some(&given.number);
+            if listed && !link.text.is_empty() && !says_it {
                 edits.push((link.at..link.at, format!(" {NUMBER}=\"{}\"", given.number)));
             }
         }
