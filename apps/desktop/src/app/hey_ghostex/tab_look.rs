@@ -17,6 +17,8 @@ use super::floating::watch;
 use super::picture::INK;
 use crate::GhostexGpuiApp;
 use crate::app::ghostex_capture::glass::{SolidPalette, one_side_rounded};
+use crate::app::ghostex_capture::own_window;
+use crate::app::ghostex_capture::platform::{self, NativeWindow};
 use crate::app::helpers::window_glass_active;
 
 /// The pill at rest, and how high it is open.
@@ -124,7 +126,10 @@ impl Colors {
 pub(super) struct TabView {
     app: WeakEntity<GhostexGpuiApp>,
     background: WindowBackgroundAppearance,
+    /// The pill as the system knows it: what it blurs, and what takes clicks.
     blurred: Vec<(Bounds<Pixels>, Pixels)>,
+    clicked: Option<Bounds<Pixels>>,
+    see_through: bool,
     _observe: Subscription,
 }
 
@@ -137,6 +142,8 @@ impl TabView {
             app,
             background: WindowBackgroundAppearance::Transparent,
             blurred: Vec::new(),
+            clicked: None,
+            see_through: own_window::see_through_windows(),
         }
     }
 
@@ -144,7 +151,8 @@ impl TabView {
     /// `sync_glass`). Linux has the picture (`Tab::glass`).
     fn blur(&mut self, pill: Bounds<Pixels>, on_left: bool, window: &Window) {
         let glass = window_glass_active() && !cfg!(target_os = "linux");
-        if glass {
+        // Windows cuts the window to it, so there it also says what takes clicks.
+        if glass || cfg!(target_os = "windows") {
             let region = one_side_rounded(pill, px(RADIUS), on_left);
             if region != self.blurred {
                 // Before the blur, so it never covers the whole window.
@@ -165,6 +173,29 @@ impl TabView {
         if glass {
             crate::app::helpers::apply_frosted_menu_blur(window);
         }
+    }
+
+    /// Clicks beside the pill go to the app under them.
+    fn takes_clicks(
+        &mut self,
+        pill: Bounds<Pixels>,
+        own: Option<(NativeWindow, f32)>,
+        cx: &mut gpui::App,
+    ) {
+        if cfg!(target_os = "windows") || self.clicked == Some(pill) {
+            return;
+        }
+        let Some((native, scale)) = own else {
+            return;
+        };
+        self.clicked = Some(pill);
+        let region = platform::Region {
+            bounds: pill,
+            radius: px(RADIUS),
+            around: px(0.0),
+            see_through: self.see_through,
+        };
+        cx.defer(move |_| platform::set_window_regions(native, &[region], scale));
     }
 
     fn button(
@@ -232,26 +263,20 @@ impl Render for TabView {
         };
         let c = Colors::now();
         let app = owner.read(cx);
+        let own = app.hey_ghostex_tab_window();
         let hey = &app.hey_ghostex;
         let left = hey.tab.on_left;
         let (open, moves) = hey.tab.open_now();
         if moves {
             window.request_animation_frame();
         }
-        let whole = window.viewport_size();
-        let grown = |from: f32, to: Pixels| px(from) + (to - px(from)).max(px(0.0)) * open;
-        let extent = size(grown(WIDE, whole.width), grown(HIGH, whole.height));
-        let pill = Bounds::new(
-            point(
-                if left {
-                    px(0.0)
-                } else {
-                    whole.width - extent.width
-                },
-                (whole.height - extent.height) / 2.0,
-            ),
-            extent,
-        );
+        let pill = app.hey_ghostex_pill(open, cx);
+        let extent = pill.size;
+        let whole = app.hey_ghostex_pill(1.0, cx).size;
+        let clicked = app.hey_ghostex_pill(if hey.tab.wide { 1.0 } else { 0.0 }, cx);
+        if hey.tab.away {
+            return div().into_any_element();
+        }
         let radius = px(RADIUS);
         let round = |flat: bool| if flat { px(0.0) } else { radius };
         let radii = Corners {
@@ -442,6 +467,7 @@ impl Render for TabView {
             .children(inside)
             .child(microphone);
         self.blur(pill, left, window);
+        self.takes_clicks(clicked, own, cx);
         div().size_full().relative().child(tab).into_any_element()
     }
 }

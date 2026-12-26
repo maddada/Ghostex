@@ -8,8 +8,8 @@
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AppContext as _, Bounds, Context, Font, Pixels, Point, TextRun, WindowBackgroundAppearance,
-    WindowTextSystem, point, px, size,
+    App, AppContext as _, Bounds, Context, Font, Pixels, Point, TextRun,
+    WindowBackgroundAppearance, WindowTextSystem, point, px, size,
 };
 
 use super::floating::{Floating, TITLE};
@@ -17,6 +17,7 @@ use super::screens;
 use super::tab_look::{self, TabView};
 use crate::GhostexGpuiApp;
 use crate::app::ghostex_capture::placement::Screen;
+use crate::app::ghostex_capture::platform::NativeWindow;
 use crate::app::ghostex_capture::{grab, platform};
 use crate::app::helpers::{
     FrozenGlass, chrome_uses_light_appearance, frosted_surface_blur, window_glass_active,
@@ -24,12 +25,16 @@ use crate::app::helpers::{
 
 /// A press that moves less is a click.
 const DRAG: f32 = 4.0;
-/// Beside it while the mouse is on it: what it is doing.
-const WIDE_MOST: f32 = 400.0;
+/// Its window, with room for the widest pill.
+///
+/// CDXC:HeyGhostex 2026-12-27 WHY: the window keeps its size and the pill moves in it, as the card does (`card_window.rs`): a window that grows was black for a frame. Only the pill takes clicks.
+const WINDOW_WIDE: f32 = 400.0;
 const HOVER_LEAVE: Duration = Duration::from_millis(250);
 const OPENS_FOR: Duration = Duration::from_millis(180);
 /// It opens without its glass when the picture takes longer.
 const GLASS_WITHIN: Duration = Duration::from_millis(120);
+/// A frame or two, for the pill's new side to be drawn before its window is there.
+const REDRAWN: Duration = Duration::from_millis(40);
 /// How long the note with Undo stays, and how soon it looks again while the mouse is on it.
 const NOTE_FOR: Duration = Duration::from_secs(6);
 const NOTE_AGAIN: Duration = Duration::from_secs(1);
@@ -50,8 +55,13 @@ pub(super) struct Tab {
     notes: u64,
     /// The mouse is on its ×.
     pub(super) over_close: bool,
-    /// The window has the size of the open pill.
-    wide: bool,
+    /// It is open, or on its way.
+    pub(super) wide: bool,
+    /// Nothing is drawn while it goes to the other side of the screen.
+    pub(super) away: bool,
+    /// It is in the middle of its window: macOS shows a window on the screen that has most of it,
+    /// so the pill would vanish on its way to another one.
+    pub(super) centered: bool,
     /// Its way open or shut.
     slide: Slide,
     /// What is behind the open pill, on Linux.
@@ -99,8 +109,6 @@ pub(super) struct Says {
 
 struct Press {
     pointer: Point<Pixels>,
-    /// From the pointer to the tab's corner.
-    corner: Point<Pixels>,
     dragging: bool,
 }
 
@@ -112,6 +120,11 @@ impl GhostexGpuiApp {
             .window
             .as_ref()
             .map_or(1.0, |window| window.scale)
+    }
+
+    pub(super) fn hey_ghostex_tab_window(&self) -> Option<(NativeWindow, f32)> {
+        let window = self.hey_ghostex.tab.window.as_ref()?;
+        Some((window.native, window.scale))
     }
 
     pub(super) fn hey_ghostex_says(&self) -> Says {
@@ -149,7 +162,7 @@ impl GhostexGpuiApp {
     }
 
     /// How wide the open pill is: as wide as its words.
-    fn hey_ghostex_tab_width(&self, cx: &Context<Self>) -> f32 {
+    pub(super) fn hey_ghostex_tab_width(&self, cx: &App) -> f32 {
         let says = self.hey_ghostex_says();
         let text = WindowTextSystem::new(cx.text_system().clone());
         let wide = |words: &str, font: Font| {
@@ -171,15 +184,37 @@ impl GhostexGpuiApp {
             wide(detail, tab_look::font(false)).max(wide("Turn it off", tab_look::font(false)))
         });
         (tab_look::around_words(self.hey_ghostex.tab.note) + title.max(detail).ceil())
-            .min(WIDE_MOST)
+            .min(WINDOW_WIDE)
     }
 
-    fn hey_ghostex_tab_frame(
-        &self,
-        screens: &[Screen],
-        wide: bool,
-        cx: &Context<Self>,
-    ) -> Option<(Bounds<Pixels>, bool)> {
+    /// The pill in its window: `open` from the small one to the open one.
+    pub(super) fn hey_ghostex_pill(&self, open: f32, cx: &App) -> Bounds<Pixels> {
+        let tab = &self.hey_ghostex.tab;
+        let grown = |from: f32, to: f32| px(from + (to - from) * open);
+        let wide = if open > 0.0 {
+            self.hey_ghostex_tab_width(cx)
+        } else {
+            tab_look::WIDE
+        };
+        let extent = size(
+            grown(tab_look::WIDE, wide),
+            grown(tab_look::HIGH, tab_look::OPEN_HIGH),
+        );
+        let free = px(WINDOW_WIDE) - extent.width;
+        let left = if tab.centered {
+            free / 2.0
+        } else if tab.on_left {
+            px(0.0)
+        } else {
+            free
+        };
+        Bounds::new(
+            point(left, (px(tab_look::OPEN_HIGH) - extent.height) / 2.0),
+            extent,
+        )
+    }
+
+    fn hey_ghostex_tab_frame(&self, screens: &[Screen]) -> Option<(Bounds<Pixels>, bool)> {
         let saved = &self.hey_ghostex.saved;
         let screen = saved
             .tab_screen
@@ -187,14 +222,9 @@ impl GhostexGpuiApp {
             .and_then(|key| screens.iter().find(|screen| screen.key == *key))
             .or_else(|| screens.first())?
             .visible;
-        let extent = if wide {
-            size(px(self.hey_ghostex_tab_width(cx)), px(tab_look::OPEN_HIGH))
-        } else {
-            size(px(tab_look::WIDE), px(tab_look::HIGH))
-        };
+        let extent = size(px(WINDOW_WIDE), px(tab_look::OPEN_HIGH));
         let middle =
             screen.top() + screen.size.height * saved.tab_at.unwrap_or(0.44).clamp(0.0, 1.0);
-        // The open pill's height decides at the screen's ends, so it opens around its middle.
         let half = px(tab_look::OPEN_HIGH / 2.0);
         let middle = middle.clamp(screen.top() + half, screen.bottom() - half);
         let left = if saved.tab_left {
@@ -218,7 +248,7 @@ impl GhostexGpuiApp {
         }
         // The scale is known once a window is open: the place is set again then.
         let screens = screens::all(1.0, cx);
-        let Some((frame, on_left)) = self.hey_ghostex_tab_frame(&screens, false, cx) else {
+        let Some((frame, on_left)) = self.hey_ghostex_tab_frame(&screens) else {
             return;
         };
         self.hey_ghostex.tab.opening = true;
@@ -242,6 +272,8 @@ impl GhostexGpuiApp {
                     Some(window) if wanted => {
                         app.hey_ghostex.tab.window = Some(window);
                         app.place_hey_ghostex_tab(cx);
+                        // Its window is known now, for what takes clicks.
+                        app.redraw_hey_ghostex(cx);
                         if app.hey_ghostex.tab.hidden {
                             app.hey_ghostex.tab.hidden = false;
                             app.hide_hey_ghostex_tab(cx);
@@ -263,12 +295,12 @@ impl GhostexGpuiApp {
 
     pub(super) fn place_hey_ghostex_tab(&mut self, cx: &mut Context<Self>) {
         let screens = screens::all(self.hey_ghostex_scale(), cx);
-        let wide = self.hey_ghostex.tab.wide;
-        let Some((frame, on_left)) = self.hey_ghostex_tab_frame(&screens, wide, cx) else {
+        let Some((frame, on_left)) = self.hey_ghostex_tab_frame(&screens) else {
             return;
         };
         let tab = &mut self.hey_ghostex.tab;
         tab.on_left = on_left;
+        tab.centered = false;
         if let Some(window) = tab.window.as_mut() {
             window.place(frame, cx);
         }
@@ -304,17 +336,14 @@ impl GhostexGpuiApp {
         };
         tab.press = platform::pointer(window.scale).map(|pointer| Press {
             pointer,
-            corner: window.frame.origin - pointer,
             dragging: false,
         });
     }
 
     pub(super) fn hey_ghostex_tab_dragged(&mut self, cx: &mut Context<Self>) {
+        let scale = self.hey_ghostex_scale();
         let tab = &mut self.hey_ghostex.tab;
-        let (Some(window), Some(press)) = (tab.window.as_mut(), tab.press.as_mut()) else {
-            return;
-        };
-        let Some(pointer) = platform::pointer(window.scale) else {
+        let (Some(pointer), Some(press)) = (platform::pointer(scale), tab.press.as_mut()) else {
             return;
         };
         let moved = pointer - press.pointer;
@@ -322,9 +351,7 @@ impl GhostexGpuiApp {
             return;
         }
         // Only the microphone goes along, held in its middle.
-        let small = size(px(tab_look::WIDE), px(tab_look::HIGH));
         if !std::mem::replace(&mut press.dragging, true) {
-            press.corner = point(-small.width / 2.0, -small.height / 2.0);
             tab.wide = false;
             tab.over_close = false;
             tab.slide.go(0.0, true);
@@ -332,7 +359,16 @@ impl GhostexGpuiApp {
                 glass.forget(cx);
             }
         }
-        window.place(Bounds::new(pointer + press.corner, small), cx);
+        if cfg!(target_os = "macos") && !tab.centered {
+            let screens = screens::all(scale, cx);
+            let from = tab.window.as_ref().map(|window| window.frame.center());
+            tab.centered =
+                from.and_then(|from| screens::at(&screens, from)) != screens::at(&screens, pointer);
+        }
+        let middle = self.hey_ghostex_pill(0.0, cx).center();
+        if let Some(window) = self.hey_ghostex.tab.window.as_mut() {
+            window.place(Bounds::new(pointer - middle, window.frame.size), cx);
+        }
         self.redraw_hey_ghostex(cx);
     }
 
@@ -353,19 +389,37 @@ impl GhostexGpuiApp {
         else {
             return;
         };
+        let center = frame.origin + self.hey_ghostex_pill(0.0, cx).center();
         let screens = screens::all(self.hey_ghostex_scale(), cx);
-        if let Some(screen) =
-            screens::at(&screens, frame.center()).and_then(|index| screens.get(index))
-        {
+        if let Some(screen) = screens::at(&screens, center).and_then(|index| screens.get(index)) {
             let visible = screen.visible;
             let saved = &mut self.hey_ghostex.saved;
             saved.tab_screen = Some(screen.key.clone());
-            saved.tab_at = Some((frame.center().y - visible.top()) / visible.size.height);
-            saved.tab_left = frame.center().x < visible.center().x;
+            saved.tab_at = Some((center.y - visible.top()) / visible.size.height);
+            saved.tab_left = center.x < visible.center().x;
             saved.save();
         }
-        self.place_hey_ghostex_tab(cx);
+        let tab = &self.hey_ghostex.tab;
+        if tab.on_left == self.hey_ghostex.saved.tab_left && !tab.centered {
+            self.place_hey_ghostex_tab(cx);
+            return self.redraw_hey_ghostex(cx);
+        }
+        // Its window and what is drawn in it don't change in the same frame.
+        self.hey_ghostex.tab.away = true;
         self.redraw_hey_ghostex(cx);
+        cx.spawn(async move |this, cx| {
+            for comes in [false, true] {
+                cx.background_executor().timer(REDRAWN).await;
+                let _ = this.update(cx, |app, cx| {
+                    app.hey_ghostex.tab.away = !comes;
+                    if !comes {
+                        app.place_hey_ghostex_tab(cx);
+                    }
+                    app.redraw_hey_ghostex(cx);
+                });
+            }
+        })
+        .detach();
     }
 
     pub(super) fn hey_ghostex_tab_hovered(&mut self, hovered: bool, cx: &mut Context<Self>) {
@@ -383,18 +437,20 @@ impl GhostexGpuiApp {
             loop {
                 cx.background_executor().timer(HOVER_LEAVE).await;
                 let stays = this.update(cx, |app, cx| {
-                    let tab = &mut app.hey_ghostex.tab;
+                    let tab = &app.hey_ghostex.tab;
                     if tab.hovers != hovers || tab.press.is_some() {
                         return false;
                     }
                     // A click ends the hover for GPUI, until the mouse moves again.
+                    let pill = app.hey_ghostex_pill(if tab.wide { 1.0 } else { 0.0 }, cx);
                     let on_it = tab.window.as_ref().is_some_and(|window| {
                         platform::pointer(window.scale)
-                            .is_some_and(|pointer| window.frame.contains(&pointer))
+                            .is_some_and(|pointer| pill.contains(&(pointer - window.frame.origin)))
                     });
                     if on_it {
                         return true;
                     }
+                    let tab = &mut app.hey_ghostex.tab;
                     tab.hovered = false;
                     tab.over_close = false;
                     app.shut_hey_ghostex_tab(cx);
@@ -423,7 +479,7 @@ impl GhostexGpuiApp {
         let scale = self.hey_ghostex_scale();
         let screens = screens::all(scale, cx);
         let frame = self
-            .hey_ghostex_tab_frame(&screens, true, cx)
+            .hey_ghostex_tab_frame(&screens)
             .filter(|_| cfg!(target_os = "linux") && window_glass_active());
         let Some((frame, on_left)) = frame else {
             return self.grow_hey_ghostex_tab(cx);
@@ -462,11 +518,10 @@ impl GhostexGpuiApp {
         }
         tab.wide = true;
         tab.slide.go(1.0, still);
-        self.place_hey_ghostex_tab(cx);
         self.redraw_hey_ghostex(cx);
     }
 
-    /// It slides shut, and its window gets small once it has.
+    /// It slides shut, and its glass goes once it has.
     fn shut_hey_ghostex_tab(&mut self, cx: &mut Context<Self>) {
         let still = cx.reduce_motion();
         let tab = &mut self.hey_ghostex.tab;
@@ -483,10 +538,10 @@ impl GhostexGpuiApp {
                     return;
                 }
                 tab.wide = false;
+                tab.slide.go(0.0, true);
                 if let Some(glass) = tab.glass.take() {
                     glass.forget(cx);
                 }
-                app.place_hey_ghostex_tab(cx);
                 app.redraw_hey_ghostex(cx);
             });
         })
@@ -531,7 +586,6 @@ impl GhostexGpuiApp {
             return;
         }
         if self.hey_ghostex.on {
-            self.place_hey_ghostex_tab(cx);
             self.shut_hey_ghostex_tab(cx);
         } else {
             self.sync_hey_ghostex(cx);
