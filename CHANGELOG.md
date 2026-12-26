@@ -44,9 +44,8 @@
 - **A chat keeps the record of its earlier agents** whenever its settings change.
 - **Chats stay where you put them in the browser too.** Session order is Manual from the first start, as Settings says, also on a computer where the Ghostex app never ran. Drag a chat and it stays there. If you picked another order, it stays.
 - **The dots after your Spaces always fit.** With large text or a narrow sidebar they ran off the edge. Now the icons get a little narrower, and if that is not enough, Other and the star move into the dots' menu.
-- **New session, New pane and Inbox line up in Ghostex Flow's sidebar.** Their icons and text have one size and stand under each other.
+- **New session and Inbox line up in Ghostex Flow's sidebar.** Their icons and text have one size and stand under each other.
 - **A middle click closes any tab.** In Ghostex Flow it did nothing on the tabs of a pane, and elsewhere it skipped pinned tabs. Now it closes the tab you click, as its own close button or menu does, also when the tab is too narrow to show one.
-- **New pane has a menu in Ghostex Flow.** The arrow at its end opens Files, Changes, VS Code or another view of your project in one click. A click on New pane itself still opens an empty pane.
 - **Ghostex Flow has Classic's sidebar, and every project its own strip.** The lanes are gone. The sidebar is the same in both windows, with your projects, groups, menus and dragging. Click a chat to open it in its project's strip, and click a project to go back to what you had open there. Every chat is still there, with its project. Closing an island never closes its chat.
 - **Every pane in Ghostex Flow has three dots.** They also show a web page's History. To move a pane or join it as a tab, drag it by its bar. A right-click on its bar opens the same menu. The chat's own menu is still in the chat box.
 - **Swipe past many panes at once in Ghostex Flow.** A swipe to the side carries on as far as you throw it and settles softly where a pane is in view. It used to stop at the next pane every time. A short swipe still brings the next one.
@@ -137,6 +136,7 @@
 - **Large files from the iPhone survive a dropped connection.** A file over 10 MB to a Mac or Linux computer arrives whole or not at all. If the connection is back within about a minute, sending goes on where it stopped, and it also goes on when you come back from another app within about two hours. Slow lines no longer end it after ten minutes. Smaller files go as before.
 - **A new session no longer gets the same short ID as a session in another project on that computer.** When two shared one, closing a session on your phone could end the wrong one.
 - **Ghostex stays light with thousands of closed chats.** While agents worked, it kept reading the history of every closed chat again from disk: gigabytes a minute with a few thousand of them. Now it reads only what changed.
+- **New pane is a small button at the top of every pane in Ghostex Flow.** It left the sidebar for the top right of the pane, beside the three dots, and opens what you pick right beside that pane: an empty pane, Files, Changes, VS Code or another view. A view that is open already comes to the front instead. With nothing open, it is in the middle of the window.
 - **Unpin any button at the top of a chat.** Right-click it and pick **Unpin from header**, and it moves to the three dots, where its pin brings it back. In Ghostex Flow this was missing on the context %, and now it comes first for every button there. In Classic the small arrows beside Start, Open, Commit and Voice Call have it too. **Customize** in the three dots has a switch for each.
 
 ## 14.2.0 - 2026-12-25

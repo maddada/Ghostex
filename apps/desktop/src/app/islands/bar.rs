@@ -1,5 +1,5 @@
 //! An island's bar: which chat, terminal or page it shows and how that is doing, its tabs when it holds several, and
-//! its three dots and its close button. The one the user is in has the controls of Classic's header too (`bar_buttons`).
+//! New pane, its three dots and its close button. The one the user is in has the controls of Classic's header too (`bar_buttons`).
 //!
 //! CDXC:Islands 2026-12-26 DECISION:
 //! User: "for the flow panes we should never have them show the close button on the left side, it should always be on the top right pls even no matter the setting about placement of close button". So the close button is last in every bar, after the three dots, and Close buttons on the right (`closeButtonsOnRight`) has no say here. Since it is always in sight in the pane the user is in, it closes only the tab in front, and the pane with its last one; the three dots close all. Supersedes the same day's icon at the bar's start that turned into the close button under the pointer.
@@ -21,7 +21,7 @@ use crate::app::helpers::*;
 use crate::app::model::TabSound;
 
 pub(super) const TEXT: f32 = 13.5;
-const BUTTON: f32 = 26.0;
+pub(super) const BUTTON: f32 = 26.0;
 pub(super) const DOT: f32 = 8.0;
 const ICON: f32 = 15.4;
 /// Between an island's icon, title, dot and speaker.
@@ -225,6 +225,7 @@ impl IslandsStage {
         let start = if alone { 14.0 } else { 8.0 };
         let add_tab_room = if has_view { BUTTON + GAP } else { 0.0 };
         let menu_open = self.open_menu_trigger.as_deref() == Some(menu_trigger(id).as_str());
+        let picking = self.picks_new_pane(Some(id));
         let room = width - 2.0 - start - END;
         // In a narrow bar a page's address gets shorter first, then the header's controls go, then
         // the default browser's button, then its title, and Annotate, which has its shortcut too,
@@ -355,7 +356,7 @@ impl IslandsStage {
                     .flex()
                     .items_center()
                     .gap(px(GAP))
-                    .when(!menu_open && !current, |buttons| {
+                    .when(!menu_open && !picking && !current, |buttons| {
                         buttons
                             .opacity(0.0)
                             .group_hover(BAR_GROUP, |buttons| buttons.opacity(1.0))
