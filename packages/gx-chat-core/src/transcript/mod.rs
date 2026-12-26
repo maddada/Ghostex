@@ -12,6 +12,7 @@ pub mod api_error_tries;
 pub mod api_errors;
 pub mod approval_wait;
 pub mod autopilot_runs;
+pub mod autopilot_words;
 pub mod background_rows;
 pub mod chat_look;
 pub mod command_exits;
