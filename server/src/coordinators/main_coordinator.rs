@@ -50,7 +50,8 @@ fn can_be_main(
     if chief == Some(&record.key()) {
         return false;
     }
-    let Ok(Some(session)) = repository.get_session(&record.project_id, &record.session_id) else {
+    let Ok(Some(session)) = repository.get_shared_session(&record.project_id, &record.session_id)
+    else {
         return false;
     };
     // A GBot's chat carries `runtimeSettings.gbot` (gbots/session.rs `CHAT_KEY`).
