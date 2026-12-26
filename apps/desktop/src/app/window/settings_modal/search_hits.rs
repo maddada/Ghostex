@@ -105,10 +105,13 @@ fn page_detail(query: &str, tab: SettingsTabId, search: &super::search::TabSearc
 
 // CDXC:Settings 2026-12-20 DECISION: Q2051–Q2053. Keep loose matches, grouped in
 // a single fold below results. Turning on reveals the result without switching pages.
+// Expanded by default when off-extension hits match the query so features like Cloud Boxes
+// and Connectors are immediately visible rather than buried in a collapsed fold.
 #[derive(Default)]
 pub(crate) struct ExtensionResults {
     query: String,
     open: bool,
+    user_toggled: bool,
     activated: Vec<(usize, HiddenSearchHit)>,
 }
 
@@ -117,8 +120,12 @@ impl ExtensionResults {
         if self.query != query {
             *self = Self {
                 query: query.into(),
-                ..Default::default()
+                open: !hits.is_empty(),
+                user_toggled: false,
+                activated: Vec::new(),
             };
+        } else if !self.user_toggled && !hits.is_empty() {
+            self.open = true;
         }
         let mut rows = hits.to_vec();
         self.activated.sort_by_key(|(index, _)| *index);
@@ -248,9 +255,17 @@ impl GpuiSettingsModalWindow {
         p: &SettingsPalette,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let store = self.store.read(cx);
-        let hidden = store.cached_hidden_search_hits();
-        let hits = self.extension_results.sync(store.search_query(), hidden);
+        let (hits, hidden_actions, on_extensions_tab) = {
+            let store = self.store.read(cx);
+            let hidden = store.cached_hidden_search_hits();
+            let hits = self.extension_results.sync(store.search_query(), hidden);
+            let hidden_actions: Vec<HitAction> = hidden.iter().map(|h| h.action).collect();
+            (
+                hits,
+                hidden_actions,
+                store.active_tab() == SettingsTabId::Extensions,
+            )
+        };
         if hits.is_empty() {
             return None;
         }
@@ -263,47 +278,75 @@ impl GpuiSettingsModalWindow {
             } else {
                 "matches in extensions"
             },
-            if hidden.len() == count {
+            if hidden_actions.len() == count {
                 " · off or missing"
             } else {
                 ""
             }
         );
-        let fold = h_flex()
-            .id("extension-search-fold")
-            .aria_label(SharedString::from(label.clone()))
-            .aria_expanded(open)
-            .w_full()
-            .px(px(14.))
-            .py(px(9.))
-            .rounded(px(7.))
-            .bg(hsla(p.raised_hover))
-            .cursor_pointer()
-            .justify_between()
-            .text_size(px(14.))
-            .text_color(hsla(p.foreground))
-            .child(label)
-            .child(modal_icon(
-                if open {
-                    "modals/settings/chevron-up.svg"
-                } else {
-                    "modals/settings/chevron-down.svg"
+        let open_extensions = (!on_extensions_tab).then(|| {
+            settings_sized_button(
+                p,
+                "extension-search-open-extensions",
+                "Open Extensions",
+                None,
+                None,
+                SizedButtonVariant::Ghost,
+                SizedButtonSize::Sm,
+                false,
+                None,
+                |shell: &mut Self, _window, cx| {
+                    shell.store.update(cx, |store, cx| {
+                        store.set_active_tab(SettingsTabId::Extensions, cx)
+                    });
                 },
-                16.,
-                p.muted,
-            ))
-            .role(gpui::Role::Button)
-            .on_press(cx, |shell, _, cx| {
-                shell.extension_results.open = !shell.extension_results.open;
-                shell.extension_results.activated.clear();
-                cx.notify();
-            });
+                cx,
+            )
+        });
+        let fold = h_flex()
+            .w_full()
+            .gap(px(6.))
+            .items_center()
+            .child(
+                h_flex()
+                    .id("extension-search-fold")
+                    .aria_label(SharedString::from(label.clone()))
+                    .aria_expanded(open)
+                    .flex_1()
+                    .min_w_0()
+                    .px(px(14.))
+                    .py(px(9.))
+                    .rounded(px(7.))
+                    .bg(hsla(p.raised_hover))
+                    .cursor_pointer()
+                    .justify_between()
+                    .text_size(px(14.))
+                    .text_color(hsla(p.foreground))
+                    .child(label)
+                    .child(modal_icon(
+                        if open {
+                            "modals/settings/chevron-up.svg"
+                        } else {
+                            "modals/settings/chevron-down.svg"
+                        },
+                        16.,
+                        p.muted,
+                    ))
+                    .role(gpui::Role::Button)
+                    .on_press(cx, |shell, _, cx| {
+                        shell.extension_results.open = !shell.extension_results.open;
+                        shell.extension_results.user_toggled = true;
+                        shell.extension_results.activated.clear();
+                        cx.notify();
+                    }),
+            )
+            .children(open_extensions);
         if !open {
             return Some(fold.into_any_element());
         }
         let active: Vec<_> = hits
             .iter()
-            .map(|hit| !hidden.iter().any(|h| h.action == hit.action))
+            .map(|hit| !hidden_actions.contains(&hit.action))
             .collect();
         let component = self.store.read(cx).collab_component();
         // Not read yet counts as installable: gxserver answers the Install either way.
@@ -321,12 +364,16 @@ impl GpuiSettingsModalWindow {
             .enumerate()
             .map(|(index, hit)| {
                 let (id, label, disabled, reason, line) = match hit.action {
-                    HitAction::TurnOn { id, .. } => (
+                    HitAction::TurnOn { id, page } => (
                         format!("settings-search-hit-{id}"),
                         "Turn on",
                         false,
                         None,
-                        "Off".to_string(),
+                        if page.is_some() {
+                            "Off · Turn on to show in Settings".to_string()
+                        } else {
+                            "Off".to_string()
+                        },
                     ),
                     HitAction::InstallCollab => {
                         let line = if let Some(error) = &self.collab_install.error {
@@ -368,6 +415,8 @@ impl GpuiSettingsModalWindow {
                             "On"
                         }
                     )
+                } else if hit.detail.title == hit.title {
+                    line
                 } else {
                     format!("{} · {}", hit.detail.title, line)
                 };

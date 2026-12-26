@@ -298,9 +298,94 @@ fn entry_json(entry: &CatalogEntry, file: &Map<String, Value>) -> Value {
         object.insert("powerUserFlag".into(), json!(true));
     }
     object.insert("agentWritable".into(), json!(entry.agent_writable));
+    if let Some(command) = dedicated_command_hint(entry) {
+        object.insert("dedicatedCommand".into(), json!(command));
+    }
     object.insert("current".into(), current);
     object.insert("currentSource".into(), json!(source));
     Value::Object(object)
+}
+
+/// Dedicated CLI verb for a setting when one exists (for features, themes, hotkeys, agents,
+/// Spaces, or Broadcast mode). Shown in `ghostex settings get` and error messages so agents
+/// know the exact command to run instead of guessing.
+fn dedicated_command_hint(entry: &CatalogEntry) -> Option<String> {
+    use ghostex_settings_catalog::built_in_extensions;
+    match entry.key.as_str() {
+        "hotkeys" => {
+            return Some(
+                "ghostex settings hotkeys list | set <id> <keys> | reset <id>|--all".to_string(),
+            );
+        }
+        key if key == ghostex_settings_catalog::TERMINAL_HOTKEYS_SETTING_KEY => {
+            return Some(
+                "ghostex settings hotkeys list --terminal | set <id> <keys> --terminal | reset <id> --terminal".to_string(),
+            );
+        }
+        "themeRoles"
+        | "savedThemes"
+        | "customSidebarTitlebarForegroundColor"
+        | "customSidebarTitlebarBackgroundColor" => {
+            return Some("ghostex theme read | set <key>=<value> | apply <theme> | save <name>".to_string());
+        }
+        "agentDefaultModels" | "agentDefaultEfforts" => {
+            return Some(
+                "ghostex agents default <agent> [--model <model>] [--effort <effort>]".to_string(),
+            );
+        }
+        "agentSwitches" => {
+            return Some("ghostex agents show|hide <agent>".to_string());
+        }
+        "screenshotMode" => {
+            return Some("ghostex broadcast on|off".to_string());
+        }
+        "sidebarSpacesEnabled" => {
+            return Some("ghostex spaces".to_string());
+        }
+        _ => {}
+    }
+    if entry.value_type == "ui" {
+        if let Some((switch_key, _)) = built_in_extensions::switch_key(&entry.key) {
+            let title = built_in_extensions::title(&entry.key);
+            if matches!(entry.key.as_str(), "ghostexApps" | "cliProxyApi" | "freefall") {
+                return None;
+            }
+            if matches!(entry.key.as_str(), "gbots" | "debugging") {
+                return Some(format!("ghostex settings set {switch_key} true|false"));
+            }
+            return Some(format!("ghostex features on|off \"{title}\""));
+        }
+    }
+    if let Some(id) = built_in_extensions::feature_switched_by(&entry.key) {
+        if entry.agent_writable && !matches!(id, "cliProxyApi" | "gbots" | "debugging") {
+            let title = built_in_extensions::title(id);
+            return Some(format!("ghostex features on|off \"{title}\""));
+        }
+    }
+    if entry.tab == "theme" && entry.agent_writable {
+        return Some(format!("ghostex theme set {}=<value>", entry.key));
+    }
+    None
+}
+
+/// Restriction note for settings that agents may only lower or turn off, never raise or turn on.
+fn partial_write_note(entry: &CatalogEntry) -> Option<&'static str> {
+    use ghostex_settings_catalog::folder_trust::TRUST_PROJECT_FOLDERS_SETTING;
+    use ghostex_settings_catalog::help::{
+        CHAT_STATUS_LINE_COMMAND_RUN_SETTING, CLAUDE_IN_CHROME_SETTING,
+    };
+    use ghostex_settings_catalog::permission_level::{ACCEPT_ALL_SETTING, LEVEL_KEYS};
+    if entry.key == ACCEPT_ALL_SETTING || LEVEL_KEYS.contains(&entry.key.as_str()) {
+        Some("may lower it with `ghostex settings set`; raising requires the user in Settings")
+    } else if entry.key == TRUST_PROJECT_FOLDERS_SETTING {
+        Some("may turn it off with `ghostex settings set`; turning it on requires the user in Settings")
+    } else if entry.key == CHAT_STATUS_LINE_COMMAND_RUN_SETTING {
+        Some("may turn it off with `ghostex settings set`; turning it on requires the user in Settings")
+    } else if entry.key == CLAUDE_IN_CHROME_SETTING {
+        Some("may turn it off with `ghostex settings set`; turning it back on requires the user in Settings")
+    } else {
+        None
+    }
 }
 
 fn truncate(text: &str, max: usize) -> String {
@@ -432,7 +517,10 @@ fn list_command(args: &[String]) -> CliResult<()> {
     }
     println!();
     println!(
-        "Use `ghostex settings get <key>` for details and `ghostex settings set <key> <value>` to change an agent-writable setting."
+        "Use `ghostex settings list --writable` to filter to agent-writable keys, `ghostex settings get <key>` for details, and `ghostex settings set <key> <value>` to change one."
+    );
+    println!(
+        "Dedicated verbs: `ghostex features on|off <name>`, `ghostex theme`, `ghostex settings hotkeys`, `ghostex agents default|show|hide`, `ghostex spaces`, `ghostex broadcast`, or `ghostex settings open <key>` for user-only rows."
     );
     Ok(())
 }
@@ -503,15 +591,29 @@ fn get_command(args: &[String]) -> CliResult<()> {
         (_, section) => format!("{} > {}", entry.tab_title, section),
     };
     println!("  location:  Settings > {location}");
+    let dedicated = dedicated_command_hint(entry);
     println!(
         "  agents:    {}",
-        if entry.agent_writable {
-            "may change it with `ghostex settings set`".to_string()
+        if let Some(note) = partial_write_note(entry) {
+            format!("{note} (`ghostex settings open {}`)", entry.key)
+        } else if entry.agent_writable {
+            match &dedicated {
+                Some(command) => {
+                    format!("may change it with `ghostex settings set` (or `{command}`)")
+                }
+                None => "may change it with `ghostex settings set`".to_string(),
+            }
         } else {
-            format!(
-                "read-only; ask the user to change it, or run `ghostex settings open {}`",
-                entry.key
-            )
+            match &dedicated {
+                Some(command) => format!(
+                    "not writable via `settings set`; use `{command}` (or `ghostex settings open {}`)",
+                    entry.key
+                ),
+                None => format!(
+                    "read-only; ask the user to change it, or run `ghostex settings open {}`",
+                    entry.key
+                ),
+            }
         }
     );
     Ok(())
@@ -523,11 +625,40 @@ pub(crate) fn not_writable_error(entry: &CatalogEntry) -> CliError {
             "Hotkeys are changed one at a time: `ghostex settings hotkeys list`, `ghostex settings hotkeys set <id> <keys>`, `ghostex settings hotkeys reset <id>|--all`.".to_string(),
         );
     }
+    if entry.key == ghostex_settings_catalog::TERMINAL_HOTKEYS_SETTING_KEY {
+        return CliError::Other(
+            "Terminal focused hotkeys are changed one at a time: `ghostex settings hotkeys list --terminal`, `ghostex settings hotkeys set <id> <keys> --terminal`, `ghostex settings hotkeys reset <id> --terminal`.".to_string(),
+        );
+    }
+    if let Some(command) = dedicated_command_hint(entry) {
+        return CliError::Other(format!(
+            "\"{}\" ({}) is not changed with `ghostex settings set`. Use `{command}`, or open it in Settings with `ghostex settings open {}`.",
+            entry.title, entry.key, entry.key
+        ));
+    }
+    let lowered = entry.key.to_ascii_lowercase();
+    let looks_secret = ["token", "password", "secret", "apikey", "credential"]
+        .iter()
+        .any(|word| lowered.contains(word));
     let reason = match entry.value_type.as_str() {
         "json" => "it is a structured value that only the Settings UI can edit".to_string(),
         "ui" => "it is a Settings UI action, not a stored value".to_string(),
+        _ if entry.key == "analyticsEnabled" => {
+            "it is the user's analytics privacy preference, so only the user changes it".to_string()
+        }
+        _ if entry.key == ghostex_settings_catalog::help::CHAT_STATUS_LINE_COMMAND_SETTING => {
+            "it runs a command in every Claude Code session, so only the user changes it"
+                .to_string()
+        }
+        _ if matches!(
+            entry.key.as_str(),
+            "ghostexAppsEnabled" | "cliProxyApiEnabled" | "freefallEnabled"
+        ) =>
+        {
+            "only the user can turn this feature on or off in Settings > Extensions".to_string()
+        }
         _ if entry.tab == "accounts" || entry.tab == "remote" => {
-            "it is account or remote-pairing state".to_string()
+            "it is account or remote-device state".to_string()
         }
         _ if entry.key
             == ghostex_settings_catalog::help::AGENT_PAGES_OPEN_WITHOUT_ASKING_SETTING =>
@@ -550,7 +681,8 @@ pub(crate) fn not_writable_error(entry: &CatalogEntry) -> CliError {
         _ if entry.key == ghostex_settings_catalog::help::HEY_GHOSTEX_SETTING => {
             "it keeps the microphone open, so only the user changes it".to_string()
         }
-        _ => "it may hold a secret".to_string(),
+        _ if looks_secret => "it may hold a secret".to_string(),
+        _ => "only the user can change it in Settings".to_string(),
     };
     CliError::Other(format!(
         "\"{}\" ({}) is not agent-writable: {reason}. Open it for the user with `ghostex settings open {}`.",

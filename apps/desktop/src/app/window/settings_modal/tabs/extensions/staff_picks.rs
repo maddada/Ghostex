@@ -368,7 +368,7 @@ impl ExtensionsTab {
             "",
             div()
                 .child(ghostex_i18n::tr(
-                    "The extensions we'd turn on first, from every part of Ghostex.",
+                    "The built-in features and extensions we'd turn on first. Turning one on adds its settings page to the sidebar when it has one.",
                 ))
                 .into_any_element(),
             None,

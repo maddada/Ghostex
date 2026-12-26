@@ -233,6 +233,15 @@ fn agent_denied_key(key: &str) -> bool {
 /// Tabs whose rows are account or pairing state, never plain preferences.
 const AGENT_DENIED_TABS: &[&str] = &["accounts", "remote"];
 
+/// Pure display and input preferences on a denied tab that carry no account, pairing, or access
+/// risk, so agents may adjust them when the user asks.
+const AGENT_ALLOWED_ON_DENIED_TABS: &[&str] = &[
+    "remoteScreenQuality",
+    "remoteScreenNotificationTarget",
+    "remoteScreenReverseMouseScroll",
+    "remoteScreenReverseTrackpadScroll",
+];
+
 /// Hide emails and Turn on Broadcast mode automatically: the Broadcast Mode page's switches only the
 /// user changes.
 ///
@@ -367,8 +376,10 @@ fn catalog_entry(row: &SettingRow, location: &Location) -> CatalogEntry {
         value_type,
         ValueType::Boolean | ValueType::Number | ValueType::String | ValueType::Enum
     );
-    let agent_writable =
-        primitive && !AGENT_DENIED_TABS.contains(&location.tab.0) && !agent_denied_key(row.key);
+    let agent_writable = primitive
+        && (!AGENT_DENIED_TABS.contains(&location.tab.0)
+            || AGENT_ALLOWED_ON_DENIED_TABS.contains(&row.key))
+        && !agent_denied_key(row.key);
     CatalogEntry {
         key: row.key.to_string(),
         title: row.title.clone(),
