@@ -336,8 +336,10 @@ fn follow(state: &mut ChatState, context: &ChatContext, answer: &Value) -> Vec<E
                 tray.cloud_box = Some(row.clone());
             }
             let sent = tray.message.take().unwrap_or_default();
-            // A cloud box session opens on the box's own machine (`cloudbox:<boxId>`).
-            let mut open = json!({ "projectId": project_id, "sessionId": session_id });
+            // A cloud box session opens on the box's own machine (`cloudbox:<boxId>`). `inPlace`:
+            // it goes on where this draft is, which closes.
+            let mut open =
+                json!({ "projectId": project_id, "sessionId": session_id, "inPlace": true });
             if let Some(machine_id) = text(&value, "machineId") {
                 open["machineId"] = json!(machine_id);
             }
