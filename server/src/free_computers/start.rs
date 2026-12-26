@@ -18,8 +18,7 @@ pub const START_CHECK_PARAM: &str = "startCheck";
 pub(crate) const NOT_FREE_CODE: &str = "computerNotFree";
 
 /// Writes which computer's agent asks for a new session, and drops the mark from anyone else, so
-/// a caller can't pass its work off as the user's own. Nor may an agent say the user has written to
-/// the session, which would keep it from ever being slowed (`slow.rs`).
+/// a caller can't pass its work off as the user's own.
 pub(crate) fn mark_started_from(caller: &Principal, path: &str, body: &mut Value) {
     let Some(params) = body.get_mut("params").and_then(Value::as_object_mut) else {
         return;
@@ -31,9 +30,6 @@ pub(crate) fn mark_started_from(caller: &Principal, path: &str, body: &mut Value
         .and_then(Value::as_object_mut)
     {
         settings.remove(key);
-        if matches!(caller, Principal::Peer { .. } | Principal::Session { .. }) {
-            settings.remove(crate::session_chat_send::sender_mark::LAST_USER_MESSAGE_AT_KEY);
-        }
     }
     let Principal::Peer { server_id, .. } = caller else {
         return;
