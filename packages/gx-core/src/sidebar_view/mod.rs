@@ -141,7 +141,7 @@ pub use project_drop_landing::{ProjectDropLanding, ProjectDropRow};
 pub use project_tooltip::{
     ProjectTooltip, ProjectTooltipPart, ProjectTooltipRow, ProjectTooltipTone,
 };
-pub use projects::project_sidebar_icon_data_url;
+pub use projects::{project_sidebar_icon_data_url, project_sidebar_icon_tile};
 pub use reveal::{
     reveal_plan, sidebar_mode_of_row, space_for_focused_row, FocusedRowSpace, SidebarRevealPlan,
 };

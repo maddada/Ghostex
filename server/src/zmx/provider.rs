@@ -369,7 +369,17 @@ pub(crate) fn start_session_provider_with_observed_state(
         &lifecycle.session_id,
     );
     let mut launched_acp: Option<(String, Option<crate::acp::AcpApprovalLevel>)> = None;
-    let command = if should_start_with_startup_text {
+    // The start calls this once it is this request's turn: only then is it known whether the session
+    // gets a new token (security/session_tokens.rs).
+    let session_token = |launch_env: &[(&'static str, String)], nothing_runs| {
+        crate::security::session_token_for_launch(
+            &lifecycle.project_id,
+            &lifecycle.session_id,
+            launch_env,
+            nothing_runs,
+        )
+    };
+    let command: Box<dyn FnOnce(bool) -> String> = if should_start_with_startup_text {
         crate::agent_folder_trust::trust_session_folder_before_launch(
             repository,
             &lifecycle.project_id,
@@ -422,11 +432,6 @@ pub(crate) fn start_session_provider_with_observed_state(
             },
         );
         let mut launch_env = coordinator_environment;
-        let session_token = crate::security::session_token_for_launch(
-            &lifecycle.project_id,
-            &lifecycle.session_id,
-            &launch_env,
-        );
         if crate::session_chat_composer::session_chat_composer_agent_id(&probed_session).as_deref()
             == Some("codex")
         {
@@ -476,7 +481,7 @@ pub(crate) fn start_session_provider_with_observed_state(
                 }
             }
         }
-        build_zmx_run_command(ZmxRunCommandInput {
+        let mut input = ZmxRunCommandInput {
             cwd,
             global_session_ref: string_field(&probed_session, "globalRef"),
             gxserver_auth_token_file: Some(context.auth_token_file.clone()),
@@ -487,10 +492,14 @@ pub(crate) fn start_session_provider_with_observed_state(
             startup_text,
             zmx_executable_path: zmx.executable_path.clone(),
             coordinator_environment: launch_env,
-            session_token,
+            session_token: None,
+        };
+        Box::new(move |nothing_runs| {
+            input.session_token = session_token(&input.coordinator_environment, nothing_runs);
+            build_zmx_run_command(input)
         })
     } else {
-        build_zmx_shell_provider_command(ZmxShellProviderCommandInput {
+        let mut input = ZmxShellProviderCommandInput {
             cwd,
             global_session_ref: string_field(&probed_session, "globalRef"),
             gxserver_auth_token_file: Some(context.auth_token_file.clone()),
@@ -499,11 +508,11 @@ pub(crate) fn start_session_provider_with_observed_state(
             prompt_editor: prompt_editor_mode_from_params(params)?,
             session_name: zmx_name.clone(),
             zmx_executable_path: zmx.executable_path.clone(),
-            session_token: crate::security::session_token_for_launch(
-                &lifecycle.project_id,
-                &lifecycle.session_id,
-                &[],
-            ),
+            session_token: None,
+        };
+        Box::new(move |nothing_runs| {
+            input.session_token = session_token(&[], nothing_runs);
+            build_zmx_shell_provider_command(input)
         })
     };
     let was_stopped_before_start =

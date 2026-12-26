@@ -197,7 +197,12 @@ impl GhostexGpuiApp {
             .gap(px(MODAL_SECTION_GAP))
             .p(px(MODAL_WINDOW_PADDING))
             .rounded(px(MODAL_RADIUS_SECTION))
+            .relative()
             .bg(hsla(p.surface))
+            .children(crate::app::helpers::art_window_glass_backdrop(
+                gpui::Corners::all(px(MODAL_RADIUS_SECTION)),
+                p.light,
+            ))
             .border_1()
             .border_color(hsla(p.hairline))
             .shadow_xl()

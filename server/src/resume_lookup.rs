@@ -63,7 +63,7 @@ pub(crate) fn home_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
-pub(crate) fn expand_home(value: &str) -> PathBuf {
+pub fn expand_home(value: &str) -> PathBuf {
     if value == "~" {
         return home_dir();
     }

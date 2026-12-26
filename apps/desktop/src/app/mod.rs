@@ -41,6 +41,7 @@ pub(crate) mod switch_requests;
 pub(crate) mod window;
 pub(crate) mod window_activation;
 
+mod add_project_ask_agent;
 pub(crate) mod add_project_modal_lifecycle;
 pub(crate) mod add_session_link_modal_lifecycle;
 pub(crate) mod agent_hooks_required_modal_lifecycle;
@@ -93,6 +94,7 @@ pub(crate) mod display_scale_offer;
 pub(crate) mod docs_annotation_feedback;
 pub(crate) mod drag_resize;
 pub(crate) mod easy_connect_helper_notice_lifecycle;
+pub(crate) mod edit_project_modal_lifecycle;
 pub(crate) mod export_transcript_modal_lifecycle;
 pub(crate) mod feedback_modal_lifecycle;
 pub(crate) mod find_prompts_modal_lifecycle;

@@ -5,6 +5,8 @@
 //! CDXC:Extensions 2026-11-06 DECISION:
 //! User, of the Extensions page showing Settings' "Search settings" over the bar's own "Search extensions" on a black sticky bar: "i dont like seeing 2 searches there, and the bg for search of black". The Settings search filters the cards (the bar's substring match, plus the Settings search's own fuzzy match of a built-in's catalog row) and the bar has no search field. The bar is drawn outside the scroll area on the window's own surface with no fill: the old sticky copy floated over the scrolling cards and needed an opaque fill, near-black under glass (memory: no black on the glass design).
 use super::super::super::super::native_modal_kit::*;
+use super::super::super::catalog::SettingOption;
+use super::super::super::fields::settings_segmented;
 use super::super::super::model::SettingsTabId;
 use super::super::super::page::{CONTENT_GUTTER, CONTENT_MAX_WIDTH};
 use super::super::super::palette::SettingsPalette;
@@ -37,6 +39,9 @@ pub(crate) struct ExtensionCounts {
     pub(crate) categories: Vec<String>,
     pub(crate) sources: Vec<SourceFilter>,
 }
+
+/// The Settings window's width from which the tabs across the page have room for their names.
+const TABS_BESIDE_FROM: f32 = 1000.0;
 
 impl ExtensionsTab {
     /// The page's filter: its source, type and category, and the Settings search as its text.
@@ -245,6 +250,7 @@ impl ExtensionsTab {
         &mut self,
         p: &SettingsPalette,
         counts: &[usize],
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let searching = self.store.read(cx).is_searching();
@@ -261,21 +267,56 @@ impl ExtensionsTab {
                 dot: None,
             })
             .collect();
-        let strip = modal_bordered_segmented_control(
-            p.foreground,
-            p.hairline,
-            p.muted,
-            "extensions-page-tabs",
-            &items,
-            if searching { usize::MAX } else { selected },
-            |page: &mut Self, index, _window, cx| {
-                if let Some(tab) = super::page_tabs::PageTab::ALL.get(index) {
-                    page.set_page_tab(*tab, cx);
-                }
-            },
-            cx,
-        )
-        .w_full();
+        let strip = if f32::from(window.viewport_size().width) < TABS_BESIDE_FROM {
+            // Eight names don't fit beside each other: the list rows' segments, which wrap.
+            let options: Vec<SettingOption> = items
+                .iter()
+                .enumerate()
+                .map(|(index, item)| SettingOption {
+                    label: format!(
+                        "{} {}",
+                        ghostex_i18n::tr(&item.label),
+                        item.trailing.as_deref().unwrap_or_default()
+                    ),
+                    value: index.to_string(),
+                })
+                .collect();
+            settings_segmented(
+                p,
+                "extensions-page-tabs",
+                &options,
+                (!searching)
+                    .then(|| options[selected].value.clone())
+                    .as_deref(),
+                |page: &mut Self, value, _window, cx| {
+                    let tab = value
+                        .parse::<usize>()
+                        .ok()
+                        .and_then(|index| super::page_tabs::PageTab::ALL.get(index));
+                    if let Some(tab) = tab {
+                        page.set_page_tab(*tab, cx);
+                    }
+                },
+                cx,
+            )
+        } else {
+            modal_bordered_segmented_control(
+                p.foreground,
+                p.hairline,
+                p.muted,
+                "extensions-page-tabs",
+                &items,
+                if searching { usize::MAX } else { selected },
+                |page: &mut Self, index, _window, cx| {
+                    if let Some(tab) = super::page_tabs::PageTab::ALL.get(index) {
+                        page.set_page_tab(*tab, cx);
+                    }
+                },
+                cx,
+            )
+            .w_full()
+            .into_any_element()
+        };
         div()
             .w_full()
             .flex_shrink_0()

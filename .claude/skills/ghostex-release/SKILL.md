@@ -96,8 +96,8 @@ the `gh` checks in step 8 instead.
 When everything to ship is phone JavaScript (`apps/mobile/app`, React Native
 screens, copy, logic) and nothing on the desktop, gxserver or the CLI changed
 that users need, don't cut a release. `bun run release:ota` publishes main's
-phone JavaScript over the air to the apps phones already have, for Android and
-iOS on the production channel, and does nothing else: no desktop builds, no
+phone JavaScript over the air to the apps phones already have, for Android
+(the direct download and the Google Play app) and iOS on the production channel, and does nothing else: no desktop builds, no
 Sparkle appcast, no version bump, no CHANGELOG section, no tag and no GitHub
 release (user decision 2026-10-28, after 10.38.1 was cut as a full release
 only to get a phone JavaScript fix out).
@@ -117,10 +117,14 @@ only to get a phone JavaScript fix out).
 3. `bun run release:ota` runs `release:test`, checks the OTA secrets exist and
    dispatches `.github/workflows/release-mobile-ota.yml` with the checked commit.
    Watch it with `gh run watch`. The run refuses if main moved since the
-   dispatch. Options: `--platform android|ios` (one platform only), `--force`
+   dispatch. Options: `--platform android|android-play|ios` (`android` is both
+   Android apps, `android-play` only the Google Play one), `--force`
    (publish although nothing changed in the phone app), `--skip-local-tests`.
 4. Verify with `curl https://ota.ghostex.dev/v1/status/production/<platform>/<runtime>`:
-   its `createdAt` is the run's. Phones take it at their next launch or
+   its `createdAt` is the run's. Check three runtimes: the iPhone's, the direct
+   download's, and Google Play's (`playRuntime` in
+   `tooling/release-mobile/play-store/production.json`, platform `android`).
+   Phones take it at their next launch or
    foreground check; Settings › Updates shows it.
 5. Tell the coordinator's work items: `ghostex coordinator item delivered ota`
    (add `--coordinator <ref>` from a thread). It lists the items that waited on
@@ -137,7 +141,11 @@ not native: it rides in the update as WebAssembly, so a core-only change
 ships with `release:ota`.
 An update can't carry native code, so that change needs a full release
 (`release:actions`). The refusal lists the native files changed since the
-newest release tag. A runtime that was rolled back (`ota-publish.mjs
+newest release tag. Google Play has its own rule: its phones get the update only
+while `playRuntime` in `production.json` is this checkout's Play runtime.
+Otherwise the others still get theirs and the plan warns "Google Play phones get
+NO update": send a new Play version (step 8, "Google Play") or, if it is already
+there, commit its runtime. A runtime that was rolled back (`ota-publish.mjs
 rollback-to-embedded`) is still live: an OTA-only release replaces the rollback
 and says so.
 
@@ -589,13 +597,15 @@ while any other exit `0` means only that a job changed state.
   2026-12-17: "we shouldn't release all apk versions to play store, only when
   we have a change on the native side that needs new release on play store
   (since we do RN"). Play users get JavaScript changes over the air like every
-  other phone, so a new Play build is needed only when the Android runtime
+  other phone (since 2026-12-25, `tooling/release-mobile/ota-server/README.md`,
+  "The Google Play app"), so a new Play build is needed only when the Android runtime
   changed. The Play build is a separate workflow, "Release mobile Android to
   Google Play" (`release-mobile-android-play.yml`), which builds
   `ghostex-android-play.aab` without the self-updater. After every stable
-  release, compare the release's Android runtime
-  (`node apps/mobile/app/scripts/ota-runtime-version.js android` in the
-  released checkout) with `androidRuntime` in
+  release, compare the release's Play runtime
+  (`GHOSTEX_ANDROID_SELF_UPDATE=0 node apps/mobile/app/scripts/ota-runtime-version.js android`
+  in the released checkout; without the variable it prints the direct
+  download's, which is always different) with `playRuntime` in
   `tooling/release-mobile/play-store/production.json`, the last build on
   Play's production track:
   - **Same runtime**: skip Play and say so in the report in one line ("Play:
@@ -603,7 +613,11 @@ while any other exit `0` means only that a job changed state.
   - **Different runtime**: upload to production without asking:
     `gh workflow run release-mobile-android-play.yml --ref vX.Y.Z -f version=X.Y.Z -f track=production -f release_status=completed`,
     watch the run (its log ends "Committed: X.Y.Z is on the production track"),
-    then commit `production.json` with the new version and runtime. Google then
+    then commit the `production.json` its last step prints (also in the run's
+    summary). Until that is on main, Google Play phones get no updates. It has no
+    `liveVersion` yet: add it with the version once
+    `curl -s 'https://play.google.com/store/apps/details?id=io.ghostex&hl=en' | grep -oE '\[\[\["[0-9.]+"\]\]'`
+    prints it. Play phones offer a newer app only for `liveVersion`. Google then
     reviews it (Play Console > Publishing overview shows "Changes in review";
     managed publishing is off, so it goes live by itself once approved).
   Never send a stable release to the `internal` track only: until 17 Dec 2026

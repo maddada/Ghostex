@@ -40,7 +40,7 @@ pub const OPEN_SETTINGS_COMMAND: &str = "openAutopilotSettings";
 /// renderer handles it itself.
 pub const OPEN_SUPERVISOR_COMMAND: &str = "openAutopilotSupervisor";
 
-fn flag(state: &ChatState, key: &str) -> Option<bool> {
+pub(crate) fn flag(state: &ChatState, key: &str) -> Option<bool> {
     state
         .session
         .autopilot
@@ -157,25 +157,39 @@ pub fn toggle(state: &mut ChatState, request_id: u64) -> Vec<Effect> {
     let Some(on) = flag(state, "on") else {
         return Vec::new();
     };
+    if is_coordinator(state) {
+        save(state, true, !on, request_id)
+    } else {
+        let covered = flag(state, "covered").unwrap_or(false);
+        save(state, false, !covered, request_id)
+    }
+}
+
+/// Shows Autopilot `on` or off at once, `everywhere` or for this chat, and asks gxserver to save
+/// it.
+pub(crate) fn save(
+    state: &mut ChatState,
+    everywhere: bool,
+    on: bool,
+    request_id: u64,
+) -> Vec<Effect> {
     let previous = state.session.autopilot.clone();
     // The rest of the object (the card's line, what Autopilot did) stays until the next frame.
     let mut next = previous.clone().unwrap_or_else(|| json!({}));
-    let params = if is_coordinator(state) {
-        next["on"] = json!(!on);
-        state.session.autopilot = Some(next);
-        json!({ "op": "set", "patch": { "enabled": !on }, "limit": 0 })
+    let params = if everywhere {
+        next["on"] = json!(on);
+        json!({ "op": "set", "patch": { "enabled": on }, "limit": 0 })
     } else {
-        let covered = flag(state, "covered").unwrap_or(false);
-        next["covered"] = json!(!covered);
-        state.session.autopilot = Some(next);
+        next["covered"] = json!(on);
         json!({
             "op": "setSession",
             "projectId": state.identity.project_id,
             "sessionId": state.identity.session_id,
-            "on": !covered,
+            "on": on,
             "limit": 0,
         })
     };
+    state.session.autopilot = Some(next);
     state.extras.panels.autopilot_request = Some((request_id, previous));
     vec![Effect::SendRpc {
         request_id,

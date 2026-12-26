@@ -150,8 +150,11 @@ pub(crate) fn approve_plain(
     require_presence: bool,
 ) -> Result<(), String> {
     if require_presence {
-        ghostex_owner_keys::confirm_presence(&prompt_reason(transport, request))
-            .map_err(|error| error.to_string())?;
+        let mut reason = prompt_reason(transport, request);
+        if let Some(answer) = request.decided_label() {
+            reason.push_str(&format!(" ({answer})"));
+        }
+        ghostex_owner_keys::confirm_presence(&reason).map_err(|error| error.to_string())?;
     }
     let approve = || {
         in_security_flow(|| {
@@ -160,7 +163,11 @@ pub(crate) fn approve_plain(
                 "/api/approveApprovalRequest",
                 // This app words a server link's ask as one (CDXC:ServerLinks 2026-12-05 in
                 // server/src/remote_access/server_links.rs `link_approval`).
-                json!({ "id": request.id, "understands": [ghostex_gx_protocol::approval::UNDERSTANDS_SERVER_LINK] }),
+                json!({
+                    "id": request.id,
+                    "understands": [ghostex_gx_protocol::approval::UNDERSTANDS_SERVER_LINK],
+                    "choice": request.decided_choice,
+                }),
             )
         })
         .map(|_| ())
@@ -186,6 +193,7 @@ pub(crate) fn opens_door(action: &ghostex_gx_protocol::approval::SensitiveAction
             | SensitiveAction::PairingApproveDevice
             | SensitiveAction::PairingShowCode
             | SensitiveAction::AddApproverKey
+            | SensitiveAction::RaiseCloudLimit
     )
 }
 

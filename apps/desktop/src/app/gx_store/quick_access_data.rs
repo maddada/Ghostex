@@ -11,13 +11,16 @@
 use ghostex_gx_core::{
     ChangeSummary, HotkeyPlatformWire, MachineId, QuickAccessData, QuickAccessInboxItem,
     QuickAccessMachine, QuickAccessOpenTarget, QuickAccessRunState, QuickAccessStoreGroup,
-    SidebarViewModel, quick_access_store_groups,
+    SidebarViewModel, project_sidebar_icon_data_url, quick_access_store_groups,
 };
 use serde_json::Value;
 
 use crate::GhostexGpuiApp;
 use crate::app::helpers::gpui_visible_open_targets_from_current_settings;
 use crate::app::model::GpuiSidebarCommandRunState;
+use crate::app::window::quick_access::model::{
+    QuickAccessIcon, QuickAccessRow, QuickAccessSnapshot,
+};
 
 impl GhostexGpuiApp {
     /// The store as Quick Access reads it, at `now_ms`.
@@ -141,6 +144,10 @@ impl GhostexGpuiApp {
             } else {
                 HotkeyPlatformWire::Linux
             },
+            #[cfg(not(ghostex_web))]
+            dead_hotkeys: Default::default(),
+            #[cfg(ghostex_web)]
+            dead_hotkeys: crate::app::web_host::hotkeys::web_dead_hotkeys(),
             // The web build compiles this file too, and a page cannot update, restart or quit the app.
             app_lifecycle: cfg!(not(ghostex_web)),
             focused_session_is_native_chat: store
@@ -164,6 +171,76 @@ impl GhostexGpuiApp {
             built_in_browser_missing: false,
             machines: self.quick_access_machines(),
             inbox: self.quick_access_inbox(),
+        }
+    }
+
+    /// Gives the Projects tab's rows (`recentProjectsResult`) the icons chosen in Edit Project. The
+    /// message carries only the logo gxserver found in a project's folder.
+    pub(crate) fn gx_store_add_chosen_project_icons(&self, message: &mut Value) {
+        let machine = match message["machineId"].as_str() {
+            Some(id) => MachineId::Remote(id.to_string()),
+            None => MachineId::Local,
+        };
+        let Some(machine) = self.gx_store.core.presentation().machine(&machine) else {
+            return;
+        };
+        for project in message["recentProjects"]
+            .as_array_mut()
+            .into_iter()
+            .flatten()
+        {
+            // Another computer's row is `remote:<machine>:project:<id>`.
+            let Some(project_id) = project["projectId"]
+                .as_str()
+                .map(|id| id.rsplit(':').next().unwrap_or(id).to_string())
+            else {
+                continue;
+            };
+            if let Some(url) = project_sidebar_icon_data_url(machine, &project_id) {
+                project["iconDataUrl"] = Value::String(url);
+            }
+        }
+    }
+
+    /// The letter or icon chosen for a project when `picture` is the picture gxserver stored of it
+    /// (server/src/project_icon/chosen.rs `draw_into`), for a place that was handed only the
+    /// picture. That picture has a tile of its own, so on the glass it would be a square in a square.
+    pub(crate) fn gx_store_tile_of_picture(
+        &self,
+        picture: &str,
+    ) -> Option<ghostex_gx_protocol::ProjectIconTile> {
+        self.gx_store
+            .core
+            .presentation()
+            .machines()
+            .flat_map(|(_, machine)| machine.domain_projects())
+            .find_map(|(_, project)| {
+                let chosen = project.get("identityIcon")?;
+                if chosen["iconDataUrl"].as_str() != Some(picture) {
+                    return None;
+                }
+                let mut tile = ghostex_gx_protocol::ProjectIconTile::read(chosen)?;
+                tile.letter = Some(tile.letter_for(project["name"].as_str().unwrap_or_default()));
+                Some(tile)
+            })
+    }
+
+    /// Draws a chosen letter or icon on the glass itself, where a row has the stored picture of it.
+    pub(crate) fn gx_store_draw_chosen_tiles(&self, snapshot: &mut QuickAccessSnapshot) {
+        for row in snapshot.groups.iter_mut().flat_map(|group| &mut group.rows) {
+            let (QuickAccessRow::Project { icon, .. }
+            | QuickAccessRow::Prompt {
+                project_icon: icon, ..
+            }) = row
+            else {
+                continue;
+            };
+            let QuickAccessIcon::Image { url } = icon else {
+                continue;
+            };
+            if let Some(tile) = self.gx_store_tile_of_picture(url) {
+                *icon = QuickAccessIcon::Tile { tile };
+            }
         }
     }
 

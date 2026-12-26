@@ -73,7 +73,7 @@ const RUNNERS: &[&str] = &[
 /// (`FOO=1 npx -y @scope/amp --x` → `amp`, `node /usr/lib/amp/cli.js` → `cli.js`,
 /// `python3 -u ./agent.py` → `agent.py`). `None` for a runner alone (a shell at its prompt).
 #[cfg(unix)]
-fn command_program(command: &str) -> Option<String> {
+pub(crate) fn command_program(command: &str) -> Option<String> {
     let mut after_runner = false;
     for word in command.split_whitespace() {
         let bare = word.trim_matches(|ch| ch == '\'' || ch == '"');

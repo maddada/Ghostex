@@ -1,6 +1,7 @@
 //! Move to Project: `/api/moveSessionToProject { projectId, sessionId, targetProjectId, stopWorking?, undo? }`
 //! takes a chat into another of the user's projects on this computer, as the same chat, and
-//! `/api/checkProjectMove` with the same ids answers what the apps ask before it (`question`).
+//! `/api/checkProjectMove` with the same ids answers what the apps ask before it (`question`). With
+//! `afterTurn: true`, and then `then?`, it goes once its agent is done (after_turn.rs).
 //!
 //! CDXC:Projects 2026-12-25 DECISION:
 //! User (Q2817): "Make it harder to do by accident": every move asks once and offers Undo. The question is made here (gx-chat-core `MoveQuestion`), so every app and the phone ask the same one, about a working agent when there is one. `undo` takes the chat back where it came from, its folder too, also into No project, which takes no chat any other way.
@@ -15,9 +16,11 @@ use axum::http::StatusCode;
 use ghostex_gx_chat_core::extras::chat_move::MoveQuestion;
 use serde_json::{json, Map, Value};
 
+use super::after_turn;
 use super::upgrade::{rekey_rows, session_id_taken};
 use crate::domain::{read_domain_rpc_params, DomainRepository, DomainStateError};
 use crate::protocol::rpc_success;
+use crate::security::Principal;
 use crate::server::{domain_error_response, internal_rpc, routed_json, AppState, RoutedResponse};
 use crate::storage::open_gxserver_database;
 
@@ -28,6 +31,7 @@ pub(crate) const MOVED_FROM_NO_PROJECT_KEY: &str = "movedFromNoProject";
 
 pub(crate) async fn handle_move_session_to_project(
     state: Arc<AppState>,
+    caller: &Principal,
     endpoint_path: String,
     request_id: String,
     body: &Value,
@@ -36,7 +40,14 @@ pub(crate) async fn handle_move_session_to_project(
         Ok(params) => params,
         Err(error) => return domain_error_response(endpoint_path, request_id, error),
     };
-    match move_session(&state, params).await {
+    if let Some(message) = after_turn::refusal(caller, &params) {
+        let error = DomainStateError {
+            code: "forbidden",
+            message: message.to_string(),
+        };
+        return domain_error_response(endpoint_path, request_id, error);
+    }
+    match move_session(&state, params, caller.is_users_own_caller()).await {
         Ok(result) => routed_json(
             Some(endpoint_path),
             StatusCode::OK,
@@ -266,10 +277,26 @@ async fn lifecycle(
 async fn move_session(
     state: &Arc<AppState>,
     params: Map<String, Value>,
+    users_own: bool,
 ) -> Result<Value, DomainStateError> {
     // A client that asks its person first says what they answered. One from before that sends
     // nothing, and the move stops the agent as it always did.
     let ask_first = params.get("stopWorking").and_then(Value::as_bool) == Some(false);
+    if params.get("afterTurn").and_then(Value::as_bool) == Some(true) {
+        let worker = state.clone();
+        return tokio::task::spawn_blocking(move || {
+            // Everything that could keep the chat here is said now, while its agent can still tell.
+            let plan = plan(&worker, &params)?;
+            let target = text(&plan.target, "projectId");
+            let then = params.get("then").and_then(Value::as_str);
+            if !users_own {
+                after_turn::may_take_itself(&plan.project, &plan.session)?;
+            }
+            after_turn::goes_after_turn(&worker, &plan.session, &target, then)
+        })
+        .await
+        .map_err(internal)?;
+    }
     let worker = state.clone();
     let plan = tokio::task::spawn_blocking(move || plan(&worker, &params))
         .await
@@ -307,6 +334,7 @@ async fn move_session(
             return Err(error);
         }
     };
+    after_turn::has_moved(&old_project, &old_session);
     let (project_id, session_id) = (text(&moved, "projectId"), text(&moved, "sessionId"));
     if running {
         // It was running when it moved: it carries on in the new folder.
@@ -406,6 +434,7 @@ fn move_in_place(state: &AppState, plan: &Plan) -> Result<(Value, bool), DomainS
                 runtime = crate::joined_chat::switch::with_runtime(runtime, placed.runtime.clone());
             }
             runtime.insert(MOVED_FROM_NO_PROJECT_KEY.to_string(), moved_from.clone());
+            runtime.remove(after_turn::GOES_TO_KEY);
             if index > 0 {
                 runtime.insert(
                     crate::side_chats::PARENT_KEY.to_string(),
@@ -431,9 +460,12 @@ fn move_in_place(state: &AppState, plan: &Plan) -> Result<(Value, bool), DomainS
         for id in [&plan.project_id, &target_id] {
             crate::server::queue_project_change(events, &repository, id)?;
         }
-        for (old, new) in &moves {
-            crate::server::queue_session_change(events, &repository, &plan.project_id, old)?;
+        // The new row first: an app that shows this chat looks for it as soon as the old row goes.
+        for (_, new) in &moves {
             crate::server::queue_session_change(events, &repository, &target_id, new)?;
+        }
+        for (old, _) in &moves {
+            crate::server::queue_session_change(events, &repository, &plan.project_id, old)?;
         }
         let moved = repository
             .get_session(&target_id, &new_session_id)?

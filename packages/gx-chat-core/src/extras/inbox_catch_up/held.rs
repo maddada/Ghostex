@@ -203,6 +203,7 @@ pub(super) fn hold(
             params: Box::new(json!({
                 "op": "hold",
                 "holdId": id,
+                "item": item,
                 "forMs": UNDO_MS + COPY_GRACE_MS,
                 "method": method.as_str(),
                 "body": body,
@@ -239,7 +240,11 @@ pub(super) fn hold(
 }
 
 /// Runs `action` the way it runs from the Inbox, past [`super::intercept`].
-fn run_now(state: &mut ChatState, action: &UserAction, context: &ChatContext) -> Vec<Effect> {
+pub(crate) fn run_now(
+    state: &mut ChatState,
+    action: &UserAction,
+    context: &ChatContext,
+) -> Vec<Effect> {
     state.extras.panels.inbox_catch_up.sending = true;
     let effects = crate::dispatch::actions::dispatch(state, action, context);
     state.extras.panels.inbox_catch_up.sending = false;

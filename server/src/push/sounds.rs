@@ -65,6 +65,7 @@ impl AlertKind {
             | AlertKind::ThreadReport
             | AlertKind::OutOfMemory
             | AlertKind::UsageLow
+            | AlertKind::SignInEnds
             | AlertKind::LowDisk
             | AlertKind::ComputerLoad => false,
         }

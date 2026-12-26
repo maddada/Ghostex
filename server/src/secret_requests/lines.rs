@@ -1,5 +1,5 @@
 //! The line a finished secret request leaves in the chat ("Secret saved: SSH password"): what the
-//! chat keeps once the card above the chat box is gone.
+//! chat keeps once the card is gone.
 //!
 //! CDXC:Secrets 2026-12-22 DECISION:
 //! User: "after i answer or reject call for secret please don't show it as card above the chat box instead show it as line in the chat transcript itself like the one we show for when we change model for example but fitting design/icon". The moment a request ends (saved, declined, withdrawn by its agent, expired, or answered with an earlier save) gxserver records one line for each chat that showed its card, and for a reused answer, which showed none, in the chat that asked. Sent as `secretLines` with every chat frame and read result; the chat core places and words them. A table, not memory, so the line is there after a gxserver restart, a sleep and on every client.
