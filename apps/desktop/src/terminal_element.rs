@@ -942,7 +942,12 @@ impl TerminalView {
     /// Whether the app currently shows this terminal in a slot; hidden terminals stop redrawing the window on output.
     /// Returns whether that changed, so the caller can ask for the prepaint that acts on it.
     pub fn set_displayed(&mut self, displayed: bool) -> bool {
-        std::mem::replace(&mut self.displayed, displayed) != displayed
+        let changed = std::mem::replace(&mut self.displayed, displayed) != displayed;
+        if changed && displayed {
+            // A terminal hidden while focused never saw that focus go, so coming back counts here.
+            self.cursor_blink_active_at = web_time::Instant::now();
+        }
+        changed
     }
 
     /// Resize the cell grid outside a layout pass, keeping the cell pixel

@@ -193,8 +193,8 @@ impl GhostexGpuiApp {
                     break scan;
                 }
                 cx.background_executor().timer(RETRY_AFTER).await;
-                if this.upgrade().is_none() {
-                    // Another window may ask instead.
+                // Another window may ask instead, or the card is done for good.
+                if this.upgrade().is_none() || with_state(|state| is_done(state)) {
                     with_state(|state| state.asking = false);
                     return;
                 }
