@@ -83,22 +83,14 @@ pub fn refusal(state: &mut ChatState) -> Option<String> {
     let tray = &mut state.menus.draft_worktree;
     let Some(answer) = tray.answer.as_ref().filter(|_| draft) else {
         if draft && !tray.unsupported {
-            return Some(
-                "Couldn't read this project's branches, so the chat didn't start. Send again to retry."
-                    .to_string(),
-            );
+            return Some("Couldn't read this project's branches. Send again to retry.".to_string());
         }
         tray.mode = None;
-        return Some(
-            "This chat can't start in a worktree. Send again to start in the project's folder."
-                .to_string(),
-        );
+        return Some("No worktree for this chat. Send again to start in the folder.".to_string());
     };
     let available = answer.get("available").and_then(Value::as_bool) == Some(true);
     let reason = match asked.as_str() {
-        MODE_NEW if !available => {
-            "This project has no Git repository to make a worktree from. Send again to start in its folder."
-        }
+        MODE_NEW if !available => "No Git here, so no worktree. Send again to start in the folder.",
         MODE_EXISTING => {
             let listed = worktrees(answer);
             let gone = tray.worktree_key.as_deref().is_some_and(|key| {
@@ -109,10 +101,10 @@ pub fn refusal(state: &mut ChatState) -> Option<String> {
             if !gone && !listed.is_empty() {
                 return None;
             }
-            "That worktree isn't in this project any more. Pick where the chat runs, then send again."
+            "That worktree is gone. Pick where the chat runs, then send again."
         }
         MODE_CLOUD_BOX if !crate::menus::cloud_box::offered(answer) => {
-            "Cloud Box isn't available for this project. Pick where the chat runs, then send again."
+            "No Cloud Box here. Pick where the chat runs, then send again."
         }
         _ => return None,
     };
