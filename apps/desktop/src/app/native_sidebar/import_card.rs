@@ -27,6 +27,10 @@ const NEW_USER_CHATS: usize = 3;
 /// How long the card trusts its last count before asking again.
 const SCAN_FRESH: std::time::Duration = std::time::Duration::from_secs(60);
 
+/// How long a failed ask (gxserver still starting) waits before the next one.
+#[cfg(not(ghostex_web))]
+const RETRY_AFTER: std::time::Duration = std::time::Duration::from_secs(15);
+
 #[derive(Default)]
 struct CardState {
     /// gxserver's count with the import screen's defaults (`scanImportableChats`).
@@ -35,8 +39,6 @@ struct CardState {
     /// `ghostex import-chats`, or Read chats from outside Ghostex turned on, reaches the card.
     scanned_at: Option<std::time::Instant>,
     asking: bool,
-    /// When the last ask failed (gxserver still starting), so the next one waits a little.
-    failed_at: Option<std::time::Instant>,
     /// Dismiss, or an import from the window: never again.
     done: Option<bool>,
 }
@@ -157,13 +159,10 @@ impl GhostexGpuiApp {
             if is_done(state) {
                 return None;
             }
-            let waited = state
-                .failed_at
-                .is_none_or(|failed| failed.elapsed() > std::time::Duration::from_secs(15));
             let stale = state
                 .scanned_at
                 .is_none_or(|scanned| scanned.elapsed() > SCAN_FRESH);
-            if stale && !state.asking && waited {
+            if stale && !state.asking {
                 state.asking = true;
                 self.ask_for_import_card(cx);
             }
@@ -186,23 +185,27 @@ impl GhostexGpuiApp {
         // "5 chats" on the card where the window then listed 4.
         let params = serde_json::json!({});
         cx.spawn(async move |this, cx| {
-            let result =
-                crate::app::gx_store::gx_rpc(None, "/api/scanImportableChats", params).await;
+            // A failed ask is asked again from here: a still window draws nothing that would.
+            let scan = loop {
+                let asked =
+                    crate::app::gx_store::gx_rpc(None, "/api/scanImportableChats", params.clone());
+                if let Ok(scan) = asked.await {
+                    break scan;
+                }
+                cx.background_executor().timer(RETRY_AFTER).await;
+                if this.upgrade().is_none() {
+                    // Another window may ask instead.
+                    with_state(|state| state.asking = false);
+                    return;
+                }
+            };
             // The same count as before redraws nothing.
             let changed = with_state(|state| {
                 state.asking = false;
-                match result {
-                    Ok(scan) => {
-                        let changed = state.scan.as_ref() != Some(&scan);
-                        state.scan = Some(scan);
-                        state.scanned_at = Some(std::time::Instant::now());
-                        changed
-                    }
-                    Err(_) => {
-                        state.failed_at = Some(std::time::Instant::now());
-                        false
-                    }
-                }
+                let changed = state.scan.as_ref() != Some(&scan);
+                state.scan = Some(scan);
+                state.scanned_at = Some(std::time::Instant::now());
+                changed
             });
             if changed {
                 let _ = this.update(cx, |_, cx| cx.notify());

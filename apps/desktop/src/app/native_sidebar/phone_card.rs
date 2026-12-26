@@ -58,6 +58,10 @@ const AWAY_CARD_LIMIT: u32 = 2;
 /// How long the card trusts its last `/api/pairedDevices` answer.
 const PAIRED_FRESH: std::time::Duration = std::time::Duration::from_secs(60);
 
+/// How long a failed ask (gxserver still starting) waits before the next one.
+#[cfg(not(ghostex_web))]
+const RETRY_AFTER: std::time::Duration = std::time::Duration::from_secs(15);
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 struct PhoneCardAnswers {
@@ -294,13 +298,23 @@ impl GhostexGpuiApp {
     #[cfg(not(ghostex_web))]
     fn ask_paired_devices(&self, cx: &mut gpui::Context<Self>) {
         cx.spawn(async move |this, cx| {
-            let result =
-                crate::app::gx_store::gx_rpc(None, "/api/pairedDevices", serde_json::json!({}))
-                    .await;
+            // A failed ask is asked again from here: a still window draws nothing that would.
+            let paired = loop {
+                let asked =
+                    crate::app::gx_store::gx_rpc(None, "/api/pairedDevices", serde_json::json!({}));
+                if let Ok(paired) = asked.await {
+                    break paired;
+                }
+                cx.background_executor().timer(RETRY_AFTER).await;
+                if this.upgrade().is_none() {
+                    // Another window may ask instead.
+                    with_state(|state| state.asking = false);
+                    return;
+                }
+            };
             // The same answer as before redraws nothing.
             let changed = with_state(|state| {
                 state.asking = false;
-                let Ok(paired) = result else { return false };
                 let changed = state.paired.as_ref() != Some(&paired);
                 state.paired = Some(paired);
                 changed
