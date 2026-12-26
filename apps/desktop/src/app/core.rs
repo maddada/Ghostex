@@ -893,6 +893,8 @@ pub struct GhostexGpuiApp {
     pub(crate) browser_tab_scroll_handles: HashMap<BrowserPaneId, ScrollHandle>,
     /// The view panel has exactly one tab strip, so it needs one handle rather than a map.
     pub(crate) view_tab_scroll_handle: ScrollHandle,
+    /// How wide the tabs of each strip are.
+    pub(crate) tab_strips: crate::app::helpers::TabStrips,
     /// The Code view's window tab row (`render/code_window_tabs.rs`).
     pub(crate) code_window_tab_scroll_handle: ScrollHandle,
     /// The Browser's page row, and the project, page and place it last scrolled to, so it scrolls

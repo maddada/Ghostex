@@ -66,6 +66,8 @@ see MAX_SESSION_CHAT_TOOL_PAYLOAD_CHARS.
 */
 pub(crate) const MAX_SESSION_CHAT_TRANSCRIPT_RECORD_BYTES: usize = 16 * 1024 * 1024;
 pub(crate) const TAIL_CHUNK_BYTES: usize = 64 * 1024;
+/// The first piece read from the end; each next one is twice as large, up to [`TAIL_CHUNK_BYTES`].
+pub(crate) const FIRST_TAIL_CHUNK_BYTES: usize = 8 * 1024;
 const APPEND_BATCH_MESSAGE_LIMIT: usize = 40;
 const BOUNDARY_FINGERPRINT_BYTES: u64 = 64;
 pub(crate) const RECONCILIATION_INTERVAL: Duration = Duration::from_millis(1_000);
