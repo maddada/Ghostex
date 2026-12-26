@@ -641,6 +641,7 @@ pub async fn run_gxserver_foreground(
     // New coordinators whose first message waits for Start (session_chat_first_message.rs).
     crate::session_chat_first_message::resume_all(&state);
     crate::collab_shim::migrate_at_start(&paths);
+    crate::accounts::long_token::start(state.clone());
     crate::accounts::recovery::start(state.clone());
     crate::accounts::reset_watch::start(state.clone());
     crate::accounts::usage_warning::start(state.clone());

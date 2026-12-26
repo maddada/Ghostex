@@ -9,7 +9,7 @@ use sha2::{Digest, Sha256};
 // CDXC:Accounts 2026-12-13 DECISION: Pausing an account takes it out of the sidebar
 // immediately. Invalidate every connected client's meters, including when a phone
 // made the change. Only the computer's usual titlebar read supplies account data.
-fn meters_changed(state: &AppState) {
+pub(super) fn meters_changed(state: &AppState) {
     state.event_hub.broadcast(json!({
         "type": "accountMetersChanged",
         "protocolVersion": crate::constants::GXSERVER_PROTOCOL_VERSION,
@@ -34,10 +34,14 @@ fn provider_param(params: &Map<String, Value>) -> Result<Provider, DomainStateEr
 /// A saved account no login on this computer answers to any more.
 
 pub(crate) fn account_id(account: &DiscoveredAccount) -> String {
+    id_of(account.provider, &account.identity)
+}
+/// The account id of a login's identity: the same on every computer it is signed in on.
+pub(super) fn id_of(provider: Provider, identity: &str) -> String {
     format!(
         "{}-{}",
-        account.provider.id(),
-        hex::encode(Sha256::digest(account.identity.as_bytes()))
+        provider.id(),
+        hex::encode(Sha256::digest(identity.as_bytes()))
     )
 }
 /// A login added to the saved accounts for the first time, with the settings a new account starts with.
@@ -100,6 +104,9 @@ pub(super) fn dispatch_checked(
     }
     if operation.starts_with("helper") {
         return super::helper_tools::dispatch(state, params);
+    }
+    if operation.starts_with(super::long_token::OPERATION_PREFIX) {
+        return super::long_token::dispatch(state, params);
     }
     if operation == "redeemReset" {
         return super::reset_claim::redeem(state, params);
@@ -1628,6 +1635,7 @@ mod tests {
             usage_stale: false,
             plan: None,
             login_ends_at: None,
+            long_token: false,
         };
         let saved = new_saved_account(&found);
         assert_eq!(saved.id, account_id(&found));

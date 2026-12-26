@@ -638,6 +638,7 @@ fn made_up_accounts(used: f64, now: DateTime<Utc>) -> (Registry, Snapshot, Strin
             usage_stale: false,
             plan: None,
             login_ends_at: None,
+            long_token: false,
         };
         let mut saved = json!({
             "id": endpoint::account_id(&found),
