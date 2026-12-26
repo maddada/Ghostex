@@ -3770,6 +3770,9 @@ impl EntityInputHandler for TerminalView {
             window.invalidate_character_coordinates();
             return;
         }
+        // Composing is typing too, before any of it reaches `after_send_input`.
+        self.cursor_blink_visible = true;
+        self.cursor_blink_active_at = web_time::Instant::now();
         if new_text.is_empty() {
             self.marked_text = None;
             self.marked_selection_utf16 = None;

@@ -320,6 +320,8 @@ impl GhostexGpuiApp {
                     |paired: &Value| pick_card(paired, answers.as_ref()?, state.away_pending);
                 let changed = state.paired.as_ref().and_then(card) != card(&paired);
                 state.paired = Some(paired);
+                // The answer may have taken several asks.
+                state.asked_at = Some(std::time::Instant::now());
                 changed
             });
             if changed {
