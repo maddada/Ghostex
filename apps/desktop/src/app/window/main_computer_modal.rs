@@ -32,6 +32,8 @@ pub(crate) struct MainComputerRow {
     pub(crate) server: String,
     pub(crate) name: String,
     pub(crate) line: String,
+    /// The code its own card shows, to compare before Approve there.
+    pub(crate) code: Option<String>,
     /// It can be the main one: one that stays out can't.
     pub(crate) can_be_main: bool,
     /// Whether it starts ticked; none for one that is in already or stays out.
@@ -278,6 +280,11 @@ impl GpuiMainComputerModalWindow {
                             .child(crate::app::screenshot_mode::masked_string(row.line.clone())),
                     ),
             )
+            .children(row.code.as_deref().map(|code| {
+                div()
+                    .flex_none()
+                    .child(own_ask_boxes(&p, code, CodeSize::Small))
+            }))
             .when(suggested && self.comes(row), |v| {
                 v.child(
                     div()

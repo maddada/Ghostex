@@ -1988,6 +1988,7 @@
  "Powershell": "Powershell",
  "Press Allow, so the microphone button can hear you.": "Mikrofon düğmesinin sizi duyabilmesi için İzin ver'e basın.",
  "Press Approve on {name}. PIN: {pin}": "{name} üzerinde Onayla’ya basın. PIN: {pin}",
+ "Press Approve on {name} if it shows this PIN.": "{name} bu PIN’i gösteriyorsa orada Onayla’ya basın.",
  "Press Enter. It answers in its chat and can take you to the right part of the docs.": "Enter'a basın. Kendi sohbetinde yanıtlar ve sizi belgelerin doğru bölümüne götürebilir.",
  "Press it again when you're done.": "Bitirdiğinizde tekrar basın.",
  "Press the microphone in any chat, and talk.": "Herhangi bir sohbette mikrofona basın ve konuşun.",
@@ -9255,5 +9256,8 @@
  "{name} (remove it there too)": "{name} (orada da kaldırın)",
  "{phone} can use {computer} now": "{phone} artık {computer} bilgisayarını kullanabilir",
  "You approved it for all your computers": "Tüm bilgisayarlarınız için onayladınız",
- "Remove it in Settings › Devices if you don't want that.": "Bunu istemiyorsanız Ayarlar › Cihazlar bölümünden kaldırın."
+ "Remove it in Settings › Devices if you don't want that.": "Bunu istemiyorsanız Ayarlar › Cihazlar bölümünden kaldırın.",
+ "One of the two has an older Ghostex, so both show words. Update it to get a PIN instead.": "İkisinden birinde eski bir Ghostex var, bu yüzden ikisi de kelime gösteriyor. PIN görmek için onu güncelleyin.",
+ "{name} has an older Ghostex, so both show words. Update Ghostex there to get a PIN instead.": "{name} eski bir Ghostex kullanıyor, bu yüzden ikisi de kelime gösteriyor. PIN görmek için oradaki Ghostex’i güncelleyin.",
+ "PIN hidden in Broadcast mode": "PIN, Broadcast modunda gizli"
 }
