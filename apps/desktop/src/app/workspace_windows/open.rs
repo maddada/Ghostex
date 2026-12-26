@@ -293,6 +293,7 @@ pub(crate) fn open_workspace_window(
                 });
                 crate::app::first_use::keep_after_first_frame();
                 crate::app::native_docs::code_grammars::install(cx);
+                crate::app::drawings::install(cx);
             }
             view_for_cef.update(cx, |app, cx| {
                 if reopen_popups {

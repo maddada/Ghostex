@@ -975,6 +975,25 @@ stage_common_code_grammars() {
 	write_cache_stamp "$stamp" "$platform:$version"
 }
 
+# What draws Mermaid diagrams and maths formulas, the same way (Web/diagrams-maths).
+stage_diagrams_maths() {
+	local dest="$WEB_DIR/diagrams-maths" platform version stamp
+	platform="$(first_use_platform)"
+	if node "$REPO_ROOT/tooling/first-use-parts/parts.mjs" left-out diagrams-maths "$platform"; then
+		rm -rf "$dest"
+		return 0
+	fi
+	version="$(node "$REPO_ROOT/tooling/first-use-parts/parts.mjs" version diagrams-maths)"
+	stamp="$(bundle_stamp_key diagrams-maths)"
+	if cache_matches "$stamp" "$platform:$version" "$dest/libghostex_diagrams_maths.dylib"; then
+		return 0
+	fi
+	rm -rf "$dest"
+	mkdir -p "$dest"
+	"$REPO_ROOT/tooling/first-use-parts/recipes/diagrams-maths.sh" "$platform" "$dest" local >&2
+	write_cache_stamp "$stamp" "$platform:$version"
+}
+
 first_use_platform() {
 	if [[ "$GHOSTEX_MACOS_ARCH" == "x86_64" ]]; then echo darwin-x64; else echo darwin-arm64; fi
 }
@@ -1603,6 +1622,7 @@ else
 	stage_local_code_grammars
 fi
 stage_common_code_grammars
+stage_diagrams_maths
 
 # CDXC:Onboarding 2026-11-11 DECISION: User, on the first-run page (step 4), picked "On by default, never ask": SUEnableAutomaticChecks makes Sparkle check for updates on its own from the first launch, so it never asks "Check for updates automatically?" on the second one (tooling/release-gpui/macos.sh checks the key is there).
 # Write to a temp plist and install only when content differs so unchanged plists keep their

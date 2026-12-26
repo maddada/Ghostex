@@ -614,6 +614,23 @@ if ($env:GHOSTEX_LOCAL_CODE_GRAMMARS -ne "0") {
         Remove-Item Env:GHOSTEX_CODE_GRAMMARS_COMMON_LIBRARY
     }
 }
+# What draws Mermaid diagrams and maths formulas, the same way.
+& node (Join-Path $RepoRoot "tooling/first-use-parts/parts.mjs") left-out diagrams-maths "windows-$ReleaseArch"
+if ($LASTEXITCODE -ne 0) {
+    $DiagramsMathsTarget = Join-Path $RepoRoot "build/diagrams-maths-target"
+    Push-Location (Join-Path $RepoRoot "tooling/diagrams-maths")
+    try {
+        cargo build --release --locked --lib --target-dir $DiagramsMathsTarget
+        if ($LASTEXITCODE -ne 0) { throw "The diagrams and maths library build failed" }
+    }
+    finally { Pop-Location }
+    $DiagramsMathsDir = Join-Path $AppDir "resources/diagrams-maths"
+    New-Item -ItemType Directory -Force -Path $DiagramsMathsDir | Out-Null
+    $env:GHOSTEX_DIAGRAMS_MATHS_LIBRARY = (Join-Path $DiagramsMathsTarget "release/ghostex_diagrams_maths.dll").Replace('\', '/')
+    & $GitBash (Join-Path $RepoRoot "tooling/first-use-parts/recipes/diagrams-maths.sh") "windows-$ReleaseArch" $DiagramsMathsDir.Replace('\', '/') local | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "Could not stage the diagrams and maths library" }
+    Remove-Item Env:GHOSTEX_DIAGRAMS_MATHS_LIBRARY
+}
 # A local build carries its own copy of every language file in resources/languages/<code>/strings.json,
 # since it has no sealed record to download one from (CDXC:Languages 2026-12-03 in
 # apps/desktop/scripts/build-macos-app.sh). GHOSTEX_LOCAL_LANGUAGE_FILES=0 leaves it out.

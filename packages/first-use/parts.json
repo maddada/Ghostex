@@ -29,6 +29,16 @@
       }
     },
     {
+      "name": "diagrams-maths",
+      "title": "diagrams and maths",
+      "contract": "1",
+      "holds": {
+        "darwin": "libghostex_diagrams_maths.dylib",
+        "linux": "libghostex_diagrams_maths.so",
+        "windows": "ghostex_diagrams_maths.dll"
+      }
+    },
+    {
       "name": "prompt-editor",
       "title": "the prompt editor",
       "contract": "1",

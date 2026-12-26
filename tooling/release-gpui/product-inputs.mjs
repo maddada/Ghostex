@@ -206,6 +206,8 @@ const FIRST_USE_PART_PATHSPECS = Object.freeze([
   { pathspec: 'tooling/code-grammars-common/**' },
   { pathspec: ':(exclude)tooling/code-grammars-common/target' },
   { pathspec: 'tooling/code-grammars/src/check.rs' },
+  { pathspec: 'tooling/diagrams-maths/**' },
+  { pathspec: ':(exclude)tooling/diagrams-maths/target' },
 ]);
 
 /* The Ctrl+G editor's part, on macOS and Windows. Its page also takes files DESKTOP_APP_PATHSPECS lists. */

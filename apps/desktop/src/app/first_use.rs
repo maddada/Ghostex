@@ -23,8 +23,11 @@ pub(crate) const PROMPT_EDITOR: &str = "prompt-editor";
 /// The notification sounds nobody has picked (helpers/os_cli/native_event_queue.rs).
 pub(crate) const SOUNDS: &str = "sounds";
 
+/// What draws Mermaid diagrams and maths formulas (drawings.rs).
+pub(crate) const DIAGRAMS_MATHS: &str = "diagrams-maths";
+
 /// Every part the desktop uses.
-const USED: &[&str] = &[COMMON_GRAMMARS, PROMPT_EDITOR, SOUNDS];
+const USED: &[&str] = &[COMMON_GRAMMARS, PROMPT_EDITOR, SOUNDS, DIAGRAMS_MATHS];
 
 /// How long someone waits for a part before the window says it is downloading.
 const NOTICE_AFTER: Duration = Duration::from_millis(700);
@@ -111,6 +114,12 @@ impl Host for Desktop {
                 };
                 Failure::new(reason, error)
             })
+    }
+
+    fn changed(&self, part: &'static Part) {
+        if part.name == DIAGRAMS_MATHS {
+            crate::app::drawings::changed();
+        }
     }
 
     fn log(&self, part: &'static Part, line: &str) {

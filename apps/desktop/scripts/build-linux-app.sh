@@ -306,6 +306,13 @@ if [[ "${GHOSTEX_LOCAL_CODE_GRAMMARS:-1}" == "1" ]] &&
 	"$REPO_ROOT/tooling/first-use-parts/recipes/code-grammars-common.sh" "linux-$CEF_COMPONENT_ARCH" \
 		"$APP_DIR/resources/code-grammars-common" local >&2
 fi
+# What draws Mermaid diagrams and maths formulas, the same way.
+rm -rf "$APP_DIR/resources/diagrams-maths"
+if ! node "$REPO_ROOT/tooling/first-use-parts/parts.mjs" left-out diagrams-maths "linux-$CEF_COMPONENT_ARCH"; then
+	mkdir -p "$APP_DIR/resources/diagrams-maths"
+	"$REPO_ROOT/tooling/first-use-parts/recipes/diagrams-maths.sh" "linux-$CEF_COMPONENT_ARCH" \
+		"$APP_DIR/resources/diagrams-maths" local >&2
+fi
 # The licence notices of the bundled third-party parts (the theme preset palettes among them).
 cp "$REPO_ROOT/THIRD_PARTY_NOTICES.md" "$APP_DIR/resources/"
 

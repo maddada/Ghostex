@@ -508,6 +508,7 @@ validate_assembled_app() {
 		"screen-helper=$resources/Web/gxserver/GhostexScreen.app" \
 		"video-converter=$resources/Web/gxserver/bin/ghostex-video-convert" \
 		"code-grammars-common=$resources/Web/code-grammars-common/libghostex_code_grammars_common.dylib" \
+		"diagrams-maths=$resources/Web/diagrams-maths/libghostex_diagrams_maths.dylib" \
 		"prompt-editor=$resources/GhostexEditor.app" \
 		"sounds=$resources/sidebar/sounds/glass.mp3"
 }

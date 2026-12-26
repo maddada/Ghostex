@@ -17,7 +17,7 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, Window, div, img, point, px, svg,
 };
 
-use super::blocks::{mermaid_svg, rasterize_svg_scaled, svg_natural_size};
+use super::blocks::{rasterize_svg_scaled, svg_natural_size};
 use crate::app::window::native_modal_kit::{
     ModalPalette, ModalSegmentedItem, modal_segmented_control,
 };
@@ -36,6 +36,8 @@ const TOOLBAR_HEIGHT: f32 = 6.0 + 26.0 + 6.0 + 1.0;
 /// `margin: 0.65rem 0`.
 const CARD_MARGIN: f32 = 10.4;
 const SOURCE_LINE: f32 = 19.2;
+const STATUS_GAP: f32 = 6.0;
+const TRY_AGAIN_HEIGHT: f32 = 26.0;
 const COPIED_FOR: Duration = Duration::from_millis(1200);
 const MAX_RASTER_SIDE: f32 = 8192.0;
 const MAX_RASTER_PIXELS: f32 = 32_000_000.0;
@@ -103,7 +105,7 @@ impl DocsMermaidWidget {
         cx.spawn(async move |this, cx| {
             let result = background
                 .spawn(async move {
-                    let svg = mermaid_svg(&text, light)?;
+                    let svg = crate::app::drawings::diagram(&text, light).await?;
                     let (width, height) = svg_natural_size(&svg)
                         .ok_or_else(|| "The diagram image could not be displayed.".to_string())?;
                     Ok::<_, String>((svg, width, height))
@@ -141,6 +143,7 @@ impl DocsMermaidWidget {
                 zoom: 1.0,
                 ratio: None,
                 failed: false,
+                try_again: false,
                 source_lines: 1,
             })),
         }
@@ -160,6 +163,7 @@ impl DocsMermaidWidget {
                 _ => None,
             },
             failed: matches!(self.diagram, Diagram::Failed(_)),
+            try_again: self.offers_try_again(),
             source_lines: self.source.lines().count(),
         }
     }
@@ -374,13 +378,47 @@ impl DocsMermaidWidget {
             .into_any_element()
     }
 
+    fn offers_try_again(&self) -> bool {
+        matches!(self.diagram, Diagram::Rendering) && crate::app::drawings::failed()
+    }
+
+    fn try_again_button(&self, cx: &mut Context<Self>) -> AnyElement {
+        let colors = self.colors;
+        // In a row, so the button is as wide as its words.
+        div()
+            .flex()
+            .px(px(VIEWPORT_PADDING))
+            .mt(px(STATUS_GAP - VIEWPORT_PADDING))
+            .child(
+                div()
+                    .id("docs-mermaid-try-again")
+                    .h(px(TRY_AGAIN_HEIGHT))
+                    .px(px(10.0))
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .rounded(px(6.0))
+                    .border_1()
+                    .border_color(colors.border)
+                    .cursor_pointer()
+                    .hover(move |this| this.bg(colors.hover))
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(cx.listener(|_, _: &ClickEvent, _, cx| {
+                        crate::app::drawings::again();
+                        cx.notify();
+                    }))
+                    .child("Try again"),
+            )
+            .into_any_element()
+    }
+
     fn status(&self, lines: Vec<(String, bool)>) -> AnyElement {
         let colors = self.colors;
         div()
             .p(px(VIEWPORT_PADDING))
             .flex()
             .flex_col()
-            .gap(px(6.0))
+            .gap(px(STATUS_GAP))
             .children(lines.into_iter().map(|(text, strong)| {
                 div()
                     .text_color(if strong { colors.text } else { colors.muted })
@@ -445,7 +483,21 @@ impl Render for DocsMermaidWidget {
                     (Diagram::Ready { .. }, _, _) => {
                         self.status(vec![("Composing diagram…".to_string(), false)])
                     }
-                    _ => self.status(vec![("Rendering diagram…".to_string(), false)]),
+                    _ => {
+                        let note = self.status(vec![(
+                            crate::app::drawings::waiting_note(false)
+                                .unwrap_or_else(|| "Rendering diagram…".to_string()),
+                            false,
+                        )]);
+                        if layout.try_again {
+                            div()
+                                .child(note)
+                                .child(self.try_again_button(cx))
+                                .into_any_element()
+                        } else {
+                            note
+                        }
+                    }
                 };
                 div()
                     .id("docs-mermaid-viewport")
@@ -543,6 +595,8 @@ pub(crate) struct MermaidLayout {
     /// The diagram's width over its height, once drawn.
     ratio: Option<f32>,
     failed: bool,
+    /// The diagram tool didn't download: why, over a Try again button.
+    try_again: bool,
     source_lines: usize,
 }
 
@@ -557,6 +611,8 @@ impl MermaidLayout {
             self.zoom * frame_width.min(FRAME_HEIGHT * ratio) / ratio
         } else if self.failed {
             3.0 * 19.5 + 12.0
+        } else if self.try_again {
+            VIEWPORT_PADDING + 3.0 * 19.5 + STATUS_GAP + TRY_AGAIN_HEIGHT
         } else {
             19.5
         };

@@ -2,15 +2,14 @@
 //! Markdown page, from Markdown in Settings > Extensions, and from a diagram in the chat transcript
 //! (apps/desktop/src/app/native_chat/mermaid.rs).
 //!
-//! The diagram is drawn by the Rust renderer the native Docs view uses (`mermaid_svg` in
-//! apps/desktop/src/app/native_docs/blocks.rs, mermaid-rs-renderer then resvg), in the app's
-//! appearance over the native modal surface, which is frosted under window glass. It keeps the
+//! The diagram is drawn by the renderer the native Docs view uses (apps/desktop/src/app/drawings.rs,
+//! then resvg), in the app's appearance over the native modal surface, which is frosted under window glass. It keeps the
 //! React viewer's controls: Diagram/Source, zoom out, fit, zoom in, copy source, and dragging to pan.
 //! SEE-ALSO: apps/desktop/src/app/mermaid_diagram_modal_lifecycle.rs (open and close),
 //! packages/core-ui/mermaid/mermaid-diagram.tsx (deleted 2026-10-01) (the React viewer the Docs page and chat Markdown
 //! still draw inline).
 use super::native_modal_kit::*;
-use crate::app::native_docs::blocks::{mermaid_svg, rasterize_svg_scaled, svg_natural_size};
+use crate::app::native_docs::blocks::{rasterize_svg_scaled, svg_natural_size};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, ClickEvent, ClipboardItem, Context, CursorStyle, FocusHandle,
@@ -146,7 +145,7 @@ impl GpuiMermaidDiagramModalWindow {
                 cx.spawn(async move |this, cx| {
                     let result = background
                         .spawn(async move {
-                            let svg = mermaid_svg(&text, light)?;
+                            let svg = crate::app::drawings::diagram(&text, light).await?;
                             let (width, height) = svg_natural_size(&svg).ok_or_else(|| {
                                 "The diagram image could not be displayed.".to_string()
                             })?;
@@ -449,7 +448,11 @@ impl GpuiMermaidDiagramModalWindow {
     fn render_diagram(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let (svg, natural) = match &self.diagram {
             Diagram::Rendering => {
-                return self.status(vec![("Rendering diagram…".to_string(), false)]);
+                let note = crate::app::drawings::waiting_note(false);
+                return self.status(vec![(
+                    note.unwrap_or_else(|| "Rendering diagram…".to_string()),
+                    false,
+                )]);
             }
             Diagram::Unavailable(note) => {
                 return self.status(vec![

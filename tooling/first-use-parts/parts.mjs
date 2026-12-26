@@ -62,6 +62,11 @@ const BUILD = {
     // Both packs share one table layout, and the desktop reads them with one loader.
     contract: ['tooling/code-grammars-common/src/lib.rs', /pub const GRAMMAR_PACK_ABI: u32 = (\d+);/],
   },
+  'diagrams-maths': {
+    revision: 1,
+    inputs: ['tooling/diagrams-maths', 'tooling/first-use-parts/recipes/diagrams-maths.sh'],
+    contract: ['tooling/diagrams-maths/src/lib.rs', /pub const DRAWINGS_ABI: u32 = (\d+);/],
+  },
   'prompt-editor': {
     revision: 1,
     inputs: [

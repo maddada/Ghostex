@@ -21,6 +21,7 @@ pub(crate) mod broadcast_page_mask;
 pub(crate) mod consts;
 pub(crate) mod context_menu;
 pub(crate) mod core;
+pub(crate) mod drawings;
 pub(crate) mod element;
 pub(crate) mod extensions;
 pub(crate) mod ffi;

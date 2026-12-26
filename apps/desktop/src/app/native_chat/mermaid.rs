@@ -65,6 +65,8 @@ pub(crate) struct ChatMermaidCache {
     entries: RefCell<HashMap<(String, bool), Entry>>,
     /// The blocks the reader switched to their source.
     showing_source: HashSet<String>,
+    /// `mermaid_render::drawing_generation()` as the rows were last measured with.
+    drawings_seen: u64,
 }
 
 impl ChatMermaidCache {
@@ -208,6 +210,16 @@ pub(super) fn button(
 }
 
 impl NativeChatView {
+    /// Measures the rows again once diagrams and formulas can be drawn (or their download failed):
+    /// a formula has no task of its own that would, and a waiting diagram's note changes.
+    pub(super) fn sync_drawings(&mut self) {
+        let generation = super::mermaid_render::drawing_generation();
+        if self.mermaid.drawings_seen != generation {
+            self.mermaid.drawings_seen = generation;
+            self.list.remeasure();
+        }
+    }
+
     /// The drawing for `source`, starting it the first time it is asked for.
     fn mermaid_entry<R>(
         &self,
@@ -230,7 +242,7 @@ impl NativeChatView {
         let text = key.0.clone();
         let task = cx
             .background_executor()
-            .spawn(async move { super::mermaid_render::svg(&text, light) });
+            .spawn(async move { super::mermaid_render::svg(&text, light).await });
         cx.spawn(async move |this, cx| {
             let drawn = task.await;
             let _ = this.update(cx, |this, cx| {
@@ -352,6 +364,12 @@ impl NativeChatView {
                 ))
             }
         });
+        let try_again = matches!(body, Err(None)) && super::mermaid_render::download_failed();
+        // While what draws it is on its way the source is what shows, so there is no other side.
+        let body = match body {
+            Err(None) => Err(super::mermaid_render::waiting_note()),
+            body => body,
+        };
         let drawable = !matches!(body, Err(Some(_)));
         let body = match body {
             _ if showing_source && drawable => Body::Source(None),
@@ -405,6 +423,15 @@ impl NativeChatView {
                     .items_center()
                     .flex_shrink_0()
                     .gap(px(2.0 * s))
+                    .when(try_again, |this| {
+                        this.child(button(
+                            "mermaid-try-again",
+                            "titlebar/refresh.svg",
+                            Some("Try again"),
+                            p,
+                            |_| super::mermaid_render::try_again(),
+                        ))
+                    })
                     .when(drawable, |this| {
                         let chat = chat.clone();
                         let key = key.clone();

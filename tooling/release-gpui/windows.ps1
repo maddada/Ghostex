@@ -207,6 +207,7 @@ if ($RunStage) {
     & node (Join-Path $RepoRoot "tooling/first-use-parts/parts.mjs") check "windows-$Arch" $OnDemandManifestPath `
         "screen-helper=$(Join-Path $AppDir 'resources/native/ghostex-screen.exe')" `
         "code-grammars-common=$(Join-Path $AppDir 'resources/code-grammars-common/ghostex_code_grammars_common.dll')" `
+        "diagrams-maths=$(Join-Path $AppDir 'resources/diagrams-maths/ghostex_diagrams_maths.dll')" `
         "prompt-editor=$(Join-Path $AppDir 'resources/GhostexEditor/GhostexEditor.exe')" `
         "sounds=$(Join-Path $AppDir 'resources/sounds/glass.mp3')"
     if ($LASTEXITCODE -ne 0) { throw "Windows staged app neither carries nor seals a first-use part" }

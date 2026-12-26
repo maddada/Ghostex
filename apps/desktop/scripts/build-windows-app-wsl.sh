@@ -275,6 +275,16 @@ if [[ "${GHOSTEX_LOCAL_CODE_GRAMMARS:-1}" == "1" ]] &&
 		'if errorlevel 1 exit /b %errorlevel%'
 	)
 fi
+DIAGRAMS_MATHS=0
+if ! node "$FIRST_USE_PARTS/parts.mjs" left-out diagrams-maths "windows-$RELEASE_ARCH"; then
+	DIAGRAMS_MATHS=1
+	CODE_GRAMMARS_BATCH+=(
+		"cd /d \"$REPO_ROOT_WIN\\tooling\\diagrams-maths\""
+		'if errorlevel 1 exit /b %errorlevel%'
+		"\"$WINDOWS_CARGO_WIN\" build --release --locked --target $RUST_TARGET --lib"
+		'if errorlevel 1 exit /b %errorlevel%'
+	)
+fi
 # Keep the native build independent of user PATH entries, which may point at
 # disconnected or BitLocker-locked volumes. VsDevCmd adds the MSVC and SDK
 # directories before the pinned Ghostex tools are prepended.
@@ -530,6 +540,12 @@ if [[ "$COMMON_CODE_GRAMMARS" == "1" ]]; then
 	GHOSTEX_CODE_GRAMMARS_COMMON_LIBRARY="$RUST_RELEASE_DIR/ghostex_code_grammars_common.dll" \
 		"$FIRST_USE_PARTS/recipes/code-grammars-common.sh" "windows-$RELEASE_ARCH" \
 		"$APP_DIR/resources/code-grammars-common" local >/dev/null
+fi
+if [[ "$DIAGRAMS_MATHS" == "1" ]]; then
+	mkdir -p "$APP_DIR/resources/diagrams-maths"
+	GHOSTEX_DIAGRAMS_MATHS_LIBRARY="$RUST_RELEASE_DIR/ghostex_diagrams_maths.dll" \
+		"$FIRST_USE_PARTS/recipes/diagrams-maths.sh" "windows-$RELEASE_ARCH" \
+		"$APP_DIR/resources/diagrams-maths" local >/dev/null
 fi
 # A local build carries its own copy of every language file, since it has no sealed record to
 # download one from (CDXC:Languages 2026-12-03 in build-macos-app.sh). GHOSTEX_LOCAL_LANGUAGE_FILES=0 leaves it out.
