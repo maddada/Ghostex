@@ -414,6 +414,7 @@ impl Worker {
             client_id: Some(self.config.client_id.clone()),
             last_revision: (!resubscribes.full_snapshot_wanted && held > 0).then_some(held),
             renderer_commands: self.config.renderer_commands.then_some(true),
+            icon_refs: Some(true),
         };
         let text = serde_json::to_string(&message)
             .map_err(|error| Leave::Lost(format!("could not encode the subscribe: {error}")))?;
