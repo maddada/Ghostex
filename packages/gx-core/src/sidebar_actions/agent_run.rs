@@ -84,6 +84,10 @@ pub fn plan_agent_run(view: &SidebarView, command: &Value) -> Option<SidebarActi
     if let Some(run_location) = command.get("runLocation") {
         message.insert("runLocation".to_string(), run_location.clone());
     }
+    // An agent that only stands in for another isn't remembered (`AgentChoices::stands_in`).
+    if let Some(stands_in) = command.get("standsIn") {
+        message.insert("standsIn".to_string(), stands_in.clone());
+    }
     Some(SidebarActionPlan::one(ActionEffect::SidebarHostMessage {
         message: Value::Object(message),
     }))
