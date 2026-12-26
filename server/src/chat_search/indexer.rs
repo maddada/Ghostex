@@ -19,7 +19,7 @@ use rusqlite::{params, Connection};
 use serde_json::Value;
 
 use super::rebuild;
-use super::session_rows::{ListedSessions, SessionRow};
+use super::session_rows::{listed_sessions, SessionRow};
 use super::store::{self, IndexedWords, NewMessage, TranscriptRow};
 use crate::domain::DomainRepository;
 use crate::presentation::DbFileStamp;
@@ -144,8 +144,6 @@ pub(super) struct Indexer {
     rows_stamp: Option<SessionRowsStamp>,
     rows_checked_at: Option<Instant>,
     cached_rows: Vec<SessionRow>,
-    /// Reads `cached_rows` from `state.db` without going through every closed chat's settings.
-    listed: ListedSessions,
     /// Indices into `cached_rows` whose `live` flag is true (running or sleeping/Native chats).
     live_indices: Vec<usize>,
     /// Whether `cached_rows` changed since the last full sweep pruned deleted sessions.
@@ -286,7 +284,6 @@ impl Indexer {
             rows_stamp: None,
             rows_checked_at: None,
             cached_rows: Vec::new(),
-            listed: ListedSessions::default(),
             live_indices: Vec::new(),
             rows_dirty_for_full: true,
             missing_transcripts: HashMap::new(),
@@ -453,7 +450,7 @@ impl Indexer {
             let Ok(domain) = open_gxserver_database(&self.state.paths) else {
                 return outcome;
             };
-            let Some(rows) = self.listed.read(&domain, stamp.outside_chats) else {
+            let Some(rows) = listed_sessions(&domain, stamp.outside_chats) else {
                 return outcome;
             };
             let rows_differ = self.cached_rows != rows;
