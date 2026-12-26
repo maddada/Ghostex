@@ -133,6 +133,69 @@ void GhostexGpuiCaptureRaiseWindow(void *native_view) {
   [window orderFrontRegardless];
 }
 
+/// Gives a see-through window the mouse only while the pointer is over the part that takes clicks.
+///
+/// CDXC:HeyGhostex 2026-12-26 WHY:
+/// macOS doesn't let clicks through where such a window is transparent: measured with
+/// `windowNumberAtPoint:`, the Hey Ghostex card's window got them everywhere, also far above the
+/// card. A timer looks where the pointer is instead of event monitors: those hear nothing while
+/// another window of Ghostex holds the pointer still, and one look costs next to nothing. A drag
+/// that began keeps the window it began in.
+@interface GhostexGpuiCaptureClickArea : NSObject
+@property(nonatomic, weak) NSWindow *window;
+@property(nonatomic) NSRect area;
+@property(nonatomic, strong) NSTimer *timer;
+@end
+
+@implementation GhostexGpuiCaptureClickArea
+- (void)look {
+  NSWindow *window = self.window;
+  if (window == nil || !window.isVisible) {
+    [self.timer invalidate];
+    self.timer = nil;
+    return;
+  }
+  if (NSEvent.pressedMouseButtons != 0) {
+    return;
+  }
+  NSRect area = NSOffsetRect(self.area, NSMinX(window.frame), NSMinY(window.frame));
+  BOOL ignores = !NSMouseInRect(NSEvent.mouseLocation, area, NO);
+  if (window.ignoresMouseEvents != ignores) {
+    window.ignoresMouseEvents = ignores;
+  }
+}
+@end
+
+/// The part of the window that takes clicks, in points from its top-left corner; an empty one takes none.
+void GhostexGpuiCaptureSetClickArea(void *native_view, double x, double y, double width,
+                                    double height) {
+  static const void *key = &key;
+  NSWindow *window = GhostexGpuiCaptureWindowOfView(native_view);
+  if (window == nil) {
+    return;
+  }
+  GhostexGpuiCaptureClickArea *clicks = objc_getAssociatedObject(window, key);
+  if (clicks == nil) {
+    clicks = [[GhostexGpuiCaptureClickArea alloc] init];
+    clicks.window = window;
+    objc_setAssociatedObject(window, key, clicks, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  }
+  clicks.area = NSMakeRect(x, NSHeight(window.frame) - y - height, width, height);
+  if (clicks.timer == nil) {
+    __weak GhostexGpuiCaptureClickArea *weakClicks = clicks;
+    clicks.timer = [NSTimer timerWithTimeInterval:1.0 / 60.0
+                                          repeats:YES
+                                            block:^(NSTimer *timer) {
+                                              if (weakClicks == nil) {
+                                                [timer invalidate];
+                                              }
+                                              [weakClicks look];
+                                            }];
+    [NSRunLoop.mainRunLoop addTimer:clicks.timer forMode:NSRunLoopCommonModes];
+  }
+  [clicks look];
+}
+
 /// Lets a borderless Ghostex Capture window be resized from its edges, no smaller than
 /// `min_width` x `min_height` points. GPUI only adds the resizable style to windows with a title bar.
 void GhostexGpuiCaptureMakeResizable(void *native_view, double min_width,

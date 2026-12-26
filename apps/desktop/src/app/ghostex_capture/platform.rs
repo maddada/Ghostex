@@ -51,6 +51,13 @@ unsafe extern "C" {
         height: f64,
     );
     fn GhostexGpuiCaptureRaiseWindow(native_view: *mut std::ffi::c_void);
+    fn GhostexGpuiCaptureSetClickArea(
+        native_view: *mut std::ffi::c_void,
+        x: f64,
+        y: f64,
+        width: f64,
+        height: f64,
+    );
     fn GhostexGpuiCaptureFocusWindow(native_view: *mut std::ffi::c_void);
     fn GhostexGpuiSetWindowStaysOnTop(native_view: *mut std::ffi::c_void, on_top: bool);
     fn GhostexGpuiCaptureHideWindow(native_view: *mut std::ffi::c_void) -> bool;
@@ -146,16 +153,28 @@ pub(crate) struct Region {
 
 /// Lets clicks through a see-through window everywhere but in `region`.
 ///
-/// macOS does so by itself where nothing is drawn, as long as nobody sets `ignoresMouseEvents`.
+/// macOS has no such region, so there the window takes the mouse only while it is over it.
 /// Windows cuts the window to the region, so there the shadow takes clicks too. So does X11 without
 /// a compositing manager, where the rest of the window would be black, and there is no shadow.
 pub(crate) fn set_window_region(native: NativeWindow, region: Option<Region>, scale: f32) {
     #[cfg(target_os = "macos")]
-    let _ = (
-        native,
-        scale,
-        region.map(|it| (it.bounds, it.radius, it.around, it.see_through)),
-    );
+    {
+        let bounds = region.map(|it| it.bounds).unwrap_or_default();
+        // The round corners, the shadow and the scale are the others'.
+        let _ = (
+            scale,
+            region.map(|it| (it.radius, it.around, it.see_through)),
+        );
+        unsafe {
+            GhostexGpuiCaptureSetClickArea(
+                native as *mut std::ffi::c_void,
+                f32::from(bounds.origin.x) as f64,
+                f32::from(bounds.origin.y) as f64,
+                f32::from(bounds.size.width) as f64,
+                f32::from(bounds.size.height) as f64,
+            )
+        };
+    }
     #[cfg(target_os = "windows")]
     windows::set_region(native, region, scale);
     #[cfg(target_os = "linux")]
