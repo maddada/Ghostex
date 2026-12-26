@@ -3,6 +3,8 @@ function setup(root){
   var seen=root.hasAttribute("data-gx-seen");
   /* Cards sent on their own (kit/send_one.js); null on a page without them. */
   var one=null;
+  /* The people who answered a shared page (kit/people.js); null while nobody did, and everywhere but on the owner's page. */
+  var folk=null;
   /* Holds the reader's place while the page changes (kit/steady.js). */
   var place=steadyPage();
   var used={},questions=[],options=[],exported=false,archiveState=null,sendState=null,archiveLabel=null,sendLabel=null;
@@ -42,7 +44,7 @@ function setup(root){
   function answerOf(q){var out={};q.collect(out);return JSON.stringify(out);}
   function opened(){var kept=ghostex.__draft&&ghostex.__draft("touched");listed=Array.isArray(kept);questions.forEach(function(q){q.last=answerOf(q);q.mine=q.last!==q.suggested||listed&&kept.indexOf(q.key)>=0;});if(typeof tallied==="function")tallied();}
   function touched(){var more=!listed;questions.forEach(function(q){var now=answerOf(q);if(now===q.last)return;q.last=now;if(!q.mine)q.mine=more=true;});if(more&&window.ghostex&&ghostex.__saveDraft){listed=true;ghostex.__saveDraft("touched",questions.filter(function(q){return q.mine;}).map(function(q){return q.key;}));}}
-  function changed(){touched();if(row&&!button.disabled&&bar.classList.contains("gx-said"))say("");syncOptions();syncSeenButton();syncAnswerButton();if(typeof tallied==="function")tallied();if(one)one.sync();if(window.ghostex&&ghostex.__saveDraft)ghostex.__saveDraft("kit",collect());if(typeof tellHost==="function")tellHost();}
+  function changed(){touched();if(row&&!button.disabled&&bar.classList.contains("gx-said"))say("");syncOptions();syncSeenButton();syncAnswerButton();if(folk)folk.changed();if(typeof tallied==="function")tallied();if(one)one.sync();if(window.ghostex&&ghostex.__saveDraft)ghostex.__saveDraft("kit",collect());if(typeof tellHost==="function")tellHost();}
   addRowChoices(root);
   var made=addCardChoices(root),orphans=[];
   questions=Array.prototype.map.call(root.querySelectorAll("gx-question"),function(qe,index){return question(qe,index,used,changed);});
@@ -227,7 +229,7 @@ function setup(root){
   function say(long,short,full,error){if(row){row.say(long,short,full,error);return;}if(!long&&!full)return;status.classList.toggle("gx-error",!!error);status.textContent=full||long;}
   var dictStop=null;
   function lock(){place.keep(lockAll,{anywhere:true});}
-  function lockAll(){if(dictStop)dictStop();hideChangeDrawer();questions.forEach(function(q){q.lock();});var replied=hasReply();if(notes){notes.readOnly=true;notesCard.hidden=!notes.value.trim();}syncOptions();allPills();button.disabled=true;askChanges.remove();changeDrawer.remove();if(seen&&archiveState&&sendState){button.setAttribute("data-gx-mode",replied?"send":"archive");archiveState.setAttribute("aria-hidden",replied?"true":"false");sendState.setAttribute("aria-hidden",replied?"false":"true");archiveLabel.textContent="Seen";sendLabel.textContent="Sent";button.setAttribute("aria-label",replied?"Sent":"Seen");}else{barText(label,seen?"Seen":"Answered");}button.removeAttribute("data-gx-tip");button.removeAttribute("data-gx-tip-keys");if(seen)say(replied?"Sent to the agent and marked seen.":"Marked seen.");else say(one&&one.left()!=null?"All "+questions.length+" sent":"The agent has your answers","");if(row)row.close();if(one)one.close();}
+  function lockAll(){if(dictStop)dictStop();hideChangeDrawer();questions.forEach(function(q){q.lock();});var replied=hasReply();if(notes){notes.readOnly=true;notesCard.hidden=!notes.value.trim();}syncOptions();allPills();button.disabled=true;if(folk){folk.hide();folk.paint();}askChanges.remove();changeDrawer.remove();if(seen&&archiveState&&sendState){button.setAttribute("data-gx-mode",replied?"send":"archive");archiveState.setAttribute("aria-hidden",replied?"true":"false");sendState.setAttribute("aria-hidden",replied?"false":"true");archiveLabel.textContent="Seen";sendLabel.textContent="Sent";button.setAttribute("aria-label",replied?"Sent":"Seen");}else{barText(label,seen?"Seen":"Answered");}button.removeAttribute("data-gx-tip");button.removeAttribute("data-gx-tip-keys");if(seen)say(replied?"Sent to the agent and marked seen.":"Marked seen.");else say(one&&one.left()!=null?"All "+questions.length+" sent":"The agent has your answers","");if(row)row.close();if(one)one.close();}
   function reviewOnly(){
     hideChangeDrawer();
     questions.forEach(function(q){q.lock(true);});
@@ -290,32 +292,46 @@ function setup(root){
   }
   function allPills(){boxes().forEach(pills);}
   var previewState=null,outsideBar=null,outsideBanner=null;
-  var USER_ICON='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>';
   var BACK_ICON='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>';
   function setupOutsideAnswers(){
     if(!window.ghostex||ghostex.shared||ghostex.exported||outsideBar)return;
     var raw=Array.isArray(ghostex.outsideAnswers)?ghostex.outsideAnswers:[];
     if(!raw.length)return;
     /* Keep the latest submission per outside answerer, newest first. */
-    var byName={},list=[];
+    var byName={},list=[],every=raw.filter(function(item){return item&&typeof item==="object";}).map(function(item){return{by:String(item.by||"Visitor").trim()||"Visitor"};});
     for(var i=raw.length-1;i>=0;i--){
       var item=raw[i];if(!item||typeof item!=="object")continue;
       var who=String(item.by||"Visitor").trim()||"Visitor";
       var key=who.toLowerCase();
       if(byName[key])continue;
       byName[key]=true;
-      list.push({by:who,deliveryId:item.deliveryId,answeredAt:item.answeredAt||"",answers:item.answers&&typeof item.answers==="object"?item.answers:{}});
+      list.push({masked:item.masked===true,by:who,deliveryId:item.deliveryId,answeredAt:item.answeredAt||"",answers:item.answers&&typeof item.answers==="object"?item.answers:{}});
     }
     if(!list.length)return;
     outsideBar=el("div","gx-outside-bar");
+    /* "Anything else?" takes someone's words like a question that is only a note. */
+    var spots=questions.concat(notes&&!seen?[{words:true,el:notesCard,key:notesKey,choices:[],collect:function(out){var t=notes.value.trim();if(t)out[notesKey]=t;},restore:function(a){notes.value=typeof a[notesKey]==="string"?a[notesKey]:"";}}]:[]);
+    function closed(){return exported||!!ghostex.answered||!!ghostex.withdrawn||!!window.__gxReadOnly||button.disabled;}
+    folk=people(every,list,{
+      questions:function(){return spots;},off:closed,
+      open:function(q){return !closed()&&!previewState&&!(one&&q.title!=null&&one.isSent(q));},
+      answer:answerOf,
+      mine:function(q,on){
+        if(on===undefined)return !!q.mine;
+        if(questions.indexOf(q)<0)return;
+        q.last=answerOf(q);q.mine=on;listed=true;
+        ghostex.__saveDraft("touched",questions.filter(function(q){return q.mine;}).map(function(q){return q.key;}));
+      },
+      changed:function(){allPills();changed();},
+      everything:collect,restore:function(all){restore(all);},see:enterPreview
+    });
     outsideBar.setAttribute("role","region");
     outsideBar.setAttribute("aria-label","Shared link answers");
     function renderBar(){
       outsideBar.textContent="";
       if(previewState){
         var viewing=el("span","gx-outside-viewing");
-        viewing.innerHTML=USER_ICON;
-        viewing.append(el("span",null,previewState.entry.by+"'s answers"));
+        folk.tint(viewing,previewState.entry.by);viewing.append(folk.face(previewState.entry.by),el("span",null,previewState.entry.by+"'s answers"));
         var back=el("button","gx-outside-back");
         back.type="button";
         back.innerHTML=BACK_ICON;
@@ -327,9 +343,10 @@ function setup(root){
         list.forEach(function(entry){
           var chip=el("button","gx-outside-chip");
           chip.type="button";
-          chip.setAttribute("data-gx-tip","Preview "+entry.by+"'s answers");
-          chip.append(el("span","gx-outside-dot"),el("span",null,entry.by));
-          chip.addEventListener("click",function(){enterPreview(entry);});
+          chip.setAttribute("aria-label",entry.by+"'s answers");
+          if(!closed()&&!entry.masked){chip.setAttribute("aria-haspopup","menu");chip.setAttribute("aria-expanded","false");}
+          folk.tint(chip,entry.by);chip.append(folk.face(entry.by),el("span",null,entry.by));
+          chip.addEventListener("click",function(){folk.choose(chip,entry);});
           outsideBar.append(chip);
         });
       }
@@ -341,6 +358,7 @@ function setup(root){
     }
     function enterPreview(entry){place.keep(function(){showPreview(entry);},{anywhere:true,still:true});}
     function showPreview(entry){
+      folk.hide();
       if(dictStop)dictStop();
       if(!previewState){
         previewState={
@@ -358,7 +376,7 @@ function setup(root){
       if(notes){
         notes.readOnly=true;
         if(notesTitleEl)notesTitleEl.textContent=entry.by+"'s note";
-        if(notesCard)notesCard.hidden=!notes.value.trim();
+        if(notesCard){notesCard.hidden=!notes.value.trim();notesCard.classList.add("gx-outside-preview");}
       }
       setPreviewHidden(bar,true);
       setPreviewHidden(document.getElementById("gx-answered"),true);
@@ -368,7 +386,7 @@ function setup(root){
       }
       var when="";
       try{when=entry.answeredAt?" on "+new Date(entry.answeredAt).toLocaleString():"";}catch(e){}
-      outsideBanner.innerHTML=USER_ICON;
+      outsideBanner.textContent="";folk.tint(outsideBanner,entry.by);outsideBanner.append(folk.face(entry.by));
       outsideBanner.append(el("span",null,"Viewing "+entry.by+"'s answers (read-only) \u00b7 submitted via share link"+when+". Press Back to return to your page."));
       var failure=entry.deliveryId&&ghostex.deliveryFailure&&ghostex.deliveryFailure(entry.deliveryId);
       if(failure){
@@ -381,6 +399,11 @@ function setup(root){
           },function(error){again.disabled=false;reason.textContent=error.message;});
         });
         outsideBanner.append(reason,again);
+      }
+      if(!closed()&&!entry.masked){
+        var all=el("button","gx-outside-back","Use all");all.type="button";all.setAttribute("data-gx-tip","Use all of "+entry.by+"'s answers");
+        all.addEventListener("click",function(){place.keep(function(){endPreview();folk.useAll(entry);},{anywhere:true,still:true});});
+        outsideBanner.append(all);
       }
       if(!outsideBanner.isConnected){
         var firstQ=root.querySelector("gx-question");
@@ -399,6 +422,7 @@ function setup(root){
       if(one)one.preview(false);
       if(outsideBanner&&outsideBanner.isConnected)outsideBanner.remove();
       if(notesTitleEl)notesTitleEl.textContent=notesOrigTitle;
+      if(notesCard)notesCard.classList.remove("gx-outside-preview");
       setPreviewHidden(bar,false);
       setPreviewHidden(document.getElementById("gx-answered"),false);
       if(snap.ownerAnswered){
@@ -416,7 +440,7 @@ function setup(root){
       if(one&&!button.disabled)one.start();
       renderBar();
     }
-    renderBar();
+    renderBar();folk.load();
     document.body.insertBefore(outsideBar,document.body.firstChild);
     window.__ghostexPreviewOutside=function(name){
       if(!name){exitPreview();return;}
@@ -427,7 +451,7 @@ function setup(root){
   if(!window.ghostex){button.disabled=true;askChanges.remove();changeDrawer.remove();if(row)row.close();say("Can't send here",null,"This Ghostex can't send answers from a page; type them in the chat.");return;}
   one=sendOne(questions,{
     busy:function(){return pendingImages?"Wait for the image to finish saving.":"";},
-    redraw:function(){syncOptions();allPills();syncAnswerButton();if(typeof tallied==="function")tallied();},
+    redraw:function(){syncOptions();allPills();syncAnswerButton();if(folk)folk.paint();if(typeof tallied==="function")tallied();},
     save:function(){ghostex.__saveDraft("kit",collect());},
     saved:function(){return ghostex.__saved();},
     say:function(text){say("A card was not sent","Not sent",text,true);},
@@ -584,7 +608,7 @@ function setup(root){
   allPills();
   setupOutsideAnswers();
   /* A newer draft than the one the page was served came after it loaded (PAGE_API's "gx-draft", sent only before the reader changed anything): show it. */
-  document.addEventListener("gx-draft",function(){if(button.disabled||previewState)return;var s=ghostex.__draft("kit"),t=ghostex.__draft("thumbs");boxes().forEach(function(b){b.value="";});if(s&&typeof s==="object")restore(s,true);else{restore({});prefill();}opened();if(t&&typeof t==="object")Object.keys(t).forEach(function(k){keepSmall(k,t[k]);});syncOptions();allPills();syncSeenButton();syncAnswerButton();if(one)one.start();});
+  document.addEventListener("gx-draft",function(){if(button.disabled||previewState)return;var s=ghostex.__draft("kit"),t=ghostex.__draft("thumbs");boxes().forEach(function(b){b.value="";});if(s&&typeof s==="object")restore(s,true);else{restore({});prefill();}opened();if(folk)folk.load();if(t&&typeof t==="object")Object.keys(t).forEach(function(k){keepSmall(k,t[k]);});syncOptions();allPills();syncSeenButton();syncAnswerButton();if(one)one.start();});
   function send(out,sent){
     if(ghostex.answered||button.disabled)return;
     if(pendingImages){say("Saving image",null,"Wait for the image to finish saving.",true);return;}

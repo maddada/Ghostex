@@ -291,6 +291,15 @@ fn same_question<'a>(
         .filter(|question| !asked_anew(&old.tag, &question.tag))
 }
 
+/// The question of the page that replaces an earlier one that is still the same question.
+pub(super) fn question_on_replacement<'a>(
+    old: &PageQuestion,
+    old_questions: &[PageQuestion],
+    new_questions: &'a [PageQuestion],
+) -> Option<&'a PageQuestion> {
+    same_question(old, old_questions, new_questions, Mode::Replace)
+}
+
 fn describe(edit: &Edit, old_question: Option<&PageQuestion>) -> String {
     let label = |value: &str| {
         old_question
@@ -505,6 +514,13 @@ fn carry(gxserver_state_dir: &Path, from: &str, to: &str, mode: Mode) -> usize {
                 } else {
                     kit.insert(note_key, json!(note));
                 }
+            }
+            // Whose answer it is on a shared page (kit/people.js) stays known.
+            if let Some(from) = old_draft
+                .get("taken")
+                .and_then(|taken| taken.get(&edit.key))
+            {
+                draft.entry("taken").or_insert_with(|| json!({}))[&question.key] = from.clone();
             }
             landed.push(question.key.as_str());
             count += 1;
@@ -738,6 +754,7 @@ pub(super) fn carry_to_replacement(gxserver_state_dir: &Path, old: &[String], ne
         note_replaced(gxserver_state_dir, id, newest);
         carry_sent_cards(gxserver_state_dir, id, newest);
         super::take_back::carry(gxserver_state_dir, id, newest);
+        super::outside_carry::carry(gxserver_state_dir, id, newest);
         discard_draft(gxserver_state_dir, id);
     }
 }
@@ -786,6 +803,13 @@ pub(super) fn carry_overlapping(gxserver_state_dir: &Path, candidates: &[String]
 /// too, newer edits winning. Runs after every draft save, so a window left open on an old page
 /// or an offline phone or laptop that catches up never strands what it typed.
 pub(super) fn forward_late_draft(gxserver_state_dir: &Path, id: &str) {
+    if let Some(target) = newest_replacement(gxserver_state_dir, id) {
+        carry(gxserver_state_dir, id, &target, Mode::Forward);
+    }
+}
+
+/// The newest page in the line of pages that replaced `id`, if any did.
+pub(super) fn newest_replacement(gxserver_state_dir: &Path, id: &str) -> Option<String> {
     let mut from = id.to_string();
     let mut target = None;
     for _ in 0..FORWARD_MAX_HOPS {
@@ -804,9 +828,7 @@ pub(super) fn forward_late_draft(gxserver_state_dir: &Path, id: &str) {
         target = Some(next.clone());
         from = next;
     }
-    if let Some(target) = target {
-        carry(gxserver_state_dir, id, &target, Mode::Forward);
-    }
+    target
 }
 
 /// What the page is told about a replacement and a carried draft (serve.rs and drafts.rs):

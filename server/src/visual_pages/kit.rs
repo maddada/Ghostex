@@ -634,21 +634,22 @@ html[data-gx-bar] :is(gx-page,body>gx-questions){padding-bottom:28px}
 html[data-gx-thumbnail] :is(.gx-send,.gx-bar-panels,.gx-bar-line,.gx-float){display:none!important}
 html[data-gx-thumbnail] body{border-top:0!important;border-bottom:0!important}
 @media print{body>.gx-send,.gx-bar-panels,.gx-bar-line,.gx-float{display:none!important}html[data-gx-bar] body{border-top:0;border-bottom:0}}
-/* Outside answerer chips and per-person read-only preview (CDXC:Sharing 2026-11-24). */
-.gx-outside-bar{position:fixed;top:calc(14px + var(--gx-bar-top,0px));right:18px;z-index:25;display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:6px;max-width:min(480px,calc(100vw - 36px))}
+/* Outside answerer chips and per-person read-only preview (CDXC:Sharing 2026-11-24).
+   CDXC:Sharing 2026-12-26 WHY: the names scroll away with the page's top; pinned, they covered the letters at the questions (people.css), which are there to be clicked. While someone's answers are open they stay, for Back. */
+.gx-outside-bar{position:absolute;top:calc(14px + var(--gx-bar-top,0px));right:18px;z-index:25;display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:6px;max-width:min(480px,calc(100vw - 36px))}
 html[data-gx-controls=right] .gx-outside-bar{left:auto;right:var(--gx-controls-inset,18px);justify-content:flex-end;max-width:min(480px,calc(100% - 2*var(--gx-controls-inset,18px)))}
 html[data-gx-controls=left] .gx-outside-bar{left:var(--gx-controls-inset,18px);right:auto;justify-content:flex-start;max-width:min(480px,calc(100% - 2*var(--gx-controls-inset,18px)))}
-@media (max-width:960px){.gx-outside-bar{position:sticky;top:calc(8px + var(--gx-bar-top,0px));left:auto;right:auto;margin:10px var(--gx-gutter,16px) -6px auto;width:fit-content;max-width:calc(100% - 2*var(--gx-gutter,16px))}html[data-gx-controls=right] .gx-outside-bar{left:auto;right:auto;margin:10px var(--gx-controls-inset,var(--gx-gutter,16px)) -6px auto;justify-content:flex-end;max-width:calc(100% - 2*var(--gx-controls-inset,var(--gx-gutter,16px)))}html[data-gx-controls=left] .gx-outside-bar{left:auto;right:auto;margin:10px auto -6px var(--gx-controls-inset,var(--gx-gutter,16px));justify-content:flex-start;max-width:calc(100% - 2*var(--gx-controls-inset,var(--gx-gutter,16px)))}}
+.gx-outside-bar:has(.gx-outside-viewing){position:fixed}
+@media (max-width:1500px){.gx-outside-bar{position:static;top:calc(8px + var(--gx-bar-top,0px));left:auto;right:auto;margin:10px var(--gx-gutter,16px) -6px auto;width:fit-content;max-width:calc(100% - 2*var(--gx-gutter,16px))}html[data-gx-controls=right] .gx-outside-bar{left:auto;right:auto;margin:10px var(--gx-controls-inset,var(--gx-gutter,16px)) -6px auto;justify-content:flex-end;max-width:calc(100% - 2*var(--gx-controls-inset,var(--gx-gutter,16px)))}.gx-outside-bar:has(.gx-outside-viewing){position:sticky}html[data-gx-controls=left] .gx-outside-bar{left:auto;right:auto;margin:10px auto -6px var(--gx-controls-inset,var(--gx-gutter,16px));justify-content:flex-start;max-width:calc(100% - 2*var(--gx-controls-inset,var(--gx-gutter,16px)))}}
 .gx-outside-chip,.gx-outside-viewing,.gx-outside-back{display:inline-flex;align-items:center;gap:6px;height:30px;box-sizing:border-box;padding:0 11px;border-radius:999px;font:500 12.5px/1 var(--font-sans);white-space:nowrap;-webkit-backdrop-filter:blur(20px) saturate(1.15);backdrop-filter:blur(20px) saturate(1.15);box-shadow:var(--gx-tip-shadow)}
-.gx-outside-chip{border:1px solid color-mix(in srgb,var(--success) 38%,var(--gx-tip-border));background:var(--gx-tip-bg);color:var(--gx-tip-fg);cursor:pointer;transition:border-color .15s,background-color .15s,transform .12s}
-.gx-outside-chip:hover{border-color:color-mix(in srgb,var(--success) 68%,var(--gx-tip-border));background:color-mix(in srgb,var(--success) 14%,var(--gx-tip-bg))}
-.gx-outside-chip:focus-visible,.gx-outside-back:focus-visible{outline:none;box-shadow:0 0 0 3px color-mix(in srgb,var(--success) 35%,transparent),var(--gx-tip-shadow)}
-.gx-outside-dot{width:7px;height:7px;border-radius:50%;background:var(--success);flex:none}
-.gx-outside-viewing{border:1px solid color-mix(in srgb,var(--success) 42%,var(--gx-tip-border));background:color-mix(in srgb,var(--success) 14%,var(--gx-tip-bg));color:var(--success)}
+.gx-outside-chip{border:1px solid var(--gx-who-color);background:var(--gx-tip-bg);color:var(--gx-tip-fg);cursor:pointer;transition:border-color .15s,background-color .15s,transform .12s}
+.gx-outside-chip:hover{background:color-mix(in srgb,var(--gx-who-color) 14%,var(--gx-tip-bg))}
+.gx-outside-chip:focus-visible,.gx-outside-back:focus-visible{outline:none;box-shadow:0 0 0 3px color-mix(in srgb,var(--gx-who-color,var(--gx-fg)) 35%,transparent),var(--gx-tip-shadow)}
+.gx-outside-viewing{border:1px solid var(--gx-who-color);background:color-mix(in srgb,var(--gx-who-color) 14%,var(--gx-tip-bg));color:var(--gx-who-color)}
 .gx-outside-viewing svg,.gx-outside-back svg{width:13px;height:13px;flex:none}
 .gx-outside-back{border:1px solid var(--gx-control);background:var(--gx-control);color:var(--gx-bg);font-weight:600;cursor:pointer;padding:0 12px}
 .gx-outside-back:hover{opacity:.9}
-.gx-outside-banner{display:flex;align-items:center;gap:10px;padding:10px 14px;border-radius:12px;font:500 13px/1.45 var(--font-sans);color:var(--success);background:color-mix(in srgb,var(--success) 10%,var(--gx-card));border:1px solid color-mix(in srgb,var(--success) 34%,transparent);-webkit-backdrop-filter:blur(18px);backdrop-filter:blur(18px)}
+.gx-outside-banner{display:flex;align-items:center;gap:10px;padding:10px 14px;border-radius:12px;font:500 13px/1.45 var(--font-sans);color:var(--gx-who-color);background:color-mix(in srgb,var(--gx-who-color) 10%,var(--gx-card));border:1px solid color-mix(in srgb,var(--gx-who-color) 34%,transparent);-webkit-backdrop-filter:blur(18px);backdrop-filter:blur(18px)}
 .gx-outside-banner svg{width:15px;height:15px;flex:none}
 .gx-outside-banner span{flex:1;min-width:0}
 gx-question.gx-outside-preview{border-color:color-mix(in srgb,var(--success) 26%,var(--gx-card-border))}
@@ -657,6 +658,7 @@ gx-question.gx-outside-preview .gx-choice[aria-checked=true] .gx-mark{border-col
 [data-gx-preview-hidden]{display:none!important}
 "#,
     include_str!("kit/send_one.css"),
+    include_str!("kit/people.css"),
     "</style>",
 );
 
@@ -1006,7 +1008,7 @@ function question(qe,index,used,changed){
     sels.forEach(function(s){s.addEventListener("change",function(){fit();notify();});});
     has=function(){return sels.some(function(s){return !!s.value;})||!!mnote.value.trim();};
     fit();qe.append(mnote);
-    var menusQ={el:qe,title:title,key:key,tag:(tag||"").trim(),choices:[],
+    var menusQ={menus:true,el:qe,title:title,key:key,tag:(tag||"").trim(),choices:[],
       collect:function(out){var v={};sels.forEach(function(s){v[s.name]=s.value;});out[key]=sels.length?v:SKIPPED;var w=mnote.value.trim();if(w)out[key+" (note)"]=w;},
       restore:function(answers){var v=answers[key];if(v&&typeof v==="object"&&!Array.isArray(v))sels.forEach(function(s){if(typeof v[s.name]==="string"){setv(s,v[s.name]);fit();}});mnote.value=typeof answers[key+" (note)"]==="string"?answers[key+" (note)"]:"";live();},
       prefill:function(){sels.forEach(function(s){var d=Array.prototype.filter.call(s.options,function(o){return o.defaultSelected;})[0];if(d)d.selected=true;});fit();live();},
@@ -1018,7 +1020,7 @@ function question(qe,index,used,changed){
   if(text){
     var area=el("textarea","gx-text");area.placeholder=qe.getAttribute("placeholder")||"Your answer (optional)";area.setAttribute("aria-labelledby",titleId);
     has=function(){return !!area.value.trim();};area.addEventListener("input",notify);qe.append(area);
-    return{el:qe,title:title,key:key,tag:(tag||"").trim(),choices:[],collect:function(out){out[key]=area.value.trim()||SKIPPED;},
+    return{text:true,words:true,el:qe,title:title,key:key,tag:(tag||"").trim(),choices:[],collect:function(out){out[key]=area.value.trim()||SKIPPED;},
       restore:function(answers){area.value=(typeof answers[key]==="string"&&answers[key]!==SKIPPED)?answers[key]:"";live();},
       prefill:function(){},
       lock:function(keepEmpty){if(!keepEmpty)answered(!!area.value.trim());area.readOnly=true;if(!keepEmpty&&!area.value)area.hidden=true;},
@@ -1387,6 +1389,7 @@ function tidyCards(questions,ties){
     include_str!("kit/send_bar.js"),
     include_str!("kit/steady.js"),
     include_str!("kit/send_one.js"),
+    include_str!("kit/people.js"),
     include_str!("kit/setup.js"),
     r#"/* The page's theme: the attribute PAGE_BOOTSTRAP set (Ghostex's theme, else the system's). A page that paints its own background in the other theme decides instead ("follow paint"), so the kit's cards always match what the page shows; the reader's Dark / Light switch, which a v2 page gets, wins over both. */
 var html=document.documentElement,picked=false,themeSwitch=null;

@@ -1060,6 +1060,11 @@ and `data-choice` (first bullet below), which gives it a Pick button:
   }
   </ghostex-page-answers>
   ```
+- On a page shared through a link the user can put another person's answer on
+  their own page before they send. `answers-from="Q1: Ben's answer; Q2:
+  Chloe's note"` then names whose it was. These are the user's own answers all
+  the same: they chose them. An added note stands under the user's as
+  `Ben: …`.
 
 ### One card on its own
 
