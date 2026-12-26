@@ -13,7 +13,7 @@ pub(super) fn describe() -> String {
         .collect()
 }
 
-fn joined(app: &str, title: &str) -> Option<String> {
+pub(super) fn joined(app: &str, title: &str) -> Option<String> {
     let (app, title) = (app.trim(), title.trim());
     match (app.is_empty(), title.is_empty()) {
         (true, true) => None,
@@ -63,7 +63,7 @@ fn read() -> Option<String> {
 }
 
 #[cfg(target_os = "linux")]
-fn answer(program: &str, arguments: &[&str]) -> Option<serde_json::Value> {
+pub(super) fn answer(program: &str, arguments: &[&str]) -> Option<serde_json::Value> {
     let output = std::process::Command::new(program)
         .args(arguments)
         .output()

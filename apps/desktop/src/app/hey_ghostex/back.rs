@@ -1,8 +1,8 @@
 //! Nothing said is lost: Undo, "bring back the last one", and moving a message that already arrived.
 //!
-//! CDXC:HeyGhostex 2026-12-24 DECISION: User (Q2766, "Back to the list, all there"): Undo used to throw the message away. It opens the list again, with the words and the circled parts, to send it somewhere else.
+//! CDXC:HeyGhostex 2026-12-24 DECISION: User (Q2766, "Back to the list, all there"): Undo used to throw the message away. It opens the list again, with the words and the pictures, to send it somewhere else.
 //!
-//! CDXC:HeyGhostex 2026-12-24 DECISION: User (Q2767): the last one comes back by voice ("Hey Ghostex, bring back the last one", or "undo"), and Settings › Dictation › Past recordings shows the circled parts and has a Send to button.
+//! CDXC:HeyGhostex 2026-12-24 DECISION: User (Q2767): the last one comes back by voice ("Hey Ghostex, bring back the last one", or "undo"), and Settings › Dictation › Past recordings shows the pictures and has a Send to button.
 //!
 //! CDXC:HeyGhostex 2026-12-24 DECISION: User (Q2768, "Move it"): when the wrong chat has read it, one button moves it: the other chat gets it all, and the wrong one is told to drop it. Since 2026-12-26 the card is gone once a message is sent (`fade_hey_ghostex_card`), so it is said ("Hey Ghostex, move it to …"), and a message sent early has the button on Ghostex's own toast.
 
@@ -22,9 +22,9 @@ use crate::GhostexGpuiApp;
 use crate::app::ghostex_capture::platform;
 use crate::app::voice_agent::recorder;
 
-/// The words of a message and its circled parts, small, for the card.
+/// The words of a message and its pictures, small, for the card.
 pub(super) struct Shown {
-    /// With `[Image #n]` where a circle was drawn.
+    /// As in `Outgoing`.
     pub(super) text: String,
     pub(super) pictures: Vec<(u32, Arc<RenderImage>)>,
 }
@@ -251,6 +251,8 @@ impl GhostexGpuiApp {
     ) {
         // The card only shows something else.
         let keyboard = self.hey_ghostex.card.keyboard && self.hey_ghostex.talk.is_some();
+        let talk = self.hey_ghostex.talk.as_ref();
+        let typed = talk.and_then(|talk| talk.typed.clone());
         let (on_screen, likely) = match self.hey_ghostex.talk.as_mut() {
             Some(talk) => (
                 talk.on_screen.take(),
@@ -268,6 +270,7 @@ impl GhostexGpuiApp {
             return;
         };
         talk.on_screen = on_screen.or(talk.on_screen.take());
+        talk.typed = typed;
         let began = talk.began;
         let had_it = match &why {
             Why::Moving(from) => Some(from.target.clone()),
@@ -289,11 +292,13 @@ impl GhostexGpuiApp {
             );
         }
         // What the words are about, when the small model said so in time; nobody waits for it.
-        let hint = likely.as_deref().or(talk.on_screen.as_deref());
-        let guess = guess::guess(&message.text, &targets, &used, hint);
+        let likely = targets
+            .iter()
+            .position(|target| Some(&target.id) == likely.as_ref());
+        let guess = guess::guess(&message.text, &targets, &used, talk.on_screen.as_deref());
         // Change: it was the wrong one, so another one is picked.
         let picked = guess
-            .map(|guess| guess.index)
+            .map(|guess| likely.filter(|_| !guess.sure).unwrap_or(guess.index))
             .filter(|index| targets[*index].id != message.target)
             .or_else(|| targets.iter().position(|other| other.id != message.target))
             .unwrap_or(0);
@@ -321,7 +326,7 @@ impl GhostexGpuiApp {
                 .into_iter()
                 .filter_map(|(number, path)| {
                     let picture = image::open(path).ok()?.to_rgba8();
-                    let small = picture::small(&picture, card::PREVIEW, PREVIEW_SCALE);
+                    let small = picture::shrink(&picture, card::PREVIEW, PREVIEW_SCALE);
                     Some((number, flow::render_image(&small)))
                 })
                 .collect::<Vec<_>>()

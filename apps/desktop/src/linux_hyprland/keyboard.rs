@@ -1,0 +1,88 @@
+//! The keyboard for Hey Ghostex's card, and back to the window that had it.
+//!
+//! CDXC:HeyGhostex 2026-12-26 WHY: the card is an XWayland window no window manager looks after, and asks X11 for the keyboard itself. With a Wayland app in front Hyprland never hears of that: the card showed a cursor while everything typed went into the user's terminal. So Hyprland is asked. Its focus dispatcher also puts the mouse in the middle of the window, so the mouse is put back in the same request.
+
+use std::path::PathBuf;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
+
+use serde_json::Value;
+
+use super::{instance_directory, running_on_hyprland, send_request};
+use crate::app::hey_ghostex::floating::{CARD_TITLE, TITLE};
+
+/// The address of the window that had the keyboard before the card.
+static BEFORE: Mutex<Option<String>> = Mutex::new(None);
+/// The last request is the one that counts.
+static REQUESTS: AtomicU64 = AtomicU64::new(0);
+/// A card that just opened is on the screen a moment later.
+const TRIES: u32 = 20;
+const BETWEEN: Duration = Duration::from_millis(30);
+
+/// The title and the address of the window that has the keyboard.
+fn active(directory: &PathBuf) -> Option<(String, String)> {
+    let answer = send_request(directory, "j/activewindow").ok()?;
+    let window: Value = serde_json::from_str(&answer).ok()?;
+    let text = |name: &str| window[name].as_str().map(str::to_string);
+    Some((text("title")?, text("address")?))
+}
+
+/// `window` is a selector of Hyprland's.
+fn focus(directory: &PathBuf, window: &str) {
+    let lua = format!(
+        r#"eval local at = hl.get_cursor_pos(); hl.dispatch(hl.dsp.focus({{ window = "{window}" }})); hl.dispatch(hl.dsp.cursor.move({{ x = at.x, y = at.y }}))"#
+    );
+    if !send_request(directory, &lua).is_ok_and(|answer| answer.trim() == "ok") {
+        let _ = send_request(directory, &format!("dispatch focuswindow {window}"));
+    }
+}
+
+fn is_last(request: u64) -> bool {
+    REQUESTS.load(Ordering::SeqCst) == request
+}
+
+fn start(work: impl FnOnce(PathBuf, u64) + Send + 'static) {
+    let Some(directory) = running_on_hyprland().then(instance_directory).flatten() else {
+        return;
+    };
+    let request = REQUESTS.fetch_add(1, Ordering::SeqCst) + 1;
+    let _ = std::thread::Builder::new()
+        .name("hey-ghostex-keyboard".into())
+        .spawn(move || work(directory, request));
+}
+
+/// Gives the card the keyboard.
+pub(crate) fn take() {
+    start(|directory, request| {
+        for _ in 0..TRIES {
+            let front = active(&directory);
+            if !is_last(request) || matches!(&front, Some((title, _)) if title == CARD_TITLE) {
+                return;
+            }
+            // A click on one of the pen's pictures of the screens gave it to that.
+            if let Some((_, address)) = front.filter(|(title, _)| title != TITLE)
+                && let Ok(mut before) = BEFORE.lock()
+            {
+                *before = Some(address);
+            }
+            focus(&directory, &format!("title:^({CARD_TITLE})$"));
+            std::thread::sleep(BETWEEN);
+        }
+    });
+}
+
+/// Unless the user is somewhere else by now.
+pub(crate) fn give_back() {
+    start(|directory, request| {
+        let on_card = active(&directory).is_some_and(|(title, _)| title == CARD_TITLE);
+        // The card opened again meanwhile.
+        if !is_last(request) {
+            return;
+        }
+        let before = BEFORE.lock().ok().and_then(|mut before| before.take());
+        if let Some(address) = before.filter(|_| on_card) {
+            focus(&directory, &format!("address:{address}"));
+        }
+    });
+}

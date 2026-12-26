@@ -3,10 +3,11 @@
 
 use std::time::{Duration, Instant};
 
+use ghostex_hey_ghostex::words::{self, Part};
 use ghostex_islands_core::spring::Spring;
 use gpui::{
-    App, Bounds, Font, FontWeight, Hsla, Pixels, SharedString, TextAlign, TextRun, Window, fill,
-    point, px, rgb, size,
+    App, BorderStyle, Bounds, Font, FontWeight, Hsla, Pixels, SharedString, TextAlign, TextRun,
+    Window, fill, outline, point, px, rgb, size,
 };
 
 use super::card_motion::{moves, send};
@@ -16,9 +17,11 @@ pub(super) const LINE: f32 = 22.0;
 pub(super) const MOST_LINES: usize = 4;
 const TEXT: f32 = 15.0;
 const SPACE: f32 = 4.5;
-/// A circle's number.
+/// The number of something that was drawn.
 const BADGE: f32 = 17.0;
 const BADGE_TEXT: f32 = 11.0;
+/// A picture without a number: a small frame.
+const FRAME: (f32, f32) = (18.0, 13.0);
 /// The first words wait until "I'm listening" is gone.
 const FIRST_AFTER: Duration = Duration::from_millis(80);
 const APPEARS: Duration = Duration::from_millis(200);
@@ -33,7 +36,12 @@ const OLD_LINE: f32 = 0.4;
 #[derive(Clone, PartialEq)]
 enum Piece {
     Word(SharedString),
-    Circle(u32),
+    /// The number of something that was drawn.
+    Mark(u32),
+    /// A picture without a number.
+    Picture,
+    /// The user began a new line while typing.
+    Break,
 }
 
 impl Piece {
@@ -110,15 +118,16 @@ impl Default for Words {
 }
 
 fn pieces(text: &str) -> Vec<Piece> {
-    text.split_whitespace()
-        .filter(|word| *word != "[Image")
-        .map(
-            |word| match word.strip_prefix('#').and_then(|word| word.split_once(']')) {
-                Some((number, _)) => Piece::Circle(number.parse().unwrap_or(0)),
-                None => Piece::Word(word.to_string().into()),
-            },
-        )
-        .collect()
+    let mut pieces = Vec::new();
+    for (index, line) in text.split('\n').enumerate() {
+        pieces.extend((index > 0).then_some(Piece::Break));
+        pieces.extend(words::parts(line).into_iter().map(|part| match part {
+            Part::Word(word) => Piece::Word(word.into()),
+            Part::Mark(number) => Piece::Mark(number),
+            Part::Picture => Piece::Picture,
+        }));
+    }
+    pieces
 }
 
 fn run(text: &str, font: Font, color: Hsla) -> TextRun {
@@ -210,8 +219,11 @@ impl Words {
                             .shape_line(word.clone(), px(TEXT), &[run], None);
                     f32::from(line.width)
                 }
-                Piece::Circle(number) => badge_width(*number),
+                Piece::Mark(number) => badge_width(*number),
+                Piece::Picture => FRAME.0,
+                Piece::Break => 0.0,
             };
+            let breaks = piece == Piece::Break;
             if x > 0.0 && x + wide > width {
                 (x, line) = (0.0, line + 1);
             }
@@ -246,7 +258,11 @@ impl Words {
                 }
             };
             self.tokens.push(token);
-            x += wide + SPACE;
+            if breaks {
+                (x, line) = (0.0, line + 1);
+            } else {
+                x += wide + SPACE;
+            }
         }
         self.gone
             .extend(old.into_iter().flatten().map(|token| (token, now)));
@@ -318,6 +334,7 @@ pub(super) fn paint(
     for one in drawn {
         let origin = point(bounds.left() + px(one.x), snap(bounds.top() + px(one.y)));
         match &one.piece {
+            Piece::Break => {}
             Piece::Word(word) => {
                 let run = run(word, font.clone(), ink.opacity(one.shown));
                 let line = window
@@ -325,7 +342,18 @@ pub(super) fn paint(
                     .shape_line(word.clone(), px(TEXT), &[run], None);
                 let _ = line.paint(origin, px(LINE), TextAlign::Left, None, window, cx);
             }
-            Piece::Circle(number) => {
+            Piece::Picture => {
+                let high = FRAME.1;
+                let place = origin + point(px(0.0), px((LINE - high) / 2.0));
+                let frame = Bounds::new(place, size(px(FRAME.0), px(high)));
+                let color = Hsla::from(rgb(INK)).opacity(one.shown);
+                window.paint_quad(
+                    outline(frame, color, BorderStyle::Solid)
+                        .border_widths(px(2.0))
+                        .corner_radii(px(3.0)),
+                );
+            }
+            Piece::Mark(number) => {
                 let wide = badge_width(*number);
                 let round = Bounds::new(
                     origin + point(px(0.0), px((LINE - BADGE) / 2.0)),

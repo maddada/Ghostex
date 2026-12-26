@@ -234,6 +234,15 @@ impl ActiveRecording {
     /// Opens the microphone and starts writing. Blocks while macOS asks for microphone access the
     /// first time, so call it off the main thread.
     pub(crate) fn start() -> Result<Self, StartError> {
+        Self::open(false)
+    }
+
+    /// [`Self::start`] with the words as they are spoken, whatever Dictate's engine is.
+    pub(crate) fn start_live() -> Result<Self, StartError> {
+        Self::open(true)
+    }
+
+    fn open(live_words: bool) -> Result<Self, StartError> {
         let (mut active, sender) = Self::create()?;
         let running = active.running.clone();
         let stopped = active.stopped.clone();
@@ -317,7 +326,7 @@ impl ActiveRecording {
         }
         match first_result.recv() {
             Ok(Ok(())) => {
-                active.send_on(false);
+                active.send_on(live_words);
                 Ok(active)
             }
             Ok(Err(error)) => {

@@ -197,11 +197,14 @@ impl GpuiHeyGhostexSetupModalWindow {
             ),
             HeyGhostexSetupStep::Screen => (
                 "Let Ghostex see your screen",
-                "Then you can circle things while you talk, and it sends a picture of each. Your computer asks for Screen Recording.".into(),
+                "Then you can point at things while you talk, and it sends a picture of them. Your computer asks for Screen Recording.".into(),
             ),
             HeyGhostexSetupStep::Ready => (
                 "Hey Ghostex is on",
-                "In any app, say \u{201c}Hey Ghostex\u{201d}, talk, circle what you mean, and end with \u{201c}over\u{201d}.".into(),
+                match super::settings_modal::tabs::hey_ghostex_shortcut::label() {
+                    Some(keys) => format!("In any app, say \u{201c}Hey Ghostex\u{201d}, talk, point at what you mean with arrows and boxes, and end with \u{201c}over\u{201d}. To type instead, press {keys}. Click it in Settings to pick other keys."),
+                    None => "In any app, say \u{201c}Hey Ghostex\u{201d}, talk, point at what you mean with arrows and boxes, and end with \u{201c}over\u{201d}.".into(),
+                },
             ),
         }
     }

@@ -1,6 +1,6 @@
 //! The screenshot editor: opening it on a fresh capture and what happens to the picture after.
 
-mod export;
+pub(crate) mod export;
 mod frame;
 pub(crate) mod model;
 mod view;

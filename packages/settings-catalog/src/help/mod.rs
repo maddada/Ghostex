@@ -214,6 +214,11 @@ pub fn api_write_turns_on_claude_in_chrome(
 /// CDXC:HeyGhostex 2026-12-24 WHY: it keeps the user's microphone open, so only the user turns it on, in Ghostex's Settings window.
 pub const HEY_GHOSTEX_SETTING: &str = "heyGhostexEnabled";
 
+/// The shortcut that opens Hey Ghostex to type in, in the shared way to write one.
+///
+/// CDXC:HeyGhostex 2026-12-26 DECISION: User (Q3006): "cmd + ctrl + d on mac and ctrl + alt + d on window if possible please but let ppl change it as they like". Cmd+Ctrl is Ctrl+Alt on Windows and Linux.
+pub const HEY_GHOSTEX_SHORTCUT: &str = "cmd+ctrl+d";
+
 fn agent_denied_key(key: &str) -> bool {
     if key == "analyticsEnabled"
         || key == AGENT_PAGES_OPEN_WITHOUT_ASKING_SETTING
