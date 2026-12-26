@@ -229,6 +229,9 @@ pub fn reconcile_tailcat_runtime(
 
 /*
 CDXC:RemotePairing 2026-12-26 DECISION:
+User, asked whether a phone let in on one of their computers may use all of them (W928): "Yes, one approval for all". That approval also puts the phone's Easy Connect key on the list of each of those computers whose Easy Connect the user turned on, and on one where they turn it on later (remote_access/mesh_phones.rs). Easy Connect for phones stays opt-in on each computer: the approval turns it on nowhere, and while it is off there, the phone's key is not on its list.
+
+CDXC:RemotePairing 2026-12-26 DECISION:
 User, of the user's own computers while Tailscale is off (W928, "Yes, with a switch"): "let people turn it off when connecting (call it fall back to easy pass with i icon explaining what is easy connect)". So between those computers Easy Connect is on until the user turns "Fall back to Easy Connect" off. It runs beside this state and never touches it: a door, keys and allow-list of its own (tailcat/group.rs, connected_computers/mesh/door.rs). For phones and everything else the rule below stays word for word: opt-in, and no key is added while Easy Connect is off on a computer.
 
 CDXC:RemotePairing 2026-11-13 DECISION:

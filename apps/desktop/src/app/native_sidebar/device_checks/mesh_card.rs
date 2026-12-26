@@ -23,7 +23,7 @@ use ghostex_pair_route::mesh::{Access, Listed, NEW_MEMBER_ACCESS_ON};
 const ABOUT: &[(&str, &str)] = &[
     (
         "Agent access",
-        "When it’s on for two computers, their agents can read, message and start chats on each other. It gives no direct access to files, terminal or screen.",
+        "When it’s on for two computers, their agents can read, message and start chats on each other. It gives no direct access to files, terminal or screen. Phones that use all your computers can use a computer only while it’s on there.",
     ),
     (
         "Removing a computer",
@@ -233,6 +233,17 @@ impl GhostexGpuiApp {
                 Some(self.mesh_press("OK", 2, Look::Secondary, ok, cx)),
             ));
         }
+        if let Some(phone) = shown.phones_that_left().first() {
+            let here = Operation::Local(json!({"action":"phoneHere","phone":"left"}));
+            out.push(warning(
+                ghostex_i18n::tr_args(
+                    "{name} is out, but its key is still here",
+                    &[("name", phone)],
+                ),
+                "It can still sign in over SSH until you delete the key.",
+                Some(self.mesh_press("Delete the key", 19, Look::Secondary, here, cx)),
+            ));
+        }
         if status["broken"] == true && status["mesh"].is_null() {
             out.push(warning(
                 "Your computers can’t be read here",
@@ -302,6 +313,15 @@ impl GhostexGpuiApp {
                 format!("Two computers say they are {}", twice.member.end.name),
                 "Agents use neither. Remove the one you don’t know.",
                 None,
+            ));
+        }
+        // Windows asks for an administrator before a phone gets in, or its key goes.
+        for (index, (phone, approval)) in shown.phones_that_wait().into_iter().enumerate() {
+            let here = Operation::Local(json!({"action":"phoneHere","phone":approval}));
+            out.push(warning(
+                ghostex_i18n::tr_args("{name} can’t use this computer yet", &[("name", &phone)]),
+                "Windows asks you first.",
+                Some(self.mesh_press("Let it in", 20 + index, Look::Secondary, here, cx)),
             ));
         }
         let hub = members.iter().find(|m| m.id == mesh.hub());

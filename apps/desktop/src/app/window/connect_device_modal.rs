@@ -1407,6 +1407,10 @@ impl GpuiConnectDeviceWindow {
                 device.phone,
                 device.pin.as_deref().is_some_and(|pin| !pin.trim().is_empty()),
             )))
+            .children(
+                crate::app::owner_security::pairing_also_lets(&device.approval_id)
+                    .map(|also| self.muted(also)),
+            )
             .when(device.sets_up_ssh, |this| {
                 this.child(self.muted(
                     "SSH is off here, so Approve also installs and starts OpenSSH Server, allows it in the firewall and adds the phone's key, after one Windows admin prompt. The first install can take a few minutes.",

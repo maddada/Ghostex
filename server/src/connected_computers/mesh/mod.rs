@@ -14,6 +14,11 @@ mod door;
 mod easy;
 mod links;
 mod manage;
+mod phone_lines;
+mod phone_page;
+mod phone_removal;
+mod phone_rows;
+mod phones;
 mod requests;
 mod sync;
 #[cfg(test)]
@@ -26,6 +31,11 @@ pub(super) use links::{
     usable_link, CHECKING,
 };
 pub(crate) use manage::manage;
+pub(crate) use phone_page::{phone_page, ENDPOINT as PHONES_ENDPOINT};
+pub(crate) use phone_removal::{
+    has_others, phone_paired, phone_removed, still_open as phones_still_open, wait_for_the_others,
+};
+pub(crate) use phone_rows::{phones_everywhere, use_phones};
 pub(crate) use requests::{
     end_stale as end_stale_requests, requests, ENDPOINT as REQUESTS_ENDPOINT,
 };
@@ -157,6 +167,7 @@ struct State {
     unchecked: u64,
     heard: BTreeMap<MemberId, Heard>,
     easy: easy::Easy,
+    phones: phones::Book,
 }
 
 static MESH: Mutex<Option<State>> = Mutex::new(None);
@@ -249,7 +260,11 @@ impl State {
             unchecked: 0,
             heard: BTreeMap::new(),
             easy: easy::Easy::load(paths),
+            phones: phones::Book::load(paths),
         };
+        if let Some(joined) = &state.saved.joined {
+            state.phones.started_in(&joined.mesh);
+        }
         state.refresh();
         Ok(state)
     }
@@ -261,6 +276,7 @@ impl State {
         }
         let mesh = self.saved.joined.as_ref().map(|j| &j.mesh);
         self.easy.follow(mesh);
+        self.phones.follow(mesh);
     }
 
     fn mesh(&self) -> Option<&Mesh> {
@@ -487,6 +503,7 @@ impl After {
         cut_older_links(paths, self.cut_off);
         sync::wake();
         door::wake();
+        phone_rows::wake();
     }
 }
 

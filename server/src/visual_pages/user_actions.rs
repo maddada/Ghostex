@@ -693,6 +693,7 @@ pub(crate) fn hydrate_page_resource_entry(root_dir: &Path, entry: &mut ResourceE
             }
         }
     }
+    entry.taken_back_at_ms = super::take_back::taken_back_at(&record);
     entry.over_because = record
         .get("overBecause")
         .and_then(Value::as_str)
@@ -707,7 +708,7 @@ pub(crate) fn hydrate_page_resource_entry(root_dir: &Path, entry: &mut ResourceE
     }
 }
 
-fn page_id_from_rpc(body: &Value) -> Result<String, DomainStateError> {
+pub(super) fn page_id_from_rpc(body: &Value) -> Result<String, DomainStateError> {
     let params = read_domain_rpc_params(body)?;
     params
         .get("pageId")

@@ -469,6 +469,32 @@ pub(crate) fn restore_withdrawn_page(
     }
 }
 
+/// Opens the entry of a page whose answer was taken back again (visual_pages/take_back.rs), before
+/// the chat's transcript is next read.
+pub(crate) fn reopen_answered_page(
+    db: &rusqlite::Connection,
+    project_id: &str,
+    session_id: &str,
+    page_id: &str,
+) {
+    let mut entries = read_entries(db, project_id, session_id);
+    let mut changed = false;
+    for entry in &mut entries {
+        if entry.kind == "page"
+            && matches!(entry.status.as_str(), "answered" | "seen")
+            && entry.id.eq_ignore_ascii_case(page_id)
+        {
+            entry.status = "waiting".to_string();
+            entry.settled_at_ms = None;
+            entry.answers_offset = None;
+            changed = true;
+        }
+    }
+    if changed {
+        let _ = write_entries(db, project_id, session_id, &entries);
+    }
+}
+
 /// Pushes a state frame to the session's open chats, and to its coordinator's when it is a thread
 /// (its pages are listed there).
 fn announce(state: &AppState, db: &rusqlite::Connection, project_id: &str, session_id: &str) {

@@ -3,6 +3,7 @@
 //! browser page. `prepare` readies the page on the CLI side (local images, theme, CSP, the question
 //! kit), `publish` is the authenticated route that stores it, `serve` answers the page itself.
 
+mod answer_changes;
 mod answers;
 mod assets;
 mod autofix;
@@ -49,6 +50,7 @@ mod size_report;
 mod source;
 mod status_page;
 mod store;
+mod take_back;
 mod theme;
 mod thread_answers;
 mod thumbnail;
@@ -144,6 +146,10 @@ pub(crate) use store::{
     page_session_ref, page_source_path, prune_old_pages, read_import_page_record,
     repoint_page_session, same_page_content, source_key_of, ImportPageRecord,
     VISUAL_PAGE_MAX_BYTES,
+};
+pub(crate) use take_back::{
+    handle_http as handle_take_back_visual_page_answers_http, taken_back_pages,
+    TAKE_BACK_ENDPOINT as TAKE_BACK_VISUAL_PAGE_ANSWERS_ENDPOINT,
 };
 pub(crate) use thumbnail::{
     handle_read_http as handle_read_visual_page_thumbnail_http,
