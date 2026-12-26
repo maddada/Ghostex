@@ -102,31 +102,32 @@ fn ordinal_suffix(day: u32) -> &'static str {
 }
 
 /// How long ago `at_ms` was, as the Chat Resources list words it: "now" under a minute, "4m" and
-/// "2h" within the day, "yesterday" for the day before, then "3d". Elapsed time, not calendar days,
+/// "26h" for two days, then "3d". Elapsed time, not calendar days,
 /// so it needs no timezone and both renderers can recompute it as the clock moves.
 ///
 /// CDXC:SessionChat 2026-10-28 DECISION:
-/// User, of the Chat Resources rows: "i wanna see how long ago the question was sent to me". The row's right end says this instead of the clock time (the hover still has the full date and time), and the open list keeps it current. The phone mirrors this in ChatPills.tsx (`ageLabel`).
+/// User, of the Chat Resources rows: "i wanna see how long ago the question was sent to me". The row's right end says this instead of the clock time (the hover still has the full date and time), and the open list keeps it current. The phone mirrors this in questionAge.ts (`ageLabel`).
+///
+/// CDXC:Inbox 2026-12-26 DECISION:
+/// User: "instead of 'yesterday' can we say the num in hours pls please?" The day before reads in hours ("26h"), up to 48; older ones stay in days.
 pub fn age_label(now_ms: i64, at_ms: i64) -> String {
     let minutes = (now_ms - at_ms).max(0) / 60_000;
     match minutes {
         0 => "now".to_string(),
         1..=59 => format!("{minutes}m"),
-        60..=1439 => format!("{}h", minutes / 60),
-        1440..=2879 => "yesterday".to_string(),
+        60..=2879 => format!("{}h", minutes / 60),
         _ => format!("{}d", minutes / 1440),
     }
 }
 
 /// When [`age_label`] of `at_ms` next reads differently, seen from `now_ms`: the next minute for
-/// the first hour, then the next hour, the "yesterday" day, and the next day after that. What a
+/// the first hour, then the next hour up to 48, and the next day after that. What a
 /// kept list of ages waits for, instead of building itself again every minute of every row.
 pub fn age_label_changes_at(now_ms: i64, at_ms: i64) -> i64 {
     let minutes = (now_ms - at_ms).max(0) / 60_000;
     let next = match minutes {
         0..=59 => minutes + 1,
-        60..=1439 => (minutes / 60 + 1) * 60,
-        1440..=2879 => 2880,
+        60..=2879 => (minutes / 60 + 1) * 60,
         _ => (minutes / 1440 + 1) * 1440,
     };
     at_ms + next * 60_000
@@ -214,7 +215,7 @@ mod age_tests {
     }
 
     #[test]
-    fn the_age_reads_now_minutes_hours_yesterday_then_days() {
+    fn the_age_reads_now_minutes_hours_then_days() {
         let at = 1_000_000_000_000;
         let ago = |ms: i64| age_label(at + ms, at);
         assert_eq!(ago(0), "now");
@@ -224,8 +225,8 @@ mod age_tests {
         assert_eq!(ago(59 * 60_000), "59m");
         assert_eq!(ago(60 * 60_000), "1h");
         assert_eq!(ago(23 * 3_600_000 + 59 * 60_000), "23h");
-        assert_eq!(ago(24 * 3_600_000), "yesterday");
-        assert_eq!(ago(47 * 3_600_000), "yesterday");
+        assert_eq!(ago(24 * 3_600_000), "24h");
+        assert_eq!(ago(47 * 3_600_000), "47h");
         assert_eq!(ago(48 * 3_600_000), "2d");
         assert_eq!(ago(10 * 86_400_000), "10d");
         assert_eq!(

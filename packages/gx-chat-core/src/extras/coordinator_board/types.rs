@@ -96,7 +96,7 @@ pub struct BoardRow {
     pub title: String,
     /// Its latest status in one line.
     pub detail: String,
-    /// How long ago it last moved ("4m", "yesterday").
+    /// How long ago it last moved ("4m", "26h").
     pub age: String,
     pub tags: Vec<BoardTag>,
     /// What a click on the card itself does (a question jumps to its card), or `null`: a thread

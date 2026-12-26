@@ -121,7 +121,7 @@ fn short(code: &str) -> (String, bool) {
     (out, cut)
 }
 
-/// The width the ages of `rows`, the list's rows on screen, take: the widest one's ("yesterday"), so
+/// The width the ages of `rows`, the list's rows on screen, take: the widest one's, so
 /// every row's buttons end on one line and none is under an age.
 pub(super) fn ages_width<'a>(rows: impl Iterator<Item = &'a Value>, cx: &gpui::App) -> Pixels {
     let size = f32::from(at(ROW_TEXT));
