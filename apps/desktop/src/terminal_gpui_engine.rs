@@ -7,7 +7,9 @@ construction mirroring ghostty's macOS login-shell exec semantics, and the
 per-session runtime record).
 */
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 use gpui::{App, Entity, FontWeight, SharedString, px};
 
@@ -107,14 +109,9 @@ impl GpuiTerminalEngineConfig {
         let Some(theme) = gpui_terminal_theme(name) else {
             return;
         };
-        let (cursor, cursor_color) = split_cursor_color(theme.cursor);
-        self.colors = Some(GpuiTerminalColorDefaults {
-            foreground: theme.foreground,
-            background: theme.background,
-            cursor,
-            palette: theme.palette,
-        });
-        self.view.cursor_color = cursor_color;
+        log_skipped_theme_lines(name, &theme.skipped);
+        self.colors = Some(theme.colors(self.view.light_theme));
+        self.view.cursor_color = split_cursor_color(theme.cursor).1;
         self.view.cursor_text = theme.cursor_text;
         self.view.selection_foreground = theme.selection_foreground;
         self.view.selection_background = theme.selection_background;
@@ -195,33 +192,66 @@ pub(crate) fn terminal_background_image_from_settings(
 }
 
 struct GpuiTerminalTheme {
-    foreground: Rgb,
-    background: Rgb,
+    foreground: Option<Rgb>,
+    background: Option<Rgb>,
     cursor: Option<TerminalConfiguredColor>,
     cursor_text: Option<TerminalConfiguredColor>,
     selection_foreground: Option<TerminalConfiguredColor>,
     selection_background: Option<TerminalConfiguredColor>,
     palette: [Rgb; 256],
+    /// The lines that could not be read, as `<line>:<setting>`.
+    skipped: Vec<String>,
+}
+
+impl GpuiTerminalTheme {
+    /// A theme without a readable text or background colour gets black on white in light mode and
+    /// white on black in dark mode, not Ghostty's fixed white on grey: the Terminal background is
+    /// white in light mode by default, where white text would not show.
+    fn colors(&self, light: bool) -> GpuiTerminalColorDefaults {
+        let black = Rgb::default();
+        let white = Rgb {
+            r: 0xff,
+            g: 0xff,
+            b: 0xff,
+        };
+        let (foreground, background) = if light {
+            (black, white)
+        } else {
+            (white, black)
+        };
+        GpuiTerminalColorDefaults {
+            foreground: self.foreground.unwrap_or(foreground),
+            background: self.background.unwrap_or(background),
+            cursor: split_cursor_color(self.cursor).0,
+            palette: self.palette,
+        }
+    }
 }
 
 pub(crate) fn ghostty_theme_source(name: &str) -> Option<&'static str> {
     embedded_ghostty_theme_source(name)
 }
 
+/// CDXC:Theming 2026-12-27 WHY:
+/// One line this reader does not know used to drop the whole theme without a word. Only that line is
+/// skipped now, as Ghostty does with a theme file, and the setting keeps what it had.
 fn gpui_terminal_theme(name: &str) -> Option<GpuiTerminalTheme> {
     let custom_source = custom_ghostty_theme_source(name);
     let source = custom_source
         .as_deref()
         .or_else(|| ghostty_theme_source(name))?;
-    let mut foreground = None;
-    let mut background = None;
-    let mut cursor = None;
-    let mut cursor_text = None;
-    let mut selection_foreground = None;
-    let mut selection_background = None;
-    let mut palette = crate::ghostty_vt::default_color_palette();
+    let mut theme = GpuiTerminalTheme {
+        foreground: None,
+        background: None,
+        cursor: None,
+        cursor_text: None,
+        selection_foreground: None,
+        selection_background: None,
+        palette: crate::ghostty_vt::default_color_palette(),
+        skipped: Vec::new(),
+    };
 
-    for line in source.lines() {
+    for (index, line) in source.lines().enumerate() {
         let line = line.trim();
         if line.is_empty() || line.starts_with('#') {
             continue;
@@ -231,31 +261,72 @@ fn gpui_terminal_theme(name: &str) -> Option<GpuiTerminalTheme> {
         };
         let key = key.trim();
         let value = value.trim();
-        match key {
-            "foreground" => foreground = parse_theme_rgb(value),
-            "background" => background = parse_theme_rgb(value),
-            "cursor-color" => cursor = parse_terminal_configured_color(value),
-            "cursor-text" => cursor_text = parse_terminal_configured_color(value),
-            "selection-foreground" => selection_foreground = parse_terminal_configured_color(value),
-            "selection-background" => selection_background = parse_terminal_configured_color(value),
-            "palette" => {
-                let (index, color) = value.split_once('=')?;
-                let index = index.trim().parse::<usize>().ok()?;
-                *palette.get_mut(index)? = parse_theme_rgb(color.trim())?;
+        let cell = parse_terminal_configured_color;
+        let read = match key {
+            "foreground" => read_theme_color(&mut theme.foreground, value, parse_theme_rgb),
+            "background" => read_theme_color(&mut theme.background, value, parse_theme_rgb),
+            "cursor-color" => read_theme_color(&mut theme.cursor, value, cell),
+            "cursor-text" => read_theme_color(&mut theme.cursor_text, value, cell),
+            "selection-foreground" => {
+                read_theme_color(&mut theme.selection_foreground, value, cell)
             }
-            _ => {}
+            "selection-background" => {
+                read_theme_color(&mut theme.selection_background, value, cell)
+            }
+            "palette" => read_theme_palette(&mut theme.palette, value),
+            _ => Some(()),
+        };
+        if read.is_none() {
+            theme.skipped.push(format!("{}:{key}", index + 1));
         }
     }
 
-    Some(GpuiTerminalTheme {
-        foreground: foreground?,
-        background: background?,
-        cursor,
-        cursor_text,
-        selection_foreground,
-        selection_background,
-        palette,
-    })
+    Some(theme)
+}
+
+/// `None` leaves the colour as it was. An empty value is Ghostty's way to unset it, not a mistake.
+fn read_theme_color<T>(
+    color: &mut Option<T>,
+    value: &str,
+    parse: fn(&str) -> Option<T>,
+) -> Option<()> {
+    *color = if value.is_empty() {
+        None
+    } else {
+        Some(parse(value)?)
+    };
+    Some(())
+}
+
+fn read_theme_palette(palette: &mut [Rgb; 256], value: &str) -> Option<()> {
+    if value.is_empty() {
+        *palette = crate::ghostty_vt::default_color_palette();
+        return Some(());
+    }
+    let (index, color) = value.split_once('=')?;
+    let index = index.trim().parse::<usize>().ok()?;
+    *palette.get_mut(index)? = parse_theme_rgb(color.trim())?;
+    Some(())
+}
+
+/// One warning per theme naming the lines that were skipped, without the theme's name or path. A
+/// theme is read for every new terminal, so the same lines are named once until they change.
+fn log_skipped_theme_lines(name: &str, skipped: &[String]) {
+    static LOGGED: Mutex<BTreeMap<String, Vec<String>>> = Mutex::new(BTreeMap::new());
+    let mut logged = LOGGED
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if logged.get(name).map_or(&[][..], Vec::as_slice) == skipped {
+        return;
+    }
+    logged.insert(name.to_string(), skipped.to_vec());
+    if !skipped.is_empty() {
+        crate::support_logs::append(
+            crate::support_logs::GpuiSupportLog::TerminalFocus,
+            "gpui.terminalEngine.themeSettingsSkipped",
+            serde_json::json!({ "level": "warning", "unreadByGhostex": skipped }),
+        );
+    }
 }
 
 /// CDXC:Theming 2026-09-14 SEE-ALSO:
@@ -830,29 +901,50 @@ mod ghostex_palette_tests {
         for (name, expected) in CANONICAL {
             let theme = gpui_terminal_theme(name).unwrap_or_else(|| panic!("{name} is missing"));
             let mut read = vec![
-                hex(theme.background),
-                hex(theme.foreground),
+                theme.background.map(hex).unwrap_or_default(),
+                theme.foreground.map(hex).unwrap_or_default(),
                 configured_hex(theme.cursor),
                 configured_hex(theme.selection_background),
             ];
             read.extend(theme.palette[..16].iter().copied().map(hex));
             assert_eq!(read.join(" "), expected, "{name}");
+            assert!(theme.skipped.is_empty(), "{name}: {:?}", theme.skipped);
         }
+    }
+
+    /// Reads `source` the way a theme file of the user's own is read.
+    fn theme_file(test: &str, source: &str) -> GpuiTerminalTheme {
+        let path =
+            std::env::temp_dir().join(format!("ghostex-theme-{test}-{}", std::process::id()));
+        std::fs::write(&path, source).expect("theme file");
+        let theme = gpui_terminal_theme(path.to_str().expect("path"));
+        let _ = std::fs::remove_file(&path);
+        theme.expect("theme")
+    }
+
+    const GOOD: &str = "# A theme\npalette = 0=#000001\npalette = 1=#aa0000\npalette = 2=00aa00\n\
+                        background = #102030\nforeground = #ddeeff\ncursor-color = #ffaa00\n\
+                        cursor-text = #000000\nselection-background = #334455\n";
+
+    /// Every colour of `theme` as text, to compare two themes whole.
+    fn read(theme: &GpuiTerminalTheme) -> String {
+        let view = [
+            theme.cursor,
+            theme.cursor_text,
+            theme.selection_foreground,
+            theme.selection_background,
+        ];
+        format!("{:?} {view:?}", theme.colors(false))
     }
 
     #[test]
     fn a_theme_can_name_the_cells_own_colours() {
-        let path = std::env::temp_dir().join(format!("ghostex-theme-words-{}", std::process::id()));
-        std::fs::write(
-            &path,
+        let theme = theme_file(
+            "words",
             "foreground = ffffff\nbackground = 000000\ncursor-color = cell-foreground\n\
              cursor-text = cell-background\nselection-foreground = cell-background\n\
              selection-background = cell-foreground\n",
-        )
-        .expect("theme");
-        let theme = gpui_terminal_theme(path.to_str().expect("path"));
-        let _ = std::fs::remove_file(&path);
-        let theme = theme.expect("theme");
+        );
         let (foreground, background) = (
             Some(TerminalConfiguredColor::CellForeground),
             Some(TerminalConfiguredColor::CellBackground),
@@ -861,6 +953,88 @@ mod ghostex_palette_tests {
         assert_eq!(theme.cursor_text, background);
         assert_eq!(theme.selection_foreground, background);
         assert_eq!(theme.selection_background, foreground);
+        assert!(theme.skipped.is_empty());
+    }
+
+    #[test]
+    fn a_good_theme_file_is_read_as_written() {
+        let theme = theme_file("good", GOOD);
+        let colors = theme.colors(false);
+        assert_eq!(hex(colors.foreground), "ddeeff");
+        assert_eq!(hex(colors.background), "102030");
+        assert_eq!(colors.cursor.map(hex).as_deref(), Some("ffaa00"));
+        assert_eq!(configured_hex(theme.cursor_text), "000000");
+        assert_eq!(configured_hex(theme.selection_background), "334455");
+        assert_eq!(theme.selection_foreground, None);
+        let mut palette = crate::ghostty_vt::default_color_palette().map(hex);
+        for (index, color) in ["000001", "aa0000", "00aa00"].into_iter().enumerate() {
+            palette[index] = color.to_string();
+        }
+        assert_eq!(colors.palette.map(hex), palette);
+        assert!(theme.skipped.is_empty());
+        // Light mode only fills in what a theme leaves out.
+        assert_eq!(format!("{colors:?}"), format!("{:?}", theme.colors(true)));
+    }
+
+    #[test]
+    fn a_palette_line_with_a_mistake_costs_only_itself() {
+        let default = hex(crate::ghostty_vt::default_color_palette()[1]);
+        for line in [
+            "palette = 1=red-ish",
+            "palette = 1=#12345",
+            "palette = 1",
+            "palette = one=#aa0000",
+            "palette = 256=#aa0000",
+        ] {
+            let theme = theme_file("palette", &GOOD.replace("palette = 1=#aa0000", line));
+            assert_eq!(theme.skipped, ["3:palette"], "{line}");
+            assert_eq!(hex(theme.palette[1]), default, "{line}");
+            // With that one colour put back, nothing else is different.
+            let mut repaired = theme;
+            repaired.palette[1] = theme_file("palette", GOOD).palette[1];
+            assert_eq!(
+                read(&repaired),
+                read(&theme_file("palette", GOOD)),
+                "{line}"
+            );
+        }
+        // A line read before the mistake keeps its colour.
+        let theme = theme_file("palette", &format!("{GOOD}palette = 1=red-ish\n"));
+        assert_eq!(theme.skipped, ["10:palette"]);
+        assert_eq!(read(&theme), read(&theme_file("palette", GOOD)));
+    }
+
+    #[test]
+    fn a_named_foreground_or_background_costs_only_itself() {
+        let (black, white) = ("000000".to_string(), "ffffff".to_string());
+        let named = GOOD.replace("foreground = #ddeeff", "foreground = pink");
+        let theme = theme_file("named", &named);
+        assert_eq!(theme.skipped, ["6:foreground"]);
+        assert_eq!(hex(theme.colors(false).foreground), white);
+        assert_eq!(hex(theme.colors(true).foreground), black);
+        assert_eq!(hex(theme.colors(false).background), "102030");
+        assert_eq!(hex(theme.palette[1]), "aa0000");
+        assert_eq!(configured_hex(theme.selection_background), "334455");
+
+        let theme = theme_file(
+            "named",
+            &named.replace("background = #102030", "background = navy"),
+        );
+        assert_eq!(theme.skipped, ["5:background", "6:foreground"]);
+        for (light, foreground, background) in [(false, &white, &black), (true, &black, &white)] {
+            let colors = theme.colors(light);
+            assert_eq!(&hex(colors.foreground), foreground);
+            assert_eq!(&hex(colors.background), background);
+            assert_eq!(hex(colors.palette[2]), "00aa00");
+        }
+    }
+
+    #[test]
+    fn an_empty_value_unsets_a_colour_and_is_no_mistake() {
+        let theme = theme_file("empty", &format!("{GOOD}cursor-color =\npalette =\n"));
+        assert!(theme.skipped.is_empty());
+        assert_eq!(theme.cursor, None);
+        assert_eq!(theme.palette, crate::ghostty_vt::default_color_palette());
     }
 
     #[test]
