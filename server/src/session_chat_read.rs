@@ -321,6 +321,7 @@ pub(crate) fn resolve_session_chat_read_state(
     .hash(&mut hasher);
     // Same discipline: a secret request card opening or closing wakes the long-poller.
     crate::secret_requests::secret_requests_identity(project_id, session_id).hash(&mut hasher);
+    crate::owner_asks::owner_asks_identity(project_id, session_id).hash(&mut hasher);
     // A Needs you to-do opening or closing too (session_needs_you/).
     crate::session_needs_you::needs_you_identity(project_id, session_id).hash(&mut hasher);
     // Autopilot's line on the waiting card and its "Autopilot did" rows (autopilot/card.rs).
@@ -975,6 +976,7 @@ pub(crate) async fn handle_read_session_chat_http(
         &session_id,
         owner_view,
     );
+    crate::owner_asks::insert_owner_asks(&mut result, &project_id, &session_id, owner_view);
     crate::session_needs_you::insert_needs_you(&mut result, &project_id, &session_id);
     crate::session_branch_change::insert_branch_change(&mut result, &project_id, &session_id);
     crate::coordinators::insert_relayed_answers(&mut result, &project_id, &session_id);

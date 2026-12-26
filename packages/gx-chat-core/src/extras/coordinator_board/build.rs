@@ -331,6 +331,8 @@ pub fn coordinator_board_with_dock(
             .count()
     };
     let needs = needs.saturating_sub(read_needs);
+    // What only the user may allow is no line of work: it is counted here and stands in the Inbox.
+    let blocked = blocked + crate::extras::owner_asks::dock_rows(state).len();
     let pill_counts = [("needs", needs), ("blocked", blocked), ("moving", moving)]
         .into_iter()
         .filter(|(_, count)| *count > 0)

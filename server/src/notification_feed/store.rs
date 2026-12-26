@@ -59,6 +59,9 @@ pub(crate) const COORDINATOR_REPORTS_NOTICE_MARK: &str = "coordinator-reports";
 /// (CDXC:Notifications 2026-12-23, GitHub #2069, Q1126/Q1127). Clients receive only the additive
 /// boolean `coordinatorAsk: true`.
 pub(crate) const WORKER_ASK_NOTIFICATION_PREFIX: &str = "worker-ask:";
+/// A question only the user may answer for gxserver (owner_asks/): a worker's ask in every way but
+/// one, that it goes read by itself and not with the coordinator's last ask.
+pub(crate) const OWNER_ASK_NOTIFICATION_PREFIX: &str = "worker-ask:owner:";
 /// An agent's turn ended on an error Ghostex positively identified (failure.rs); clients draw it red.
 pub(crate) const NOTIFICATION_FEED_KIND_FAILED: &str = "failed";
 /// A banked usage reset of a saved account expires soon; clients draw it red.
@@ -458,12 +461,25 @@ pub(crate) fn mark_worker_ask_notifications_read(
     session_id: &str,
 ) -> DomainResult<usize> {
     db.execute(
-        "UPDATE notification_feed SET readAt = ?1, seenAt = COALESCE(seenAt, ?1) WHERE sessionId = ?2 AND readAt IS NULL AND COALESCE(attentionEventId, '') LIKE ?3",
+        "UPDATE notification_feed SET readAt = ?1, seenAt = COALESCE(seenAt, ?1) WHERE sessionId = ?2 AND readAt IS NULL AND COALESCE(attentionEventId, '') LIKE ?3 AND COALESCE(attentionEventId, '') NOT LIKE ?4",
         params![
             now_iso(),
             session_id,
-            format!("{WORKER_ASK_NOTIFICATION_PREFIX}%")
+            format!("{WORKER_ASK_NOTIFICATION_PREFIX}%"),
+            format!("{OWNER_ASK_NOTIFICATION_PREFIX}%")
         ],
+    )
+    .map_err(sql_error)
+}
+
+/// Every unread row made for `attention_event_id`.
+pub(crate) fn mark_event_notifications_read(
+    db: &Connection,
+    attention_event_id: &str,
+) -> DomainResult<usize> {
+    db.execute(
+        "UPDATE notification_feed SET readAt = ?1, seenAt = COALESCE(seenAt, ?1), deferredAt = NULL WHERE attentionEventId = ?2 AND readAt IS NULL",
+        params![now_iso(), attention_event_id],
     )
     .map_err(sql_error)
 }
@@ -784,6 +800,13 @@ fn item_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
         .is_some_and(|id| id.starts_with(WORKER_ASK_NOTIFICATION_PREFIX))
     {
         item["coordinatorAsk"] = Value::Bool(true);
+    }
+    // The line of the Inbox it is about, as `/api/readInbox` names it (inbox_list/approvals.rs).
+    if let Some(request) = attention_event_id
+        .as_deref()
+        .and_then(|id| id.strip_prefix(OWNER_ASK_NOTIFICATION_PREFIX))
+    {
+        item["inboxItem"] = Value::String(crate::inbox_list::approval_row_id(request));
     }
     if item["sessionId"]
         .as_str()

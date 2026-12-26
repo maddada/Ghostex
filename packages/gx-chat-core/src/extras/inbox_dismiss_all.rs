@@ -95,7 +95,7 @@ pub fn stays(row: &Value) -> Option<Stays> {
         kind => kind,
     };
     match waits_for {
-        "approval" | "permission" | "trust" => Some(Stays::Permission),
+        "approval" | "permission" | "trust" | super::owner_asks::KIND => Some(Stays::Permission),
         "secret" => Some(Stays::Secret),
         _ if row["card"].is_object() => Some(Stays::Permission),
         _ if row["dismiss"].is_object() => None,

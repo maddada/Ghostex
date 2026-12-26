@@ -220,10 +220,10 @@ fn notice_item(toast: &GpuiAppToast) -> NoticeModalItem {
                 }),
             };
         }
-        let asker = match request.requested_by.kind.as_str() {
-            "owner" => "Ghostex".to_string(),
-            _ if request.requested_by.label.trim().is_empty() => "An agent".to_string(),
-            _ => request.requested_by.label.trim().to_string(),
+        let asker = match (request.requested_by.kind.as_str(), request.asker_names()) {
+            ("owner", _) => "Ghostex".to_string(),
+            (_, names) if names.is_empty() => "An agent".to_string(),
+            (_, names) => names,
         };
         let mut message = sentence(&request.summary);
         if let Some(detail) = request

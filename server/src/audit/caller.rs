@@ -95,7 +95,7 @@ pub(crate) fn note_approval(approval: super::ApprovalRef) {
 }
 
 /// The approval spent on the request being served, if any.
-pub(crate) fn request_approval() -> Option<super::ApprovalRef> {
+pub(super) fn request_approval() -> Option<super::ApprovalRef> {
     APPROVAL
         .try_with(|slot| slot.borrow().clone())
         .ok()

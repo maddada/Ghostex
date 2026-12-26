@@ -13,7 +13,7 @@ use serde_json::{json, Map, Value};
 
 use super::super::params::{blocking, typed};
 use super::store::{self, now_ms, Look, Run, RunState};
-use super::{boxes, guide, hold::Hold, job, limits, project};
+use super::{boxes, guide, hold::Hold, job, limits, project, project_ask};
 use crate::domain::DomainStateError;
 use crate::paths::GxserverPaths;
 use crate::server::AppState;
@@ -39,8 +39,8 @@ pub(in crate::cloud_boxes) async fn dispatch(
         crate::audit::Actor::current(),
         crate::audit::Actor::Session { .. } | crate::audit::Actor::Chief { .. }
     ) || crate::audit::token_file_names_session();
-    let yes = project::Yes::of_request(&state);
-    blocking(move || answer(&state, action, &params, by_agent, &yes)).await?
+    let by_user = project::is_users_call();
+    blocking(move || answer(&state, action, &params, by_agent, by_user)).await?
 }
 
 fn answer(
@@ -48,7 +48,7 @@ fn answer(
     action: CloudBoxesAction,
     params: &Map<String, Value>,
     by_agent: bool,
-    yes: &project::Yes,
+    by_user: bool,
 ) -> Result<Value, DomainStateError> {
     let paths = &state.paths;
     let told = |message: String| DomainStateError::bad_request(message);
@@ -83,7 +83,7 @@ fn answer(
                     max_minutes: request.max_minutes.unwrap_or(0),
                     ..Default::default()
                 },
-                yes,
+                by_user,
             )
             .map_err(told)?;
             Ok(json!({ "runId": run.id }))
@@ -128,7 +128,7 @@ fn answer(
         }
         CloudBoxesAction::RunProject => {
             let request: CloudRunProjectParams = typed(params)?;
-            projects(paths, &request, yes).map_err(told)
+            projects(paths, &request, by_user).map_err(told)
         }
         CloudBoxesAction::RunPurpose => {
             let request: CloudRunPurposeParams = typed(params)?;
@@ -377,24 +377,16 @@ fn drop_boxes(paths: &GxserverPaths, request: &CloudRunsParams) -> store::Answer
 fn projects(
     paths: &GxserverPaths,
     request: &CloudRunProjectParams,
-    yes: &project::Yes,
+    by_user: bool,
 ) -> store::Answer<Value> {
     if let Some(allowed) = request.allowed {
         let project = project::of_folder(request.cwd.as_deref().unwrap_or_default())?;
         if allowed {
             if store::project(paths, &project.key)?.is_none() {
-                if !yes.covers(&project) {
-                    return Err("The user wasn't asked about this project yet. Run the command again: Ghostex asks them once.".to_string());
+                if !by_user {
+                    return Err(project_ask::no_yes(paths, &project.key));
                 }
-                store::save_project(
-                    paths,
-                    &store::AllowedProject {
-                        key: project.key,
-                        name: project.name,
-                        allowed_at_ms: now_ms(),
-                        ..Default::default()
-                    },
-                )?;
+                store::allow_project(paths, &project.key, &project.name)?;
             }
         } else {
             if let Some(row) = store::project(paths, &project.key)? {
