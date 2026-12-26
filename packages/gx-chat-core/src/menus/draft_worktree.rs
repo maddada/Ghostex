@@ -1382,8 +1382,14 @@ pub fn intercept_send(
     image_paths: &[String],
 ) -> Option<Vec<Effect>> {
     if let Some(reason) = crate::menus::draft_worktree_ask::refusal(state) {
-        state.menus.draft_worktree.message = Some(text_to_send.to_string());
-        let effects = give_back(state, reason.clone());
+        // What was sent after it comes back with it: alone it would start the chat, in a place the
+        // user has not seen yet.
+        let (later, mut effects) = crate::composer::unsend::take_all_back(state);
+        let texts: Vec<String> = std::iter::once(text_to_send.to_string())
+            .chain(later)
+            .collect();
+        state.menus.draft_worktree.message = Some(texts.join("\n"));
+        effects.extend(give_back(state, reason.clone()));
         // No tray to say it on.
         if tray(state).is_none() {
             state.core.fail(reason, None);

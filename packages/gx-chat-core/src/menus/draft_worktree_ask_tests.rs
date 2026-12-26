@@ -368,3 +368,26 @@ fn a_remembered_cloud_box_is_named_before_it_starts() {
     assert_eq!(host.starts[0]["mode"], "cloudBox");
     assert!(host.delivered.is_empty());
 }
+
+#[test]
+fn a_second_message_comes_back_with_the_first() {
+    let mut boxed = git("folder");
+    boxed["cloudBox"] = json!({ "enabled": true, "remembered": true,
+        "providers": [{ "id": "p", "label": "P", "state": "connected" }],
+        "snapshots": [{ "snapshotId": "s", "provider": "p", "status": "ready" }] });
+    let no_git = json!({ "available": false, "projectName": "Notes" });
+    for (picked, project) in [
+        (json!({}), boxed),
+        (json!({ "mode": "newWorktree" }), no_git),
+    ] {
+        for unsend_ms in [0, 5_000] {
+            let mut host = Host::moved();
+            host.send_with("bake", "s1", picked.clone(), unsend_ms);
+            host.send_with("two", "s2", Value::Null, unsend_ms);
+            host.now_ms += 6_000.0;
+            host.project(project.clone());
+            assert_eq!(host.returned, vec!["bake\ntwo"]);
+            assert!(host.starts.is_empty() && host.delivered.is_empty());
+        }
+    }
+}

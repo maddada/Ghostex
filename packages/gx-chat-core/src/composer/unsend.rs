@@ -634,6 +634,18 @@ fn take_back(state: &mut ChatState, at: Vec<usize>) -> Vec<Effect> {
     effects
 }
 
+/// Takes every waiting message out of the wait: their words, in order, for whoever gives them back.
+pub fn take_all_back(state: &mut ChatState) -> (Vec<String>, Vec<Effect>) {
+    let mut texts = Vec::new();
+    let mut effects = Vec::new();
+    for waiting in std::mem::take(&mut state.composer.unsend.waiting) {
+        effects.extend(drop_waiting(state, &waiting, true));
+        texts.push(text_of(&waiting.action).to_string());
+    }
+    texts.retain(|text| !text.trim().is_empty());
+    (texts, effects)
+}
+
 /// The bubble, the pictures still on their way and gxserver's copy of a message that goes nowhere.
 fn drop_waiting(state: &mut ChatState, waiting: &WaitingMessage, unsend: bool) -> Vec<Effect> {
     if let Some(pending_id) = &waiting.pending_id {
