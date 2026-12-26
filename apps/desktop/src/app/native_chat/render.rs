@@ -334,12 +334,12 @@ impl Render for NativeChatView {
             self.refresh_minimized_pages(cx);
         }
         self.note_drawn_in(window, cx);
+        self.settle_catch_up_keys(window, cx);
         if self.maximized_window.is_none() {
             self.ensure_input_in_render(window, cx);
         }
         self.release_held_send(window, cx);
         self.sync_form_inputs(window, cx);
-        self.settle_catch_up_keys(window, cx);
         self.sync_catch_up_find(window, cx);
         super::card_deck::CardDeck::sync_catch_up_look(self, window, cx);
         self.sync_chat_zoom();

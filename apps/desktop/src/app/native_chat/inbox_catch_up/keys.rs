@@ -32,7 +32,8 @@ impl NativeChatView {
     }
 
     /// Another card came, or Catch up opened or closed: the keyboard goes where it belongs now.
-    /// From the chat's draw.
+    /// From the chat's draw, before `ensure_input_in_render`, which gives the chat box the keyboard
+    /// asked for here in the same draw.
     pub(in crate::app::native_chat) fn settle_catch_up_keys(
         &mut self,
         window: &mut Window,
@@ -55,8 +56,15 @@ impl NativeChatView {
             cx.defer_in(window, |this, window, cx| {
                 this.take_catch_up_keys(window, cx)
             });
-        } else if self.catch_up_has_keys(window, cx) {
-            self.focus_requested = true;
+        } else {
+            // Closed from inside its page, which holds the keyboard natively.
+            let from_page = self.catch_up_page_has_keyboard(cx);
+            if from_page {
+                cx.defer_in(window, |_, window, _| {
+                    crate::app::native_chat::focus::reclaim_keyboard_focus(window)
+                });
+            }
+            self.focus_requested |= from_page || self.catch_up_has_keys(window, cx);
         }
     }
 
