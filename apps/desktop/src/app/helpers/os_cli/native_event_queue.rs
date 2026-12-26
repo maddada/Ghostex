@@ -5,21 +5,18 @@ use std::{
 
 use anyhow::Result;
 
-#[cfg(target_os = "macos")]
 use crate::app::helpers::agents_hub::status_indicator_fields::*;
 use crate::app::helpers::os_cli::folder_stats_and_zmx::*;
-#[cfg(target_os = "macos")]
 use crate::app::helpers::os_cli::notifications::*;
 use crate::app::helpers::os_cli::process_and_constants::*;
 use crate::app::helpers::os_cli::sound_volume::*;
-#[cfg(target_os = "macos")]
 use crate::app::helpers::os_cli::spawn_reaped::*;
-#[cfg(target_os = "macos")]
 use crate::app::helpers::project::status_indicator::*;
-#[cfg(target_os = "macos")]
 use crate::app::helpers::window_glass::*;
-#[cfg(target_os = "macos")]
+use crate::app::window::agent_update_password_modal::*;
+use crate::prelude::*;
 use crate::shared_settings;
+use crate::support_logs::*;
 
 #[cfg(target_os = "macos")]
 pub(crate) fn gpui_menu_bar_status_action_c_string(ptr: *const std::ffi::c_char) -> Option<String> {

@@ -25,8 +25,12 @@ use crate::app::helpers::remote::types::*;
 use crate::app::helpers::remote::windows::*;
 #[cfg(windows)]
 use crate::app::helpers::remote::windows_client::*;
+use crate::app::window::hex_setup_modal::*;
+use crate::app::window::hey_ghostex_setup_modal::*;
+use crate::app::window::new_coordinator_modal::*;
 use crate::prelude::*;
 use crate::support_logs;
+use crate::support_logs::*;
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) struct GpuiRemoteGxserverInstallProbe {

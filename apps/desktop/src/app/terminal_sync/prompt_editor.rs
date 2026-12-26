@@ -23,6 +23,7 @@ use crate::app::model::app_modal_kind::*;
 use crate::app::model::runtime_state::*;
 use crate::app::model::titlebar_mode::*;
 use crate::app::window::toast::*;
+use crate::prelude::*;
 use crate::shared_settings;
 
 impl GhostexGpuiApp {
