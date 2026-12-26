@@ -576,13 +576,23 @@ pub(super) fn card(
         }
         _ => 1.0,
     };
+    let pressed = owner.clone();
     Some(
         div()
             .id("hey-ghostex-card")
             // The pen doesn't draw through it.
             .occlude()
             .cursor_default()
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                cx.stop_propagation();
+                // A click on the list is for the keys too.
+                let _ = pressed.update(cx, |app, cx| {
+                    let talk = app.hey_ghostex.talk.as_ref();
+                    if talk.is_some_and(|talk| matches!(talk.stage, Stage::Choosing { .. })) {
+                        app.give_hey_ghostex_keyboard(cx);
+                    }
+                });
+            })
             .w(px(width(&talk.stage)))
             .px(px(16.0))
             .py(px(14.0))
