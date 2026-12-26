@@ -139,16 +139,26 @@ impl NativeChatView {
             .find(|row| !open && row["kind"] == "computer")
             .cloned()
             .unwrap_or_default();
-        // "Can't reach <computer>" and its Retry take their own room, so the words beside the
+        // "Can't reach <computer>", when it was last heard from and Retry take their own room, so the words beside the
         // counts go before the computer's name is cut.
         let status_width = if computer.is_object() {
             let retry = if computer["busy"] == true { 0.0 } else { 56.0 };
+            let seen = ghostex_i18n::tr_sent(&text(&computer, "age"));
+            let seen = if computer["busy"] == true
+                || seen.is_empty()
+                || self.board.dock_width.get() <= super::computer_row::BAR_AGE_MIN_WIDTH
+            {
+                0.0
+            } else {
+                HEAD_GAP + dock_text_width(&seen, bar_font, p, cx)
+            };
             24.0 + dock_text_width(
                 &ghostex_i18n::tr_sent(&text(&computer, "title")),
                 bar_font,
                 p,
                 cx,
             ) + retry
+                + seen
                 + 12.0
         } else {
             24.0 + dock_text_width("Worked for 59m 59s", bar_font, p, cx) + 12.0

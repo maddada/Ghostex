@@ -1146,6 +1146,8 @@
  "Can't reach",
  "Can't reach Ghostex's service",
  "Can't reach it right now",
+ "Can't reach the API server",
+ "Can't reach the hub",
  "Can't reach {computer}",
  "Can't see it",
  "Can't show the code yet",

@@ -9197,6 +9197,8 @@
  "Could not open the project": "プロジェクトを開けませんでした",
  "That computer's Ghostex is too old for this. Update it, then try again.": "そのコンピュータのGhostexは古すぎて対応していません。更新してからもう一度お試しください。",
  "Choose Edit Project again to retry.": "もう一度「プロジェクトを編集」を選ぶと再試行できます。",
+ "Can't reach the API server": "API サーバーに到達できません",
+ "Can't reach the hub": "ハブに到達できません",
  "Can't reach {computer}": "{computer} に到達できません",
  "Can't connect to {computer}": "{computer} に接続できません",
  "{computer} isn't answering": "{computer} が応答しません",

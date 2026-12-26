@@ -38,6 +38,9 @@ fn mark(row: &Value, size: f32, p: &ChatAppearance) -> AnyElement {
         .into_any_element()
 }
 
+/// The folded bar says when the computer was last heard from only from this width.
+pub(super) const BAR_AGE_MIN_WIDTH: f32 = 560.0;
+
 impl NativeChatView {
     /// CDXC:SessionChat 2026-12-26 DECISION:
     /// User, on the row with the mouse over it: "i don't like how the retry button is just floating there in this case fam"; picked "Round-arrow button and time" with the note "Use the top bar look when the inbox is collapsed." The row ends as the others do: an arrow button that retries, then how long ago the computer was heard from. While the Inbox is folded its bar says it instead of the status ([`Self::computer_line_in_bar`]). A click elsewhere on the row still opens what to check.
@@ -45,6 +48,7 @@ impl NativeChatView {
     pub(super) fn computer_row(
         &self,
         row: &Value,
+        focused: bool,
         p: &ChatAppearance,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -107,7 +111,15 @@ impl NativeChatView {
                         .child(end),
                 )
             });
+        let ring: gpui::Hsla = gpui::rgb(crate::app::native_sidebar::status::QUESTION_COLOR).into();
         Self::dock_row_press("computer", line, p)
+            // The keyboard's row looks as the others' does (row.rs).
+            .when(focused, |press| {
+                press
+                    .bg(ring.opacity(if p.light { 0.10 } else { 0.14 }))
+                    .border_l_2()
+                    .border_color(ring)
+            })
             .on_click(cx.listener(|this, _, window, cx| {
                 this.open_dock_ask_modal("computer", window, cx);
             }))
@@ -164,7 +176,7 @@ impl NativeChatView {
                     }),
             )
             .when(
-                !busy && !seen.is_empty() && self.board.dock_width.get() > 560.0,
+                !busy && !seen.is_empty() && self.board.dock_width.get() > BAR_AGE_MIN_WIDTH,
                 |line| {
                     line.child(
                         div()

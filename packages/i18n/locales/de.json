@@ -9191,6 +9191,8 @@
  "Could not open the project": "Das Projekt konnte nicht geöffnet werden",
  "That computer's Ghostex is too old for this. Update it, then try again.": "Ghostex auf diesem Computer ist dafür zu alt. Aktualisiere es und versuche es dann erneut.",
  "Choose Edit Project again to retry.": "Wähle erneut Projekt bearbeiten, um es noch einmal zu versuchen.",
+ "Can't reach the API server": "Der API-Server ist nicht erreichbar",
+ "Can't reach the hub": "Der Hub ist nicht erreichbar",
  "Can't reach {computer}": "{computer} ist nicht erreichbar",
  "Can't connect to {computer}": "Verbindung zu {computer} nicht möglich",
  "{computer} isn't answering": "{computer} antwortet nicht",

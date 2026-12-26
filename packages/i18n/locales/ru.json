@@ -9196,6 +9196,8 @@
  "Could not open the project": "Не удалось открыть проект",
  "That computer's Ghostex is too old for this. Update it, then try again.": "Ghostex на том компьютере слишком старый для этого. Обновите его и попробуйте снова.",
  "Choose Edit Project again to retry.": "Чтобы повторить, снова выберите «Изменить проект».",
+ "Can't reach the API server": "Не удаётся связаться с сервером API",
+ "Can't reach the hub": "Не удаётся связаться с хабом",
  "Can't reach {computer}": "Не удаётся связаться с {computer}",
  "Can't connect to {computer}": "Не удаётся подключиться к {computer}",
  "{computer} isn't answering": "{computer} не отвечает",

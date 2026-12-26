@@ -45,7 +45,7 @@ impl NativeChatView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         if text(row, "kind") == "computer" {
-            return self.computer_row(row, p, cx);
+            return self.computer_row(row, focused, p, cx);
         }
         if text(row, "kind") == "collab" {
             self.board
