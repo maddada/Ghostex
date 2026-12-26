@@ -23,6 +23,15 @@ pub(crate) struct EasyPick {
     pub(crate) on: bool,
     now: bool,
     moved: bool,
+    /// The off this screen showed ([`OffThere::said`]).
+    pub(crate) seen: Option<u64>,
+}
+
+/// A computer that is about to come in has it off.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct OffThere {
+    /// When the user turned it off there, while that computer's group doesn't know it yet.
+    pub(crate) said: Option<u64>,
 }
 
 impl EasyPick {
@@ -31,11 +40,16 @@ impl EasyPick {
             on,
             now: on,
             moved: false,
+            seen: None,
         }
     }
 
-    /// The switch starts off: a computer that is about to come in had it off.
-    pub(crate) fn starts_off(mut self) -> Self {
+    /// The switch starts off: a computer that is about to come in had it off. An off the user
+    /// said there and hasn't seen here yet also takes back an on from before it.
+    pub(crate) fn starts_off(mut self, off: OffThere) -> Self {
+        if off.said.is_some() && off.said != self.seen {
+            (self.moved, self.seen) = (false, off.said);
+        }
         self.on &= self.moved;
         self
     }
@@ -57,6 +71,9 @@ impl EasyPick {
 
     /// The screen was read again. What the user picked stays.
     pub(crate) fn read_again(&mut self, new: Self) {
+        if new.seen.is_some() && new.seen != self.seen {
+            (self.moved, self.seen) = (false, new.seen);
+        }
         let on = if self.moved { self.on } else { new.on };
         (self.on, self.now) = (on, new.now);
     }

@@ -4,6 +4,7 @@ use super::mesh::{
     Ask, Candidate, Operation, Shown, call, has_others, left_behind, removal_effects,
 };
 use super::mesh_card::names;
+use super::mesh_easy::off_there;
 use super::*;
 use crate::app::window::easy_fallback_row;
 use crate::app::window::settings_modal::{fields::settings_dialog_sheet, palette::SettingsPalette};
@@ -165,9 +166,9 @@ impl GhostexGpuiApp {
             let _ = this.update(cx, |app, cx| {
                 if let Some(Ask::Add(asked, _, _, easy)) = &mut app.native_sidebar.checks.mesh.ask
                     && asked.server == new.server
-                    && status["easy"]["on"] == false
+                    && let Some(off) = off_there(&status)
                 {
-                    *easy = easy.starts_off();
+                    *easy = easy.starts_off(off);
                     cx.notify();
                 }
             });

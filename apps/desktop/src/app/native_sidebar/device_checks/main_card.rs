@@ -8,6 +8,7 @@ use super::mesh::{
 };
 use super::mesh_answer::No;
 use super::mesh_card::names;
+use super::mesh_easy::off_there;
 use super::mesh_join::ConnectEasy;
 use super::mesh_join::Joined;
 use super::mesh_saved::{DIFFERENT, Others, Saved, TOOK_OUT, each_once, remember};
@@ -224,7 +225,7 @@ async fn find(
     let mut rows = vec![(mine, me.1)];
     let (mut joins, mut news, mut fresh) = (vec![], false, false);
     let mut settled = vec![];
-    let mut easy_off_there = false;
+    let mut easy = shown.easy_pick();
     let listed = |server: &str| saved.iter().any(|one| one.server == server);
     for ((one, answer), first) in saved.iter().zip(&answers).zip(&firsts) {
         let (mut comes, mut moves) = (true, false);
@@ -355,18 +356,17 @@ async fn find(
         });
         // With others there and none here, its own app shows the card for this computer.
         let theirs = matches!(answer, Some(Ok(status)) if has_others(status));
-        easy_off_there |= matches!(answer, Some(Ok(status)) if status["easy"]["on"] == false);
+        // One that comes over from where it was off starts the switch off.
+        if let Some(Ok(status)) = answer
+            && let Some(off) = off_there(status)
+        {
+            easy = easy.starts_off(off);
+        }
         fresh |= one.fresh;
         news |= one.target.is_some()
             && !shown.asked_about(&one.server)
             && (one.here || has_others(&shown.status) || !theirs);
     }
-    // One that comes over from a group that had it off starts the switch off.
-    let easy = shown.easy_pick();
-    let easy = match easy_off_there {
-        true => easy.starts_off(),
-        false => easy,
-    };
     // Computers of the group that aren't saved here.
     for member in mesh.iter().flat_map(|mesh| mesh.members()) {
         let end = &member.member.end;
@@ -691,6 +691,7 @@ impl GhostexGpuiApp {
                         moves: join.moves,
                         saw: join.saw.clone(),
                         saw_easy: easy.chosen_on(),
+                        saw_off: easy.seen,
                         ..Default::default()
                     };
                     change.want(&join.new, like, asked).await?;
@@ -832,8 +833,8 @@ impl GhostexGpuiApp {
                 // It has others after all, so its row says so before it comes over.
                 (Ok(Came::Asks(left, easy_off)), Some(at)) => {
                     // The switch goes off for it, as in a card that knew.
-                    if *easy_off {
-                        found.state.easy = found.state.easy.starts_off();
+                    if let Some(off) = easy_off {
+                        found.state.easy = found.state.easy.starts_off(*off);
                     }
                     found.joins[at].moves = true;
                     let left_servers = left.iter().map(|one| one.server.clone());

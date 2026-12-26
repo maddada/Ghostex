@@ -352,13 +352,16 @@ impl GhostexGpuiApp {
                 return;
             };
             let note = move |note: &mut MeshNote| match on {
-                false => note.easy = Some(false),
+                false => note.say_easy(Some(false)),
                 // Turned back on before anything came of it.
-                true => drop(note.easy.take_if(|on| !*on)),
+                true if note.easy == Some(false) => note.say_easy(None),
+                true => {}
             };
             if let Err(error) = executor.spawn(async move { change_mesh_note(note) }).await {
                 log::warn!("could not remember Fall back to Easy Connect: {error}");
             }
+            // Tells gxserver too, for an app that brings this computer in.
+            let _ = look(&executor, true).await;
         })
         .detach();
     }
@@ -439,6 +442,7 @@ impl GhostexGpuiApp {
                     on: others.starts_on(&shown, &server),
                     approved,
                     saw_easy: easy.is_some_and(|easy| easy.chosen_on()),
+                    saw_off: easy.and_then(|easy| easy.seen),
                     ..Default::default()
                 };
                 let mut change = Change::new(shown, &executor, false).await?;

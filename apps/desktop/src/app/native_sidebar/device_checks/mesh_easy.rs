@@ -9,7 +9,10 @@
 //! SEE-ALSO: packages/pair-route/src/easy.rs, server/src/connected_computers/mesh/door.rs.
 use super::mesh::{Candidate, Change, Shown, look, now_ms, too_old_there};
 use super::*;
-use crate::app::window::EasyPick;
+use crate::app::{
+    owner_security::mesh_sign::{MeshNote, change_mesh_note, mesh_note},
+    window::{EasyPick, OffThere},
+};
 use ghostex_pair_route::{
     easy::{Doors, Rules, SignedDoor},
     mesh::{Mesh, Record},
@@ -48,6 +51,46 @@ pub(super) fn is_setting_up(error: &str, name: &str) -> bool {
 
 fn this_computer() -> String {
     crate::host_name::local_computer_name()
+}
+
+/// Whether a computer's status says that it is off there, or that the user just turned it off.
+pub(super) fn off_there(status: &Value) -> Option<OffThere> {
+    let said = status["easy"]["said"].as_u64();
+    (status["easy"]["on"] == false || said.is_some()).then_some(OffThere { said })
+}
+
+/// Keeps gxserver's copy of an off that waits for a group like the note, so an app that brings
+/// this computer in reads it there. Returns whether either changed.
+pub(super) async fn say_off(
+    status: &Value,
+    executor: &gpui::BackgroundExecutor,
+    background: bool,
+) -> bool {
+    let note = executor.spawn(async { mesh_note() }).await;
+    let Ok(note) = note else { return false };
+    let waits = note.easy_off();
+    let easy = &status["easy"];
+    if waits.is_some() && easy["answered"].as_u64() == waits {
+        // The user read it on the other computer and chose there.
+        let done = move |note: &mut MeshNote| {
+            if note.easy_off() == waits {
+                note.say_easy(None);
+            }
+        };
+        return executor
+            .spawn(async move { change_mesh_note(done) })
+            .await
+            .is_ok();
+    }
+    if easy["said"].as_u64() == waits {
+        return false;
+    }
+    let params = json!({
+        "action":"easyOff", "said":waits, "expected":status["serverId"], "background":background,
+    });
+    super::mesh::call(None, "this computer", params)
+        .await
+        .is_ok()
 }
 
 /// Whether a computer's answer says it has no Tailscale. One from before this doesn't say.
@@ -122,7 +165,7 @@ impl Change {
         let (mesh, me) = self.mine().await?;
         let easy = self.easy_rule(&mesh, &me, on)?;
         self.apply(&mesh, &[], easy).await?;
-        self.note(|note| note.easy = None).await.map(drop)
+        self.note(|note| note.say_easy(None)).await.map(drop)
     }
 
     /// Does what the click on a screen with the switch said about it, before anything else. What
@@ -137,12 +180,12 @@ impl Change {
             if on != self.shown.easy_by_rules() {
                 self.set_easy(on).await?;
             } else if self.shown.easy_said().is_some() {
-                self.note(|note| note.easy = None).await?;
+                self.note(|note| note.say_easy(None)).await?;
             } else {
                 return Ok(self);
             }
         } else if pick.changes() {
-            self.note(move |note| note.easy = (!on || !grouped).then_some(on))
+            self.note(move |note| note.say_easy((!on || !grouped).then_some(on)))
                 .await?;
         } else {
             return Ok(self);
@@ -157,7 +200,7 @@ impl Change {
             Some(false) if self.shown.mesh.is_some() => self.set_easy(false).await,
             // It was for a group this app would have started.
             Some(true) if self.shown.mesh.is_some() => {
-                self.note(|note| note.easy = None).await.map(drop)
+                self.note(|note| note.say_easy(None)).await.map(drop)
             }
             _ => Ok(()),
         }

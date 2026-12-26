@@ -19,10 +19,10 @@
 //! the user's is theirs to say too, with its computers in view: the next version took the first
 //! one gxserver showed when a computer was paired, and added that computer to it.
 use super::mesh_answer::{note_main, note_wish};
-use super::mesh_easy::EasyParts;
+use super::mesh_easy::{EasyParts, off_there, say_off};
 use super::mesh_saved::{DIFFERENT, shut_there};
 use super::*;
-use crate::app::window::EasyPick;
+use crate::app::window::{EasyPick, OffThere};
 use crate::app::{
     gx_store::gx_rpc_with_timeout,
     model::GpuiRemoteGxserverRequestTarget,
@@ -113,9 +113,9 @@ pub(super) enum Came {
     In(Vec<String>),
     /// It has others and this computer has none: its own app brings this one in.
     TheyDo,
-    /// The user has to be told first: that it leaves these behind, or, with `true`, that it had
-    /// Easy Connect off.
-    Asks(Vec<Behind>, bool),
+    /// The user has to be told first: that it leaves these behind, or that it had Easy Connect
+    /// off.
+    Asks(Vec<Behind>, Option<OffThere>),
     /// The wish doesn't count any more.
     No,
 }
@@ -518,9 +518,12 @@ pub(super) async fn look(
     executor: &gpui::BackgroundExecutor,
     background: bool,
 ) -> Result<Shown, String> {
-    let status = status(background).await?;
+    let mut now = status(background).await?;
+    if say_off(&now, executor, background).await {
+        now = status(background).await?;
+    }
     Ok(executor
-        .spawn(async move { Shown::new(status, read_own()) })
+        .spawn(async move { Shown::new(now, read_own()) })
         .await)
 }
 
@@ -649,7 +652,7 @@ impl Change {
         };
         self.local(json!({"action":"join","bundle":bundle,"nonce":ready["nonce"],"easy":easy}))
             .await?;
-        self.note(|note| note.easy = None).await?;
+        self.note(|note| note.say_easy(None)).await?;
         Ok((Arc::new(mesh), me))
     }
 
@@ -762,16 +765,19 @@ impl Change {
                 Way::Here => {
                     let left = left_behind(&old, &self.shown);
                     if wish.moves && unseen(&left, wish) {
-                        return Ok(Came::Asks(left, false));
+                        return Ok(Came::Asks(left, None));
                     }
                 }
                 Way::There => return Ok(Came::TheyDo),
-                Way::Asks => return Ok(Came::Asks(left_behind(&old, &self.shown), false)),
+                Way::Asks => return Ok(Came::Asks(left_behind(&old, &self.shown), None)),
             }
         }
         // It had Easy Connect off where it was, and nobody turned that on here.
-        if !here && self.easy_on() && old["easy"]["on"] == false && !wish.saw_easy {
-            return Ok(Came::Asks(left_behind(&old, &self.shown), true));
+        let off = off_there(&old).filter(|_| !here);
+        let unseen_off =
+            |off: &OffThere| !wish.saw_easy || off.said.is_some() && off.said != wish.saw_off;
+        if self.easy_on() && off.as_ref().is_some_and(unseen_off) {
+            return Ok(Came::Asks(left_behind(&old, &self.shown), off));
         }
         let doors = self.doors_for(new, &mut ready, &prepare).await?;
         // One that lost its place (a reset, a connecting that broke off) gets a new one and keeps
@@ -826,7 +832,7 @@ impl Change {
         let (mut place, mut records, mut off) = place_for(&ready)?;
         // An approved ask does what its card said and no more.
         if !off.is_empty() && self.card.is_some() {
-            return Ok(Came::Asks(left_behind(&old, &self.shown), false));
+            return Ok(Came::Asks(left_behind(&old, &self.shown), None));
         }
         if leaves {
             // Only its own app can sign for the group it is in, so it leaves like a computer that
@@ -871,6 +877,7 @@ impl Change {
         let easy = self.easy_now(doors).await?;
         let join = json!({
             "action":"join", "bundle":after.bundle(), "nonce":ready["nonce"], "easy":easy,
+            "answersOff":wish.saw_off,
         });
         for pause in [0, 2, 5] {
             self.executor.timer(Duration::from_secs(pause)).await;
@@ -984,6 +991,7 @@ impl Change {
                     saw: saw.collect(),
                     picked: true,
                     saw_easy: easy.is_some_and(|easy| easy.chosen_on()),
+                    saw_off: easy.and_then(|easy| easy.seen),
                     ..Default::default()
                 };
                 // An approved ask that fails here changed nothing, so nothing is left to finish.
@@ -1000,7 +1008,7 @@ impl Change {
                         // Nobody may be connecting this one there, so the click decides it.
                         Came::TheyDo => {
                             self.forget(&wish).await?;
-                            return Ok(Done::Asks(vec![], false));
+                            return Ok(Done::Asks(vec![], None));
                         }
                         Came::Asks(left, easy_off) => {
                             self.forget(&wish).await?;
@@ -1086,7 +1094,7 @@ pub(super) enum Done {
     /// It is done, with what to say about it.
     Said(String),
     /// The user has to be told first, as in [`Came::Asks`].
-    Asks(Vec<Behind>, bool),
+    Asks(Vec<Behind>, Option<OffThere>),
 }
 
 /// A computer's answer to "prepare", as the member it becomes.
@@ -1214,8 +1222,8 @@ impl GhostexGpuiApp {
                     Ok(Done::Asks(left, easy_off)) => {
                         if let Some(Ask::Add(_, _, leaves, easy)) = &mut panel.ask {
                             *leaves = Some(left);
-                            if easy_off {
-                                *easy = easy.starts_off();
+                            if let Some(off) = easy_off {
+                                *easy = easy.starts_off(off);
                             }
                         }
                     }

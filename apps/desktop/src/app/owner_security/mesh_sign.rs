@@ -47,6 +47,9 @@ pub(crate) struct Wanted {
     /// The user turned "Fall back to Easy Connect" on for this click.
     #[serde(default, skip_serializing_if = "is_unset")]
     pub(crate) saw_easy: bool,
+    /// The off that was on the screen then ([`EasyPick::seen`](crate::app::window::EasyPick)).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) saw_off: Option<u64>,
     /// The saved connection it was chosen for. Nothing else brings it in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) machine: Option<String>,
@@ -94,6 +97,9 @@ pub(crate) struct MeshNote {
     /// waits here until one is; an on is only for the group this app starts next.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) easy: Option<bool>,
+    /// When that was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) easy_at: Option<u64>,
     /// The computers the card that opens by itself has shown (device_checks/main_card.rs).
     #[serde(default)]
     pub(crate) asked: Vec<String>,
@@ -175,6 +181,16 @@ impl MeshNote {
             }
         }
         self
+    }
+
+    pub(crate) fn say_easy(&mut self, on: Option<bool>) {
+        let now = std::time::UNIX_EPOCH.elapsed().unwrap_or_default();
+        (self.easy, self.easy_at) = (on, on.map(|_| now.as_millis() as u64));
+    }
+
+    /// The off that waits, by when it was said.
+    pub(crate) fn easy_off(&self) -> Option<u64> {
+        (self.easy == Some(false)).then(|| self.easy_at.unwrap_or_default())
     }
 
     pub(crate) fn set_main(&mut self, main: Option<String>, mesh: Option<String>) {
