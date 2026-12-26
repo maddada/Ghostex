@@ -102,6 +102,13 @@ fn page_holds(state: &ChatState, row: &Value) -> bool {
         })
 }
 
+/// Whether an agent has stopped until the row is answered (CDXC:Inbox 2026-12-24 above).
+pub(super) fn is_urgent(state: &ChatState, row: &Value) -> bool {
+    matches!(text(row, "kind"), "approval" | "blocked" | "threadWait")
+        || row["holds"] == true
+        || page_holds(state, row)
+}
+
 fn reply_of(id: &str, name: &str) -> Value {
     json!({ "name": name, "command": { "type": REPLY, "id": id } })
 }
@@ -197,10 +204,7 @@ fn ping(state: &ChatState, context: &ChatContext, row: &Value) -> Value {
     } else {
         Value::Null
     };
-    let urgent = is_approval
-        || matches!(kind, "wait" | "blocked")
-        || row["holds"] == true
-        || page_holds(state, row);
+    let urgent = is_approval || is_urgent(state, row);
     // One ticked in a menu: its choices, sent together through its Reply.
     let choices = if row["multiple"] == true {
         row["buttons"]
@@ -344,7 +348,11 @@ pub fn reply_command(state: &ChatState, context: &ChatContext, sent: &Value) -> 
         command["picks"] = json!(picks);
         return Some(command);
     }
-    let reply = &row["reply"];
+    let reply = if row["reply"].is_object() {
+        &row["reply"]
+    } else {
+        &row["suggestion"]["reply"]
+    };
     if reply["send"].is_object() {
         let mut command = reply["send"].clone();
         command["text"] = json!(words);
@@ -536,7 +544,45 @@ fn finished(state: &ChatState, row: &Value) -> Value {
     out
 }
 
-/// `{pings, finished, snoozed}` of this chat, or `None` when it has none of them.
+/// A suggestion: Do it or Not now, and Reply, as its card in the chat has them. One from a gxserver
+/// that takes no answer to it has only its Seen.
+fn suggestion(state: &ChatState, row: &Value) -> Value {
+    let id = status_id(row);
+    let own = &row["suggestion"];
+    let answers = if own.is_object() {
+        json!([
+            { "label": own["doIt"]["label"], "command": own["doIt"]["command"], "tone": "primary" },
+            { "label": own["notNow"]["label"], "command": own["notNow"]["command"] },
+        ])
+    } else {
+        json!([{ "label": "Seen", "command": row["seen"], "tone": "primary" }])
+    };
+    json!({
+        "id": id,
+        "kind": "suggestion",
+        "finished": false,
+        "title": row["title"],
+        "from": why::from(state, row, "", why::Item::Suggestion),
+        "at": row["at"],
+        "unread": true,
+        "page": page_of(row),
+        "answers": answers,
+        "read": row["seen"],
+        "body": body_of(row),
+        "why": why::asked(state, row),
+        "snooze": row_snooze::choices(row),
+        "menu": menu_of(row),
+        "reference": reference_of(row),
+        "reply": if own["reply"].is_object() {
+            reply_of(id, text(&own["reply"], "name"))
+        } else {
+            Value::Null
+        },
+    })
+}
+
+/// `{pings, finished, snoozed, suggestions}` of this chat, or `None` when it has none of them.
+/// `suggestions` came later: a client that does not know the field leaves them out, as before.
 pub fn items(state: &ChatState, context: &ChatContext) -> Option<Value> {
     let dock = super::super::work_cards::dock(state, context);
     let rows = |value: &Value| value.as_array().cloned().unwrap_or_default();
@@ -553,6 +599,11 @@ pub fn items(state: &ChatState, context: &ChatContext) -> Option<Value> {
         .iter()
         .map(|row| finished(state, row))
         .collect();
+    let suggestions: Vec<Value> = rows(&dock["statuses"]["rows"])
+        .iter()
+        .filter(|row| super::is_suggestion(row))
+        .map(|row| suggestion(state, row))
+        .collect();
     let snoozed: Vec<Value> = rows(&dock["snoozed"])
         .iter()
         .map(|row| {
@@ -565,10 +616,12 @@ pub fn items(state: &ChatState, context: &ChatContext) -> Option<Value> {
             })
         })
         .collect();
-    if pings.is_empty() && done.is_empty() && snoozed.is_empty() {
+    if pings.is_empty() && done.is_empty() && snoozed.is_empty() && suggestions.is_empty() {
         return None;
     }
-    Some(json!({ "pings": pings, "finished": done, "snoozed": snoozed }))
+    Some(
+        json!({ "pings": pings, "finished": done, "snoozed": snoozed, "suggestions": suggestions }),
+    )
 }
 
 /// The Mark as unread of the finished item `id`, as Recent offers it. An approval went to its agent

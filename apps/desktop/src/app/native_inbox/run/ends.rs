@@ -12,7 +12,7 @@ use super::deck::deck_colors;
 use super::parts::{Look, RunButton, key_cap};
 use crate::app::native_chat::card_deck::CardDeck as _;
 use crate::app::native_inbox::page::InboxPage;
-use crate::app::native_inbox::parts::{ROW_TEXT, at, icon_at};
+use crate::app::native_inbox::parts::{LOOK_AT_FINISHED, ROW_TEXT, at, finished_to_see, icon_at};
 use crate::app::screenshot_mode::masked_string;
 use crate::app::window::native_modal_kit::{
     ModalPalette, hsla, neutral_button_fills, primary_button_fills_for, ui_focus_ring_inset,
@@ -172,6 +172,8 @@ impl InboxPage {
     ) -> AnyElement {
         let (title, done, kept) = run.end_words();
         let more = run.rest() > 0;
+        let finished = self.finished_after(run, cx);
+        let offers = finished > 0;
         let line = |words: String| {
             div()
                 .text_size(at(14.0))
@@ -207,11 +209,15 @@ impl InboxPage {
             )
             .when(!done.is_empty(), |column| column.child(line(done)))
             .when(!kept.is_empty(), |column| column.child(line(kept)))
+            .when(offers, |column| {
+                let words = finished_to_see(finished);
+                column.child(line(words).text_color(hsla(p.foreground)))
+            })
             .child(
                 h_flex()
                     .pt(at(12.0))
                     .gap(at(8.0))
-                    .when(more, |buttons| {
+                    .when(more || offers, |buttons| {
                         buttons.child(
                             RunButton::new("Back to the Inbox")
                                 .draw("inbox-run-back", p)
@@ -222,6 +228,7 @@ impl InboxPage {
                         RunButton::new(match (more, run.passed_over()) {
                             (_, true) => "Start from the top",
                             (true, _) => "Go on",
+                            _ if offers => LOOK_AT_FINISHED,
                             _ => "Back to the Inbox",
                         })
                         .key("\u{21b5}")

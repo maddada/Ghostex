@@ -44,6 +44,7 @@ pub(super) enum Item {
     Ask,
     /// An ask whose only answer is Done.
     ToDo,
+    Suggestion,
 }
 
 /// What an item is and the thread it came from: "Finished by Opening hours", "Question from Cake
@@ -56,6 +57,8 @@ pub(super) fn from(state: &ChatState, row: &Value, named: &str, item: Item) -> S
     };
     let (kind, by) = if item == Item::Finished {
         ("Finished", "by")
+    } else if item == Item::Suggestion {
+        ("Suggestion", "from")
     } else if text(row, "kind") == "secret" {
         ("Secret requested", "by")
     } else if text(row, "kind") == "approval" || text(row, "waitKind") == "approval" {
