@@ -4147,7 +4147,7 @@
  "Easy Connect is on. Only the devices in this list get in.": "Kolay Bağlan açık. Yalnızca bu listedeki cihazlar girebilir.",
  "Easy Connect is still being set up on {name}. It comes in by itself then.": "Kolay Bağlan {name} üzerinde hâlâ kuruluyor. Sonra kendiliğinden katılır.",
  "Easy Connect served ports": "Kolay Bağlan'ın sunduğu bağlantı noktaları",
- "Easy Connect uses Tailscale's official Tailcat package. We host our own relay because Tailscale's free relays were sometimes under load or not as fast. Ghostex uses ours unless you pick another one in Settings on your computer.": "Kolay Bağlan, Tailscale'in resmi Tailcat paketini kullanır. Tailscale'in ücretsiz aktarıcıları bazen yoğun veya daha yavaş olduğu için kendi aktarıcımızı işletiyoruz. Bilgisayarınızın ayarlarında başka birini seçmezseniz Ghostex bizimkini kullanır.",
+ "Easy Connect uses Tailscale's official Tailcat package. We host our own relay because Tailscale's free relays were sometimes under load or not as fast. Ghostex uses ours first unless you pick another one in Settings on your computer.": "Kolay Bağlan, Tailscale'in resmi Tailcat paketini kullanır. Tailscale'in ücretsiz aktarıcıları bazen yoğun veya daha yavaş olduğu için kendi aktarıcımızı işletiyoruz. Bilgisayarınızın ayarlarında başka birini seçmezseniz Ghostex önce bizimkini kullanır.",
  "Edit": "Düzenle",
  "Edit Delayed Send": "Gecikmeli gönderimi düzenle",
  "Edit Machine": "Makineyi düzenle",

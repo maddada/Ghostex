@@ -25,7 +25,11 @@ pub trait Ways {
     fn door_first(&self, _to: To) -> bool {
         false
     }
-    fn door_answered(&self, _to: To, _answered: bool) {}
+    /// Whether that connection got its answer. Returns whether [`Self::door`] has another one to
+    /// try right away.
+    fn door_answered(&self, _to: To, _answered: bool) -> bool {
+        false
+    }
     /// The way that got an answer in the end.
     fn went(&self, _route: Route) {}
     /// How long the main computer may take to get through to the other one.
@@ -97,15 +101,17 @@ pub(super) fn open_tls(
                 }
                 continue;
             }
-            let Some((mut socket, patience)) = ways.door(to) else {
-                continue;
-            };
-            let opened = greet(&mut socket, pair, from, hop).and_then(|()| {
-                handshake(&config, socket, peer, route, patience.max(hub_patience()))
-            });
-            ways.door_answered(to, opened.is_ok());
-            if let Ok(tls) = opened {
-                return Ok((route, tls));
+            while let Some((mut socket, patience)) = ways.door(to) {
+                let opened = greet(&mut socket, pair, from, hop).and_then(|()| {
+                    handshake(&config, socket, peer, route, patience.max(hub_patience()))
+                });
+                let another = ways.door_answered(to, opened.is_ok());
+                if let Ok(tls) = opened {
+                    return Ok((route, tls));
+                }
+                if !another {
+                    break;
+                }
             }
         }
     }

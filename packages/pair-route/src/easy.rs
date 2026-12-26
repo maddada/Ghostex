@@ -191,6 +191,10 @@ impl Rules {
 pub struct Door {
     /// The Easy Connect address, and the port behind it.
     pub address: String,
+    /// Another address of the same door, on Tailscale's public relays: for while the relay of the
+    /// first one doesn't answer. Copies from before it skip it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backup: Option<String>,
     pub port: u16,
     /// The keys it dials the others' doors with, one for each it is connected to at a time: two
     /// helpers with one key take the relay from each other. Only such keys get in there.
@@ -203,7 +207,7 @@ pub struct Door {
 }
 
 impl Door {
-    /// Both go on a helper's command line.
+    /// The addresses and the keys go on a helper's command line.
     fn check(&self) -> Result<()> {
         let word = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
         let key = |key: &String| {
@@ -211,10 +215,15 @@ impl Door {
                 rest.len() == 64 && rest.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
             })
         };
+        let address = |address: &String| {
+            address.strip_prefix("tc").is_some_and(|rest| {
+                rest.len() >= 16 && rest.trim_end_matches('=').chars().all(word)
+            })
+        };
         ensure!(
-            self.address.strip_prefix("tc").is_some_and(
-                |rest| rest.len() >= 16 && rest.trim_end_matches('=').chars().all(word)
-            ) && (1..=DIAL_KEYS).contains(&self.keys.len())
+            address(&self.address)
+                && self.backup.iter().all(address)
+                && (1..=DIAL_KEYS).contains(&self.keys.len())
                 && self.keys.iter().all(key)
                 && self.port > 1024
                 && self.tailscale.is_none_or(|at| tailnet(at.ip())

@@ -1610,8 +1610,9 @@ mod tests {
             let socket = TcpStream::connect(self.0).ok()?;
             (to == To::Peer).then_some((socket, Duration::from_secs(1)))
         }
-        fn door_answered(&self, _to: To, answered: bool) {
+        fn door_answered(&self, _to: To, answered: bool) -> bool {
             self.1.lock().unwrap().push(answered);
+            false
         }
     }
 
