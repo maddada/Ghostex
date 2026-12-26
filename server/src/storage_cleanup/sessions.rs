@@ -33,7 +33,7 @@ pub(crate) fn expired_closed_sessions(
             break;
         }
         let (project_id, session_id): (String, String) = (row.get(0)?, row.get(1)?);
-        // An answer of the user's still waits in it: reopening the chat sends it.
+        // An answer of the user's still waits in it: reopening the chat brings it back.
         if !crate::session_chat_queue_stranded::holds_user_answer(db, &project_id, &session_id)? {
             expired.push((project_id, session_id));
         }
