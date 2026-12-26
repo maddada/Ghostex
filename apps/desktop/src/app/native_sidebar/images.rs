@@ -25,3 +25,10 @@ pub(crate) fn agent_image(value: &str, agent: Option<&str>, light: bool) -> Opti
             ),
     )
 }
+
+/// An SVG image as a menu row's `imageDataUrl` (an extension's icon).
+pub(crate) fn svg_data_url(image: &gpui::Image) -> String {
+    use base64::Engine as _;
+    let encoded = base64::engine::general_purpose::STANDARD.encode(image.bytes());
+    format!("data:image/svg+xml;base64,{encoded}")
+}

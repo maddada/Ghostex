@@ -15,12 +15,12 @@ use super::stage::{CloseAsked, IslandsStage, OtherViewAsked, PopOutAsked};
 use super::view_menu::ViewAsked;
 use crate::GhostexGpuiApp;
 use crate::app::helpers::{HEADER_MORE_GROUPS, HeaderSlot};
-use crate::app::model::TabSound;
+use crate::app::model::{TabSound, TitlebarMode};
 use crate::app::native_sidebar::menus::{SidebarMenuAlign, SidebarMenuOpener, press_position};
 use crate::hotkey_label::terminal_overlay_hotkey_chord_label;
 
 /// What a picked row says it is for (native_sidebar/actions.rs).
-const TYPE: &str = "islandsMenu";
+pub(super) const TYPE: &str = "islandsMenu";
 
 impl IslandsStage {
     pub(super) fn show_menu(
@@ -277,6 +277,12 @@ impl GhostexGpuiApp {
         match command["do"].as_str() {
             Some("slot") => {
                 self.run_island_slot(command, window, cx);
+            }
+            // New pane's menu (new_pane_menu.rs).
+            Some("openView") => {
+                if let Some(mode) = command["mode"].as_str().and_then(TitlebarMode::from_slug) {
+                    self.islands_show_view(mode, cx);
+                }
             }
             Some("customize") => self.open_gpui_settings_header_buttons(Some(window), cx),
             _ => {

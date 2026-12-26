@@ -17,15 +17,11 @@ use gpui::{
     AnyElement, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled,
     div, px,
 };
-use gpui_component::ElementExt as _;
 use gpui_component::tooltip::{ManagedTooltipExt as _, ManagedTooltipPlacement};
 
 use ghostex_gx_core::{menu_to_json, new_session_menu};
 
 use super::appearance::SidebarAppearance;
-use super::menus::{
-    MenuOwner, SidebarMenuOpener, label_menu_hotkeys, press_position, record_menu_owner,
-};
 use super::top_rows::{
     TOP_ROW_END_GAP, TOP_ROW_ICON, TOP_ROW_ICON_GAP, TOP_ROW_PADDING, TOP_ROW_TEXT,
     top_row_in_sidebar,
@@ -161,70 +157,11 @@ impl GhostexGpuiApp {
             appearance,
             cx,
         );
-        let row_bounds = MenuOwner::default();
-        let owner = row_bounds.clone();
-        let open = self
-            .native_sidebar
-            .menu
-            .as_ref()
-            .is_some_and(|menu| menu.opened_by(MENU_STOP));
-        let menu_label = ghostex_i18n::tr(MENU_LABEL);
-        let arrow = row
-            .end_button(
-                "native-sidebar-new-session-menu",
-                "titlebar/chevron-down.svg",
-                14.0,
-                open,
-            )
-            .role(gpui::Role::Button)
-            .aria_label(menu_label)
-            .when(tooltips && !open, |button| {
-                button.managed_discrete_tooltip_with_placement(
-                    ManagedTooltipPlacement::BelowLeft,
-                    tooltip_delay,
-                    move |window, cx| {
-                        super::tooltips::sidebar_style_tooltip(menu_label.to_string(), window, cx)
-                    },
-                )
-            })
-            .on_click(
-                cx.listener(move |app, event: &gpui::ClickEvent, window, cx| {
-                    cx.stop_propagation();
-                    app.open_new_session_menu(owner.get(), event, scale, window, cx);
-                }),
-            );
-        let arrow = self.sidebar_focus_stop(
-            arrow,
-            MENU_STOP,
-            super::focus_order::SidebarStopPlace::Fixed,
-            appearance,
-            cx,
-        );
-        let line = row
-            .line()
-            .on_prepaint(record_menu_owner(&row_bounds))
-            .child(start)
-            .child(arrow);
+        let arrow = self.top_row_menu_arrow(row, MENU_STOP, MENU_LABEL, cx, |app, _| {
+            let settings = &app.gx_store.sidebar_list.last_inputs.settings;
+            menu_to_json(&new_session_menu(settings))
+        });
+        let line = arrow.on_line(row.line().child(start));
         top_row_in_sidebar(insets, line).into_any_element()
-    }
-
-    /// The arrow's menu, under the whole row and as wide as it.
-    fn open_new_session_menu(
-        &mut self,
-        row: Option<gpui::Bounds<gpui::Pixels>>,
-        event: &gpui::ClickEvent,
-        scale: f32,
-        window: &mut gpui::Window,
-        cx: &mut gpui::Context<Self>,
-    ) {
-        let Some(row) = row else {
-            return;
-        };
-        let settings = &self.gx_store.sidebar_list.last_inputs.settings;
-        let mut items = menu_to_json(&new_session_menu(settings));
-        label_menu_hotkeys(&mut items);
-        items[0]["menuButtonWidth"] = (f32::from(row.size.width) / scale).into();
-        let opener = SidebarMenuOpener::below(row).toggled_by(MENU_STOP, press_position(event));
-        Self::show_native_sidebar_menu_from(&items, opener, scale, window, cx);
     }
 }
