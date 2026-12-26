@@ -10,6 +10,7 @@ use serde_json::{json, Value};
 
 use super::super::approval::AcpApprovalLevel;
 use super::super::host::{now_iso_rfc3339, GxserverEndpoint};
+use super::accepted;
 use super::approvals::{
     apply_approval_level, build_form_reply_answers, build_session_rules, cancel_all_pending,
     PendingOpenCodeKind,
@@ -544,11 +545,8 @@ pub(super) fn dispatch_command(
                 if !skills.is_empty() {
                     steer_body["skills"] = Value::Array(skills.clone());
                 }
-                match proc
-                    .http
-                    .session(&sid, "/prompt", "POST", Some(&steer_body), HTTP_TIMEOUT)
-                {
-                    Ok(_) => {
+                match accepted::deliver(&proc.http, state, &sid, steer_body) {
+                    Ok(()) => {
                         println!("\r\n[OpenCode Native] Steered active turn...");
                         let _ = std::io::stdout().flush();
                         ep.ack(
@@ -873,14 +871,8 @@ pub(super) fn dispatch_command(
             if !skills.is_empty() {
                 prompt_body["skills"] = Value::Array(skills);
             }
-            match proc.http.session(
-                &sid,
-                "/prompt",
-                "POST",
-                Some(&prompt_body),
-                HTTP_LONG_TIMEOUT,
-            ) {
-                Ok(_) => {
+            match accepted::deliver(&proc.http, state, &sid, prompt_body) {
+                Ok(()) => {
                     if let Ok(msgs) = proc.http.fetch_messages(&sid) {
                         let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
                         s.messages = msgs;
@@ -889,7 +881,11 @@ pub(super) fn dispatch_command(
                     ep.ack(
                         id,
                         true,
-                        json!({ "accepted": true, "sessionId": sid }),
+                        json!({
+                            "accepted": true,
+                            "sessionId": sid,
+                            "interruptedTurn": is_working && interrupt,
+                        }),
                         None,
                     );
                 }
