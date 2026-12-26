@@ -11,6 +11,7 @@
 use std::collections::HashSet;
 
 use crate::state::ChatRow;
+use crate::transcript::worktree_ready::is_worktree_ready_row;
 use ghostex_gx_protocol::{ChatBlock, ChatMessage, ChatRole, DeferredWork};
 
 use crate::transcript::background_rows::{is_background_task_row, OMP_ASYNC_RESULT};
@@ -253,6 +254,11 @@ pub fn summary_mode_turns(
         }
     }
     for turn in &mut turns {
+        // The "Worktree ready" line is no work of the agent's: it stays right under the prompt.
+        let (ready, work) = std::mem::take(&mut turn.active_work)
+            .into_iter()
+            .partition::<Vec<_>, _>(|row| is_worktree_ready_row(row));
+        turn.active_work = work;
         turn.cards = content_rows(&turn.active_work);
         if let Some(final_message) = &turn.final_message {
             turn.earlier_replies = earlier_replies(&turn.active_work, final_message, &wakes);
@@ -262,7 +268,7 @@ pub fn summary_mode_turns(
                 .iter()
                 .position(|row| row.id == final_message.id)
         });
-        turn.outcome = turn
+        let ended = turn
             .active_work
             .iter()
             .enumerate()
@@ -279,8 +285,8 @@ pub fn summary_mode_turns(
                     // A side question stays in view in summary mode too.
                     || crate::transcript::side_question::is_side_question_message(row)
             })
-            .map(|(_, row)| row.clone())
-            .collect();
+            .map(|(_, row)| row.clone());
+        turn.outcome = ready.into_iter().chain(ended).collect();
     }
     if is_working {
         if let Some(newest) = turns.last_mut() {
@@ -902,7 +908,7 @@ pub fn completed_work_render_items(
         let trailing_compactions: Vec<&ChatRow> = tail_from
             .map_or(&[][..], |at| &turn_messages[at + 1..])
             .iter()
-            .filter(|row| is_turn_seam(row))
+            .filter(|row| is_turn_seam(row) && !is_worktree_ready_row(row))
             .collect();
         let raw_start = raw_index(&message.id).expect("a rendered row comes from the raw list");
         let raw_end = messages
@@ -913,6 +919,13 @@ pub fn completed_work_render_items(
         if !opener_is_work {
             items.push(RenderItem::Message(message.clone()));
         }
+        // The "Worktree ready" line stays right under the message it belongs to.
+        items.extend(
+            turn_messages
+                .iter()
+                .filter(|row| is_worktree_ready_row(row))
+                .map(|row| RenderItem::Message(row.clone())),
+        );
         let work_start = if opener_is_work {
             raw_start
         } else {
@@ -925,6 +938,7 @@ pub fn completed_work_render_items(
                     .iter()
                     .filter(|row| {
                         Some(&row.id) != final_id.as_ref()
+                            && !is_worktree_ready_row(row)
                             && !trailing_compactions.iter().any(|seam| seam.id == row.id)
                     })
                     .cloned()
