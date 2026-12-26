@@ -134,9 +134,13 @@ pruneStaleProfiles();
 const binary = chromeBinary();
 const isHeadlessShell = basename(binary).toLowerCase().includes('headless');
 const profileDir = mkdtempSync(join(tmpdir(), 'gpui-web-shot-'));
+// On Linux Chrome draws with the CPU, so it runs at low priority. agent-run.sh execs it: this child is Chrome itself.
+const [program, ...programArgs] =
+  process.platform === 'linux' ? [join(import.meta.dirname, '../../tooling/agent-run.sh'), binary] : [binary];
 const chrome = spawn(
-  binary,
+  program,
   [
+    ...programArgs,
     ...(isHeadlessShell ? ['--headless'] : ['--headless=new']),
     // Without these Chrome asks the macOS keychain for its "Chrome Safe Storage" key; where a sandbox blocks the keychain macOS shows a "Keychain Not Found" popup.
     '--use-mock-keychain',
