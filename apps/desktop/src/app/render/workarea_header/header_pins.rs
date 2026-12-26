@@ -423,18 +423,25 @@ impl GhostexGpuiApp {
             .check_side(Side::Right);
         let sections = self.header_pins.more_rows.borrow().clone();
         let mut letters = header_more_letters(&sections).into_iter();
+        // The row under the pointer or the keyboard, by its place among all entries.
+        let selected = Rc::new(Cell::new(None));
+        menu = menu.track_selection(selected.clone());
+        let mut entry = 0;
         for (index, rows) in sections.into_iter().enumerate() {
             if index > 0 {
                 menu = menu.separator();
+                entry += 1;
             }
             for row in rows {
                 let action = RunWorkareaHeaderSlot {
                     slot: row.slot.key().to_string(),
                 };
                 let letter = letters.next().flatten();
+                let (place, selected) = (entry, selected.clone());
                 menu = menu.menu_element(Box::new(action), move |_, _| {
-                    header_more_row(row.clone(), letter)
+                    header_more_row(row.clone(), letter, selected.get() == Some(place))
                 });
+                entry += 1;
             }
         }
         menu.separator()

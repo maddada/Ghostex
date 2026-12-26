@@ -13,7 +13,8 @@ use crate::{
     GhostexGpuiApp,
     app::helpers::{
         menu_letters::{
-            menu_key_cell, menu_row_key, menu_tile_letter, picked_menu_letter, types_a_character,
+            menu_key_cell, menu_key_under_pin, menu_row_key, menu_tile_letter, picked_menu_letter,
+            types_a_character,
         },
         *,
     },

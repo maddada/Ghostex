@@ -9,8 +9,8 @@ use std::cell::Cell;
 
 use ghostex_gx_core::menu_letters::{MenuLetter, pressed_letter};
 use gpui::{
-    App, Div, FontWeight, Hsla, IntoElement, KeyDownEvent, Keystroke, ParentElement as _,
-    SharedString, Styled as _, Window, div, px,
+    App, Div, FontWeight, Hsla, InteractiveElement as _, IntoElement, KeyDownEvent, Keystroke,
+    ParentElement as _, SharedString, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 
 /// What a menu row shows in its key column: its own hotkey, else its letter as a capital.
@@ -32,8 +32,11 @@ fn menu_letter_label(letter: MenuLetter) -> String {
 /// The size of the text in the key column, before the menu's scale.
 pub(crate) const MENU_KEY_TEXT: f32 = 12.0;
 
-/// The key column's cell, which goes right after the row's label (a `flex_1`) and before the
-/// column of its arrow or tick, so every key of a menu ends at the same place.
+/// The key column's cell, which goes right after the row's label (a `flex_1`), so every key of a
+/// menu ends at the same place.
+///
+/// CDXC:ContextMenus 2026-12-27 DECISION:
+/// User: "for this menu dropdown on the right and any other one like it please if there's no dropdowns there then align the letters to the most right not have margin from the right like this", and "the pin icon can just replace this letter". So the keys end at the row's right padding, and only a submenu's arrow (or a button that always shows, as in the workspace menu) keeps a column right of them. A pin that shows under the pointer or the keyboard takes the key's place (`menu_key_under_pin`), and in a menu without arrows a tick stands before its row's key.
 pub(crate) fn menu_key_cell(key: SharedString, foreground: Hsla, scale: f32) -> Div {
     div()
         .flex_none()
@@ -43,6 +46,31 @@ pub(crate) fn menu_key_cell(key: SharedString, foreground: Hsla, scale: f32) -> 
         .font_weight(FontWeight::NORMAL)
         .text_color(foreground.opacity(0.55))
         .child(key)
+}
+
+/// The key cell of a row whose pin shows only while the row is `lit` (under the pointer or the
+/// keyboard): the pin, which the caller puts at the right edge of this cell, then stands in the
+/// key's place, and nothing moves. `hover_group` is the row's group, for a row whose `lit` does not
+/// know about the pointer.
+pub(crate) fn menu_key_under_pin(
+    key: Option<Div>,
+    pin_size: f32,
+    lit: bool,
+    hover_group: Option<&'static str>,
+) -> Div {
+    div()
+        .relative()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_end()
+        .min_w(px(pin_size))
+        .children(key.map(|key| {
+            key.when(lit, |key| key.opacity(0.0))
+                .when_some(hover_group, |key, group| {
+                    key.group_hover(group, |key| key.opacity(0.0))
+                })
+        }))
 }
 
 /// A tile's letter, in the corner over its icon and label (the tile is `relative`).
