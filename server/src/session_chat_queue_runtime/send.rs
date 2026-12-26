@@ -235,7 +235,7 @@ impl CoordinatorNotes {
 }
 
 /// The notes that go under this message to an orchestrator (CDXC:Coordinators 2026-11-05 in
-/// coordinators/playbook.rs, CDXC:Coordinators 2026-11-13 in coordinators/drift.rs), and to any
+/// coordinators/playbook/, CDXC:Coordinators 2026-11-13 in coordinators/drift.rs), and to any
 /// session its post-compaction standing role note (agents/standing_role.rs) and the questions the
 /// user dismissed since its last note (session_chat_dismissed.rs).
 /// Only messages someone sent (the chat box, thread reports, `ghostex agents send`, queued rows)

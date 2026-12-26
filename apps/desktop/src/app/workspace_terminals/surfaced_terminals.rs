@@ -42,6 +42,10 @@ impl GhostexGpuiApp {
         if self.has_unbound_agent_chat_launch() {
             return false;
         }
+        // CDXC:Drafts 2026-12-26 WHY: a chat sent to another project leaves this list before the app knows where it is (gx_store/draft_send_move.rs). Its tab closed with the message in it and another chat took its place, so the pass waits for the answer; `follow_moved_draft_chat` takes the old tab out. Flow does the same (islands/chats.rs).
+        if self.draft_send_is_moving(cx) {
+            return false;
+        }
         let keyboard_owner_before = self.keyboard_owner_session();
         let changed = self.agents_workspace.reconcile_with_sidebar_tab_sessions(
             focus_state.active_project_id.as_deref(),

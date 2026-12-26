@@ -74,7 +74,9 @@ impl NativeChatView {
         };
         // One line per send, always kept (send_watch.rs).
         self.log_send(mode, interrupt);
-        if !self.composer_ready {
+        // The next message waits too while this chat's first one is on its way to another project:
+        // sent now, it would start a second move.
+        if !self.composer_ready || self.pending_target_move_in_flight {
             // A user who starts typing and presses Enter immediately in a staged new session
             // should not lose their send while the session binds and `composerInit` lands.
             let has_content = !self.draft.trim().is_empty()

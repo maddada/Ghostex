@@ -688,7 +688,7 @@ fn coordinator_rows(row: &SessionRow, stale: bool, has_inactive_threads: bool) -
                 MenuCommand::coordinator_session(id, "viewPlaybook"),
             ),
             // CDXC:Coordinators 2026-11-07: the user's playbook overrides (for every coordinator on
-            // this one's computer) open from here too; see server/src/coordinators/playbook.rs.
+            // this one's computer) open from here too; see server/src/coordinators/playbook/.
             MenuItem::row(
                 "Playbook Overrides…",
                 "pencil",

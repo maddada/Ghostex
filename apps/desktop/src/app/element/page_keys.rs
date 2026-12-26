@@ -14,6 +14,8 @@
 //! (`GhostexGpuiSurfaceKeyboardHandler`: the chords caught before the page, and `on_key_event`).
 
 use super::page_frame::{PageFrame, SharedPageFrame};
+use crate::app::helpers::menu_letters::{KEY_COMES_AGAIN, key_comes_again};
+use crate::app::islands::key_goes_where_a_swipe_stops;
 use crate::cef::{self, OffscreenPageInput as _};
 use futures::StreamExt as _;
 use gpui::{AnyWindowHandle, App, FocusHandle, KeyDownEvent, Keystroke, PlatformInput, Window};
@@ -28,6 +30,8 @@ thread_local! {
         RefCell::new(Vec::new());
     /// A key the page left alone is being dispatched to GPUI: the interceptor lets it through.
     static REPLAYING: Cell<bool> = const { Cell::new(false) };
+    /// A key that was stopped for the island of the strip that gets the keyboard is here again.
+    static CAME_AGAIN: Cell<bool> = const { Cell::new(false) };
     /// Keys sent to a page that may come back, by the token key_routing.rs hands out.
     static PENDING: RefCell<HashMap<u64, (AnyWindowHandle, Keystroke)>> =
         RefCell::new(HashMap::new());
@@ -57,11 +61,13 @@ fn focused_page_frame(window: &Window, cx: &App) -> Option<SharedPageFrame> {
     })
 }
 
-/// The focused page is being given this key now, and it comes again if the page leaves it alone. For
+/// The focused page is being given this key now, and it comes again if the page leaves it alone (or
+/// the strip's next island gets it, `KEY_COMES_AGAIN`). For
 /// listeners that capture keys: GPUI runs them for a key the interceptor stopped too.
 pub(crate) fn page_has_key_first(window: &Window, cx: &App) -> bool {
-    !REPLAYING.with(Cell::get)
-        && focused_page_frame(window, cx).is_some_and(|frame| frame.borrow().target().is_some())
+    key_comes_again()
+        || !REPLAYING.with(Cell::get)
+            && focused_page_frame(window, cx).is_some_and(|frame| frame.borrow().target().is_some())
 }
 
 /// Whether a key the page left alone goes on to GPUI's key bindings.
@@ -127,6 +133,19 @@ pub(crate) fn install(cx: &mut App) {
     .detach();
     cx.intercept_keystrokes(|event, window, cx| {
         if REPLAYING.with(Cell::get) || event.keystroke.key.is_empty() {
+            return;
+        }
+        if !CAME_AGAIN.with(Cell::get) && key_goes_where_a_swipe_stops(&event.keystroke, window, cx)
+        {
+            cx.stop_propagation();
+            KEY_COMES_AGAIN.with(|comes| comes.set(true));
+            let key = event.keystroke.clone();
+            window.defer(cx, move |window, cx| {
+                KEY_COMES_AGAIN.with(|comes| comes.set(false));
+                CAME_AGAIN.with(|came| came.set(true));
+                window.dispatch_keystroke(key, cx);
+                CAME_AGAIN.with(|came| came.set(false));
+            });
             return;
         }
         let Some(frame) = focused_page_frame(window, cx) else {

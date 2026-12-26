@@ -158,10 +158,12 @@ impl IslandsStage {
             shift: keys.shift,
             always: false,
             sideways,
+            at: self.driver.scrolled_at(),
         });
         self.swipe_went(route);
         let taken = route == Route::Taken;
-        if taken || self.driver.moving {
+        // Fingers that lift without a swipe send the strip they held on its way too.
+        if taken || self.driver.moving || self.scene.gliding() {
             self.wake(window, cx);
         }
         taken
@@ -190,6 +192,7 @@ impl IslandsStage {
             shift: event.modifiers.shift,
             always: true,
             sideways: Sideways::Strip,
+            at: self.driver.scrolled_at(),
         });
         self.wake(window, cx);
     }
@@ -241,6 +244,7 @@ impl IslandsStage {
     ) -> bool {
         self.catch_up();
         self.scene.finish_pinch();
+        self.scene.stop_coasting();
         let at = on_stage(event.position, self.origin);
         let hit = self.scene.hit(at);
         let left = event.button == MouseButton::Left;

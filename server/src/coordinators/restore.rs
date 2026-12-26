@@ -7,7 +7,7 @@ use crate::domain::DomainStateError;
 
 /// Moves the coordinator records of a closed session onto the session that restored it: its own
 /// coordinator record (goal, instructions, memory), the threads it leads, its link when it was
-/// a thread itself, the record of the guide it last read (playbook.rs `carry_guide_records`), and
+/// a thread itself, the record of the guide it last read (playbook/guide_reads.rs `carry_guide_records`), and
 /// its v2 rollout state (v2_rollout.rs `carry_rollout_records`). Neither its record, its guide
 /// records, nor its rollout state move when the restored session already has a coordinator record
 /// of its own.

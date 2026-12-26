@@ -3,7 +3,7 @@
 //! chat, under the All / Html / Q&A / Charts filter (a small dropdown on the header's line) and a search field, in
 //! two folding sections (Unanswered, then Earlier for everything else), each row jumping to its card. The sections, their rows and their order are the core's
 //! (`openQuestions.sections`,
-//! packages/gx-chat-core/src/questions/open_questions.rs, where the user's decision lives); this
+//! packages/gx-chat-core/src/questions/open_questions/, where the user's decision lives); this
 //! folds its sections and draws it in the pills' menu window
 //! (`option_menu/pill_menu.rs`), in the Links card's section look (native_sidebar/links_list.rs).
 //!

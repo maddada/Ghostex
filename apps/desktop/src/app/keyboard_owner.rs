@@ -381,7 +381,11 @@ impl GhostexGpuiApp {
     }
 
     /// Whether a GPUI text field of the main window's own chrome holds the keyboard.
-    fn main_window_text_field_owns_focus(&self, window: &Window, cx: &gpui::App) -> bool {
+    pub(crate) fn main_window_text_field_owns_focus(
+        &self,
+        window: &Window,
+        cx: &gpui::App,
+    ) -> bool {
         self.native_sidebar_input_owns_focus(window, cx)
             || self.islands_field_focused(window, cx)
             || self.terminal_search_input_owns_keyboard_focus(window, cx)

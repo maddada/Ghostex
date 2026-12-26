@@ -13,7 +13,7 @@
 //! User (Q81 = C, Q82): a "Previous question" pill beside Scroll to bottom steps through the unanswered question forms and question pages, and Q-tags (Q80, Q81…) in the agent's messages are links to the form or page that asked that tag (the latest one, answered or not). Questions the agent marks obsolete drop off the count: a later form or page asking the same tags supersedes the earlier one, and a later ```questions block can withdraw tags with `"withdraw": ["Q40"]`.
 //!
 //! CDXC:SessionChat 2026-10-14 SEE-ALSO:
-//! questions/open_questions.rs steps the pill and lands the jumps (the document's `openQuestions`); apps/desktop/src/app/native_chat/open_questions.rs and apps/mobile/app/src/chat/native/transcript/OpenQuestions.tsx draw the pill and the highlight; server/src/ghostex_cli/show.rs writes a page block's `"questions"`; server/src/ghostex_cli/visual_guide.md teaches tags and `withdraw`. Change them together.
+//! questions/open_questions/ steps the pill and lands the jumps (the document's `openQuestions`); apps/desktop/src/app/native_chat/open_questions.rs and apps/mobile/app/src/chat/native/transcript/OpenQuestions.tsx draw the pill and the highlight; server/src/ghostex_cli/show.rs writes a page block's `"questions"`; server/src/ghostex_cli/visual_guide.md teaches tags and `withdraw`. Change them together.
 
 use crate::state::ChatRow;
 use std::collections::{HashMap, HashSet};
@@ -113,7 +113,7 @@ pub struct Asker {
     /// [`tags_answered_in_words`]), or answered on another form or page that asks the same tag
     /// ([`share_answers`]); once every tag it still asks here is among them, it is answered.
     pub said: Vec<String>,
-    /// What the questions list (`questions/open_questions.rs`) calls it: a page's title, or a
+    /// What the questions list (`questions/open_questions/`) calls it: a page's title, or a
     /// form's first question (its title is often just "Open questions").
     pub title: String,
     /// When the reply that holds it arrived (epoch ms), if the transcript says.
@@ -1284,7 +1284,7 @@ fn link_line(line: &str, tags: &[QuestionTag], here: &[String], out: &mut String
 }
 
 /// What a Q-tag link's address ends with when the pill sits on the question it names, which a
-/// click answers in place instead of jumping (`questions/open_questions.rs`, `jump_to_tag`).
+/// click answers in place instead of jumping (`questions/open_questions/jumps.rs`, `jump_to_tag`).
 pub const HERE_SUFFIX: &str = ";here";
 
 /// Calls `line_fn` with each line of prose outside fenced code.

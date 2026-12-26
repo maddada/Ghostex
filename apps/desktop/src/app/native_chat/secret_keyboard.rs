@@ -10,6 +10,7 @@
 
 use super::edit_shortcuts::typed_text;
 use super::state::NativeChatView;
+use crate::app::helpers::menu_letters::key_comes_again;
 use gpui::{Context, FocusHandle, Focusable as _, Keystroke, Window};
 
 /// The field that gave the keyboard up to a card.
@@ -149,7 +150,7 @@ impl NativeChatView {
         self.secret_request_inputs.key_watch =
             Some(cx.intercept_keystrokes(move |event, window, cx| {
                 let taken = chat.update(cx, |chat, cx| {
-                    if chat.pane_hidden || !chat.secret_request_open() {
+                    if chat.pane_hidden || !chat.secret_request_open() || key_comes_again() {
                         return false;
                     }
                     chat.settle_private_field(window, cx);

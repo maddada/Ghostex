@@ -4,7 +4,7 @@
 //! (`transcript/open_questions.rs`) with their answered state. Kept per message, so a long chat
 //! scans only the messages that changed since the last event.
 //!
-//! The user's decision is on `questions/open_questions.rs`.
+//! The user's decision is on `questions/open_questions/`.
 
 use std::collections::HashMap;
 

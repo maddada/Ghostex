@@ -21,6 +21,18 @@ pub struct PressGuard {
     answered: Option<(String, i64)>,
 }
 
+impl PressGuard {
+    /// CDXC:Inbox 2026-12-26 WHY: gxserver reads a chat anew for each answer given in the Inbox
+    /// (headless.rs), so its card had always just come up and every Allow and Deny was dropped as a
+    /// second click ("Your answer didn't go through"). What the reader saw there is checked against
+    /// the item instead (server/src/server/inbox_http.rs, `offer_of`).
+    pub(crate) fn card_was_read(&mut self) {
+        if let Some((_, at)) = &mut self.card {
+            *at -= GUARD_MS;
+        }
+    }
+}
+
 /// Notes when the card on screen came up. Runs once per event, after the card is in line with the
 /// session.
 pub(super) fn settle(state: &mut ChatState, context: &ChatContext) {
