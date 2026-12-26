@@ -188,6 +188,35 @@ fn a_coordinators_thread_stays_and_is_named() {
     assert_eq!(plan(&core, &commands).expect("a drop").stays, vec![]);
 }
 
+/// Seen in the app: "Moved 2 chats" when only one did, since a pinned coordinator's threads are
+/// listed in Pinned with it.
+#[test]
+fn a_thread_of_a_pinned_coordinator_stays_too() {
+    let mut rows = sessions();
+    let coordinator = json!({ "coordinatorRole": "coordinator" });
+    rows[1] = session("b", Some(2000), coordinator);
+    // A working thread is listed, an idle one may be folded away.
+    let thread = json!({
+        "coordinatorProjectId": "web",
+        "coordinatorSessionId": "b",
+        "activity": "working",
+        "coordinatorThreadState": "working",
+    });
+    rows[7] = session("t", None, thread);
+    let mut core = Core::new();
+    let (machine, frame) = frame(&MachineId::Local, 1, rows);
+    core.handle_raw_frame(machine, &frame, 0).expect("a frame");
+    let commands = into_pinned(&["a", "t"], &["a", "t"], "d", "after");
+    let mut inputs = SidebarInputs::default();
+    inputs.ui.collapse.expanded_coordinators.insert(id("b"));
+    let mut model = SidebarViewModel::new();
+    model.update(&core, &inputs, &ChangeSummary::default(), 0);
+    let drop = plan_selection_drop(&core, &inputs, &model, &commands, 0).expect("a drop");
+    assert_eq!(drop.moved, ids(&["a"]));
+    assert_eq!(order_after(&drop), ids(&["b", "c", "d", "a"]));
+    assert_eq!(drop.stays.len(), 1);
+}
+
 #[test]
 fn out_of_pinned_is_one_notice_and_one_undo() {
     let core = seeded(&MachineId::Local);
