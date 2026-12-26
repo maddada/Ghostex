@@ -53,7 +53,6 @@ pub fn build_flow_list(document: &FlowDocument, input: &FlowInput) -> FlowList {
         let copy = FlowCopy {
             server_id: project.server_id.clone(),
             project_id: project.project_id.clone(),
-            out_of_reach: project.out_of_reach,
         };
         if let Some((lane, at)) = lane_of_key.get(key) {
             let known = &mut lanes[*lane];

@@ -339,7 +339,7 @@ pub struct GroupCore {
     /// sessions show in their project is on (`worktree_fold.rs`): the header's Delete Worktree
     /// submenu lists them, and a folded row's menus act on its worktree's project.
     pub folded_worktrees: Vec<FoldedWorktree>,
-    /// The group is a lane of Ghostex Flow, or its chats without one (`lanes.rs`).
+    /// The group is a chat on a line of its own (`lanes.rs`).
     pub lane: Option<LaneView>,
     /// The one most urgent dot of all its chats, also of those a tag filter leaves out
     /// (`narrow_column.rs`).
@@ -360,15 +360,6 @@ pub struct LaneView {
     /// The user is in one of its chats and the lane is folded.
     pub holds_focus: bool,
     pub plan: super::lanes::LanePlan,
-}
-
-/// A web page open in the window that is in no lane.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct LanePage {
-    pub id: String,
-    pub title: String,
-    pub address: String,
-    pub focused: bool,
 }
 
 /// A worktree project drawn inside its parent project's group (`GroupCore::folded_worktrees`).
@@ -702,18 +693,6 @@ pub struct RowNesting {
 }
 
 impl RowNesting {
-    /// Drops what a coordinator's row says about its threads' branches.
-    ///
-    /// CDXC:Islands 2026-12-23 DECISION: User (Q19), of folders and worktrees in Ghostex Flow: "i don't want anything in ghostex flow about this. let the agent handle it." So no thread in a lane offers to clean up its branch, and no coordinator tells what was cleaned up.
-    pub(super) fn leave_folders_to_the_agent(&mut self) {
-        self.cleanup_offers = 0;
-        self.auto_cleaned = 0;
-        self.auto_cleaned_undo = 0;
-        self.auto_kept = 0;
-        self.auto_kept_reasons = 0;
-        self.cleanup_in_banner = true;
-    }
-
     /// Draws the row `levels` higher: the rows above it that made those levels are gone.
     pub(super) fn lift(&mut self, levels: u8) {
         if levels == 0 {

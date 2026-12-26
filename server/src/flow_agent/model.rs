@@ -4,9 +4,7 @@
 use crate::extensions::script::quick;
 use crate::server::AppState;
 
-/// The most a question about new chats holds, in characters.
-pub(super) const FILING_CHARS: usize = 14_000;
-/// The same for one about every lane.
+/// The most a question about every lane holds, in characters.
 pub(super) const ALL_LANES_CHARS: usize = 24_000;
 
 /// Asks `prompt` and answers with what the model said. Whatever looks like a key or a password is

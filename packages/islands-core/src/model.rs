@@ -177,14 +177,6 @@ impl Lane {
         }
     }
 
-    pub fn ungrouped(id: LaneId, chat: Content) -> Self {
-        Self {
-            ungrouped: true,
-            columns: vec![Column::new(vec![Tile::new(&[chat], 0, 1.0)], Width::Auto)],
-            ..Self::new(id)
-        }
-    }
-
     pub fn is_empty(&self) -> bool {
         self.columns.is_empty()
     }

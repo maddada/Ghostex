@@ -28,7 +28,7 @@ pub(crate) enum GroupKind {
     Project,
     /// A user-made session group inside a project.
     Subgroup,
-    /// A lane of Ghostex Flow, or the chats without one (`lanes.rs`).
+    /// A chat on a line of its own (`lanes.rs`).
     Lane,
 }
 
@@ -126,7 +126,7 @@ pub(crate) struct GroupPlan {
     pub(crate) action_target: Option<PlanActionTarget>,
     /// [`GroupCore::folded_worktrees`]: set by `worktree_fold.rs` (and carried by the merge).
     pub(crate) folded_worktrees: Vec<FoldedWorktreePlan>,
-    /// What makes it a lane (`lanes.rs`), and whether that is open.
+    /// What a chat's own line needs (`lanes.rs`), and whether that is open.
     pub(crate) lane: Option<(LanePlan, bool)>,
 }
 
@@ -269,9 +269,6 @@ pub(crate) fn build_group(
             session.nesting.threads = *tally;
         }
         session.thread_of = thread_drawn_apart(&session.row, &session.nesting, coordinator_titles);
-        if lane.is_some_and(|lane| !lane.among_projects) {
-            session.nesting.leave_folders_to_the_agent();
-        }
     }
     let summary = group_summary(&sessions);
     let collapsed = match &plan.lane {
@@ -484,19 +481,13 @@ pub(crate) fn lay_out_group_rows(
     let older_threads = lead
         .as_ref()
         .is_some_and(|lead| lead.nesting.older_threads > 0);
-    let mut layout = project_session_sections(
+    let layout = project_session_sections(
         &sessions,
         &section_by_session,
         is_active,
         section_collapse,
         older_threads,
     );
-    if let Some(pages) = lane
-        .map(|lane| &lane.pages)
-        .filter(|pages| !pages.is_empty())
-    {
-        layout.add_pages(pages, section_collapse);
-    }
     GroupLayout {
         sessions,
         lead,

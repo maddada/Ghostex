@@ -11,7 +11,7 @@ use crate::server::AppState;
 
 use super::chat::is_flow_chat;
 use super::endpoint::FLOW_AGENT_ENDPOINT;
-use super::file::open;
+use super::store::open;
 
 /// Requests that close, rename, put away or move a chat or a project, or change Classic's Spaces,
 /// groups and workspaces.

@@ -342,7 +342,6 @@ pub(crate) fn session_change_committed(
         Ok(Some(session)) => {
             sync_zmx_title_observer_for_session(state, &session, "presentation-session-delta");
             sync_session_chat_follower_for_session(state, &session, "presentation-session-delta");
-            crate::flow_agent::notice_session(state, &session);
         }
         Ok(None) => {
             stop_zmx_title_observer(state, project_id, session_id, "session-removed");
