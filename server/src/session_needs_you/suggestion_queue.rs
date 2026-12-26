@@ -123,12 +123,49 @@ enum Next {
     Busy,
 }
 
+/// Whether the agent is in the middle of a turn, also while an approval or a question of its own
+/// holds it up (a session then reads as waiting on the user, not as working).
+fn mid_turn(session: &Value, key: &SessionKey) -> bool {
+    crate::session_chat_follower::session_chat_hook_working(session)
+        || crate::connectors::waiting_connector_card(session).is_some()
+        || crate::media::waiting_media_card(session).is_some()
+        || crate::session_chat_send::transcript_pending_question_prompt(session).is_some()
+        || crate::acp::channel::channel_state(&key.0, &key.1)
+            .is_some_and(|state| state["pendingPermissionCount"].as_u64().unwrap_or(0) > 0)
+}
+
+/// The seconds left of the quiet minute after `last` was queued. A clock that was set back never
+/// makes it longer.
+fn quiet_left(last: &str) -> i64 {
+    let since = chrono::DateTime::parse_from_rfc3339(last).map_or(QUIET_SECONDS, |last| {
+        chrono::Utc::now().signed_duration_since(last).num_seconds()
+    });
+    (QUIET_SECONDS - since).clamp(0, QUIET_SECONDS)
+}
+
 /// Sends what `key` has queued if it is time (`now`: the user's Send now, whatever the agent does).
 fn send_if_due(state: &AppState, key: &SessionKey, now: bool) -> Next {
     let Ok(db) = crate::storage::open_gxserver_database(&state.paths) else {
         return Next::Wait(BUSY_CHECK);
     };
     let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
+    if !now {
+        let Ok(session) = session_of(&repository, &key.0, &key.1) else {
+            return Next::Done;
+        };
+        let record = NeedsYouRecord::of(&session);
+        let Some(last) = queued(&record).last().map(|note| note.queued_at.clone()) else {
+            return Next::Done;
+        };
+        let left = quiet_left(&last);
+        if left > 0 {
+            return Next::Wait(Duration::from_secs(left as u64));
+        }
+        // Asks the agent's own channel, so it stands before the lock.
+        if mid_turn(&session, key) {
+            return Next::Busy;
+        }
+    }
     let _lock = store::write_lock();
     let Ok(session) = session_of(&repository, &key.0, &key.1) else {
         return Next::Done;
@@ -137,18 +174,10 @@ fn send_if_due(state: &AppState, key: &SessionKey, now: bool) -> Next {
     let Some(last) = queued(&record).last().map(|note| note.queued_at.clone()) else {
         return Next::Done;
     };
-    if !now {
-        let since = chrono::DateTime::parse_from_rfc3339(&last).map_or(QUIET_SECONDS, |last| {
-            chrono::Utc::now().signed_duration_since(last).num_seconds()
-        });
-        // A clock that was set back never holds them longer than the minute.
-        let left = (QUIET_SECONDS - since).clamp(0, QUIET_SECONDS);
-        if left > 0 {
-            return Next::Wait(Duration::from_secs(left as u64));
-        }
-        if crate::session_chat_follower::session_chat_hook_working(&session) {
-            return Next::Busy;
-        }
+    // The user queued another meanwhile.
+    let left = if now { 0 } else { quiet_left(&last) };
+    if left > 0 {
+        return Next::Wait(Duration::from_secs(left as u64));
     }
     let coordinator = crate::coordinators::read_coordinator(&db, &key.0, &key.1)
         .is_ok_and(|coordinator| coordinator.is_some());
