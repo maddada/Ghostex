@@ -279,6 +279,10 @@ impl InboxPage {
             .children(self.allows(row, &key, false, p, cx))
             .when(plain, |line| {
                 let words = match short(text(row, "command")).0 {
+                    // Several threads can wait for one answer, so it says which.
+                    preview if preview.is_empty() && row["ownerAnswers"].is_array() => {
+                        format!("{}. {detail}", text(row, "from"))
+                    }
                     preview if preview.is_empty() => detail.to_string(),
                     preview => format!("{detail}\n{preview}"),
                 };
