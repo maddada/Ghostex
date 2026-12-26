@@ -907,7 +907,12 @@ pub(crate) fn found_commands(
             let QuickAccessRow::Command { title, key, .. } = &row else {
                 return None;
             };
-            let score = score(title, command.search_text())?;
+            let mut score = score(title, command.search_text())?;
+            // The page itself before the Settings page of the same name, whose own lead
+            // (`setting_block`) is a little smaller.
+            if matches!(command, PaletteCommand::Page { .. }) {
+                score += 0.06;
+            }
             let armed = armed_key == Some(key.as_str());
             Some((
                 score,
