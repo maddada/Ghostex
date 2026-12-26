@@ -278,6 +278,9 @@ impl GhostexGpuiApp {
             if self.islands.focused != focused {
                 self.islands.focused = focused;
                 self.islands.last_focused = focused.or(self.islands.last_focused);
+                let by_use = &mut self.islands.by_use;
+                by_use.retain(|id| open.contains(id) && Some(*id) != focused);
+                by_use.extend(focused);
                 self.islands_focus_moved(cx);
             }
             self.islands_follow_project(cx);

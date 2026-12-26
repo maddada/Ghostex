@@ -108,15 +108,22 @@ impl GhostexGpuiApp {
         };
 
         if message.action == GpuiSidebarNativeProjectPathAction::OpenRemoteSessionTerminal {
-            self.arm_remote_session_open(&reference, &message, cx);
+            let key = self.arm_remote_session_open(&reference, &message, cx);
+            let beside = self.remote_opens_beside(&key);
+            let chat = message.preferred_interface == GpuiPreferredAgentInterface::Chat
+                && self.remote_chat_metadata(&key).is_some();
+            // A terminal gets its pane once it is attached, a chat has it right away.
+            let placement = if beside.is_some() && !chat {
+                AgentsWorkspaceNewTerminalPlacement::SplitRight
+            } else {
+                AgentsWorkspaceNewTerminalPlacement::Tab
+            };
             self.begin_gpui_remote_attach_terminal_open(
-                reference,
-                config,
-                target,
-                None,
-                AgentsWorkspaceNewTerminalPlacement::Tab,
-                cx,
+                reference, config, target, None, placement, cx,
             );
+            if let Some(front) = beside {
+                self.split_remote_beside(&key, front, cx);
+            }
         }
     }
 

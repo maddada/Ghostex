@@ -44,7 +44,7 @@ Run `ghostex guide <chapter>` for the installed chapters:
   - **System**: macOS Permissions (Mac only), Notifications, Power & Sleep (start at login, Keep Awake, Memory guard).
   - **Extensions**: Extensions catalog (**Built-in**, **Views**, **Panels & menus**, **Staff picks**, **Beta**, **Community**) plus each enabled feature's own page: **Workspaces**, **Cloud Boxes**, **Connectors**, **Actions**, **Open In**, **Beads**, **Storage** (disk treemap & auto-cleanups), **Grok Bot Embed**, **Freefall** (voice & screen agent), **Default Apps**, and **Debugging**.
   - Bottom standalone page: **About** (usage analytics, Reset all settings).
-- **More windows & Dialogs**: `Cmd+Shift+N` (`Ctrl+Shift+N`) opens additional full windows; `Option/Alt-click` pops sessions into mini-windows.
+- **More windows & Dialogs**: `Cmd+Shift+N` (`Ctrl+Shift+N`) opens additional full windows; right-click a session > **Popout** puts it in a mini-window.
 
 ## Key concepts
 

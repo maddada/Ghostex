@@ -64,6 +64,7 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) {
         self.close_sidebar_extension_view(window, cx);
+        self.note_row_click(session_id, window.modifiers().alt);
         let select = json!({ "type": "selectSession", "sessionId": session_id, "mode": "focus" });
         self.dispatch_native_sidebar_ui(select, cx);
         let _ = self.react_to_native_sidebar_session_click(session_id, cx);

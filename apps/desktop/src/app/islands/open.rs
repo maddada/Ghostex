@@ -20,6 +20,7 @@ use crate::app::model::{
     GpuiSidebarWorkspaceTerminalFocusMessage, TerminalSessionId,
 };
 use crate::app::native_chat::state::{NativeChatView, PendingDraftSend};
+use crate::app::row_open::RowOpen;
 use crate::app::session_chat_surfaces::session_chat_agent_for_icon;
 
 impl GhostexGpuiApp {
@@ -115,6 +116,7 @@ impl GhostexGpuiApp {
         wake: bool,
         cx: &mut Context<Self>,
     ) -> Option<Content> {
+        let asked = self.take_row_open(&session);
         if self.session_popups.containing(&session).is_some() && self.pops_out_now(&session) {
             self.islands_follow_popups(cx);
         }
@@ -140,8 +142,12 @@ impl GhostexGpuiApp {
         let stage = self.islands_stage(cx);
         let content = self.island_opened(session.clone(), kind);
         let (row, order) = self.islands_row_for(&session, Some(content.id), cx);
+        let over = match asked {
+            Some(RowOpen::InPlace) => self.islands_chats_by_use(cx),
+            Some(RowOpen::Beside) | None => Vec::new(),
+        };
         stage.update(cx, |stage, cx| {
-            stage.open_content(content, &row, &order, cx)
+            stage.open_content(content, &row, &order, &over, cx)
         });
         if wake && kind == ContentKind::Terminal {
             self.ensure_island_terminal(content.id, cx);
@@ -153,6 +159,30 @@ impl GhostexGpuiApp {
             self.islands_focus_moved(cx);
         }
         Some(content)
+    }
+
+    /// The chats open in the strips, the one used last first: what a click in the sidebar opens a
+    /// session in the place of. An agent's session is one in its terminal too; it goes on running
+    /// like any chat that is closed here. A plain terminal is none: closing it would end it.
+    fn islands_chats_by_use(&self, cx: &gpui::App) -> Vec<ContentId> {
+        let Some(stage) = self.islands.stage.as_ref() else {
+            return Vec::new();
+        };
+        let lanes = &stage.read(cx).scene.lanes;
+        let is_chat = |content: &Content| match content.kind {
+            ContentKind::Chat => true,
+            ContentKind::Terminal => self.island_agent_icon(shell_id(content.id)).is_some(),
+            ContentKind::Page | ContentKind::View => false,
+        };
+        let mut chats: Vec<_> = lanes.contents().filter(is_chat).map(|c| c.id).collect();
+        // After a start nothing was used yet, and each strip stands at the island it was left at.
+        let left_at = lanes.contents_in_front();
+        let used = &self.islands.by_use;
+        chats.sort_by_key(|id| {
+            let last = used.iter().position(|used| used == id);
+            (std::cmp::Reverse(last), !left_at.contains(id))
+        });
+        chats
     }
 
     /// Opens a Claude cloud session that runs on claude.ai: its page, signed in as its account
