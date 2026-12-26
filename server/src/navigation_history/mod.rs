@@ -93,6 +93,9 @@ struct ScopeHistory {
     entries: Vec<NavigationHistoryEntry>,
     /// Index of the entry the user is on. Meaningless while `entries` is empty.
     cursor: usize,
+    /// Where the cursor was before the last walk, until a visit says the user is somewhere. The
+    /// user is still there when the client reports that the stop it was given is gone.
+    walked_from: Option<usize>,
 }
 
 impl ScopeHistory {
@@ -132,6 +135,7 @@ impl ScopeHistory {
     /// somewhere new, so the client marks it as a replacement and the forward
     /// branch it just walked away from survives.
     fn visit(&mut self, entry: NavigationHistoryEntry, replace_current: bool) {
+        self.walked_from = None;
         if let Some(current) = self.entries.get_mut(self.cursor) {
             if replace_current || current.key() == entry.key() {
                 *current = entry;
@@ -154,9 +158,10 @@ impl ScopeHistory {
 
     /// Drop entries the client reported as unresolvable (its project or session is gone) and keep
     /// the cursor pointing at the same place in the trail. A walk is on the entry it is told to
-    /// drop, so that puts the cursor back on the stop the user is still at: the one after it when
-    /// going `back`, the one before it when going forward. Two visits to one stop that are
-    /// neighbours now become one, or the next press would go nowhere.
+    /// drop, so that puts the cursor back on the stop the walk began at, where the user still is,
+    /// also when it went past other stops on the way. With that one gone as well it is the nearest
+    /// that stays, first on the side the walk came from. Two visits to one stop that are neighbours
+    /// now become one, or the next press would go nowhere.
     fn forget(&mut self, keys: &[String], back: bool) {
         if keys.is_empty() || self.entries.is_empty() {
             return;
@@ -164,7 +169,8 @@ impl ScopeHistory {
         let entries = std::mem::take(&mut self.entries);
         let gone = |entry: &NavigationHistoryEntry| keys.contains(&entry.key());
         let stays = |index: &usize| !gone(&entries[*index]);
-        let cursor = self.cursor.min(entries.len() - 1);
+        let cursor = self.walked_from.take().unwrap_or(self.cursor);
+        let cursor = cursor.min(entries.len() - 1);
         let at = if back {
             (cursor..entries.len())
                 .find(stays)
@@ -190,13 +196,14 @@ impl ScopeHistory {
         }
     }
 
-    /// The next stop that way whose session id does not start with `skip`. With none left the
-    /// cursor stays where it is.
+    /// The next stop that way. With `skip` it goes past the stops whose session id starts with it,
+    /// and past the stop the user is on: chat, page, chat again has that chat on both sides of the
+    /// page, and a walk to its other visit would go nowhere. With none left the cursor stays.
     fn go(&mut self, back: bool, skip: Option<&str>) -> Option<NavigationHistoryEntry> {
+        let here = self.entries.get(self.cursor)?.key();
         let skipped = |entry: &NavigationHistoryEntry| {
-            let session = entry.session_id.as_deref();
-            skip.zip(session)
-                .is_some_and(|(skip, session)| session.starts_with(skip))
+            let session = entry.session_id.as_deref().unwrap_or_default();
+            skip.is_some_and(|skip| session.starts_with(skip) || entry.key() == here)
         };
         let stop = if back {
             let before = self.entries.get(..self.cursor)?;
@@ -205,6 +212,7 @@ impl ScopeHistory {
             let after = self.entries.get(self.cursor + 1..)?;
             self.cursor + 1 + after.iter().position(|entry| !skipped(entry))?
         };
+        self.walked_from = Some(self.cursor);
         self.cursor = stop;
         self.entries.get(stop).cloned()
     }
