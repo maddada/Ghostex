@@ -195,6 +195,9 @@ impl GhostexGpuiApp {
         self.update_active_mode_cef_child_visibility(cx);
         self.gx_store_unified_sidebar_changed(&Default::default(), cx);
         self.persist_shell_layout_state();
+        if on {
+            self.gx_air_first_start(cx);
+        }
         cx.notify();
     }
 

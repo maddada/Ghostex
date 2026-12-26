@@ -11,9 +11,9 @@
 //! SEE-ALSO: apps/desktop/src/app/window/onboarding/ (the window), apps/desktop/src/app/modals/modal_window.rs (`open_gpui_first_launch_setup_with_sidebar_state`, `complete_first_launch_setup`), apps/desktop/src/app/os_integration/first_run_onboarding.rs (the first-run pass), apps/desktop/src/app/native_app_modal_lifecycle.rs (the shared window path).
 use crate::app::helpers::*;
 use crate::app::window::onboarding::{
-    AgentCliRequest, FinishTarget, GpuiOnboardingWindow, ONBOARDING_MODAL_HEIGHT,
-    ONBOARDING_MODAL_WIDTH, OnboardingCommand, OnboardingConfig, OnboardingHost,
-    OnboardingSettings, SetupProgress,
+    AIR_START_HEIGHT, AIR_START_WIDTH, AgentCliRequest, FinishTarget, GpuiOnboardingWindow,
+    ONBOARDING_MODAL_HEIGHT, ONBOARDING_MODAL_WIDTH, OnboardingCommand, OnboardingConfig,
+    OnboardingHost, OnboardingSettings, SetupProgress,
 };
 use crate::*;
 use std::collections::HashSet;
@@ -49,21 +49,26 @@ fn save_setup_progress(progress: Option<SetupProgress>) {
 impl GhostexGpuiApp {
     /// CDXC:Onboarding 2026-10-16 WHY:
     /// The onboarding opened at a fixed 1400x788, so on a 1366x768 screen (Windows issue #237) its top edge and the Ghostex lockup sat above the screen and its footer row reached under the taskbar. It now shrinks, keeping its shape, to the room around the main window's centre on that display; the stage scales to whatever window it gets.
-    fn gpui_onboarding_window_size(&self, cx: &gpui::App) -> (f32, f32) {
-        let (fit_width, fit_height) = self.gpui_native_modal_size_on_screen(
-            gpui::size(
-                gpui::px(ONBOARDING_MODAL_WIDTH),
-                gpui::px(ONBOARDING_MODAL_HEIGHT),
-            ),
+    fn gpui_onboarding_window_size(
+        &self,
+        (width, height): (f32, f32),
+        cx: &gpui::App,
+    ) -> (f32, f32) {
+        let (fit_width, fit_height) = self
+            .gpui_native_modal_size_on_screen(gpui::size(gpui::px(width), gpui::px(height)), cx);
+        let scale = (fit_width / width).min(fit_height / height).min(1.0);
+        (width * scale, height * scale)
+    }
+
+    /// Gx Air's first start (window/onboarding/air.rs), in setup's window.
+    pub(crate) fn open_gx_air_first_start(&mut self, cx: &mut gpui::Context<Self>) {
+        self.show_gpui_onboarding(
+            None,
+            false,
+            false,
+            Some(crate::app::gx_air::draw_first_start_face),
             cx,
         );
-        let scale = (fit_width / ONBOARDING_MODAL_WIDTH)
-            .min(fit_height / ONBOARDING_MODAL_HEIGHT)
-            .min(1.0);
-        (
-            ONBOARDING_MODAL_WIDTH * scale,
-            ONBOARDING_MODAL_HEIGHT * scale,
-        )
     }
 
     /// Opens the onboarding for the `onboarding` modal's open message (`firstRun` marks the
@@ -84,6 +89,21 @@ impl GhostexGpuiApp {
         } else {
             None
         };
+        self.show_gpui_onboarding(resume, first_run, has_projects, None, cx);
+    }
+
+    fn show_gpui_onboarding(
+        &mut self,
+        resume: Option<SetupProgress>,
+        first_run: bool,
+        has_projects: bool,
+        air: Option<crate::app::window::onboarding::DrawAirFace>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let size = match air {
+            Some(_) => (AIR_START_WIDTH, AIR_START_HEIGHT),
+            None => (ONBOARDING_MODAL_WIDTH, ONBOARDING_MODAL_HEIGHT),
+        };
         let config = OnboardingConfig {
             resume,
             save_progress: first_run.then_some(save_setup_progress),
@@ -99,12 +119,13 @@ impl GhostexGpuiApp {
                 .iter()
                 .map(|(action, _)| crate::app::hotkeys::gpui_configured_hotkey_label(action))
                 .collect(),
+            air,
         };
         let host: OnboardingHost = self.native_app_modal_host(cx, |app, command, cx| {
             app.handle_gpui_onboarding_command(command, cx);
         });
         let main_window_native_view = self.parent_ns_view;
-        let (width, height) = self.gpui_onboarding_window_size(cx);
+        let (width, height) = self.gpui_onboarding_window_size(size, cx);
         self.open_native_app_modal(
             KIND,
             width,
@@ -182,7 +203,7 @@ impl GhostexGpuiApp {
     }
 
     /// Closes the onboarding window.
-    fn close_gpui_onboarding_window(&mut self, cx: &mut gpui::Context<Self>) {
+    pub(crate) fn close_gpui_onboarding_window(&mut self, cx: &mut gpui::Context<Self>) {
         crate::app::onboarding_wrap_up::forget_onboarding_hidden_for_settings();
         self.close_native_app_modal_from_bridge(cx);
     }
@@ -303,6 +324,22 @@ impl GhostexGpuiApp {
             OnboardingCommand::OpenShownCommandTerminal(command_id) => {
                 self.gx_store_open_shown_command_terminal(None, command_id, None, cx);
             }
+            OnboardingCommand::MakeFirstProject(first) => {
+                self.gx_air_make_first_project(first, cx);
+            }
+            OnboardingCommand::ConnectComputer => {
+                self.close_gpui_onboarding_window(cx);
+                self.open_app_modal_from_bridge(
+                    serde_json::json!({
+                        "type": "open",
+                        "modal": "remoteSetup",
+                        "device": "computer",
+                    }),
+                    cx,
+                );
+            }
+            // Gx Air has its own + for a project.
+            OnboardingCommand::Leave if self.gx_air_on() => self.close_gpui_onboarding_window(cx),
             OnboardingCommand::Leave => {
                 self.close_gpui_onboarding_window(cx);
                 self.open_app_modal_from_bridge(GpuiAppModalKind::AddProject.open_message(), cx);

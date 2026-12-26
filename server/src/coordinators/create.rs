@@ -277,8 +277,7 @@ pub fn coordinator_create_params(launch: CoordinatorLaunch<'_>) -> Value {
     }
     let model = launch.model.or_else(|| {
         family.and_then(|fam| {
-            crate::agent_model_catalog::preferred_default_model(fam)
-                .map(|(value, _, _)| value)
+            crate::agent_model_pins::coordinator_default_model(launch.agent_id, fam)
                 .or_else(|| (fam == "claude").then(|| DEFAULT_CLAUDE_COORDINATOR_MODEL.to_string()))
         })
     });

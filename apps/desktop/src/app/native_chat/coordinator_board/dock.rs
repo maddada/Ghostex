@@ -29,17 +29,22 @@ impl NativeChatView {
         if menu_lost {
             self.close_board_card_menu(cx);
         }
-        self.note_work_button(cx);
         let fits = self.board_fits(p);
         let docked = self.board.open
             && fits
-            && self.board_value().is_some()
-            && self.maximized_window.is_none()
-            && !self.pane_hidden;
+            && (self.board_value().is_some() || self.awaits_first_document())
+            && self.maximized_window.is_none();
         if self.board.docked != docked {
             self.board.docked = docked;
             self.list.remeasure();
+            // As for Session details (`sync_session_details`): only the user's own opening and
+            // closing slides.
+            if self.board.drawn_open == Some(self.board.open) {
+                self.board.motion.reset();
+            }
         }
+        self.board.drawn_open = Some(self.board.open);
+        self.note_work_button(cx);
         if self.pane_hidden || fits != self.board.fits {
             self.board.fits = fits;
             self.board.motion.reset();
@@ -67,7 +72,9 @@ impl NativeChatView {
         if !self.board.docked && frame.extent <= 0.0 {
             return None;
         }
-        self.board_value()?;
+        if self.board_value().is_none() && !self.awaits_first_document() {
+            return None;
+        }
         let s = p.scale;
         self.board.dock_drawn_width = if frame.animating {
             frame.extent.max(0.0)
@@ -114,6 +121,9 @@ impl NativeChatView {
             .flex_col()
             .border_l_1()
             .border_color(p.border)
+            .when_some(crate::app::helpers::art_reading_wash(), |column, wash| {
+                column.bg(wash)
+            })
             .when(self.under_workarea_header, |column| {
                 column.pt(px(self.header_over_chat()))
             })

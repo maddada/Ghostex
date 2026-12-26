@@ -249,6 +249,7 @@ impl IslandsStage {
             let mut bars = self.bars.borrow_mut();
             let drawn = bars.entry(id).or_default();
             drawn.outside = outside;
+            drawn.tabs.borrow_mut().clear();
             drawn.slots = slots.iter().map(|(slot, ..)| *slot).collect();
             drawn.more.clone()
         };

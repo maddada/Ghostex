@@ -288,7 +288,8 @@ impl GhostexGpuiApp {
                         if !light {
                             return color;
                         }
-                        if item["icon"] == "star-filled" {
+                        // The Active projects star's icon is spelled "starFilled" (gx-core).
+                        if matches!(item["icon"].as_str(), Some("star-filled" | "starFilled")) {
                             return 0xf6c944;
                         }
                         let channel =

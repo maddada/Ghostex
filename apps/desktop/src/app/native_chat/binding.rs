@@ -163,7 +163,10 @@ impl GhostexGpuiApp {
                         }
                     }
                     // The main header's or a popup's Work button (the popup redraws from the app).
-                    NativeChatEvent::WorkButton => cx.notify(),
+                    NativeChatEvent::WorkButton => {
+                        this.note_work_panel_choice(session_id, &view, cx);
+                        cx.notify()
+                    }
                     // The header leaves the project out while the pill names it.
                     NativeChatEvent::WherePillProject => cx.notify(),
                     NativeChatEvent::PageBox(_) => {}

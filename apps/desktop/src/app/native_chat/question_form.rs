@@ -896,6 +896,7 @@ impl NativeChatView {
                         enabled,
                         answered,
                         stepped: stepped_answer == Some(number),
+                        permission: false,
                         action: json!({"type":"formChoice","form":id,"question":index,"choice":number}),
                     },
                     p,

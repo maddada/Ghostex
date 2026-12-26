@@ -26,6 +26,7 @@
 use serde_json::{json, Value};
 
 use crate::extras::{inbox_menu, row_snooze, work_cards, work_source};
+use crate::questions::approval_text::plain_visible;
 use crate::questions::model::{InteractivePrompt, TerminalNotice};
 use crate::questions::model_switch::is_model_switch;
 use crate::state::{ChatContext, ChatState};
@@ -38,6 +39,25 @@ pub const REPLY: &str = "inboxReply";
 
 /// The most of an approval's command or an item's details a row carries.
 const MAX_CHARS: usize = 4_000;
+
+/// What an approval allows, and the line under it that says what is not shown: `left_out`, what the
+/// computer cut already, and what is cut here.
+fn cut_saying_so(words: &str, left_out: &str) -> (String, String) {
+    let more = words.trim().chars().count().saturating_sub(MAX_CHARS);
+    let here = match more {
+        0 => String::new(),
+        1 => "1 more character isn't shown here. Open the chat to see all of it.".to_string(),
+        more => {
+            format!("{more} more characters aren't shown here. Open the chat to see all of it.")
+        }
+    };
+    let said = [here.as_str(), left_out]
+        .into_iter()
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n");
+    (cut(words), said)
+}
 
 /// The most of a finished item's own words: they show whole on its card, so only a runaway text is
 /// cut (an older one can have more than gxserver takes now).
@@ -240,10 +260,14 @@ fn ping(state: &ChatState, context: &ChatContext, row: &Value) -> Value {
             text(value, code)
         };
         let path = text(value, "path");
+        let (code, more) = cut_saying_so(
+            if words.trim().is_empty() { path } else { words },
+            text(value, cut_field),
+        );
         json!({
-            "code": cut(if words.trim().is_empty() { path } else { words }),
+            "code": code,
             "path": if words.trim().is_empty() { "" } else { path },
-            "more": text(value, cut_field),
+            "more": more,
             "why": text(&value[if display == "codeDisplay" { "reason" } else { "note" }], "text"),
         })
     };
@@ -303,7 +327,7 @@ fn ping(state: &ChatState, context: &ChatContext, row: &Value) -> Value {
         "allows": allows,
         "busy": row["busy"] == true || approval["busy"] == true,
         "page": page,
-        "answers": found.list,
+        "answers": if is_approval { answers::with_roles(found.list) } else { found.list },
         "multiple": row["multiple"] == true,
         "choices": choices,
         "urgent": urgent,
@@ -505,7 +529,7 @@ fn one_question(prompt: &InteractivePrompt) -> Option<&crate::questions::model::
 
 /// A question card the agent is waiting on, which takes the chat box's place and so is no row of
 /// the dock. One question to pick an answer for is answered from the list; any other in its chat.
-fn question_card(state: &ChatState) -> Option<Value> {
+fn question_card(state: &ChatState, context: &ChatContext) -> Option<Value> {
     let Some((id, prompt)) = open_prompt(state) else {
         // Claude's own menu after a safety check, in a terminal chat.
         return TerminalNotice::parse(state.session.terminal_notice.as_ref())
@@ -531,6 +555,9 @@ fn question_card(state: &ChatState) -> Option<Value> {
             })
         }))
     });
+    if let Some(question) = only.filter(|_| prompt.is_permission_card()) {
+        return Some(permission_card(state, context, &id, question, answers));
+    }
     let words = only.is_some_and(|question| question.allow_custom != Some(false));
     let detail = match prompt.questions().len() {
         0 | 1 => cut(rest),
@@ -542,6 +569,41 @@ fn question_card(state: &ChatState) -> Option<Value> {
         Value::Null
     };
     Some(card(state, &id, title, &detail, answers, reply))
+}
+
+/// A permission card, which is an approval like any other in the Inbox (CDXC:SessionStatus 2026-12-26
+/// in server/src/session_approval.rs): a short title, and on its own card what the agent sends.
+fn permission_card(
+    state: &ChatState,
+    context: &ChatContext,
+    id: &str,
+    question: &crate::questions::model::Question,
+    answers: Value,
+) -> Value {
+    let (asked, sends) = title_and_rest(&question.question);
+    let title = question.permission_title();
+    let held = crate::extras::autopilot_card::line(state, context);
+    let mut item = card(
+        state,
+        id,
+        &plain_visible(title.unwrap_or(asked)),
+        "",
+        answers::with_roles(answers),
+        Value::Null,
+    );
+    item["kind"] = json!("approval");
+    item["from"] = json!("");
+    // Its row, as every notice's (extras/notice_rows.rs).
+    item["notice"] = item["title"].clone();
+    let (code, more) = cut_saying_so(&plain_visible(sends), "");
+    item["allows"] = json!({
+        "code": code,
+        // The whole sentence, over what it sends.
+        "path": title.map(|_| plain_visible(asked)).unwrap_or_default(),
+        "more": more,
+        "why": held.as_ref().map_or("", |line| text(line, "held")),
+    });
+    item
 }
 
 fn card(
@@ -680,7 +742,7 @@ pub fn items(state: &ChatState, context: &ChatContext) -> Option<Value> {
     let dock = super::super::work_cards::dock(state, context);
     let rows = |value: &Value| value.as_array().cloned().unwrap_or_default();
     let dock_rows = rows(&dock["rows"]);
-    let pings: Vec<Value> = question_card(state)
+    let pings: Vec<Value> = question_card(state, context)
         .into_iter()
         .chain(
             ask_rows(&dock_rows)

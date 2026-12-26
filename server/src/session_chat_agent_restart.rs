@@ -171,6 +171,9 @@ pub(crate) async fn restart(
         }
         _ => {}
     }
+    if let Some(answer) = crate::agents::restart_failed_draft_switch(state, params).await {
+        return answer;
+    }
     let start_fresh = params.get("actionId").and_then(Value::as_str)
         == Some(crate::session_chat_notice::SESSION_CHAT_NOTICE_ACTION_START_FRESH);
     let state = state.clone();

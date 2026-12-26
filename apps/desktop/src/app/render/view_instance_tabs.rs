@@ -113,7 +113,7 @@ pub(crate) struct ViewInstanceTab {
     pub(crate) icon: Option<AnyElement>,
     /// Its page is asleep: dimmed until it is shown, as the strip dims a sleeping view.
     pub(crate) asleep: bool,
-    /// Its icon alone at a fixed width, kept at the left and closed from its menu only, as the
+    /// Its icon alone at a fixed width, kept at the left and without a close control, as the
     /// strip draws a pinned tab.
     pub(crate) pinned: bool,
     /// A Browser page drags along the row to move, or onto a pane to split it.
@@ -340,8 +340,7 @@ impl GhostexGpuiApp {
             .when_some(sound.filter(|_| !pinned), |this, (tab, sound)| {
                 this.child(self.render_browser_tab_speaker(tab, sound, cx))
             })
-            // A pinned tab closes from its menu only, as the strip's pinned tabs do.
-            .when(closable && !pinned, |this| {
+            .when(closable, |this| {
                 let middle = instance.clone();
                 this.on_mouse_up(
                     MouseButton::Middle,
@@ -351,7 +350,11 @@ impl GhostexGpuiApp {
                         this.close_view_instance(&middle, window, cx);
                     }),
                 )
-                .child(self.render_view_instance_tab_close_button(instance, showing, unsaved, cx))
+            })
+            .when(closable && !pinned, |this| {
+                this.child(
+                    self.render_view_instance_tab_close_button(instance, showing, unsaved, cx),
+                )
             })
             .into_any_element()
     }

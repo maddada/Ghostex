@@ -116,6 +116,7 @@ pub(crate) fn agent_hooks_logo_for_agent_id(agent_id: &str) -> Option<AgentHooks
         "devin" => logo("agent-icons/devin.svg", 0x3ea6ff),
         "empryo" => logo("agent-icons/empryo.svg", 0x1fa31d),
         "mastra" => logo("agent-icons/mastra.svg", 0xffffff),
+        "neon-hub" => logo("agent-icons/neon.svg", 0x37c38f),
         "zcode" => logo("agent-icons/zcode.svg", 0xffffff),
         _ => return None,
     })

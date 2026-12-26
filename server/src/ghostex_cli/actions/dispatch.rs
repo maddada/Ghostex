@@ -309,7 +309,6 @@ pub fn send_gxserver_cli_action(action: &str, payload: &Value, flags: &Flags) ->
         */
         "clickButton"
         | "focusGroup"
-        | "fullReloadSession"
         | "listBrowserPages"
         | "moveProject"
         | "openBrowser"
@@ -320,12 +319,17 @@ pub fn send_gxserver_cli_action(action: &str, payload: &Value, flags: &Flags) ->
         | "openDocs"
         | "openPage"
         | "readResourcesSnapshot"
-        | "restartSession"
         | "runCommand"
         | "switchProject"
         | "toggleCloseAfterDone"
         | "toggleSidebarCollapsed"
         | "updateSettingsPatch" => dispatch_gxserver_renderer_command(action, payload, flags),
+        // The app looks a session up by its project and id, so a global ref is taken apart first.
+        "fullReloadSession" | "restartSession" => dispatch_gxserver_renderer_command(
+            action,
+            &with_resolved_session_params(payload, flags),
+            flags,
+        ),
         other => Err(rpc::unsupported_action_error(other)),
     }
 }

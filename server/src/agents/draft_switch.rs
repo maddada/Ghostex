@@ -32,7 +32,12 @@ impl DraftAgentSwitch {
                 "This draft is already switching agents. Wait for the switch to finish.",
             ));
         }
+        super::forget_failed_draft_switch(project_id, session_id);
         Ok(Self(key))
+    }
+
+    pub(super) fn key(&self) -> &SessionKey {
+        &self.0
     }
 
     pub(crate) fn finish_after(

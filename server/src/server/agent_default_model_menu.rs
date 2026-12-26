@@ -14,12 +14,16 @@
 //! User (Q919, after Settings > Coordinators' Thread models moved to the shared picker): "Use the picker there too". Each agent's Default model row in Settings > Agents opens the shared model picker limited to that agent and saves its model and effort (`agentDefaultEfforts` for every agent, which `resolve_launch_default` in agent_model_pins.rs already reads), replacing the Default model select and OpenCode's separate Default effort row.
 //! SEE-ALSO: apps/desktop/src/app/window/settings_modal/tabs/agents/default_model_picker.rs (the rows).
 
+use ghostex_gx_chat_core::menus::catalog::{
+    agent_lineup, canonical_model_family, AgentModelCatalog,
+};
 use ghostex_gx_chat_core::menus::picker::model_picker::{
     model_picker_provider, ModelPickerProvider,
 };
 use ghostex_gx_chat_core::menus::picker::standalone::{
     standalone_model_menu, standalone_pick_row, standalone_pick_trait, StandalonePick,
 };
+use ghostex_gx_protocol::agent_presets::NEON_HUB_AGENT_ID;
 use serde_json::{json, Map, Value};
 
 use super::autopilot_supervisor_menu::{catalog, favorites, view};
@@ -54,12 +58,27 @@ fn provider_and_pick(
     ))
 }
 
+/// The catalog as the agent's row picks from it: Neon Hub's tab lists its gateway's models alone.
+fn agent_catalog(
+    provider: ModelPickerProvider,
+    params: &Map<String, Value>,
+) -> Option<AgentModelCatalog> {
+    let mut catalog = catalog()?;
+    if canonical_model_family(&text(params, "agent")) == NEON_HUB_AGENT_ID {
+        let lineup = agent_lineup(&catalog, NEON_HUB_AGENT_ID)
+            .map(std::borrow::Cow::into_owned)
+            .unwrap_or_default();
+        catalog.agents.insert(provider.as_str().to_string(), lineup);
+    }
+    Some(catalog)
+}
+
 fn menu_for(
     provider: ModelPickerProvider,
     pick: &StandalonePick,
     params: &Map<String, Value>,
 ) -> Option<Value> {
-    catalog().map(|catalog| {
+    agent_catalog(provider, params).map(|catalog| {
         standalone_model_menu(
             &catalog,
             &[provider],
@@ -91,7 +110,7 @@ pub(crate) fn handle_agent_default_model_menu(
                     .get("key")
                     .and_then(Value::as_str)
                     .ok_or_else(|| DomainStateError::bad_request("key or trait is required."))?;
-                let catalog = catalog().ok_or_else(|| {
+                let catalog = agent_catalog(provider, params).ok_or_else(|| {
                     DomainStateError::bad_request("Ghostex has no model lineup yet.")
                 })?;
                 standalone_pick_row(
@@ -132,5 +151,35 @@ pub(crate) async fn handle_agent_default_model_menu_http(
             StatusCode::BAD_REQUEST,
             rpc_error(error.code, error.message, Some(request_id)),
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn neon_hubs_lineup_is_the_gateways_models_alone() {
+        let catalog = ghostex_gx_chat_core::menus::catalog::parse_agent_model_catalog(&json!({
+            "schemaVersion": 1, "updatedAt": "2026-12-22", "effortLabels": {},
+            "agents": {
+                "opencode": { "name": "OpenCode", "efforts": [], "models": [
+                    { "value": "openai/gpt-6-luna", "label": "GPT-6 Luna", "efforts": [], "default": true },
+                    { "value": "neon/grok-4-7", "label": "Grok 4.7", "efforts": [] },
+                    { "value": "neon/kimi-k3", "label": "Kimi K3", "efforts": [] }
+                ] },
+                "antigravity": { "name": "Antigravity", "efforts": [], "models": [
+                    { "value": "gemini-4-neon", "label": "Gemini 4 Neon", "efforts": [] }
+                ] }
+            }
+        }))
+        .expect("catalog");
+        let lineup = agent_lineup(&catalog, NEON_HUB_AGENT_ID).expect("lineup");
+        let values: Vec<&str> = lineup.models.iter().map(|m| m.value.as_str()).collect();
+        assert_eq!(values, ["neon/grok-4-7", "neon/kimi-k3"]);
+        assert_eq!(lineup.name, "Neon Hub");
+        assert_eq!(agent_lineup(&catalog, "opencode").unwrap().models.len(), 3);
+        // The logo on a custom agent is OpenCode's family, with every model.
+        assert_eq!(agent_lineup(&catalog, "neon").unwrap().models.len(), 3);
     }
 }

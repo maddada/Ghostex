@@ -144,7 +144,7 @@ pub(super) fn with_single_paste_guard(
 
 /// CDXC:SessionChat 2026-10-05 WHY:
 /// The clear-and-retype attempt only runs when two paste checks found no message in the input box, so nothing was submitted; but an agent that takes a paste without the Return (or a screen read that missed a submitted turn) would get the message twice from it. The retype first asks the agent's transcript whether a user turn since this send already carries the message, and settles the send as delivered when it does.
-pub(super) async fn paste_already_recorded(session: &Value, text: &str, since_ms: i64) -> bool {
+pub(crate) async fn paste_already_recorded(session: &Value, text: &str, since_ms: i64) -> bool {
     let needles = crate::coordinators::delivery_needles(text);
     let session = session.clone();
     tokio::task::spawn_blocking(move || {
@@ -2020,6 +2020,32 @@ async fn send_session_chat_message_to_agent(
             image_paths,
         );
     }
+    let submitted_in_box = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let outgoing = (!ghostex_note)
+        .then(|| {
+            crate::session_chat_send::is_submittable_in_box(
+                terminal_agent.as_deref(),
+                text,
+                image_paths,
+            )
+        })
+        .flatten()
+        .map(|agent| crate::session_chat_send::OutgoingMessage {
+            agent,
+            text: text.to_string(),
+            session: target.session.clone(),
+            project_id: target.project_id.clone(),
+            session_id: target.session_id.clone(),
+            submitted_in_box: submitted_in_box.clone(),
+        });
+    if let Some(outgoing) = &outgoing {
+        steps.insert(
+            0,
+            crate::session_chat_send::SessionChatSendStep::OutgoingMessage(Box::new(
+                outgoing.clone(),
+            )),
+        );
+    }
     let retry_steps = (image_paths.is_empty() && !capture_local_output).then(|| steps.clone());
     let heal_steps = retry_steps.clone();
     let send_started_ms = chrono::Utc::now().timestamp_millis();
@@ -2117,6 +2143,7 @@ async fn send_session_chat_message_to_agent(
                 send_started_ms,
                 error.message == crate::session_chat_send::SESSION_CHAT_BUSY_AGENT_STALLED,
                 crate::session_chat_send_submit::is_not_submitted_failure(&error.message),
+                outgoing.as_ref(),
             )
             .await
             {
@@ -2125,6 +2152,32 @@ async fn send_session_chat_message_to_agent(
                 super::send_heal::SendHeal::Exited => agent_exited = true,
                 super::send_heal::SendHeal::ToolsMissing => tools_missing = true,
                 super::send_heal::SendHeal::GaveUp(reason) => heal_gave_up = reason,
+            }
+        }
+    }
+    // A message submitted from the box as it stood was not seen typed by this send, so only the
+    // transcript says Claude took it (session_chat_send/message_in_box.rs). A turn in progress may
+    // hold it queued; the delivery watchdog below follows that one. Claude's prompt hook has already
+    // answered for a message it blocked, which is no longer an unfinished send.
+    if sent.is_ok() && submitted_in_box.load(std::sync::atomic::Ordering::SeqCst) {
+        let unfinished = crate::session_chat_returned_prompt::unfinished_session_chat_send(
+            &target.project_id,
+            &target.session_id,
+            text,
+        )
+        .is_some();
+        if let Some(probe) = send_probe.as_ref().filter(|_| unfinished) {
+            if !crate::session_chat_watchdog::send_recorded(
+                probe,
+                &session_chat_watchdog_state_reader(state, &target.project_id, &target.session_id),
+            )
+            .await
+                && !mid_turn_probe.mid_turn().await
+            {
+                sent = Err(crate::session_chat_send::SessionChatSendError::new(
+                    crate::session_chat_send::SessionChatSendFailure::Write,
+                    crate::session_chat_send::UNFINISHED_MESSAGE_NOT_TAKEN.to_string(),
+                ));
             }
         }
     }

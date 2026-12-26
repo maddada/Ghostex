@@ -53,8 +53,6 @@ pub(crate) struct InboxPage {
     pub(super) deck: crate::app::native_chat::card_deck::CatchUpLook,
     /// In Flow, which draws the page's ground itself (islands/inbox.rs).
     pub(crate) in_flow: Option<InFlow>,
-    /// In Gx Air, whose ground shows through the page (gx_air/ground.rs).
-    pub(crate) in_gx_air: bool,
 }
 
 /// The top row in Flow, where it is at the window's top as a chat's bar is.
@@ -112,7 +110,6 @@ impl InboxPage {
             split: Default::default(),
             deck: Default::default(),
             in_flow: None,
-            in_gx_air: false,
         }
     }
 

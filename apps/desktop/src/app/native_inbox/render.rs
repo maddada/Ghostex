@@ -489,7 +489,7 @@ impl InboxPage {
                         )
                         .when(!menu.is_empty(), |head| {
                             let id = "inbox-suggestions-more".into();
-                            head.child(self.more_button(id, hovered, menu, p, cx))
+                            head.child(self.more_button(id, Some(hovered), menu, p, cx))
                         }),
                 ),
             );
@@ -989,7 +989,7 @@ impl Render for InboxPage {
             .id("inbox-page")
             .relative()
             .size_full()
-            .when(self.in_flow.is_none() && !self.in_gx_air, |page| {
+            .when(self.in_flow.is_none(), |page| {
                 page.bg(workspace_column_background())
             })
             .font_family(crate::ui_fonts::UI_FONT)

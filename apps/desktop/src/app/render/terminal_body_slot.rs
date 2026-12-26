@@ -323,7 +323,7 @@ impl GhostexGpuiApp {
                                 crate::app::view_skeletons::ViewSkeletonKind::Terminal,
                                 format!("terminal-skeleton-{}", session_id.0),
                                 // The colour the terminal it stands in for paints; see-through under window glass like it.
-                                self.pane_fill(workspace_terminal_placeholder_color()),
+                                glass_clear(workspace_terminal_placeholder_color()),
                             ))
                         } else if presentation_state == Some(TerminalSessionPresentationState::Sleeping) {
                             this

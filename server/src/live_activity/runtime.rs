@@ -3,7 +3,8 @@
 //! CDXC:Notifications 2026-11-11 DECISION: User, on the Lock Screen banner that said "Not current": "yes sure
 //! do it now". While the phone is locked only a push to the activity keeps it current, so gxserver builds the
 //! banner's content itself (`content.rs`) and sends it through the relay that holds Apple's key:
-//! - an update when what the banner shows changed, at most one per token every `min_interval` (the newest
+//! - an update when something in the content that every phone reads changed (`content::shape_of`; the newer
+//!   fields wait for it), at most one per token every `min_interval` (the newest
 //!   content wins; nothing goes out when it did not change), plus a keep-alive every `keep_alive` while an
 //!   agent works or waits, so the stale date (`stale_after`) moves on and a computer that went to sleep leaves
 //!   the banner saying when it last heard instead of "working" for hours;
@@ -428,16 +429,84 @@ fn registered_phones(shared: &Shared) -> Option<Vec<LiveActivityPhone>> {
     )
 }
 
-/// This computer's rows as the phone's session list would hold them now, and its launchers.
-fn read_rows(shared: &Shared, now: i64) -> Result<(Vec<Value>, Vec<Value>), String> {
+/// The rows of this computer's coordinators with what their boards add, by session id (`Source::board_rows`).
+type BoardRows = HashMap<String, Value>;
+
+/// This computer's rows as the phone's session list would hold them now, without what a coordinator's board adds, its
+/// launchers and its board rows, and whether Broadcast mode is on, in which case its private values are registered for
+/// the mask. The mode is read after the sessions, so that switching it on while they are read still masks their names,
+/// and once for all phones: switched on after that, for example while the push to one phone is on its way, it leaves the
+/// names in the pushes still to come in this pass unmasked.
+fn read_rows(
+    shared: &Shared,
+    now: i64,
+) -> Result<(Vec<Value>, Vec<Value>, BoardRows, bool), String> {
     let db = open_gxserver_database(&shared.paths).map_err(|error| error.to_string())?;
     let repository = DomainRepository::new(&db, shared.server_id.as_str());
     let sessions = repository
         .list_sessions_excluding_stopped(None)
         .map_err(|error| error.message)?;
-    repository
+    let (rows, launchers) = repository
         .with_project_metadata(|projects| rows_of(projects, &sessions, now))
-        .map_err(|error| error.message)
+        .map_err(|error| error.message)?;
+    let board_rows = board_rows_of(&db, &repository, &sessions, &rows);
+    let broadcast_mode = crate::session_chat_notice::screenshot_mode_on_at(&shared.paths);
+    if broadcast_mode {
+        crate::tray::register_known_values(&shared.paths, &db);
+    }
+    Ok((rows, launchers, board_rows, broadcast_mode))
+}
+
+/// The `rows` of coordinators with what their boards add to them, as the phone's session list has it.
+fn board_rows_of(
+    db: &rusqlite::Connection,
+    repository: &DomainRepository<'_>,
+    sessions: &[Value],
+    rows: &[Value],
+) -> BoardRows {
+    let key_of = |value: &Value| {
+        let text = |key: &str| value[key].as_str().unwrap_or_default().to_string();
+        (text("projectId"), text("sessionId"))
+    };
+    let coordinators: HashSet<_> = crate::coordinators::list_coordinators(db)
+        .unwrap_or_default()
+        .iter()
+        .map(|record| record.key())
+        .collect();
+    let stored: HashMap<_, &Value> = sessions
+        .iter()
+        .map(|session| (key_of(session), session))
+        .collect();
+    let mut board_rows = BoardRows::new();
+    for row in rows {
+        let key = key_of(row);
+        if !coordinators.contains(&key) {
+            continue;
+        }
+        let Some(session) = stored.get(&key).copied() else {
+            continue;
+        };
+        let mut projected = json!({
+            "projectId": row["projectId"],
+            "sessionId": row["sessionId"],
+            "lifecycleState": crate::presentation::effective_lifecycle_state(session),
+            "pendingQuestionCount": row["pendingQuestionCount"],
+            "attention": row["attention"],
+        });
+        crate::coordinators::insert_coordinator_session_projection(
+            &mut projected,
+            db,
+            repository,
+            session,
+        );
+        // Only what it says of the coordinator itself: its link to another coordinator stays out, as in the rows.
+        let mut board_row = row.clone();
+        for field in ["pendingQuestionCount", "attention"] {
+            board_row[field] = projected[field].take();
+        }
+        board_rows.insert(key.1, board_row);
+    }
+    board_rows
 }
 
 /// One computer's mobile summary rows (running sessions of active projects, zmx only, as the phone
@@ -834,7 +903,7 @@ fn pass(
         return None;
     }
     let now = shared.clock.now_ms();
-    let (rows, launchers) = match read_rows(shared, now) {
+    let (rows, launchers, board_rows, broadcast_mode) = match read_rows(shared, now) {
         Ok(read) => read,
         Err(error) => {
             shared.log(
@@ -847,10 +916,12 @@ fn pass(
     };
     let remote_due = refresh_remotes(shared, remotes, now);
     let this_name = crate::connected_computers::this_computer_name();
+    let no_board_rows = BoardRows::new();
     let mut sources = vec![Source {
         server_id: &shared.server_id,
         computer: &this_name,
         rows: &rows,
+        board_rows: &board_rows,
         launchers: &launchers,
         read_at: now,
     }];
@@ -862,6 +933,7 @@ fn pass(
             server_id,
             computer: &list.name,
             rows: &list.rows,
+            board_rows: &no_board_rows,
             launchers: &list.launchers,
             read_at: list.read_at,
         });
@@ -871,7 +943,7 @@ fn pass(
     let mut due = |at: i64| next_due = Some(next_due.map_or(at, |current: i64| current.min(at)));
     for phone in phones {
         let state = states.entry(phone.machine_id.clone()).or_default();
-        if let Some(at) = phone_pass(shared, &phone, state, &candidates, now) {
+        if let Some(at) = phone_pass(shared, &phone, state, &candidates, broadcast_mode, now) {
             due(at);
         }
     }
@@ -893,6 +965,7 @@ fn phone_pass(
     phone: &LiveActivityPhone,
     state: &mut PhoneState,
     candidates: &Candidates,
+    broadcast_mode: bool,
     now: i64,
 ) -> Option<i64> {
     let timings = shared.timings;
@@ -902,14 +975,23 @@ fn phone_pass(
         .any(|stint| !state.known_stints.contains(stint));
     state.known_stints = candidates.working_stints.clone();
     let target = |server_id: &str| phone.machine_id_for(server_id, &shared.server_id);
-    let content = render(
-        candidates,
-        &target,
-        phone.session_names,
-        phone.hide_project_names,
-        now,
-    );
-    let shape = shape_of(&content);
+    let content_with = |broadcast_mode: bool| {
+        render(
+            candidates,
+            &target,
+            phone.session_names,
+            phone.hide_project_names,
+            broadcast_mode,
+            now,
+        )
+    };
+    let content = content_with(broadcast_mode);
+    // CDXC:ScreenshotMode 2026-12-23 WHY: Compared is the content as it would be without Broadcast mode. Compared masked, switching the mode would send every phone an urgent push of its own; the banner follows with the next one.
+    let shape = if broadcast_mode {
+        shape_of(&content_with(false))
+    } else {
+        shape_of(&content)
+    };
     let active = candidates.active();
 
     let Some(token) = phone.activity_token.as_deref() else {
@@ -1013,7 +1095,7 @@ fn phone_pass(
     }
     let stale = active.then_some(now + timings.stale_after_ms);
     let mut body = request(token, phone, "update", now, Some(&content), stale);
-    // A keep-alive (nothing the banner shows changed) goes at Apple's low priority, which iOS does not count
+    // A keep-alive (nothing that every phone reads changed) goes at Apple's low priority, which iOS does not count
     // against the activity's update budget; a change goes at once (priority 10, the relay's default).
     if !changed {
         body["priority"] = json!(5);

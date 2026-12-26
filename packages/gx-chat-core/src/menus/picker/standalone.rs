@@ -65,6 +65,7 @@ fn catalogs(catalog: &AgentModelCatalog, providers: &[ModelPickerProvider]) -> M
                                 value: model.value.clone(),
                                 label: model.label.clone(),
                                 description: model.description.clone(),
+                                context_window: model.context_window,
                                 legacy: model.group.as_deref()
                                     == Some(crate::menus::catalog::LEGACY_GROUP_ID),
                                 side_list: None,
@@ -92,6 +93,7 @@ fn catalogs(catalog: &AgentModelCatalog, providers: &[ModelPickerProvider]) -> M
                         value: choice.value.clone(),
                         label: choice.label.clone(),
                         description: choice.description.clone(),
+                        context_window: choice.context_window,
                         legacy: choice.group.as_deref()
                             == Some(crate::menus::catalog::LEGACY_GROUP_ID),
                         side_list: crate::menus::picker::model_menu::side_list_of(

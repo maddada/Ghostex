@@ -9,11 +9,11 @@ pub(crate) fn transcript_agent(
     agent_id: Option<&str>,
     agent_icon: Option<&str>,
 ) -> Option<&'static str> {
-    [agent_id, agent_icon]
-        .into_iter()
-        .flatten()
-        .find_map(|candidate| {
-            ghostex_gx_protocol::session_chat_transcript_family(&js_trim(candidate).to_lowercase())
+    let label = |value: &str| js_trim(value).to_lowercase();
+    agent_id
+        .and_then(|id| ghostex_gx_protocol::session_chat_transcript_family(&label(id)))
+        .or_else(|| {
+            agent_icon.and_then(|icon| ghostex_gx_protocol::session_chat_icon_family(&label(icon)))
         })
 }
 
@@ -26,6 +26,7 @@ pub(crate) fn format_identifier(value: &str) -> String {
         "codex" => Some("Codex"),
         "copilot" => Some("Copilot"),
         "cursor-cli" => Some("Cursor CLI"),
+        "neon" => Some("Neon Hub"),
         "opencode" => Some("OpenCode"),
         "pi" => Some("Pi"),
         "terminal" => Some("Terminal"),
@@ -49,4 +50,22 @@ pub(crate) fn format_identifier(value: &str) -> String {
         })
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn neon_hubs_rows_have_a_chat_and_a_row_only_named_neon_keeps_its_own_agent() {
+        for name in [None, Some("Neon Hub"), Some("neon-hub"), Some("Gateway")] {
+            assert_eq!(transcript_agent(name, Some("neon")), Some("opencode"));
+        }
+        assert_eq!(
+            transcript_agent(Some("Neon"), Some("antigravity-cli")),
+            Some("antigravity")
+        );
+        assert_eq!(transcript_agent(Some("Neon"), None), None);
+        assert_eq!(format_identifier("neon"), "Neon Hub");
+    }
 }

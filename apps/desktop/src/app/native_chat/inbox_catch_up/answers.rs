@@ -5,7 +5,9 @@
 //! User, on the Catch up page, picked "Number keys" (1 to 4 answer; the number stands in front of
 //! each answer, not on the bar) and "Allow inside" (a thread's approval is answered here, its
 //! command shown, without opening the thread).
-use super::low_room::{ANSWERS_SHARE, AnswerWords, answer_lines, answers_per_line, key_over};
+use super::low_room::{
+    ANSWERS_SHARE, AnswerWords, answer_lines, answers_per_line, key_over, short_answers_per_line,
+};
 use super::*;
 
 /// The answers' gap, and what of an answer is not its words: its number, its gaps and its edges.
@@ -95,7 +97,7 @@ impl NativeChatView {
         )
     }
 
-    /// The answers, one per row or side by side in a low window: its number, its words and what
+    /// The answers, one per row, or side by side when they are short or the window is low: its number, its words and what
     /// picking it means. `room` is what they have together with the card.
     pub(super) fn catch_up_answers(
         &self,
@@ -120,7 +122,7 @@ impl NativeChatView {
             let description = crate::app::screenshot_mode::masked_string(description);
             (label, description)
         };
-        let per_line = if self.look().low {
+        let per_line = {
             let wide = |words: &str, weight: FontWeight, size: f32| {
                 super::super::fonts::label_width(words, &p.font, weight, size * s, cx)
             };
@@ -143,9 +145,11 @@ impl NativeChatView {
                 })
                 .collect();
             let column = f32::from(room.width).min((COLUMN_WIDTH + 100.0) * s) - 48.0 * s;
-            answers_per_line(&answers, column, GAP * s, AROUND_WORDS * s)
-        } else {
-            1
+            let fit = match self.look().low {
+                true => answers_per_line,
+                false => short_answers_per_line,
+            };
+            fit(&answers, column, GAP * s, AROUND_WORDS * s)
         };
         let beside = per_line > 1;
         let rows: Vec<AnyElement> = answers
