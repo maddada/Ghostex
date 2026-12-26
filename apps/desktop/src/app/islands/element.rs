@@ -178,16 +178,15 @@ impl IslandsStage {
     fn strip(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let frame = self.scene.frame();
         let mut strip = div().relative().size_full().overflow_hidden();
-        if self.scene.lanes.list().is_empty() && frame.islands.is_empty() {
+        if self.takes_whole_strip() {
+            strip = strip.child(self.slot(self.scene.view(), 1.0));
+        } else if self.scene.lanes.list().is_empty() && frame.islands.is_empty() {
             let there = 1.0 - frame.overview;
             strip = strip.child(
                 at(self.scene.view())
                     .opacity(there)
                     .child(self.nothing_open()),
             );
-        }
-        if self.takes_whole_strip() {
-            strip = strip.child(self.slot(self.scene.view(), 1.0));
         }
         if let Some((slot, shown)) = frame.slot {
             strip = strip.child(self.slot(slot, shown));
