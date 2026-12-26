@@ -556,6 +556,14 @@ pub fn handle_with_ids(
             crate::extras::being_built::handle(state, context, &action.params, &mut next_request_id)
         }
         // The Inbox's Statuses section: fold it, unfold it, show all or the first few.
+        ActionKind::InboxStatuses if text(action, "op") == "queueAll" => {
+            crate::extras::suggestion_queue::queue_all(
+                state,
+                context,
+                &action.params,
+                &mut next_request_id,
+            )
+        }
         ActionKind::InboxStatuses => {
             crate::extras::inbox_statuses::handle(state, &action.params, &mut next_request_id)
         }
@@ -1153,6 +1161,28 @@ fn label(action: &UserAction, name: &str) -> Option<String> {
 /// How long a Seen, Dismiss or Clear Inbox press can be undone: the renderers show its toast
 /// for the time that is left (work_cards/dock.rs `undoToast`).
 pub(crate) const UNDO_TOAST_MS: i64 = 8_000;
+
+/// Offers the Undo of a press that took the statuses `status_ids` off the list, in place of the one
+/// before.
+pub(super) fn offer_undo(
+    state: &mut ChatState,
+    context: &ChatContext,
+    id: u64,
+    label: String,
+    status_ids: Vec<String>,
+) {
+    state.extras.panels.last_mark_all_read = Some(crate::state::MarkAllReadUndo {
+        id,
+        pages: Vec::new(),
+        todo_tags: Vec::new(),
+        status_ids,
+        ping_keys: Vec::new(),
+        approval: String::new(),
+        label,
+        expires_at_ms: context.now_millis() + UNDO_TOAST_MS,
+    });
+    state.core.request_publish();
+}
 /// How long a user-initiated "Withdraw page" can be undone before the agent is told.
 pub(crate) const WITHDRAW_UNDO_TOAST_MS: i64 = 10_000;
 

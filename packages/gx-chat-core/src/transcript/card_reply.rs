@@ -1,4 +1,4 @@
-//! What gxserver writes in front of the user's words when they answer a card (Reply, Do it,
+//! What gxserver writes in front of the user's words when they answer a card (Reply, Queue it,
 //! Approve, a question's answer, a usage limit card's button), read so every chat shows the words
 //! alone with a small chip saying what they answered:
 //!
@@ -6,6 +6,7 @@
 //! The user replied to the status "Mic fix is ready" (S12, W34, from thread "Mic fix"): ship it
 //! The user replied to your suggestion "The list is cut off" (Bug): later
 //! The user said Do it to a thread's suggestion "Clean up old logs": <detail>
+//! The user queued a suggestion for you to do.\n\n"Clean up old logs" (Bug, S14)\n\n<detail>
 //! The user approved S12 "Mic fix is ready" (W34). Go ahead: …
 //! W34 Q56: Option B
 //! ```
@@ -22,7 +23,8 @@
 //! (Q3100): the bubble shows only the user's words, with a small chip (an icon and the title of
 //! what they answered) above them, which opens that card, page or thread. No ticket numbers. The
 //! agent still gets the full text, and older messages get the chip too.
-//! SEE-ALSO: server/src/session_needs_you/suggestion_answers.rs, session_needs_you/review.rs and
+//! SEE-ALSO: server/src/session_needs_you/suggestion_answers.rs, session_needs_you/review.rs,
+//! session_needs_you/suggestion_queue.rs and
 //! coordinators/relay.rs write the words; a change there needs its reader here.
 
 use ghostex_gx_protocol::suggestion_types;
@@ -40,7 +42,7 @@ pub struct CardReply {
     pub reference: String,
     /// The work item a status belongs to (`W34`), opened once the status itself is gone; or empty.
     pub item: String,
-    /// Approved together: each one, with a chip of its own.
+    /// Approved or queued together: each one, with a chip of its own.
     pub items: Vec<PageChange>,
     /// The words are the button the user pressed ("Do it", "Approved"), not typed.
     pub pressed: bool,
@@ -51,6 +53,9 @@ const GO_AHEAD: &str = "Go ahead: merge what is still waiting to be merged.";
 const STATUS: &str = "The user replied to the status \"";
 const REPLIED: &str = "The user replied to ";
 const DO_IT: &str = "The user said Do it to ";
+const QUEUED_ONE: &str = "The user queued a suggestion for you to do.";
+const QUEUED: &str = "The user queued ";
+const QUEUED_SEVERAL: &str = " suggestions for you to do. ";
 const PICKED: &str = "The user picked \"Switch to ";
 
 fn reply(
@@ -82,6 +87,7 @@ pub fn read(text: &str) -> Option<PageChange> {
     if text.starts_with("The user ") {
         return read_status(text)
             .or_else(|| read_suggestion(text))
+            .or_else(|| read_queued(text))
             .or_else(|| read_approval(text))
             .or_else(|| read_switch(text));
     }
@@ -176,6 +182,42 @@ fn read_suggestion(text: &str) -> Option<PageChange> {
     let (title, after) = suggestion_title(text.strip_prefix(REPLIED)?)?;
     let words = without_found_by(after.strip_prefix(": ")?);
     Some(reply("suggestion", reference(title), title, words, false))
+}
+
+/// `"title" ([Bug, ]S12)`: the line that names a queued suggestion.
+fn queued_item(line: &str) -> Option<PageChange> {
+    let (title, about) = line
+        .strip_prefix('"')?
+        .strip_suffix(')')?
+        .rsplit_once("\" (")?;
+    let id = about.rsplit(", ").next()?;
+    let (id, rest) = numbered(id, 'S')?;
+    rest.is_empty()
+        .then(|| reply("suggestion", id.to_string(), title, "Queued", true))
+}
+
+/// The suggestions the user queued, which go to the agent as one message.
+fn read_queued(text: &str) -> Option<PageChange> {
+    if let Some(rest) = text.strip_prefix(QUEUED_ONE) {
+        return queued_item(rest.split_once("\n\n")?.1.lines().next()?);
+    }
+    let (count, rest) = text.strip_prefix(QUEUED)?.split_once(QUEUED_SEVERAL)?;
+    let count: usize = count.parse().ok()?;
+    // A suggestion's own words can have headings too, so only the next number counts.
+    let mut items: Vec<PageChange> = Vec::new();
+    for line in rest.lines() {
+        let next = format!("## {}. ", items.len() + 1);
+        items.extend(line.strip_prefix(&next).and_then(queued_item));
+    }
+    if items.is_empty() || items.len() != count {
+        return None;
+    }
+    let title = format!("{count} suggestions");
+    let mut several = reply("several", String::new(), &title, "Queued", true);
+    if let Some(reply) = several.reply.as_mut() {
+        reply.items = items;
+    }
+    Some(several)
 }
 
 /// One approved item as the message names it: `S12 "title"[ (…)]` or `the Live page "title" (…)`.

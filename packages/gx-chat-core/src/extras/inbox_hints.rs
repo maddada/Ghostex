@@ -84,6 +84,10 @@ pub fn stays_answered(answer: &str) -> String {
 }
 pub const STAYS_CLOSED: &str = "It is closed, so it stays done.";
 
+/// Queue all on Suggestions (`suggestion_queue::queue_all`).
+pub const SUGGESTIONS_QUEUE: &str =
+    "They go to the agent as one message, once it isn't busy. You can undo it.";
+
 /// Dismiss all on Suggestions (server/src/session_needs_you/suggestions.rs keeps them away).
 pub const SUGGESTIONS_DISMISS: &str =
     "They leave this list, and agents don't send them again. You can undo it.";

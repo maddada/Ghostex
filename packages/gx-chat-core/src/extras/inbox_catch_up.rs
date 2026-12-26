@@ -268,7 +268,7 @@ pub(super) fn is_suggestion(row: &Value) -> bool {
     super::inbox_statuses::kind_of(row) == "suggestions" && !status_id(row).is_empty()
 }
 
-/// The suggestions as pings, for the run that goes through them: Do it is the answer above the
+/// The suggestions as pings, for the run that goes through them: Queue it is the answer above the
 /// bar, its Dismiss the bar's, and Reply stands beside it.
 pub fn suggestion_asks(statuses: &[Value]) -> Vec<Value> {
     statuses

@@ -8620,7 +8620,7 @@
  "Whole": "Полностью",
  "Whole conversation": "Весь разговор",
  "Whole team": "Вся команда",
- "Whole: the agent says a question and every option in plain words, summarizing code, paths, commands and links inside them. Summarize: the gist in a few words. Omit: it only says that a question waits; you answer by the option's number or in the app. The provider still gets the question's text. Long questions and options can be shortened. What a session waits on, as the agent lists it, can carry a question's words in full.": "«Полностью»: агент проговаривает вопрос и каждый вариант простыми словами, кратко описывая код, пути, команды и ссылки внутри них. «Кратко описать»: суть несколькими словами. «Пропустить»: он лишь говорит, что вопрос ждёт; вы отвечаете номером варианта или в приложении. Провайдер по-прежнему получает текст вопроса. То, чего ждёт сессия, в изложении агента, может содержать слова вопроса целиком.",
+ "Whole: the agent says a question and every option in plain words, summarizing code, paths, commands and links inside them. Summarize: the gist in a few words. Omit: it only says that a question waits; you answer by the option's number or in the app. The provider still gets the question's text. What cards and Needs you to-dos ask is not sent then. Long questions and options can be shortened. What a session waits on, as the agent lists it, can carry a question's words in full.": "«Полностью»: агент проговаривает вопрос и каждый вариант простыми словами, кратко описывая код, пути, команды и ссылки внутри них. «Кратко описать»: суть несколькими словами. «Пропустить»: он лишь говорит, что вопрос ждёт; вы отвечаете номером варианта или в приложении. Провайдер по-прежнему получает текст вопроса. То, о чём спрашивают карточки и дела «Нужны вы», тогда не отправляется. То, чего ждёт сессия, в изложении агента, может содержать слова вопроса целиком.",
  "Width restored when double-clicking the sidebar resize handle.": "Ширина, которая восстанавливается при двойном щелчке по ручке изменения размера боковой панели.",
  "Window": "Окно",
  "Window & Layout": "Окно и макет",
@@ -9240,6 +9240,10 @@
  "Save time": "Экономия времени",
  "Risk": "Риск",
  "Save usage": "Экономия лимита",
+ "Queue it": "В очередь",
+ "Take back": "Вернуть",
+ "Queued": "В очереди",
+ "They go out as one message about a minute after the last one, once the agent isn't busy.": "Они уйдут одним сообщением примерно через минуту после последнего, когда агент не занят.",
  "Do it": "Сделать",
  "It also lets in {names}.": "Доступ к нему получит и {names}.",
  "Phones that use all your computers can use the new ones, too.": "Телефоны, которые используют все ваши компьютеры, смогут использовать и новые.",
@@ -9268,5 +9272,8 @@
  "Phones and your other computers reach this one only through Tailscale's public relays, not Ghostex's. It counts for this computer only, so pick it on each one. Phones paired earlier keep working.": "Телефоны и другие ваши компьютеры подключаются к этому только через публичные ретрансляторы Tailscale, а не через ретранслятор Ghostex. Это действует только для этого компьютера, поэтому выберите это на каждом. Ранее сопряжённые телефоны продолжают работать.",
  "How phones and your other computers reach this one: through Ghostex's relay first and Tailscale's public relays when it doesn't answer, public relays only, or a relay you run.": "Как телефоны и другие ваши компьютеры подключаются к этому: сначала через ретранслятор Ghostex, а если он не отвечает — через публичные ретрансляторы Tailscale, только через публичные ретрансляторы или через ретранслятор, который вы запускаете.",
  "{relay} isn't answering, so Tailscale's public relays are used for now.": "{relay} не отвечает, поэтому пока используются публичные ретрансляторы Tailscale.",
- "Phones and your other computers reach this one through {relay} first, then Tailscale's public relays. Phones paired earlier keep working.": "Так телефоны и другие ваши компьютеры подключаются к этому: сначала {relay}, затем публичные ретрансляторы Tailscale. Ранее сопряжённые телефоны продолжают работать."
+ "Phones and your other computers reach this one through {relay} first, then Tailscale's public relays. Phones paired earlier keep working.": "Так телефоны и другие ваши компьютеры подключаются к этому: сначала {relay}, затем публичные ретрансляторы Tailscale. Ранее сопряжённые телефоны продолжают работать.",
+ "Queue all": "Всё в очередь",
+ "Dismiss all": "Скрыть всё",
+ "Why not? The next agent that finds this reads it…": "Почему нет? Это прочитает следующий агент, который это найдёт…"
 }

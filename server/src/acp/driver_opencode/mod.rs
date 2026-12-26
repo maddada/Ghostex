@@ -11,6 +11,7 @@
 //! `gxserver` reload survival inside `zmx`, and in-place Switch to Terminal
 //! (`opencode --session <id>`).
 
+mod accepted;
 mod approvals;
 mod commands;
 mod events;
@@ -260,6 +261,9 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
             thread::sleep(Duration::from_millis(500));
             continue;
         };
+        let waits_for_record = proc_opt
+            .as_ref()
+            .is_some_and(|proc| accepted::settle(&proc.http, &state));
         let is_working_now = state.lock().unwrap_or_else(|p| p.into_inner()).working;
         let mut poll_params = json!({
             "action": "poll",
@@ -270,7 +274,7 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
             "version": 1,
             "capabilities": capabilities,
         });
-        if is_working_now {
+        if is_working_now || waits_for_record {
             poll_params["holdMs"] = json!(1500);
         }
         if let Some(secret) = ep.channel_secret.as_deref() {

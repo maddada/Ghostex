@@ -67,6 +67,8 @@ pub mod side_chats;
 pub mod subagent;
 pub mod subagent_rows;
 pub mod subagent_target;
+pub mod suggestion_queue;
+mod suggestion_reports;
 pub mod terminal_tail;
 pub mod terminal_tail_format;
 pub mod time;

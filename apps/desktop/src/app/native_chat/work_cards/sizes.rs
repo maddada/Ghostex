@@ -17,7 +17,7 @@ pub(in crate::app::native_chat) const OPENED_ROW_GAP: f32 = 12.0;
 pub(super) const DOCK_WINDOW_SHARE: f32 = 0.4;
 /// A dock row's metrics (unscaled): the rows' inset in the dock, a row's side padding, the gap
 /// between its parts, and the glyph with its gap that leads every line.
-pub(super) const DOCK_LIST_PAD: f32 = 4.0;
+pub(in crate::app::native_chat) const DOCK_LIST_PAD: f32 = 4.0;
 pub(in crate::app::native_chat) const DOCK_ROW_PAD_X: f32 = 8.0;
 pub(in crate::app::native_chat) const DOCK_GAP: f32 = 10.0;
 pub(super) const DOCK_LEAD: f32 = 23.0;

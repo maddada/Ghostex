@@ -59,6 +59,8 @@ const PANEL_OPEN_HEIGHT: f32 = 420.0;
 /// The shortest it fits itself to, and the most of the main window's height it takes.
 const PANEL_MIN_HEIGHT: f32 = 120.0;
 const PANEL_MAX_SHARE: f32 = 0.85;
+/// The text a panel shows at least once it moved on to the next suggestion (`fit_tracker`).
+const MOVED_ON_TEXT: f32 = 60.0;
 pub(super) const PANEL_PAD_X: f32 = 20.0;
 
 /// The panel's colours with window glass off (window/visual_page_modal/glass.rs).
@@ -70,12 +72,15 @@ const PAGE_TOP_DARK: u32 = 0x131313;
 const PAGE_TOP_LIGHT: u32 = 0xf0f0f0;
 
 /// A menu's rows with each command wrapped in `THEN_CLOSE`, a submenu's (Snooze's lengths) too. For
-/// agents shows its text on the panel, which stays.
+/// agents shows its text on the panel, which stays; so it does under the reply box ("Dismiss and
+/// say why…"), as with the panel's own Reply: closed first, it took the box's place with it.
 pub(super) fn wrap_menu_rows(rows: Vec<Value>) -> Vec<Value> {
+    let stays = |command: &Value| {
+        command["type"] == super::work_cards::FOR_AGENTS || command["type"] == "replyToSelection"
+    };
     rows.into_iter()
         .map(|mut row| {
-            if row["command"].is_object() && row["command"]["type"] != super::work_cards::FOR_AGENTS
-            {
+            if row["command"].is_object() && !stays(&row["command"]) {
                 row["command"] = json!({ "type": THEN_CLOSE, "command": row["command"].take() });
             }
             if let Some(children) = row["children"].as_array().cloned() {
@@ -101,7 +106,7 @@ fn band_height(scale: f32) -> f32 {
 
 /// Rough upfront height for `row` at `width` (scaled px), so the window opens already close to (or
 /// at) its fitted height and vertically centred before the first prepaint measures it exactly.
-fn estimated_panel_height(row: &Value, width: f32, scale: f32, main_height: f32) -> f32 {
+pub(super) fn estimated_panel_height(row: &Value, width: f32, scale: f32, main_height: f32) -> f32 {
     let wrapped_lines = |content: &str, char_width: f32, col_width: f32| -> f32 {
         let col = col_width.max(120.0);
         content
@@ -168,6 +173,23 @@ fn estimated_panel_height(row: &Value, width: f32, scale: f32, main_height: f32)
     {
         body_unscaled += 2.0 + wrapped_lines(line, 6.8, body_col) * PROSE_LINE_HEIGHT;
     }
+    // "Came up 3 times" and what belongs with it (suggestion_reports.rs).
+    if row["reports"].is_object() {
+        if !text(&row["reports"], "label").is_empty() {
+            body_unscaled += 34.0;
+        }
+        let related: Vec<&Value> = (row["reports"]["related"].as_array().into_iter())
+            .flatten()
+            .collect();
+        if !related.is_empty() {
+            body_unscaled += 34.0;
+        }
+        for one in related {
+            let lines = wrapped_lines(&text(one, "title"), 7.4, body_col)
+                + wrapped_lines(&text(one, "detail"), 6.8, body_col);
+            body_unscaled += 24.0 + lines * PROSE_LINE_HEIGHT;
+        }
+    }
     // Read message's pictures, one strip per line of them (being_built_panel.rs).
     body_unscaled += row["pictureLines"].as_f64().unwrap_or(0.0) as f32 * 290.0;
     let text_height = if body_unscaled > 0.0 {
@@ -231,13 +253,19 @@ struct DockAskPanel {
     frozen: Option<crate::app::helpers::FrozenGlass>,
     /// The main window's height when the panel opened, which caps how tall it fits itself.
     main_height: f32,
+    /// The room a suggestion's panel keeps for the longer ones after it, and the row it was worked
+    /// out for (suggestion_queue.rs `queue_room`).
+    room: (String, f32),
     _chat: Subscription,
 }
 
 impl DockAskPanel {
     /// Trailing prepaint hook that runs after all three measured sections have laid out: resizes
     /// the window if needed, and reveals a held panel once its window matches its measured height.
-    fn fit_tracker(&self) -> AnyElement {
+    /// `moved_on`: Queue it put the next suggestion in the panel, which then keeps its size and
+    /// scrolls a longer text, so the button stays under the pointer (`queue_room`).
+    fn fit_tracker(&self, moved_on: bool) -> AnyElement {
+        let room = self.room.1;
         let measured = self.measured.clone();
         let hold = self.hold.clone();
         let fitted = self.fitted.clone();
@@ -260,7 +288,12 @@ impl DockAskPanel {
                     // The reader resized it: their height stands.
                     return;
                 }
-                let want = fitted_height(head + text + foot, main_height);
+                let want = if moved_on {
+                    // Only a two line title or the reply box makes it taller.
+                    fitted_height(head + text.min(MOVED_ON_TEXT) + foot, main_height).max(current)
+                } else {
+                    fitted_height(head + text + foot + room, main_height)
+                };
                 let is_held = current_hold == crate::app::window::popup_frame::PopupHold::Held;
                 if (want - current).abs() > 1.0 && (!is_held || fit_attempts.get() < 2) {
                     if resizing_to.get().is_some_and(|t| (t - want).abs() <= 0.5) {
@@ -283,8 +316,13 @@ impl DockAskPanel {
                         let frame =
                             crate::app::window::visual_page_modal::frame::shared_frame(window);
                         // About the centre it opened at, over the chat.
+                        let top = if moved_on {
+                            frame.bottom() - px(want)
+                        } else {
+                            frame.center().y - px(want / 2.0)
+                        };
                         let to = gpui::Bounds::new(
-                            gpui::point(frame.origin.x, frame.center().y - px(want / 2.0)),
+                            gpui::point(frame.origin.x, top),
                             gpui::size(width, px(want)),
                         );
                         let scale = window.scale_factor();
@@ -397,6 +435,14 @@ impl Render for DockAskPanel {
         };
         let chat = self.chat.clone();
         let press = self.chat.read(cx).board.dock_modal_press.clone();
+        let board = &self.chat.read(cx).board;
+        let moved_on = board.dock_modal_moved_on;
+        if !moved_on && board.dock_modal.as_deref() != Some(self.room.0.as_str()) {
+            let key = board.dock_modal.clone().unwrap_or_default();
+            let width = f32::from(window.bounds().size.width);
+            let room = self.chat.read(cx).queue_room(width, self.main_height);
+            self.room = (key, room);
+        }
         let focus = self.focus.clone();
         let panel = div()
             .id("dock-ask-panel")
@@ -469,7 +515,7 @@ impl Render for DockAskPanel {
                     )
                 },
             )
-            .child(self.fit_tracker())
+            .child(self.fit_tracker(moved_on))
             .into_any_element()
     }
 }
@@ -613,6 +659,7 @@ impl NativeChatView {
     }
 
     pub(super) fn open_dock_ask_modal_cx(&mut self, key: &str, cx: &mut Context<Self>) {
+        self.board.dock_modal_moved_on = false;
         // A notice opens its floating card (gx-chat-core extras/notice_rows.rs), whichever way its
         // row was opened.
         let notice = self.snapshot["workDock"]["rows"]
@@ -667,6 +714,8 @@ impl NativeChatView {
             key.strip_prefix(super::being_built_panel::BEING_BUILT_PANEL_PREFIX)
                 .and_then(|id| self.being_built_estimate_row(id))
         });
+        // An estimate, as the height below is: the panel fits itself before it shows.
+        let queue_room = self.queue_room(PANEL_WIDTH * scale, PANEL_OPEN_HEIGHT * scale * 2.0);
         let parent_native_view = self.child_window_parent(cx);
         let chat = cx.entity();
         #[cfg(target_os = "linux")]
@@ -688,6 +737,7 @@ impl NativeChatView {
                         .as_ref()
                         .map(|row| {
                             estimated_panel_height(row, f32::from(width), scale, main_height)
+                                + queue_room
                         })
                         .unwrap_or(PANEL_OPEN_HEIGHT * scale);
                     let height = px(open_height).min(area.size.height - px(32.0));
@@ -798,6 +848,7 @@ impl NativeChatView {
                                 border,
                                 frozen,
                                 main_height,
+                                room: Default::default(),
                                 _chat: observed,
                             }
                         });
@@ -861,6 +912,7 @@ impl NativeChatView {
         self.board.recent_search = None;
         self.board.recent_back = false;
         self.board.dock_modal_for_agents = false;
+        self.board.dock_modal_moved_on = false;
         self.board.dock_modal_closed = None;
         let Some(handle) = self.board.dock_modal_window.take() else {
             if shown {

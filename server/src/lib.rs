@@ -301,6 +301,7 @@ mod session_chat_model_selection;
 mod session_chat_model_selection_alert;
 mod session_chat_model_trail;
 pub(crate) mod session_chat_muse;
+pub(crate) mod session_chat_native_watch;
 pub mod session_chat_notice;
 mod session_chat_notice_progress;
 pub mod session_chat_omp_blocking;
