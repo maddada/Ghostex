@@ -15,6 +15,25 @@ use crate::components::{self, reason_for_request, DownloadFailureReason};
 /// The program that shares this computer's screen.
 pub(crate) const SCREEN_HELPER: &str = "screen-helper";
 
+/// GhostexEditor, which the desktop downloads and `ghostex prompt-editor` opens.
+#[cfg(any(target_os = "macos", windows))]
+const PROMPT_EDITOR: &str = "prompt-editor";
+
+/// The prompt editor's folder in the desktop's component store, when the desktop downloaded it.
+#[cfg(any(target_os = "macos", windows))]
+pub(crate) fn prompt_editor() -> Option<PathBuf> {
+    #[cfg(not(windows))]
+    let store = Some(components::store_root());
+    // The desktop's store on Windows is its own (component_store_root in
+    // apps/desktop/src/component_store/asset_download.rs).
+    #[cfg(windows)]
+    let store = std::env::var_os("GHOSTEX_COMPONENT_STORE_DIR")
+        .map(PathBuf::from)
+        .or_else(|| ghostex_paths::portable::current().map(|copy| copy.data_dir.join("components")))
+        .or_else(ghostex_paths::windows_component_store_dir);
+    ghostex_first_use::installed_in(&store?, PROMPT_EDITOR).map(|part| part.path)
+}
+
 /// Every part gxserver uses.
 const USED: &[&str] = &[SCREEN_HELPER];
 

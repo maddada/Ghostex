@@ -573,6 +573,12 @@ stage_gpui_ghostex_editor_app() {
 	local editor_executable="$GHOSTEX_EDITOR_APP_DEST/Contents/MacOS/GhostexEditor"
 	local editor_digest
 
+	# A release leaves it out: the app downloads it at the first Ctrl+G (packages/first-use/parts.json).
+	if node "$REPO_ROOT/tooling/first-use-parts/parts.mjs" left-out prompt-editor "$(first_use_platform)"; then
+		rm -rf "$GHOSTEX_EDITOR_APP_DEST"
+		return 0
+	fi
+
 	# CDXC:Build 2026-09-04 WHY:
 	# Every start rebuilt the editor helper (Bun bundle, SwiftPM
 	# release build, ad-hoc sign) and re-copied it into the bundle. Skip all of

@@ -191,7 +191,7 @@ if (-not $RunPackage -and -not $StageOnly) {
 
 $AppDir = Join-Path $RepoRoot "apps/desktop/build/windows/Ghostex"
 if ($RunStage) {
-    foreach ($required in @("Ghostex.exe", "ghostex-gpui-runtime.exe", "ghostex-gpui-cef-helper.exe", "resources/native/gxserver.exe", "resources/native/wmx.exe", "resources/native/ghostex-tray.exe", "resources/native/ghostex-screen.exe", "resources/GhostexEditor/GhostexEditor.exe", "resources/GhostexEditor/web/index.html", "resources/sounds/arcade.mp3", "resources/sounds/copy.mp3")) {
+    foreach ($required in @("Ghostex.exe", "ghostex-gpui-runtime.exe", "ghostex-gpui-cef-helper.exe", "resources/native/gxserver.exe", "resources/native/wmx.exe", "resources/native/ghostex-tray.exe", "resources/sounds/arcade.mp3", "resources/sounds/copy.mp3")) {
         if (-not (Test-Path (Join-Path $AppDir $required))) {
             throw "Windows staged app is missing $required"
         }
@@ -206,7 +206,8 @@ if ($RunStage) {
     }
     & node (Join-Path $RepoRoot "tooling/first-use-parts/parts.mjs") check "windows-$Arch" $OnDemandManifestPath `
         "screen-helper=$(Join-Path $AppDir 'resources/native/ghostex-screen.exe')" `
-        "code-grammars-common=$(Join-Path $AppDir 'resources/code-grammars-common/ghostex_code_grammars_common.dll')"
+        "code-grammars-common=$(Join-Path $AppDir 'resources/code-grammars-common/ghostex_code_grammars_common.dll')" `
+        "prompt-editor=$(Join-Path $AppDir 'resources/GhostexEditor/GhostexEditor.exe')"
     if ($LASTEXITCODE -ne 0) { throw "Windows staged app neither carries nor seals a first-use part" }
     $OnDemandManifest = Get-Content -Raw $OnDemandManifestPath | ConvertFrom-Json
     # CEF (the web runtime) is optional: the app starts without it and downloads this sealed component
@@ -355,7 +356,7 @@ if ($RunCollect) {
     Remove-Item -Recurse -Force $CollectPackOutput
     $Collected = @(Get-ChildItem $CollectDir -Recurse -File)
     if ($Collected.Count -eq 0) { throw "The Velopack sign hook collected no files to sign" }
-    foreach ($required in @("Ghostex.exe", "ghostex-gpui-runtime.exe", "ghostex-gpui-cef-helper.exe", "GhostexEditor.exe", "gxserver.exe", "wmx.exe", "Squirrel.exe")) {
+    foreach ($required in @("Ghostex.exe", "ghostex-gpui-runtime.exe", "ghostex-gpui-cef-helper.exe", "gxserver.exe", "wmx.exe", "Squirrel.exe")) {
         if (-not ($Collected | Where-Object { $_.Name -eq $required })) {
             throw "The Velopack sign hook did not collect $required"
         }
@@ -401,7 +402,7 @@ if ($RunPack) {
                 $_.Extension -in @(".exe", ".dll", ".node") -and $_.FullName -notmatch $VpkSignExclude -and
                 -not (Get-AuthenticodeSignature -LiteralPath $_.FullName).SignerCertificate
             })
-        foreach ($required in @("Ghostex.exe", "ghostex-gpui-runtime.exe", "ghostex-gpui-cef-helper.exe", "GhostexEditor.exe", "gxserver.exe", "wmx.exe")) {
+        foreach ($required in @("Ghostex.exe", "ghostex-gpui-runtime.exe", "ghostex-gpui-cef-helper.exe", "gxserver.exe", "wmx.exe")) {
             if (-not ($UnsignedBinaries | Where-Object { $_.Name -eq $required })) {
                 throw "Certum signing expected an unsigned $required in the staged app"
             }

@@ -142,6 +142,7 @@ Embedded Ghostty terminal surfaces with independent config, Kitty inline images,
 - **Gotchas**:
   - Windows sessions always run with standard user rights (Codex refuses admin); use Windows `sudo` for elevation.
   - Terminal shaders are macOS-only; Kitty graphics don't render in web terminals and don't survive session reattach.
+  - On macOS and Windows the first `Ctrl+G` downloads the Prompt Editor (about 1 MB) and opens it when it is there; it needs internet that once.
   - In Codex 0.157+ fullscreen TUI, use `Shift+drag` for normal terminal text selection.
 
 ---

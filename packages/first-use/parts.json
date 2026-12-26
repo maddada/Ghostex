@@ -19,6 +19,15 @@
         "linux": "libghostex_code_grammars_common.so",
         "windows": "ghostex_code_grammars_common.dll"
       }
+    },
+    {
+      "name": "prompt-editor",
+      "title": "the prompt editor",
+      "contract": "1",
+      "holds": {
+        "darwin": "GhostexEditor.app/Contents/MacOS/GhostexEditor",
+        "windows": "GhostexEditor.exe"
+      }
     }
   ]
 }

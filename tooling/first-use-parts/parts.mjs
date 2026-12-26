@@ -58,6 +58,19 @@ const BUILD = {
     // Both packs share one table layout, and the desktop reads them with one loader.
     contract: ['tooling/code-grammars-common/src/lib.rs', /pub const GRAMMAR_PACK_ABI: u32 = (\d+);/],
   },
+  'prompt-editor': {
+    revision: 1,
+    inputs: [
+      'apps/editor/desktop',
+      'apps/editor/macos',
+      'apps/editor/scripts',
+      'apps/editor/web/index.html',
+      'packages/editor-client/src',
+      'tooling/first-use-parts/recipes/prompt-editor.sh',
+    ],
+    bundle: 'apps/editor/web/editor.ts',
+    contract: ['apps/desktop/src/app/consts.rs', /const GHOSTEX_EDITOR_PROTOCOL_VERSION: u\w+ = (\d+);/],
+  },
 };
 
 const RUNNERS = {

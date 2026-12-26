@@ -1151,8 +1151,21 @@ fn resolve_ghostex_editor_executable() -> Option<String> {
         .ok()
         .and_then(|executable| ghostex_editor_client::bundled_executable(&executable))
         .or_else(ghostex_editor_client::installed_executable)
+        .or_else(|| crate::first_use::prompt_editor().map(|dir| dir.join("GhostexEditor.exe")))
     {
         return Some(executable.to_string_lossy().into_owned());
+    }
+    // The app's own copy first; a release has none and its app downloads the editor
+    // (packages/first-use/parts.json), before any standalone install.
+    #[cfg(target_os = "macos")]
+    if let Some(executable) = ghostex_editor_bundled_app_candidates(Some(cli_dir.as_path()))
+        .into_iter()
+        .chain(crate::first_use::prompt_editor().map(|dir| dir.join("GhostexEditor.app")))
+        .map(|app| app.join("Contents/MacOS/GhostexEditor"))
+        .map(|path| path.to_string_lossy().into_owned())
+        .find(|path| is_executable_file(path))
+    {
+        return Some(executable);
     }
     let candidates = ghostex_editor_executable_candidates_for_platform(
         current_platform_name(),

@@ -345,10 +345,15 @@ if ($OnDemandComponents) {
     if ($LASTEXITCODE -ne 0) { throw "Could not seal Windows CEF component metadata" }
 }
 
-$PromptEditorResources = Join-Path $AppDir "resources/GhostexEditor"
-New-Item -ItemType Directory -Force -Path $PromptEditorResources | Out-Null
-Copy-Item (Join-Path $RepoRoot "apps/editor/desktop/target/release/ghostex-editor.exe") (Join-Path $PromptEditorResources "GhostexEditor.exe")
-Copy-Item (Join-Path $RepoRoot "apps/editor/dist/web") (Join-Path $PromptEditorResources "web") -Recurse
+# The Ctrl+G editor: a release leaves it out and the app downloads it at the first Ctrl+G
+# (packages/first-use/parts.json).
+& node (Join-Path $RepoRoot "tooling/first-use-parts/parts.mjs") left-out prompt-editor "windows-$ReleaseArch"
+if ($LASTEXITCODE -ne 0) {
+    $PromptEditorResources = Join-Path $AppDir "resources/GhostexEditor"
+    New-Item -ItemType Directory -Force -Path $PromptEditorResources | Out-Null
+    Copy-Item (Join-Path $RepoRoot "apps/editor/desktop/target/release/ghostex-editor.exe") (Join-Path $PromptEditorResources "GhostexEditor.exe")
+    Copy-Item (Join-Path $RepoRoot "apps/editor/dist/web") (Join-Path $PromptEditorResources "web") -Recurse
+}
 
 # Both environments ship their matching runtime. Source/code-server remains
 # an optional WSL component.

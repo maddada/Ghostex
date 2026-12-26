@@ -407,6 +407,7 @@ require_screen_profile_team() {
 # notarization needs its executable and then the bundle signed before the outer
 # app. It is a plain WKWebView Swift app: no V8/JIT entitlements.
 GHOSTEX_EDITOR_APP="$APP_PATH/Contents/Resources/GhostexEditor.app"
+[[ "$SIGN_MODE" != "part" ]] || GHOSTEX_EDITOR_APP="$SIGN_TARGET/GhostexEditor.app"
 if [[ -d "$GHOSTEX_EDITOR_APP" ]] && ! reuse_signature "$GHOSTEX_EDITOR_APP"; then
 	if [[ -x "$GHOSTEX_EDITOR_APP/Contents/MacOS/GhostexEditor" ]]; then
 		sign_code \

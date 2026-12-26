@@ -18,9 +18,11 @@ use crate::component_store;
 
 /// The code-colouring languages the app used to build in (native_docs/code_grammars.rs).
 pub(crate) const COMMON_GRAMMARS: &str = "code-grammars-common";
+/// GhostexEditor, the window Ctrl+G opens (helpers/remote/editor_daemon.rs).
+pub(crate) const PROMPT_EDITOR: &str = "prompt-editor";
 
 /// Every part the desktop uses.
-const USED: &[&str] = &[COMMON_GRAMMARS];
+const USED: &[&str] = &[COMMON_GRAMMARS, PROMPT_EDITOR];
 
 /// How long someone waits for a part before the window says it is downloading.
 const NOTICE_AFTER: Duration = Duration::from_millis(700);

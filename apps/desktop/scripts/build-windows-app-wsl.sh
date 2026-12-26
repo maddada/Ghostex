@@ -261,8 +261,8 @@ if [[ "$ON_DEMAND_COMPONENTS" != "1" && "${GHOSTEX_LOCAL_CODE_GRAMMARS:-1}" == "
 		'if errorlevel 1 exit /b %errorlevel%'
 	)
 fi
-# The code-colouring languages the app used to build in: a release downloads them on first use
-# (packages/first-use/parts.json), any other build carries them.
+# The code-colouring languages the app used to build in, and the Ctrl+G editor: a release downloads
+# them on first use (packages/first-use/parts.json), any other build carries them.
 FIRST_USE_PARTS="$REPO_ROOT/tooling/first-use-parts"
 COMMON_CODE_GRAMMARS=0
 if [[ "${GHOSTEX_LOCAL_CODE_GRAMMARS:-1}" == "1" ]] &&
@@ -475,9 +475,11 @@ else
 fi
 cp "$RUST_RELEASE_DIR/ghostex-gpui-cef-helper.exe" "$APP_DIR/"
 # Keep the Windows prompt helper and its composer page together in both build routes.
-mkdir -p "$APP_DIR/resources/GhostexEditor"
-cp "$RUST_RELEASE_DIR/ghostex-editor.exe" "$APP_DIR/resources/GhostexEditor/GhostexEditor.exe"
-cp -R "$REPO_ROOT/apps/editor/dist/web" "$APP_DIR/resources/GhostexEditor/web"
+if ! node "$FIRST_USE_PARTS/parts.mjs" left-out prompt-editor "windows-$RELEASE_ARCH"; then
+	mkdir -p "$APP_DIR/resources/GhostexEditor"
+	cp "$RUST_RELEASE_DIR/ghostex-editor.exe" "$APP_DIR/resources/GhostexEditor/GhostexEditor.exe"
+	cp -R "$REPO_ROOT/apps/editor/dist/web" "$APP_DIR/resources/GhostexEditor/web"
+fi
 mkdir -p "$APP_DIR/resources/native"
 # ghostex.exe is gxserver.exe under the CLI's name, which the app links on the PC (CDXC:Release 2026-10-23 in server/src/main.rs).
 for native_binary in gxserver.exe wmx.exe; do

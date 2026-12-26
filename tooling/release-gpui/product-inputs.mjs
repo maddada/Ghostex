@@ -206,6 +206,14 @@ const FIRST_USE_PART_PATHSPECS = Object.freeze([
   { pathspec: 'tooling/code-grammars/src/check.rs' },
 ]);
 
+/* The Ctrl+G editor's part, on macOS and Windows. Its page also takes files DESKTOP_APP_PATHSPECS lists. */
+const PROMPT_EDITOR_PATHSPECS = Object.freeze([
+  { pathspec: 'apps/editor/**' },
+  { pathspec: ':(exclude)apps/editor/desktop/target' },
+  { pathspec: 'packages/editor-client/src/**' },
+  { pathspec: 'packages/client-storage/**' },
+]);
+
 /* Inputs shared by both gxserver Linux architectures. */
 const GXSERVER_PATHSPECS = Object.freeze([
   { pathspec: 'server/**' },
@@ -366,6 +374,7 @@ function windowsProduct(arch) {
       { pathspec: 'media/sounds/**' },
       { pathspec: 'tooling/release-gpui/windows.ps1' },
       ...FIRST_USE_PART_PATHSPECS,
+      ...PROMPT_EDITOR_PATHSPECS,
       { pathspec: 'tooling/release-gpui/windows-build-watchdog.ps1' },
       { pathspec: 'tooling/release-gpui/vpk-signpath-hook.ps1' },
       { pathspec: 'tooling/release-gpui/certum-sign.ps1' },
@@ -580,15 +589,7 @@ const PRODUCT_LIST = [
        */
       { pathspec: 'media/**' },
       { pathspec: 'skills/**' },
-      /*
-       * The Ctrl+G Monaco prompt editor ships as Contents/Resources/
-       * GhostexEditor.app, built from the Swift package plus the Monaco web
-       * payload. apps/editor/desktop/** is the Linux/Windows wry variant and is
-       * deliberately excluded: it cannot change the macOS artifact.
-       */
-      { pathspec: 'apps/editor/macos/**' },
-      { pathspec: 'apps/editor/web/**' },
-      { pathspec: 'apps/editor/scripts/**' },
+      ...PROMPT_EDITOR_PATHSPECS,
       { pathspec: 'tooling/release-gpui/macos.sh' },
       { pathspec: 'tooling/release-gpui/macos-dmg.sh' },
       ...FIRST_USE_PART_PATHSPECS,

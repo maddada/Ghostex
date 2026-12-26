@@ -51,7 +51,10 @@ export async function validateMacosAppBundle({
   if (releaseManifest) {
     await validateUnbundledCefComponent({ appPath, arch, appName, onDemandManifest: releaseManifest });
     await validateUnbundledCodeServerComponent({ arch, onDemandManifest: releaseManifest, resourcesRoot });
-    await validateBundledGhostexEditorHelper({ appPath, arch });
+    // A release seals the editor as a first-use part (packages/first-use/parts.json) and leaves it out.
+    if (releaseManifest.components?.['prompt-editor'] === undefined) {
+      await validateBundledGhostexEditorHelper({ appPath, arch });
+    }
   } else {
     await assertMachOContainsArch(
       path.join(
@@ -220,7 +223,7 @@ async function validateBundledGxserverRuntime({ arch, resourcesRoot }) {
 
 /*
  * The Ctrl+G prompt-editor backend is served by the standalone GhostexEditor
- * daemon. Release bundles must carry it, or the setting silently degrades to
+ * daemon. Release bundles must carry or seal it, or the setting silently degrades to
  * the machine editor (vi for anyone with no $EDITOR) with no error, no toast,
  * and no log line.
  *
