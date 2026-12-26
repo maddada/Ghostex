@@ -1371,7 +1371,12 @@ impl GhostexGpuiApp {
     #[cfg(not(ghostex_web))]
     fn gx_store_read_machine_lists(&mut self, changes: &ChangeSummary) {
         let settings = &self.gx_store.sidebar_list.last_inputs.settings;
-        if !(self.islands_on() || self.gx_air_on()) || settings.unified_sidebar {
+        if settings.unified_sidebar {
+            return;
+        }
+        if !(self.islands_on() || self.gx_air_on()) {
+            // Nobody reads them now, so they would miss what changes until somebody does again.
+            self.gx_store.unified_sidebar.lanes.clear();
             return;
         }
         let Some(hud) = self.gx_store_sidebar_hud() else {
