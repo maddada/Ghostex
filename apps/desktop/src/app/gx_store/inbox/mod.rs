@@ -116,10 +116,10 @@ impl InboxHost {
             return;
         }
         *applied = call;
-        // A secret request is never open again once it was answered.
+        // A secret request or an approval is never open again once it was answered.
         self.leaving.retain(|leaving| {
             leaving.session.machine != *machine
-                || !leaving.item.starts_with("secret:")
+                || !(leaving.item.starts_with("secret:") || approvals::is_item(&leaving.item))
                 || list.as_ref().is_some_and(|list| holds(list, leaving))
         });
         match list {

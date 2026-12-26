@@ -442,6 +442,7 @@ impl ApprovalStore {
             choices: action.choices.clone(),
             approve_label: action.approve_label.clone(),
             decided_choice: None,
+            not_needed: false,
             asking_key: action.asking_key.clone(),
         };
         let mut replaced = Vec::new();

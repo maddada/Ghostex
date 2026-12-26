@@ -482,6 +482,10 @@ pub struct ApprovalRequest {
     /// The id of the one of `choices` the owner took; `None` for plain Approve.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub decided_choice: Option<String>,
+    /// It ended because what it asks for was allowed another way meanwhile: a command that waits
+    /// for it goes on.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub not_needed: bool,
     /// The id of the pairing key a computer asks to connect with, so the app knows that computer
     /// again when it connects back. Older apps ignore it.
     #[serde(default, skip_serializing_if = "Option::is_none")]

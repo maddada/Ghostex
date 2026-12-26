@@ -133,6 +133,7 @@ fn policy_approval(
         choices: Vec::new(),
         approve_label: None,
         decided_choice: None,
+        not_needed: false,
         mesh_change: action.mesh_change.clone(),
         asking_key: action.asking_key.clone(),
     }

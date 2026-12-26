@@ -79,12 +79,14 @@ impl ApprovalStore {
         dropped
     }
 
-    /// Ends `id`, which waits, for all who asked (`why`, as in "the limit was raised already").
+    /// Ends `id`, which waits, for all who asked: nobody needs it any more (`why`, as in "the
+    /// limit was raised already").
     pub fn withdraw(&self, id: &str, why: &str, now_ms: u64) -> Option<ApprovalRequest> {
         let mut requests = self.lock();
         let stored = requests
             .get_mut(id)
             .filter(|stored| stored.request.status == ApprovalStatus::Pending)?;
+        stored.request.not_needed = true;
         end(stored, why, now_ms);
         let ended = stored.request.clone();
         self.save(&requests);
