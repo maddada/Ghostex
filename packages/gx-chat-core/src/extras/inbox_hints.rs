@@ -18,7 +18,7 @@ pub const PINGS_DISMISS: &str =
 pub const REVIEW_APPROVE: &str =
     "Tells the agents to go ahead and merge what still waits. You can undo it.";
 
-/// Mark seen, or Clear all, on Finished.
+/// Clear all on Finished.
 pub const FINISHED_CLEAR: &str =
     "They leave this list, but stay in the chat's Recent for a day. You can undo it.";
 

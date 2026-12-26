@@ -833,7 +833,11 @@ pub fn value(
         });
         return out;
     }
-    let undo_left = held::left_ms(state, context.now_millis()).map(|left| left as u64);
+    let undo_left = if steps::took_many(&run.steps) {
+        Some(super::actions::UNDO_TOAST_MS as u64)
+    } else {
+        held::left_ms(state, context.now_millis()).map(|left| left as u64)
+    };
     let mut kept_rows = run.kept_rows.clone();
     kept_rows.retain(|kept| {
         let id = text(kept, "id");
@@ -862,7 +866,7 @@ pub fn value(
         "kept": kept_rows,
         "note": if run.later.is_empty() && run.kept.is_empty() { "" } else { "Kept for later. They stay in your Inbox." },
         "back": { "label": "Back to the chat", "command": close },
-        // The last answer can still be undone here, so the card waits for that first.
+        // The last answer can still be undone here, so the card waits for that first. One press that took many keeps its Undo as long as it does outside Catch up (CDXC:Inbox 2026-12-26 on `clear_button` in apps/desktop/src/app/native_inbox/parts.rs).
         "closeAfterMs": undo_left.map_or(END_CLOSES_AFTER_MS, |left| END_CLOSES_AFTER_MS.max(left)),
     });
     let finished = statuses.len() - review_count(statuses.iter());
@@ -1034,7 +1038,7 @@ fn list_view(run: &CatchUpState, now: &Now, list: &[Value]) -> Value {
         "sections": sections.into_iter()
             .filter(|(_, items)| !items.is_empty())
             .map(|((id, label), items)| {
-                let read_all = if matches!(id, "pings" | "suggestions") { Value::Null } else { read_all(now, id, &items, run.part == Part::Finished) };
+                let read_all = if matches!(id, "pings" | "suggestions") { Value::Null } else { read_all(now, id, &items) };
                 json!({ "id": id, "label": label, "items": items, "readAll": read_all })
             })
             .collect::<Vec<_>>(),
@@ -1053,18 +1057,16 @@ fn list_view(run: &CatchUpState, now: &Now, list: &[Value]) -> Value {
     })
 }
 
-/// Approve all on the list's Review header and Mark seen on its Finished one, `null` when the bar's own Read already says the
+/// Approve all on the list's Review header and Clear all on its Finished one, `null` when the bar's own Read already says the
 /// same (one item left, and it is the one shown).
-fn read_all(now: &Now, section: &str, items: &[&Value], clears: bool) -> Value {
+fn read_all(now: &Now, section: &str, items: &[&Value]) -> Value {
     if now.statuses_left.is_empty() || (items.len() == 1 && items[0]["state"] == "current") {
         return Value::Null;
     }
     let (label, hint) = if section == super::inbox_review::REVIEW.0 {
         ("Approve all", super::inbox_hints::REVIEW_APPROVE)
-    } else if clears {
-        ("Clear all", super::inbox_hints::FINISHED_CLEAR)
     } else {
-        ("Mark seen", super::inbox_hints::FINISHED_CLEAR)
+        ("Clear all", super::inbox_hints::FINISHED_CLEAR)
     };
     json!({
         "label": label,

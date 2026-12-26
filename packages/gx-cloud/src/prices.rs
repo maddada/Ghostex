@@ -6,7 +6,7 @@ use ghostex_gx_protocol::cloud_box::{CloudBoxSize, CloudPrice, CloudPrices, Clou
 use crate::run_box::run_sizes;
 
 /// The day the prices here were last read on the services' pages.
-pub const PRICES_AS_OF: &str = "2026-12-25";
+pub const PRICES_AS_OF: &str = "2026-12-26";
 
 fn size(
     provider: CloudProviderId,
@@ -67,7 +67,7 @@ pub fn sizes(provider: &CloudProviderId) -> Vec<CloudBoxSize> {
 pub fn price_list(provider: &CloudProviderId) -> Option<CloudPrices> {
     let (plan, free, url) = match provider {
         CloudProviderId::Instabox => (
-            "On top of a plan from $20 a month.",
+            "Paid from a plan of $20 a month or more, all of it usable as hours.",
             "Free plan: one 4 CPU · 8 GB box with limited use a month; new accounts add a card.",
             "https://instabox.sh/pricing",
         ),

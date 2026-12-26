@@ -237,7 +237,7 @@ impl NativeChatView {
             .flatten()
             .map(|after| (after, value["end"]["back"]["command"].clone()));
         if by_itself.is_none() {
-            self.board.catch_up_closing = false;
+            self.board.catch_up_closing = None;
         }
         if phase != "ask" {
             if !value.is_object() {
@@ -264,22 +264,20 @@ impl NativeChatView {
             }
         }
         if let Some((wait, command)) = by_itself
-            && !self.board.catch_up_closing
+            && self.board.catch_up_closing.is_none()
         {
-            self.board.catch_up_closing = true;
             let timer = cx
                 .background_executor()
                 .timer(std::time::Duration::from_millis(wait));
-            cx.spawn(async move |this, cx| {
+            // An Undo leaves the end, which drops this.
+            self.board.catch_up_closing = Some(cx.spawn(async move |this, cx| {
                 timer.await;
                 let _ = this.update(cx, |this, cx| {
-                    if this.board.catch_up_closing && text(this.inbox_catch_up(), "phase") == phase
-                    {
+                    if text(this.inbox_catch_up(), "phase") == phase {
                         this.invoke(command, cx);
                     }
                 });
-            })
-            .detach();
+            }));
         }
     }
 
