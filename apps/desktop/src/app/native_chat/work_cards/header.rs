@@ -134,9 +134,40 @@ impl NativeChatView {
         // right end, and what they show is decided from the bar's width with room kept for a long
         // "Worked for" line, never from the status's own words, so nothing on the right moves or
         // changes as the status changes; a longer status is cut with an ellipsis. Supersedes the
-        // status-less bar starting with the Inbox label at its left end.
+        // status-less bar starting with the Inbox label at its left end. Since 2026-12-26 the folded
+        // bar says "Can't reach <computer>" there instead (computer_row.rs).
         let status_card = self.dock_status_card();
-        let status_width = 24.0 + dock_text_width("Worked for 59m 59s", bar_font, p, cx) + 12.0;
+        let computer = self.snapshot["workDock"]["rows"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|row| !open && row["kind"] == "computer")
+            .cloned()
+            .unwrap_or_default();
+        // "Can't reach <computer>", when it was last heard from and Retry take their own room, so the words beside the
+        // counts go before the computer's name is cut.
+        let status_width = if computer.is_object() {
+            let retry = if computer["busy"] == true { 0.0 } else { 56.0 };
+            let seen = ghostex_i18n::tr_sent(&text(&computer, "age"));
+            let seen = if computer["busy"] == true
+                || seen.is_empty()
+                || self.board.dock_width.get() <= super::computer_row::BAR_AGE_MIN_WIDTH
+            {
+                0.0
+            } else {
+                HEAD_GAP + dock_text_width(&seen, bar_font, p, cx)
+            };
+            24.0 + dock_text_width(
+                &ghostex_i18n::tr_sent(&text(&computer, "title")),
+                bar_font,
+                p,
+                cx,
+            ) + retry
+                + seen
+                + 12.0
+        } else {
+            24.0 + dock_text_width("Worked for 59m 59s", bar_font, p, cx) + 12.0
+        };
         let room = match self.board.dock_width.get() {
             width if width > 0.0 => width,
             _ => DOCK_ROW_WIDTH_GUESS,
@@ -386,6 +417,9 @@ impl NativeChatView {
                     .min_w(px(8.0 * s))
                     .overflow_hidden()
                     .map(|status| match status_card.as_ref() {
+                        _ if computer.is_object() => {
+                            status.child(self.computer_line_in_bar(&computer, p, cx))
+                        }
                         Some(card) => status.child(self.working_line_in_bar(card, p, cx)),
                         // A working agent with no line to show yet: the bar never says Idle.
                         None if self.snapshot["workingCard"]["working"] == true => status,

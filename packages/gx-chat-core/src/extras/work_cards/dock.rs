@@ -650,6 +650,9 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
     );
     for row in &mut statuses {
         row["snooze"] = crate::extras::row_snooze::choices(row);
+        if row["suggestion"].is_object() {
+            row["suggestion"]["later"] = crate::extras::row_snooze::later(row);
+        }
     }
     // Autopilot's line on the approval it is looking at (`autopilot_card::line`).
     if let Some(line) = crate::extras::autopilot_card::line(state, context) {

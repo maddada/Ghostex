@@ -13,11 +13,13 @@
 //! SEE-ALSO: records.rs (the links), presentation.rs (what clients read), server/src/server/subworker_runtime.rs (the watcher), packages/gx-core/src/sidebar_view/threads.rs and apps/mobile/app/src/contract/coordinatorTree.ts (the nesting).
 
 mod backfill;
+mod opened_by_agent;
 mod presentation;
 mod records;
 mod remote;
 
 pub(crate) use backfill::*;
+pub(crate) use opened_by_agent::*;
 pub(crate) use presentation::*;
 pub(crate) use records::*;
 pub(crate) use remote::*;

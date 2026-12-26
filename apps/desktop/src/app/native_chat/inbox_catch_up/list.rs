@@ -225,6 +225,7 @@ impl NativeChatView {
                     .hover(|style| style.bg(p.foreground.opacity(0.05)))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
+                        this.catch_up_picked(&text(&command, "id"));
                         this.invoke(command.clone(), cx);
                     }))
             })

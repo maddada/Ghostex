@@ -1,5 +1,5 @@
-//! What a page adds to its island's bar: back, forward, reload, and its address, which turns into a
-//! field when it is clicked.
+//! What a page adds to its island's bar: back, forward, reload, its address, which turns into a field
+//! when it is clicked, and a button that opens it in the default browser.
 
 use ghostex_islands_core::{Action, ContentId, TileId};
 use gpui::{
@@ -12,6 +12,7 @@ use gpui_component::{Sizable as _, Size as ComponentSize};
 
 use super::bar::{button, still_button, text_width};
 use super::page_cover::shown_address;
+use super::page_menu::OPEN_OUTSIDE;
 use super::pages::PageKey;
 use super::stage::{Favicon, IslandsStage, KeyboardLeft};
 use crate::GhostexGpuiApp;
@@ -19,7 +20,7 @@ use crate::app::broadcast_cover::browser_tab_cover;
 use crate::app::browser_tab_sound::tab_sound;
 use crate::app::consts::{
     BROWSER_ICON_CHEVRON_RIGHT, BROWSER_ICON_RELOAD, BROWSER_KEY_CONTEXT,
-    TITLEBAR_ICON_CHEVRON_LEFT,
+    TITLEBAR_ICON_CHEVRON_LEFT, TITLEBAR_ICON_EXTERNAL_LINK,
 };
 use crate::app::helpers::*;
 use crate::app::model::{BrowserTab, GpuiFocusedSurfaceZoomCommand, TabSound};
@@ -38,6 +39,9 @@ const GAP: f32 = 2.0;
 const ADDRESS_PAD: f32 = 10.0;
 /// A page's buttons with the least of its address.
 pub(super) const PAGE_CONTROLS_LEAST: f32 = 3.0 * (BUTTON + GAP) + ADDRESS_LEAST;
+/// The button after the address that opens the page in the default browser, with the space before
+/// it. A narrow bar goes without it.
+pub(super) const OUTSIDE: f32 = BUTTON + GAP;
 
 /// What the bar says of a page.
 #[derive(Clone, PartialEq)]
@@ -49,6 +53,8 @@ pub(super) struct PageFace {
     covered: bool,
     /// Short, as it is read.
     pub(super) site: SharedString,
+    /// The default browser can open it: no blank page, and no file of this computer.
+    pub(super) web: bool,
     back: bool,
     forward: bool,
     loading: bool,
@@ -68,7 +74,6 @@ pub(super) enum PageWish {
     Zoom(GpuiFocusedSurfaceZoomCommand),
     History,
     ToggleMuted,
-    CopyAddress,
     OpenOutside,
     OpenInClassic,
 }
@@ -107,6 +112,7 @@ impl PageFace {
             },
             site: crate::app::screenshot_mode::masked_string(short(&address)).into(),
             address: address.into(),
+            web: tab.url.starts_with("http://") || tab.url.starts_with("https://"),
             covered,
             back: tab.runtime_can_go_back,
             forward: tab.runtime_can_go_forward,
@@ -147,6 +153,7 @@ impl IslandsStage {
         island: TileId,
         page: ContentId,
         face: &PageFace,
+        outside: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let press = |id, icon, label, keys, wish: PageWish, can: bool| {
@@ -176,8 +183,20 @@ impl IslandsStage {
             )
         };
         let editing = self.address.as_ref().filter(|address| address.page == page);
+        let outside = outside.then(|| {
+            let icon = TITLEBAR_ICON_EXTERNAL_LINK;
+            press(
+                "open-outside",
+                icon,
+                OPEN_OUTSIDE,
+                "",
+                PageWish::OpenOutside,
+                true,
+            )
+        });
+        let room = PAGE_CONTROLS_LEAST + outside.as_ref().map_or(0.0, |_| OUTSIDE);
         div()
-            .min_w(px(PAGE_CONTROLS_LEAST))
+            .min_w(px(room))
             .flex()
             .items_center()
             .gap(px(GAP))
@@ -202,6 +221,7 @@ impl IslandsStage {
                 Some(address) => self.address_field(address, cx),
                 None => self.address(island, page, face, cx),
             })
+            .children(outside)
             .into_any_element()
     }
 
@@ -418,7 +438,6 @@ impl GhostexGpuiApp {
             PageWish::Go(url) => self.go_island_page_to(&page, url, cx),
             PageWish::History => self.show_island_page_history(asked.page, cx),
             PageWish::ToggleMuted => self.toggle_island_page_muted(&page, surface.as_ref(), cx),
-            PageWish::CopyAddress => self.copy_island_page_address(&page, cx),
             PageWish::OpenOutside => self.open_island_page_outside(&page, cx),
             PageWish::OpenInClassic => self.open_island_page_in_classic(&page, cx),
             _ => {}
@@ -441,7 +460,6 @@ impl GhostexGpuiApp {
             PageWish::Find(_)
             | PageWish::History
             | PageWish::ToggleMuted
-            | PageWish::CopyAddress
             | PageWish::OpenOutside
             | PageWish::OpenInClassic => {}
             PageWish::Zoom(GpuiFocusedSurfaceZoomCommand::In) => surface.zoom_in(),
