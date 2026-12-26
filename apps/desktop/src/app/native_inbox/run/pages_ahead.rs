@@ -5,7 +5,7 @@
 //! CDXC:Inbox 2026-12-26 DECISION:
 //! User, shown three ways to open Live pages at once (W96), picked "Keep the next two pages open": "While you read a page, Ghostex opens the next two out of sight. They sleep until you get to them." So a waiting page is laid out at its real size and then put away as a hidden page: it draws nothing, makes no sound and does not count as seen. Ones that were not picked: a picture of the page first, which dimmed when the real page took over on the Mac, and only taking the waiting out, which still showed an empty card.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::hash::{Hash as _, Hasher as _};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -165,6 +165,7 @@ thread_local! {
 fn put_to_rest(surface: &Entity<CefSurface>, cx: &mut gpui::App) {
     surface.update(cx, |surface, _| {
         surface.execute_app_owned_script(PAGE_RESTS);
+        surface.set_waiting(true);
         surface.set_muted(true);
         surface.set_visible(false);
     });
@@ -309,7 +310,12 @@ impl InboxPage {
         };
         let load = load_url(&url, light)?;
         let remote = remote_project;
-        Some((load, Shown { url, remote }))
+        let shown = Shown {
+            url,
+            remote,
+            reached: false,
+        };
+        Some((load, shown))
     }
 
     /// Only what is next and unchanged stays, at the size it will have. gxserver masks a page when
@@ -397,7 +403,10 @@ impl InboxPage {
         let Some(surface) = view.surface.clone() else {
             return;
         };
-        surface.update(cx, |surface, _| surface.set_muted(true));
+        surface.update(cx, |surface, _| {
+            surface.set_waiting(true);
+            surface.set_muted(true);
+        });
         let opens = cx.spawn(async move |this, cx| {
             let laid_out = Box::pin(lay_out(surface.clone(), load, cx.clone()));
             let answer = match select(laid_out, cx.background_executor().timer(SLOW)).await {
@@ -499,7 +508,10 @@ impl InboxPage {
             let live = &mut self.run_view.live;
             live.view.of = here;
             if let Some(surface) = &live.view.surface {
-                surface.update(cx, |surface, _| surface.set_muted(false));
+                surface.update(cx, |surface, _| {
+                    surface.set_waiting(false);
+                    surface.set_muted(false);
+                });
             }
             return;
         };
@@ -509,6 +521,7 @@ impl InboxPage {
         self.put_page_away(left, cx);
         if let Some(surface) = surface {
             surface.update(cx, |surface, _| {
+                surface.set_waiting(false);
                 surface.set_muted(false);
                 surface.execute_app_owned_script(PAGE_WAKES);
             });
@@ -516,6 +529,21 @@ impl InboxPage {
         if let (true, Some(place)) = (ready, place) {
             self.page_came_ready(still, place.size);
         }
+    }
+
+    /// A page that sends answers before the reader gets to it is closed, and is not opened ahead
+    /// for a while: the reader finds it as it was, with nothing sent.
+    pub(super) fn leave_page_out(&mut self, shown: &Rc<RefCell<Shown>>, cx: &mut Context<Self>) {
+        let ahead = &mut self.run_view.live.ahead;
+        let is_it = |view: &PageView| Rc::ptr_eq(&view.shown, shown);
+        let Some(index) = ahead.next.iter().position(|page| is_it(&page.view)) else {
+            return;
+        };
+        let page = ahead.next.remove(index);
+        ahead.failed.push((page.view.load.clone(), Instant::now()));
+        // This runs in a task of the page's own.
+        cx.defer(move |_| drop(page));
+        cx.notify();
     }
 
     /// The page leaves the screen, and waits for a way back to it.

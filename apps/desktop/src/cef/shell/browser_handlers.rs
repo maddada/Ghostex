@@ -1115,6 +1115,12 @@ wrap_permission_handler! {
             requested_permissions: u32,
             callback: Option<&mut PermissionPromptCallback>,
         ) -> c_int {
+            if (browser.as_deref()).is_some_and(|browser| page_is_waiting(browser.identifier()))
+                && let Some(callback) = callback
+            {
+                callback.cont(PermissionRequestResult::DISMISS);
+                return 1;
+            }
             let requesting_origin = requesting_origin.map(CefString::to_string).unwrap_or_default();
             // Local Network Access (CDXC:Browser 2026-10-03 in site_requests.rs): asked in the app
             // when the prompt is for nothing else.

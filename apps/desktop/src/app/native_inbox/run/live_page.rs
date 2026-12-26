@@ -50,6 +50,8 @@ const PAGE_RESTS_SCRIPT: &str = r#";(() => {
 pub(super) struct Shown {
     pub(super) url: String,
     pub(super) remote: Option<GpuiRemoteProjectReference>,
+    /// The reader has got to the page. One that waits for that can send nothing.
+    pub(super) reached: bool,
 }
 
 /// A page and the browser it is in.
@@ -190,7 +192,11 @@ impl InboxPage {
         let live = &mut self.run_view.live;
         live.hidden = false;
         live.change_box.keep_for(page_id(&url).as_deref());
-        *live.view.shown.borrow_mut() = Shown { url, remote };
+        *live.view.shown.borrow_mut() = Shown {
+            url,
+            remote,
+            reached: true,
+        };
         let Some(surface) = live.view.surface.clone() else {
             live.view.load = load;
             self.make_live_page(window, cx);
@@ -371,7 +377,7 @@ impl InboxPage {
         cx: &mut Context<Self>,
     ) {
         CefSurface::hold_until_first_paint(&surface, cx);
-        let callbacks = find_callbacks(cx);
+        let callbacks = find_callbacks(view.shown.clone(), cx);
         surface.read(cx).set_find_callbacks(Some(callbacks));
         if let Some(mut bridge) = CefSurface::install_page_bridge(
             &surface,
@@ -448,6 +454,11 @@ impl InboxPage {
                 };
                 crate::app::page_change_box::take_page_message(self, page, said, cx);
             }
+            return;
+        }
+        // What the reader sent still counts when they are at the next page before it is packed.
+        if !shown.borrow().reached {
+            self.leave_page_out(shown, cx);
             return;
         }
         let Some(body) = said["body"].as_str().map(str::to_string) else {
@@ -582,7 +593,10 @@ fn away(words: String, p: &ModalPalette) -> AnyElement {
 
 /// Ctrl+F in the page and Chromium's counts, both from inside its message pump, so they reach the
 /// Inbox on the next turn of the loop.
-fn find_callbacks(cx: &mut Context<InboxPage>) -> crate::cef::BrowserFindCallbacks {
+fn find_callbacks(
+    shown: Rc<RefCell<Shown>>,
+    cx: &mut Context<InboxPage>,
+) -> crate::cef::BrowserFindCallbacks {
     let later = |cx: &mut Context<InboxPage>| {
         let page = cx.weak_entity();
         let async_cx = cx.to_async();
@@ -608,8 +622,12 @@ fn find_callbacks(cx: &mut Context<InboxPage>) -> crate::cef::BrowserFindCallbac
             }))
         }),
         result: Rc::new(move |matches, active, last| {
+            let shown = shown.clone();
             count(Box::new(move |page, cx| {
-                if page.run_view.live.find.take_result(matches, active, last) {
+                let live = &mut page.run_view.live;
+                if Rc::ptr_eq(&shown, &live.view.shown)
+                    && live.find.take_result(matches, active, last)
+                {
                     cx.notify();
                 }
             }))

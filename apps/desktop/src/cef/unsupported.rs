@@ -414,6 +414,8 @@ impl CefBrowser {
 
     pub fn go_forward(&self) {}
 
+    pub fn set_waiting(&self, _waiting: bool) {}
+
     pub fn set_muted(&self, _muted: bool) {}
 
     pub fn reload(&self) {}
