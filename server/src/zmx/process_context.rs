@@ -90,3 +90,58 @@ pub(crate) fn process_context(pid: i64) -> Option<(PathBuf, SystemTime)> {
 pub(crate) fn process_context(_pid: i64) -> Option<(PathBuf, SystemTime)> {
     None
 }
+
+/// Whether the folder a running process works in was deleted; `false` when that can't be read.
+#[cfg(target_os = "linux")]
+pub(crate) fn working_folder_gone(pid: i64) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    std::fs::read_link(format!("/proc/{pid}/cwd"))
+        .is_ok_and(|cwd| cwd.as_os_str().as_bytes().ends_with(b" (deleted)") && missing(&cwd))
+}
+
+/// As above. macOS answers with the folder's last path, or an empty one once it no longer knows it.
+#[cfg(target_os = "macos")]
+pub(crate) fn working_folder_gone(pid: i64) -> bool {
+    use std::os::unix::ffi::OsStringExt;
+
+    let Some(pid) = i32::try_from(pid).ok().filter(|pid| *pid > 0) else {
+        return false;
+    };
+    // A plain C output buffer, read only after a complete reply.
+    let paths = unsafe {
+        let mut paths: libc::proc_vnodepathinfo = std::mem::zeroed();
+        let size = std::mem::size_of_val(&paths) as i32;
+        let read = libc::proc_pidinfo(
+            pid,
+            libc::PROC_PIDVNODEPATHINFO,
+            0,
+            &mut paths as *mut _ as *mut _,
+            size,
+        );
+        if read != size {
+            return false;
+        }
+        paths
+    };
+    let cwd: Vec<u8> = paths
+        .pvi_cdir
+        .vip_path
+        .iter()
+        .flatten()
+        .copied()
+        .take_while(|byte| *byte != 0)
+        .map(|byte| byte as u8)
+        .collect();
+    cwd.is_empty() || missing(&PathBuf::from(std::ffi::OsString::from_vec(cwd)))
+}
+
+/// Windows refuses to delete a folder a process works in, so there it is never gone.
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+pub(crate) fn working_folder_gone(_pid: i64) -> bool {
+    false
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn missing(path: &std::path::Path) -> bool {
+    std::fs::symlink_metadata(path).is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+}

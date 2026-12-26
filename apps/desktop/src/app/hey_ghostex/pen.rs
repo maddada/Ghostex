@@ -11,14 +11,14 @@ use std::time::{Duration, Instant};
 
 use gpui::prelude::*;
 use gpui::{
-    App, BackgroundExecutor, Bounds, Context, CursorStyle, ImageSource, MouseButton,
+    BackgroundExecutor, Bounds, Context, CursorStyle, Hsla, ImageSource, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels, Point, RenderImage,
     Subscription, WeakEntity, Window, WindowBackgroundAppearance, canvas, div, img, point, px, rgb,
 };
 use image::RgbaImage;
 
 use super::card;
-use super::floating::{Floating, watch};
+use super::floating::{Floating, watch_only};
 use super::flow::render_image;
 use super::picture::{self, INK, PEN};
 use super::said::Said;
@@ -30,8 +30,10 @@ use crate::app::ghostex_capture::{grab, platform};
 
 /// How long the desktop needs to take our own windows off the screen (Ghostex Capture's).
 const SETTLE: Duration = Duration::from_millis(140);
-/// The card's own window is drawn by then.
-const CARD_OPENS: Duration = Duration::from_millis(160);
+/// The card is gone from the screen by then, also when the computer is too busy to say so.
+const CARD_GOES: Duration = Duration::from_millis(500);
+/// What was drawn fades away before the pictures of the screens go.
+const INK_FADES: Duration = Duration::from_millis(140);
 /// A press that hardly moved is a click, not a circle.
 const LEAST_STROKE: f32 = 24.0;
 /// A second stroke this near the last circle belongs to it,
@@ -44,8 +46,6 @@ pub(super) struct PenScreen {
     pub(super) screen: Screen,
     pub(super) shot: Arc<RgbaImage>,
     render: Arc<RenderImage>,
-    /// The card is on this one.
-    pub(super) card: bool,
     window: Option<Floating<PenView>>,
 }
 
@@ -84,9 +84,18 @@ impl GhostexGpuiApp {
         }
         talk.opening_pen = true;
         // The card doesn't belong in the picture.
-        talk.window.close(cx);
+        self.hide_hey_ghostex_card(cx);
         let screens = screens::all(scale, cx);
         cx.spawn(async move |this, cx| {
+            let began = Instant::now();
+            while began.elapsed() < CARD_GOES
+                && this
+                    .update(cx, |app, _| !app.hey_ghostex.card.unseen())
+                    .unwrap_or(false)
+            {
+                let soon = cx.background_executor().timer(Duration::from_millis(10));
+                soon.await;
+            }
             cx.background_executor().timer(SETTLE).await;
             let shots = pictures(screens, scale, cx.background_executor()).await;
             let _ = this.update(cx, |app, cx| app.open_hey_ghostex_screens(shots, cx));
@@ -95,50 +104,49 @@ impl GhostexGpuiApp {
     }
 
     pub(super) fn open_hey_ghostex_screens(&mut self, shots: Vec<Shot>, cx: &mut Context<Self>) {
-        let scale = self.hey_ghostex_scale();
         let Some(talk) = self.hey_ghostex.talk.as_mut() else {
             return;
         };
         talk.opening_pen = false;
         if !matches!(talk.stage, Stage::Talking) {
-            return;
+            self.unhide_hey_ghostex_card(cx);
+            return self.show_hey_ghostex_card(cx);
         }
         let places: Vec<Screen> = shots.iter().map(|(screen, ..)| screen.clone()).collect();
         if places.is_empty() {
             talk.no_pen = true;
             self.hey_ghostex.early = None;
-            self.show_hey_ghostex_card(cx);
-            return;
+            self.unhide_hey_ghostex_card(cx);
+            return self.show_hey_ghostex_card(cx);
         }
-        let card = screens::with_pointer(&places, scale);
         talk.pen_round += 1;
         talk.screens = shots
             .into_iter()
-            .enumerate()
-            .map(|(index, (screen, shot, render))| PenScreen {
+            .map(|(screen, shot, render)| PenScreen {
                 screen,
                 shot: Arc::new(shot),
                 render,
-                card: index == card,
                 window: None,
             })
             .collect();
         let round = talk.pen_round;
         let app = cx.weak_entity();
+        let ink = self.hey_ghostex.ink.clone();
         self.hey_ghostex_pen_opens();
         cx.defer(move |cx| {
             for (index, screen) in places.into_iter().enumerate() {
-                let owner = app.clone();
+                let (owner, ink) = (app.clone(), ink.clone());
                 let window = Floating::open(
                     screen.bounds,
                     WindowBackgroundAppearance::Opaque,
                     cx,
                     move |_, cx| {
                         cx.new(|cx| PenView {
-                            _observe: watch(&owner, cx),
+                            _observe: watch_only(ink, cx),
                             app: owner.clone(),
                             index,
-                            last: None,
+                            seen: None,
+                            goes: None,
                         })
                     },
                 );
@@ -160,10 +168,16 @@ impl GhostexGpuiApp {
                         Some(entry) => entry.window = Some(window),
                         None => window.close(cx),
                     }
-                    app.redraw_hey_ghostex(cx);
+                    app.redraw_hey_ghostex_ink(cx);
                 });
             }
-            let _ = app.update(cx, |app, cx| app.follow_hey_ghostex_early(cx));
+            let _ = app.update(cx, |app, cx| {
+                app.follow_hey_ghostex_early(cx);
+                // Over the pictures, in the place it had.
+                app.unhide_hey_ghostex_card(cx);
+                app.hey_ghostex.card.raise();
+                app.show_hey_ghostex_card(cx);
+            });
         });
     }
 
@@ -173,9 +187,13 @@ impl GhostexGpuiApp {
         self.leave_hey_ghostex_screens(cx);
     }
 
-    /// The card moves from the pictures of the screens into a window of its own. The pictures stay
-    /// until that window is there, so the card never blinks.
+    /// The user is done drawing: only the card stays.
     pub(super) fn leave_hey_ghostex_screens(&mut self, cx: &mut Context<Self>) {
+        self.close_hey_ghostex_screens(cx);
+        self.show_hey_ghostex_card(cx);
+    }
+
+    pub(super) fn close_hey_ghostex_screens(&mut self, cx: &mut Context<Self>) {
         let Some(talk) = self.hey_ghostex.talk.as_mut() else {
             return;
         };
@@ -185,26 +203,20 @@ impl GhostexGpuiApp {
             .drain(..)
             .filter_map(|entry| entry.window)
             .collect();
-        self.show_hey_ghostex_card(cx);
-        cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(CARD_OPENS).await;
-            let _ = this.update(cx, |app, cx| {
-                windows.into_iter().for_each(|window| window.close(cx));
-                // Change was clicked in one of them, and it takes the keyboard along.
-                app.keep_hey_ghostex_keyboard(cx);
-            });
+        if windows.is_empty() {
+            return;
+        }
+        self.redraw_hey_ghostex_ink(cx);
+        let fades = if cx.reduce_motion() {
+            Duration::ZERO
+        } else {
+            INK_FADES
+        };
+        cx.spawn(async move |_, cx| {
+            cx.background_executor().timer(fades).await;
+            cx.update(|cx| windows.into_iter().for_each(|window| window.close(cx)));
         })
         .detach();
-    }
-
-    pub(super) fn close_hey_ghostex_screens(&mut self, cx: &mut Context<Self>) {
-        let Some(talk) = self.hey_ghostex.talk.as_mut() else {
-            return;
-        };
-        talk.stroke = None;
-        for window in talk.screens.drain(..).filter_map(|entry| entry.window) {
-            window.close(cx);
-        }
     }
 
     fn hey_ghostex_stroke(
@@ -235,11 +247,11 @@ impl GhostexGpuiApp {
             }
             _ => return,
         }
-        self.redraw_hey_ghostex(cx);
+        self.redraw_hey_ghostex_ink(cx);
     }
 
     fn end_hey_ghostex_stroke(&mut self, cx: &mut Context<Self>) {
-        self.redraw_hey_ghostex(cx);
+        self.redraw_hey_ghostex_ink(cx);
         let stroke = self
             .hey_ghostex
             .talk
@@ -257,7 +269,7 @@ impl GhostexGpuiApp {
         cx: &mut Context<Self>,
     ) {
         let scale = self.hey_ghostex_scale();
-        self.redraw_hey_ghostex(cx);
+        self.redraw_hey_ghostex_ink(cx);
         let Some(talk) = self.hey_ghostex.talk.as_mut() else {
             return;
         };
@@ -318,11 +330,20 @@ impl GhostexGpuiApp {
     }
 }
 
+/// The picture of a screen and what is drawn on it: the lines, and where each number goes.
+#[derive(Clone)]
+struct Seen {
+    picture: Arc<RenderImage>,
+    strokes: Vec<Vec<Point<Pixels>>>,
+    numbers: Vec<(u32, Point<Pixels>)>,
+}
+
 pub(super) struct PenView {
     app: WeakEntity<GhostexGpuiApp>,
     index: usize,
-    /// What it showed last, and whether the card was on it.
-    last: Option<(Arc<RenderImage>, bool)>,
+    /// What it showed last, and since when that fades away.
+    seen: Option<Seen>,
+    goes: Option<Instant>,
     _observe: Subscription,
 }
 
@@ -338,27 +359,6 @@ impl PenView {
     }
 }
 
-impl PenView {
-    /// Tells how high the card is, for the window that shows it after the pictures are gone.
-    fn card_height(&self) -> impl IntoElement {
-        let owner = self.app.clone();
-        canvas(
-            move |bounds: Bounds<Pixels>, _, cx: &mut App| {
-                cx.defer(move |cx| {
-                    let _ = owner.update(cx, |app, _| {
-                        if let Some(talk) = app.hey_ghostex.talk.as_mut() {
-                            talk.card_height = Some(bounds.size.height.ceil());
-                        }
-                    });
-                });
-            },
-            |_, _, _, _| (),
-        )
-        .absolute()
-        .inset_0()
-    }
-}
-
 fn picture_of(render: Arc<RenderImage>, viewport: gpui::Size<Pixels>) -> impl IntoElement {
     img(ImageSource::Render(render))
         .absolute()
@@ -368,20 +368,8 @@ fn picture_of(render: Arc<RenderImage>, viewport: gpui::Size<Pixels>) -> impl In
         .h(viewport.height)
 }
 
-/// The card where its own window will show it.
-fn card_at(app: &GhostexGpuiApp, owner: &WeakEntity<GhostexGpuiApp>, cx: &App) -> gpui::Div {
-    div()
-        .absolute()
-        .left(px(0.0))
-        .right(px(0.0))
-        .bottom(px(card::FROM_BOTTOM))
-        .flex()
-        .justify_center()
-        .children(card::card(app, owner, cx))
-}
-
 /// The strokes, as the pen leaves them.
-fn ink(strokes: Vec<Vec<Point<Pixels>>>) -> impl IntoElement {
+fn ink(strokes: Vec<Vec<Point<Pixels>>>, shown: f32) -> impl IntoElement {
     canvas(
         |_, _, _| (),
         move |bounds: Bounds<Pixels>, _, window, _| {
@@ -396,7 +384,7 @@ fn ink(strokes: Vec<Vec<Point<Pixels>>>) -> impl IntoElement {
                     path.line_to(at);
                 }
                 if let Ok(path) = path.build() {
-                    window.paint_path(path, rgb(INK));
+                    window.paint_path(path, Hsla::from(rgb(INK)).opacity(shown));
                 }
             }
         },
@@ -437,63 +425,57 @@ impl Render for PenView {
             return root;
         };
         let app = owner.read(cx);
-        let Some((talk, entry)) = app
-            .hey_ghostex
-            .talk
-            .as_ref()
-            .and_then(|talk| Some((talk, talk.screens.get(index)?)))
-        else {
-            // The card's own window is opening over it.
-            let viewport = window.viewport_size();
-            return root.when_some(self.last.clone(), |root, (render, card)| {
-                root.child(picture_of(render, viewport))
-                    .when(card, |root| root.child(card_at(app, &self.app, cx)))
-            });
-        };
-        self.last = Some((entry.render.clone(), entry.card));
-        let here: Vec<&Circle> = talk
-            .circles
-            .iter()
-            .filter(|circle| circle.round == talk.pen_round && circle.screen == index)
-            .collect();
-        let mut strokes: Vec<Vec<Point<Pixels>>> = here
-            .iter()
-            .flat_map(|circle| circle.strokes.clone())
-            .collect();
-        let drawing = talk.stroke.as_ref().filter(|stroke| stroke.screen == index);
-        strokes.extend(drawing.map(|stroke| stroke.points.clone()));
-        if let Some(early) = &app.hey_ghostex.early {
-            strokes.extend(early.ink(entry.screen.bounds));
-        }
-        let viewport = window.viewport_size();
-        root.child(picture_of(entry.render.clone(), viewport))
-            .child(ink(strokes))
-            .children(here.iter().filter_map(|circle| {
+        let talk = app.hey_ghostex.talk.as_ref();
+        let entry = talk.and_then(|talk| Some((talk, talk.screens.get(index)?)));
+        // Only the picture that opened this window: the next pen has windows of its own.
+        let entry = entry.filter(|(_, entry)| {
+            let seen = self.seen.as_ref();
+            self.goes.is_none() && seen.is_none_or(|seen| Arc::ptr_eq(&seen.picture, &entry.render))
+        });
+        let shown = if let Some((talk, entry)) = entry {
+            let here = talk
+                .circles
+                .iter()
+                .filter(|circle| circle.round == talk.pen_round && circle.screen == index);
+            let mut strokes: Vec<_> = here
+                .clone()
+                .flat_map(|circle| circle.strokes.clone())
+                .collect();
+            let drawing = talk.stroke.as_ref().filter(|stroke| stroke.screen == index);
+            strokes.extend(drawing.map(|stroke| stroke.points.clone()));
+            if let Some(early) = &app.hey_ghostex.early {
+                strokes.extend(early.ink(entry.screen.bounds));
+            }
+            let numbers = here.filter_map(|circle| {
                 let corner = picture::around(&circle.strokes)?.origin - point(px(9.0), px(9.0));
-                Some(
-                    card::badge(circle.number, 22.0, 13.0)
-                        .absolute()
-                        .left(corner.x.max(px(2.0)))
-                        .top(corner.y.max(px(2.0))),
-                )
+                let corner = point(corner.x.max(px(2.0)), corner.y.max(px(2.0)));
+                Some((circle.number, corner))
+            });
+            self.seen = Some(Seen {
+                picture: entry.render.clone(),
+                strokes,
+                numbers: numbers.collect(),
+            });
+            1.0
+        } else {
+            let goes = *self.goes.get_or_insert_with(Instant::now);
+            let gone = goes.elapsed().as_secs_f32() / INK_FADES.as_secs_f32();
+            if gone < 1.0 {
+                window.request_animation_frame();
+            }
+            (1.0 - gone).max(0.0)
+        };
+        let Some(seen) = self.seen.clone() else {
+            return root;
+        };
+        root.child(picture_of(seen.picture, window.viewport_size()))
+            .child(ink(seen.strokes, shown))
+            .children(seen.numbers.into_iter().map(|(number, corner)| {
+                card::badge(number, 22.0, 13.0)
+                    .absolute()
+                    .left(corner.x)
+                    .top(corner.y)
+                    .opacity(shown)
             }))
-            // Out of the way while something is drawn, so a circle can go under it.
-            .when(entry.card && talk.stroke.is_none(), |root| {
-                root.child(
-                    div()
-                        .absolute()
-                        .left(px(0.0))
-                        .right(px(0.0))
-                        .bottom(px(card::FROM_BOTTOM))
-                        .flex()
-                        .justify_center()
-                        .child(
-                            div()
-                                .relative()
-                                .children(card::card(app, &self.app, cx))
-                                .child(self.card_height()),
-                        ),
-                )
-            })
     }
 }

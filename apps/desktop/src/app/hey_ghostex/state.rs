@@ -53,6 +53,9 @@ pub(crate) struct HeyGhostex {
     pub(super) early: Option<Early>,
     pub(super) tab: Tab,
     pub(super) redraw: Option<Entity<Redraw>>,
+    /// For the pictures that are drawn on.
+    pub(super) ink: Option<Entity<Redraw>>,
+    pub(super) card: CardWindow,
     pub(super) talk: Option<Talk>,
     pub(super) held: Option<Held>,
     pub(super) setup: Option<Setup>,
@@ -143,9 +146,6 @@ pub(super) struct Talk {
     pub(super) opening_pen: bool,
     /// This computer gives no pictures of its screen.
     pub(super) no_pen: bool,
-    pub(super) window: CardWindow,
-    /// As drawn last on the pictures, for the window that follows.
-    pub(super) card_height: Option<Pixels>,
     pub(super) _tick: Task<()>,
 }
 
@@ -273,11 +273,6 @@ pub(super) enum Stage {
     Moving {
         message: Outgoing,
         until: Instant,
-    },
-    /// The message is on its way and the card fades out as it was, with buttons that do nothing.
-    Leaving {
-        was: Box<Stage>,
-        since: Instant,
     },
     Failed {
         message: Outgoing,

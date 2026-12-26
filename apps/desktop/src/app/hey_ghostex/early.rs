@@ -181,7 +181,7 @@ impl GhostexGpuiApp {
             self.hey_ghostex.early = None;
         }
         if drawing || !ready.is_empty() {
-            self.redraw_hey_ghostex(cx);
+            self.redraw_hey_ghostex_ink(cx);
         }
         for stroke in ready {
             self.add_hey_ghostex_early(stroke, cx);
