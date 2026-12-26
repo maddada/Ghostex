@@ -259,7 +259,11 @@ impl GhostexGpuiApp {
     pub(super) fn keep_typed_hey_ghostex(&mut self) {
         let talk = self.hey_ghostex.talk.as_ref();
         if let Some(talk) = talk.filter(|talk| talk.types()) {
-            self.hey_ghostex.unsent = talk.words.clone();
+            // The pictures go, so their numbers do too.
+            let numbers = talk.drawings.iter().filter(|drawing| drawing.typed);
+            self.hey_ghostex.unsent = numbers.fold(talk.words.clone(), |words, drawing| {
+                words::without_piece(&words, &words::mark_piece(drawing.number))
+            });
         }
     }
 

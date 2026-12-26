@@ -12,7 +12,7 @@ use gpui::{
     point, px, rgb, size,
 };
 
-use super::floating::{Floating, watch};
+use super::floating::{Floating, TITLE, watch};
 use super::picture::INK;
 use super::screens;
 use crate::GhostexGpuiApp;
@@ -117,6 +117,7 @@ impl GhostexGpuiApp {
         cx.defer(move |cx| {
             let owner = app.clone();
             let window = Floating::open(
+                TITLE,
                 frame,
                 WindowBackgroundAppearance::Transparent,
                 cx,

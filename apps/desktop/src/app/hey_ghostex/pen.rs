@@ -21,7 +21,7 @@ use image::RgbaImage;
 use super::app_windows::{self, AppWindow};
 use super::card;
 use super::drawing::{Shape, Stroke, Tool};
-use super::floating::{Floating, watch_only};
+use super::floating::{Floating, TITLE, watch_only};
 use super::flow::render_image;
 use super::picture::{ARROW_HEAD, CORNER, INK, NUMBER, NUMBER_TEXT, PEN};
 use super::screens;
@@ -155,6 +155,7 @@ impl GhostexGpuiApp {
             for (index, screen) in places.into_iter().enumerate() {
                 let (owner, ink) = (app.clone(), ink.clone());
                 let window = Floating::open(
+                    TITLE,
                     screen.bounds,
                     WindowBackgroundAppearance::Opaque,
                     cx,

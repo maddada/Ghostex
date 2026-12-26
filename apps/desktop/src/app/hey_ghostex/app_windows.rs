@@ -255,7 +255,7 @@ mod system {
     use gpui::{Bounds, Pixels, point, px, size};
     use serde_json::Value;
 
-    use super::super::floating::TITLE;
+    use super::super::floating::{CARD_TITLE, TITLE};
     use super::super::front_window::{answer, joined};
     use super::{AppWindow, Screen};
 
@@ -322,7 +322,7 @@ mod system {
                     && (special
                         || client["pinned"] == true
                         || client["workspace"]["id"] == monitor["activeWorkspace"]["id"]);
-                if !here || text(&client["title"]) == TITLE {
+                if !here || [TITLE, CARD_TITLE].contains(&text(&client["title"]).as_ref()) {
                     continue;
                 }
                 let bounds = placed(
@@ -385,7 +385,7 @@ mod system {
             };
             let mut found = Vec::new();
             windows(output, &mut found);
-            found.retain(|node| text(&node["name"]) != TITLE);
+            found.retain(|node| ![TITLE, CARD_TITLE].contains(&text(&node["name"]).as_ref()));
             all.extend(found.into_iter().rev().map(|node| {
                 let class = &node["window_properties"]["class"];
                 let app = node["app_id"].as_str().unwrap_or_else(|| text(class));

@@ -58,6 +58,8 @@ pub(super) fn watch_only<V: 'static>(
 /// The name of these windows on Linux, where the desktop lists them among the user's own
 /// (`app_windows.rs`) and has rules by name (`linux_hyprland.rs`).
 pub(crate) const TITLE: &str = "Hey Ghostex";
+/// The card's own, which gets the keyboard by it.
+pub(crate) const CARD_TITLE: &str = "Hey Ghostex card";
 
 pub(super) struct Floating<V> {
     pub(super) handle: WindowHandle<V>,
@@ -68,6 +70,7 @@ pub(super) struct Floating<V> {
 
 impl<V: Render + 'static> Floating<V> {
     pub(super) fn open(
+        title: &'static str,
         frame: Bounds<Pixels>,
         background: WindowBackgroundAppearance,
         cx: &mut App,
@@ -80,7 +83,7 @@ impl<V: Render + 'static> Floating<V> {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
                     display_id,
                     titlebar: cfg!(target_os = "linux").then(|| TitlebarOptions {
-                        title: Some(TITLE.into()),
+                        title: Some(title.into()),
                         ..Default::default()
                     }),
                     focus: false,

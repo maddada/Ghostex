@@ -18,7 +18,7 @@ use super::card::{self, Card, Colors, Motion, Next};
 use super::card_list;
 use super::card_scene::{List, Mark, Scene};
 use super::drawing::{Stroke, Tool};
-use super::floating::Floating;
+use super::floating::{CARD_TITLE, Floating};
 use super::screens;
 use super::state::{Stage, Talk};
 use crate::GhostexGpuiApp;
@@ -209,6 +209,7 @@ impl GhostexGpuiApp {
             let window = wanted.then(|| {
                 let made = made.clone();
                 Floating::open(
+                    CARD_TITLE,
                     frame,
                     WindowBackgroundAppearance::Transparent,
                     cx,
@@ -314,7 +315,10 @@ impl GhostexGpuiApp {
         cx.defer(move |cx| {
             // No window manager looks after this window on Linux, so none gives it the keyboard.
             #[cfg(target_os = "linux")]
-            platform::show_window(native, true);
+            {
+                platform::show_window(native, true);
+                crate::linux_hyprland::keyboard::take();
+            }
             #[cfg(not(target_os = "linux"))]
             platform::focus_window(native);
             let _ = handle.update(cx, |_, window, cx| {
@@ -580,6 +584,10 @@ impl CardView {
                 // Ready to go on typing behind what was said.
                 field.set_cursor_position(Position::new(end, u32::MAX), window, cx);
             });
+            if draws && keyboard {
+                // Moving the cursor took them.
+                self.take_keys(false, window, cx);
+            }
         }
         if std::mem::replace(&mut self.types, types) != types && keyboard {
             self.take_keys(types && !draws, window, cx);

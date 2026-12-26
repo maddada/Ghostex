@@ -201,7 +201,11 @@ pub(crate) fn give_keyboard_back(native: NativeWindow) {
         windows::focus(windows::frontmost().id as usize);
     }
     #[cfg(target_os = "linux")]
-    x11::give_keyboard_back(native);
+    if crate::linux_hyprland::running_on_hyprland() {
+        crate::linux_hyprland::keyboard::give_back();
+    } else {
+        x11::give_keyboard_back(native);
+    }
 }
 
 /// Puts a prepared window over the ones `cover_screen` laid on the screens.

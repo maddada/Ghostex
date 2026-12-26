@@ -30,6 +30,7 @@ use std::time::Duration;
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender};
 
 pub(crate) mod global_shortcut;
+pub(crate) mod keyboard;
 mod minimize_places;
 pub(crate) use minimize_places::{
     learn_active_window, omarchy_minimizes_window, watch_minimize_places,
@@ -98,11 +99,12 @@ fn menu_window_rule_requests() -> [String; 2] {
 }
 
 /// The request for Hey Ghostex's card, pen and tab: windows larger than what they show. Hyprland's
-/// blur would show the whole of them.
+/// blur would show the whole of them, and only a click, never the mouse passing by, may move the
+/// keyboard to one while the user types on the card.
 fn hey_ghostex_rule_request() -> String {
-    let title = crate::app::hey_ghostex::floating::TITLE;
+    use crate::app::hey_ghostex::floating::{CARD_TITLE, TITLE};
     format!(
-        r#"eval hl.window_rule({{ match = {{ class = "^(ghostex)$", initial_title = "^({title})$" }}, no_anim = true, no_blur = true }})"#
+        r#"eval hl.window_rule({{ match = {{ class = "^(ghostex)$", initial_title = "^({TITLE}|{CARD_TITLE})$" }}, no_anim = true, no_blur = true, no_follow_mouse = true }})"#
     )
 }
 
