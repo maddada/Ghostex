@@ -80,7 +80,7 @@ impl InboxPage {
             .size_full()
             .child(body)
             .children(answers)
-            .children(self.render_run_undo(run, p, cx))
+            .child(self.render_run_done(run, p, window, cx))
             .child(self.render_run_bar(&step, gone, p, window, cx))
             .into_any_element()
     }

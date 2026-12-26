@@ -154,7 +154,7 @@ pub struct InboxRunEntry {
     pub mark: Option<InboxMark>,
     /// It left the Inbox without an answer from here.
     pub gone: bool,
-    /// It came in while the run was on.
+    /// It came in while the run was on and was not beside the list yet.
     pub fresh: bool,
     /// Its page was sent, which the list can show a moment longer.
     leaving: bool,
@@ -219,15 +219,24 @@ struct Before {
     current: Option<InboxStepId>,
     off: BTreeSet<String>,
     only: Option<InboxPart>,
+    back: bool,
+    /// What was not beside the list yet.
+    fresh: Vec<String>,
 }
 
-/// The last thing done, while it can be taken back.
+/// Something done in the run. The newest stays named beside the item as long as the run is open
+/// (CDXC:Coordinators 2026-12-26 in gx-chat-core `inbox_catch_up/steps.rs`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct InboxRunUndo {
-    /// "Allow: Send the test order".
-    pub words: String,
+    /// "Allow".
+    pub what: String,
+    /// "Send the test order".
+    pub title: String,
     /// The host's name for what it sent, if it sent something.
     pub sent: Option<String>,
+    mark: Option<InboxMark>,
+    /// It went out and cannot be taken back.
+    over: bool,
     before: Before,
 }
 
@@ -255,7 +264,14 @@ pub struct InboxRun {
     off: BTreeSet<String>,
     only: Option<InboxPart>,
     current: Option<InboxStepId>,
-    undo: Option<InboxRunUndo>,
+    /// The end of the list went back up for what came in meanwhile: only that comes from here on,
+    /// so what was passed over above does not come along. A row opened, or a start from the top,
+    /// ends it.
+    back: bool,
+    /// Every item it ever had, by key: one that left and is back is not new.
+    known: BTreeSet<String>,
+    /// What was done, newest last.
+    done: Vec<InboxRunUndo>,
 }
 
 fn entry_key(project: &InboxProject, row: &Value) -> String {
@@ -285,7 +301,9 @@ impl InboxRun {
             off: BTreeSet::new(),
             only: None,
             current: None,
-            undo: None,
+            back: false,
+            known: BTreeSet::new(),
+            done: Vec::new(),
         };
         run.sync(list);
         let finished = kind == InboxRunKind::Finished && !run.entries.is_empty();
@@ -305,13 +323,16 @@ impl InboxRun {
         self.entries.is_empty()
     }
 
-    /// Takes in the list as it is now. What is read stays in place: a new item joins its project,
-    /// one answered somewhere else leaves, and one whose answer did not go through is open again.
+    /// Takes in the list as it is now. What is read stays in place: a new item stands first among
+    /// its kind in its project, one answered somewhere else leaves, and one whose answer did not go
+    /// through is open again. A finished run goes on with what came in (CDXC:Coordinators
+    /// 2026-12-26, W1083, in gx-chat-core `inbox_catch_up/arrivals.rs`).
     pub fn sync(&mut self, list: &InboxList) {
         let going = self.phase != InboxRunPhase::Start;
         let current = self.current.clone();
         let mut listed: BTreeSet<String> = BTreeSet::new();
         let mut last = None;
+        let mut came = Vec::new();
         for project in list.shown() {
             let key = project.key();
             let left_out = (self.within.as_ref()).is_some_and(|within| *within != key);
@@ -354,7 +375,8 @@ impl InboxRun {
                             entry.mark = None;
                         }
                     }
-                    None => self.entries.push(InboxRunEntry {
+                    None => came.push(InboxRunEntry {
+                        fresh: self.known.insert(id.clone()) && going,
                         key: id,
                         project: key.clone(),
                         part: InboxPart::of(row),
@@ -362,15 +384,20 @@ impl InboxRun {
                         row: row.clone(),
                         mark: None,
                         gone: false,
-                        fresh: going,
                         leaving: false,
                         returning: false,
                     }),
                 }
             }
         }
+        let at = if going { 0 } else { self.entries.len() };
+        self.entries.splice(at..at, came);
         self.entries.retain_mut(|entry| {
-            if listed.contains(&entry.key) || entry.returning {
+            // A computer that dropped off for a moment has answered nothing: its items wait here.
+            let away = (self.projects.iter()).any(|project| {
+                project.key == entry.project && list.away.contains(&project.machine)
+            });
+            if listed.contains(&entry.key) || entry.returning || away {
                 return true;
             }
             entry.leaving = false;
@@ -394,6 +421,21 @@ impl InboxRun {
         if self.phase == InboxRunPhase::Start && self.entries.is_empty() {
             self.phase = InboxRunPhase::End;
         }
+        if self.phase == InboxRunPhase::End {
+            let new = self.came_in().into_iter().next();
+            if new.is_some() {
+                self.back = true;
+                self.go_to(new);
+            }
+        }
+    }
+
+    /// What came in while the run was on and was not beside the list yet, from the top.
+    fn came_in(&self) -> Vec<InboxStepId> {
+        (self.steps().into_iter())
+            .filter(|step| step.entry.fresh && self.is_left(step.entry))
+            .map(|step| step.id)
+            .collect()
     }
 
     pub fn projects(&self) -> &[InboxRunProject] {
@@ -527,7 +569,16 @@ impl InboxRun {
         match self.phase {
             // What waits above does not come by itself.
             InboxRunPhase::End => 0,
-            _ => self.below().len(),
+            _ => {
+                let mut next = self.below();
+                // What came in above follows at the end of the list.
+                for new in self.came_in() {
+                    if !next.contains(&new) {
+                        next.push(new);
+                    }
+                }
+                next.len()
+            }
         }
     }
 
@@ -539,7 +590,7 @@ impl InboxRun {
         steps
             .into_iter()
             .skip(here.map_or(0, |at| at + 1))
-            .filter(|step| self.is_left(step.entry))
+            .filter(|step| self.is_left(step.entry) && (!self.back || step.entry.fresh))
             .map(|step| step.id)
             .collect()
     }
@@ -589,12 +640,14 @@ impl InboxRun {
     pub fn begin(&mut self, only: Option<InboxPart>) {
         self.only = only;
         self.current = None;
+        self.back = false;
         self.advance();
     }
 
     /// The end's Go on: whatever is left, in every part.
     pub fn go_on(&mut self) {
         self.only = None;
+        self.back = false;
         self.advance();
     }
 
@@ -617,17 +670,22 @@ impl InboxRun {
             }
         }
         self.phase = InboxRunPhase::Item;
+        self.back = false;
         self.current = Some(id);
         self.forget_gone();
     }
 
-    /// Goes on to the next thing that is left below where the reader is; from the top at the start
-    /// and from the end.
+    /// Goes on to the next thing that is left below where the reader is, then to what came in
+    /// above meanwhile; from the top at the start and from the end.
     pub fn advance(&mut self) {
         let here = (self.step())
             .filter(|step| self.is_left(step.entry))
             .map(|step| step.id);
-        let next = here.or_else(|| self.below().into_iter().next());
+        let mut next = here.or_else(|| self.below().into_iter().next());
+        if next.is_none() {
+            next = self.came_in().into_iter().next();
+            self.back |= next.is_some();
+        }
         self.go_to(next);
     }
 
@@ -637,13 +695,10 @@ impl InboxRun {
         } else {
             InboxRunPhase::End
         };
-        self.current = next;
-        let on = self.current.clone();
         for entry in &mut self.entries {
-            if on.as_ref().is_some_and(|on| on.0 == entry.key) {
-                entry.fresh = false;
-            }
+            entry.fresh &= next.as_ref().is_none_or(|next| next.0 != entry.key);
         }
+        self.current = next;
         self.forget_gone();
     }
 
@@ -666,6 +721,10 @@ impl InboxRun {
             current: self.current.clone(),
             off: self.off.clone(),
             only: self.only,
+            back: self.back,
+            fresh: (self.entries.iter().filter(|entry| entry.fresh))
+                .map(|entry| entry.key.clone())
+                .collect(),
         }
     }
 
@@ -705,15 +764,15 @@ impl InboxRun {
     }
 
     fn take_each(&mut self, keys: Vec<String>, mark: InboxMark, label: &str, sent: Option<String>) {
-        let words = match keys.as_slice() {
+        let title = match keys.as_slice() {
             [] => return,
             [only] => {
                 let title = self
                     .entry(only)
                     .and_then(|entry| entry.row["title"].as_str());
-                format!("{label}: {}", title.unwrap_or_default())
+                title.unwrap_or_default().to_string()
             }
-            several => format!("{label}: {} finished", several.len()),
+            several => format!("{} finished", several.len()),
         };
         let before = self.before(&keys);
         for entry in &mut self.entries {
@@ -721,9 +780,12 @@ impl InboxRun {
                 entry.mark = Some(mark);
             }
         }
-        self.undo = Some(InboxRunUndo {
-            words,
+        self.done.push(InboxRunUndo {
+            what: label.to_string(),
+            title,
             sent,
+            mark: Some(mark),
+            over: false,
             before,
         });
         self.advance();
@@ -736,9 +798,12 @@ impl InboxRun {
         };
         let before = self.before(&[]);
         self.off.insert(project.to_string());
-        self.undo = Some(InboxRunUndo {
-            words: format!("Skipped {name}"),
+        self.done.push(InboxRunUndo {
+            what: "Skipped".to_string(),
+            title: name,
             sent: None,
+            mark: None,
+            over: false,
             before,
         });
         let here = self
@@ -776,12 +841,15 @@ impl InboxRun {
     /// A Live page was sent, or a change to it was asked for: it goes at once and has no Undo.
     pub fn page_sent(&mut self, page_id: &str) {
         let on = self.current.clone();
-        let mut here = false;
+        let before = self.before(&[]);
+        let mut here = None;
         for entry in &mut self.entries {
             if entry.row["page"]["pageId"] != page_id || !Self::can_open(entry) {
                 continue;
             }
-            here |= on.as_ref().is_some_and(|on| on.0 == entry.key);
+            if on.as_ref().is_some_and(|on| on.0 == entry.key) {
+                here = entry.row["title"].as_str().map(str::to_string);
+            }
             entry.mark = Some(if entry.part == InboxPart::Finished {
                 InboxMark::Read
             } else {
@@ -789,8 +857,8 @@ impl InboxRun {
             });
             entry.leaving = true;
         }
-        if here {
-            self.undo = None;
+        if let Some(title) = here {
+            self.note_sent("Sent", title, before);
             self.advance();
         }
     }
@@ -799,6 +867,7 @@ impl InboxRun {
     /// have dropped it before this was known, and the reader can have gone on with Later.
     pub fn secret_settled(&mut self, key: &str) {
         let here = self.is_current(key);
+        let before = self.before(&[]);
         let Some(entry) = self
             .entries
             .iter_mut()
@@ -809,8 +878,9 @@ impl InboxRun {
         entry.mark = Some(InboxMark::Answered);
         entry.gone = false;
         entry.leaving = true;
+        let title = entry.row["title"].as_str().unwrap_or_default().to_string();
         if here {
-            self.undo = None;
+            self.note_sent("Answered", title, before);
             self.advance();
         }
     }
@@ -825,28 +895,64 @@ impl InboxRun {
         }
     }
 
+    /// Something that went at once, for good.
+    fn note_sent(&mut self, what: &str, title: String, before: Before) {
+        self.done.push(InboxRunUndo {
+            what: what.to_string(),
+            title,
+            sent: None,
+            mark: None,
+            over: true,
+            before,
+        });
+    }
+
+    /// The newest thing done.
+    pub fn last_done(&self) -> Option<&InboxRunUndo> {
+        self.done.last()
+    }
+
+    /// The newest thing done, when it can be taken back.
     pub fn undoable(&self) -> Option<&InboxRunUndo> {
-        self.undo.as_ref()
+        self.done.last().filter(|done| !done.over)
     }
 
-    /// Its time is over: `words` as the strip showed them.
-    pub fn forget_undo(&mut self) {
-        self.undo = None;
+    /// What was sent as `sent` is past its Undo. Seen can still be taken back where the computer
+    /// can mark it unread again (`restores`).
+    pub fn undo_over(&mut self, sent: &str, restores: bool) {
+        for done in &mut self.done {
+            if done.sent.as_deref() == Some(sent)
+                && !(restores && done.mark == Some(InboxMark::Read))
+            {
+                done.over = true;
+            }
+        }
     }
 
-    /// Takes the last thing back, and gives what the host has to take back with it.
+    /// `sent` did not go through: its item is open again and there is nothing to take back.
+    pub fn undo_failed(&mut self, sent: &str) {
+        self.done.retain(|done| done.sent.as_deref() != Some(sent));
+    }
+
+    /// Takes the newest thing back, and gives what the host has to take back with it. The one
+    /// before it is offered next; when that one is past taking back, nothing is.
     pub fn undo(&mut self) -> Option<String> {
-        let undo = self.undo.take()?;
+        let undo = self.done.pop_if(|done| !done.over)?;
+        if self.done.last().is_some_and(|before| before.over) {
+            self.done.clear();
+        }
         for entry in &mut self.entries {
             if let Some((_, mark)) = undo.before.marks.iter().find(|(key, _)| *key == entry.key) {
                 entry.mark = *mark;
                 entry.returning = undo.sent.is_some();
             }
+            entry.fresh |= undo.before.fresh.contains(&entry.key);
         }
         let here = (self.phase, self.current.take());
         self.phase = undo.before.phase;
         self.off = undo.before.off;
         self.only = undo.before.only;
+        self.back = undo.before.back;
         self.current = undo.before.current;
         // What was shown then may have been answered elsewhere since.
         if self.phase == InboxRunPhase::Item && self.step().is_none() {
@@ -968,7 +1074,7 @@ impl InboxRun {
         tally
     }
 
-    /// What the run did not go through and nobody put off: the other parts, and what came in since.
+    /// What the run did not go through and nobody put off.
     pub fn rest(&self) -> usize {
         self.entries
             .iter()
@@ -978,9 +1084,9 @@ impl InboxRun {
             .count()
     }
 
-    /// Whether opening something further down left things above it, which did not just come in.
+    /// Whether opening something further down left things above it.
     pub fn passed_over(&self) -> bool {
-        (self.entries.iter()).any(|entry| !entry.fresh && self.is_left(entry))
+        (self.entries.iter()).any(|entry| self.is_left(entry))
     }
 
     /// The end's title, what was done, and what stays.
@@ -991,7 +1097,6 @@ impl InboxRun {
         let title = match self.only {
             _ if above => "That\u{2019}s the end of the list",
             Some(_) if rest > 0 => "That part is done",
-            _ if rest > 0 => "Something new came in",
             _ if stays > 0 => "That was everything",
             _ => "All caught up",
         };

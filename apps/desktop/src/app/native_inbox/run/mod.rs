@@ -86,6 +86,7 @@ pub(in crate::app::native_inbox) struct RunView {
     snooze_button: MenuOwner,
     more_button: MenuOwner,
     list_scroll: ScrollHandle,
+    steady: crate::app::native_chat::steady_list::SteadyList,
     /// The list still has to be scrolled to the row that is open.
     reveal: Rc<Cell<bool>>,
     /// Where it scrolls to for that, and the glide it is on with when that last moved.
@@ -193,7 +194,7 @@ impl InboxPage {
         let pane = match run.phase {
             InboxRunPhase::Start => self.render_run_start(run, p, cx),
             InboxRunPhase::Item => self.render_run_item(run, p, window, cx),
-            InboxRunPhase::End => self.render_run_end(run, p, cx),
+            InboxRunPhase::End => self.render_run_end(run, p, window, cx),
         };
         // A page that has the list's room slides it away; every other card shows it.
         let share = self.look().list_share();
@@ -458,11 +459,17 @@ impl InboxPage {
     }
 
     /// What a press in the list brought on screen opens as a clicked item does.
+    /// The press itself runs after this ([`Self::with_app`]).
     fn note_picked_step(&mut self, cx: &mut Context<Self>) {
-        let on = self.run(cx).and_then(|run| run.current().cloned());
-        if let Some(InboxStepId(item)) = on {
-            self.catch_up_picked(&item);
-        }
+        let page = cx.weak_entity();
+        cx.defer(move |cx| {
+            let _ = page.update(cx, |page, cx| {
+                let on = page.run(cx).and_then(|run| run.current().cloned());
+                if let Some(InboxStepId(item)) = on {
+                    page.catch_up_picked(&item);
+                }
+            });
+        });
     }
 
     fn undo_run(&mut self, cx: &mut Context<Self>) {
@@ -507,7 +514,7 @@ impl InboxPage {
             let approve = approve.clone();
             self.run_answer(on, InboxMark::Approved, "Approved".into(), approve, cx);
         } else if row["finished"] == true {
-            self.with_app(cx, move |app, cx| app.inbox_run_read(&on, "Seen", cx));
+            self.with_app(cx, move |app, cx| app.inbox_run_read(&on, "Read", cx));
         }
     }
 
@@ -698,7 +705,8 @@ impl InboxPage {
             });
             return true;
         }
-        self.run_answer(on, InboxMark::Answered, label, command, cx);
+        let said = format!("Sent: {label}");
+        self.run_answer(on, InboxMark::Answered, said, command, cx);
         true
     }
 

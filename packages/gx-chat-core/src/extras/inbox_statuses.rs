@@ -288,6 +288,23 @@ fn settle_note(
             .insert(id_lower.clone());
     }
     state.core.request_publish();
+    let waits = (state.extras.panels.board_change_requests.values()).any(|request| {
+        matches!(request, crate::state::PendingBoardChange::MarkNoteSeen { id_lower: other, .. } if *other == id_lower)
+    });
+    let params = json!({
+        "projectId": state.identity.project_id,
+        "sessionId": state.identity.session_id,
+        "op": if seen { "seen" } else { "restore" },
+        "item": id,
+        "approved": approved,
+    });
+    if waits {
+        (state.extras.panels.status_note_calls).push((
+            id_lower.clone(),
+            request_id,
+            params.clone(),
+        ));
+    }
     state.extras.panels.board_change_requests.insert(
         request_id,
         crate::state::PendingBoardChange::MarkNoteSeen {
@@ -299,17 +316,23 @@ fn settle_note(
             was_reopening,
         },
     );
-    Some(crate::effect::Effect::SendRpc {
+    (!waits).then(|| note_call(request_id, params))
+}
+
+fn note_call(request_id: u64, params: Value) -> crate::effect::Effect {
+    crate::effect::Effect::SendRpc {
         request_id,
         method: crate::wire::ChatRpcMethod::CoordinatorBoard,
-        params: Box::new(json!({
-            "projectId": state.identity.project_id,
-            "sessionId": state.identity.session_id,
-            "op": if seen { "seen" } else { "restore" },
-            "item": id,
-            "approved": approved,
-        })),
-    })
+        params: Box::new(params),
+    }
+}
+
+/// The next call for the status `id_lower`, now that the one before it was answered.
+pub fn next_note_call(state: &mut ChatState, id_lower: &str) -> Option<crate::effect::Effect> {
+    let waiting = &mut state.extras.panels.status_note_calls;
+    let at = waiting.iter().position(|(id, ..)| id == id_lower)?;
+    let (_, request_id, params) = waiting.remove(at);
+    Some(note_call(request_id, params))
 }
 
 /// The session's to-do style statuses as gxserver's frame carries them (`needsYou.statuses`).
@@ -321,6 +344,44 @@ fn notes(state: &ChatState) -> Vec<Value> {
         .and_then(|value| value["statuses"].as_array())
         .cloned()
         .unwrap_or_default()
+}
+
+/// A note's kind; an older gxserver tells a suggestion by its title alone.
+fn kind_of_note(note: &Value) -> &str {
+    let kind = text(note, "kind");
+    let suggests = || {
+        text(note, "title")
+            .trim_start()
+            .to_ascii_lowercase()
+            .starts_with("suggestion:")
+    };
+    if kind.is_empty() && suggests() {
+        "suggestion"
+    } else {
+        kind
+    }
+}
+
+/// Whether gxserver takes `what` (`answerable`, a suggestion's Do it and Reply; `replyable`, any
+/// other status's Reply) on this note, which it says of an unseen one only.
+///
+/// CDXC:Coordinators 2026-12-26 DECISION:
+/// User: "This reply button isn't there at the beginning when this card loads, and then it appears. Please make the buttons at the bottom always consistently appear and not pop in." A status brought back by Undo or Mark as unread shows here at once, while gxserver's list still has it seen and so without its Reply until the next frame, a while on another computer. A gxserver that keeps the Inbox's Review (`needsYou.review`) takes both on every unseen status, so the row has them from its first frame.
+fn takes(state: &ChatState, note: &Value, what: &str) -> bool {
+    if note[what] == true {
+        return true;
+    }
+    let back_here = state
+        .extras
+        .panels
+        .status_note_reopening
+        .contains(&text(note, "id").to_ascii_lowercase());
+    let knows = state
+        .session
+        .needs_you
+        .as_ref()
+        .is_some_and(|value| value["review"].is_object());
+    back_here && knows && (what == "replyable" || kind_of_note(note) == "suggestion")
 }
 
 /// A status card's one footer link (`statusAction`): a pull request, issue, commit or other web
@@ -460,18 +521,7 @@ pub fn note_rows(
             "todoTags": [],
             "statusIds": [id],
         });
-        let raw_kind = text(&note, "kind");
-        let note_kind = if !raw_kind.is_empty() {
-            raw_kind
-        } else if title
-            .trim_start()
-            .to_ascii_lowercase()
-            .starts_with("suggestion:")
-        {
-            "suggestion"
-        } else {
-            ""
-        };
+        let note_kind = kind_of_note(&note);
         // A suggestion's word and mark stand in front of its title, which then goes without them.
         // One without a type has only the bulb.
         let suggestion_type = suggestion_types::parse(text(&note, "suggestionType"));
@@ -488,7 +538,7 @@ pub fn note_rows(
         };
         // gxserver offers Do it and Reply on an unseen suggestion (`answerable`); an older one
         // does not, and its card keeps Seen.
-        let answerable = note["answerable"] == true;
+        let answerable = takes(state, &note, "answerable");
         let suggestion = if answerable {
             suggestion_actions(id, &key, title, &seen_command)
         } else {
@@ -496,7 +546,7 @@ pub fn note_rows(
         };
         // Every other status takes the to-do's Reply beside its Seen, when gxserver says it takes
         // one (`replyable`); a suggestion's Reply is in its own foot, so it is never shown twice.
-        let reply = if suggestion.is_null() && note["replyable"] == true {
+        let reply = if suggestion.is_null() && takes(state, &note, "replyable") {
             reply_of(id, &key, title)
         } else {
             Value::Null
@@ -656,7 +706,8 @@ fn answer_suggestion(
     };
     let note = notes(state).into_iter().find(|note| {
         text(note, "id").eq_ignore_ascii_case(&id)
-            && (note["answerable"] == true || (op == "reply" && note["replyable"] == true))
+            && (takes(state, note, "answerable")
+                || (op == "reply" && takes(state, note, "replyable")))
     })?;
     let key = note_key(&id);
     let sent_at = text(&note, "sentAt").to_string();

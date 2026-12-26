@@ -85,6 +85,8 @@ pub(crate) struct Islands {
     /// The chat or terminal each lane had the focus on last, of those that count for its strip
     /// (`islands_counts_for`), and its project, which is still known once it is closed.
     pub(super) last_chats: HashMap<LaneId, (ContentId, ProjectKey)>,
+    /// The agent of each project the user was with last, in whichever strip it is.
+    pub(super) last_agents: HashMap<ProjectKey, ContentId>,
     /// Where words from the strip on screen go (words.rs).
     pub(super) chat_in_front: Option<ContentId>,
     /// What the views show (`view_project_snapshot`); `None` while Classic shows.
@@ -131,6 +133,7 @@ impl Islands {
             focused: None,
             last_focused: None,
             last_chats: HashMap::new(),
+            last_agents: HashMap::new(),
             chat_in_front: None,
             project: None,
             keyboard_left_behind: false,
