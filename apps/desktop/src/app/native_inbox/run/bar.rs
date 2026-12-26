@@ -28,6 +28,8 @@ use crate::app::window::native_modal_kit::{
 use crate::app::window::toast::{StandingUndo, standing_toast, standing_toast_room};
 
 const REPLY_ROWS: usize = 7;
+/// How wide the page is at least when its top row also says what was done.
+const NOTICE_WORDS_FROM: f32 = 360.0;
 
 impl InboxPage {
     /// The newest thing done, in the room that is always kept for it over the bar. A low page has
@@ -80,7 +82,11 @@ impl InboxPage {
             .gap(at(2.0))
             .text_size(at(ROW_TEXT))
             .text_color(hsla(p.muted))
-            .child(div().min_w_0().truncate().child(what))
+            // Beside the page's title and Stop there is only room for Undo on a narrow page.
+            .when(
+                undo.is_none() || self.page_width() >= NOTICE_WORDS_FROM,
+                |row| row.child(div().min_w_0().truncate().child(what)),
+            )
             .children(undo);
         Some(notice.into_any_element())
     }
