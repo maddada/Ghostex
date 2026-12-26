@@ -1,0 +1,38 @@
+/* The page on paper: Export as PDF in the page's ⋯ menu (apps/desktop/src/cef/shell/page_pdf.rs) and a browser's own Print.
+   CDXC:LivePages 2026-12-27 DECISION: User, picking Export as PDF (#2588, Q3076): "when exporting as pdf we shouldn't include the empty anything else etc fields pls". So boxes nobody wrote in, buttons and the page's own bars are left out; picks, notes with text and every choice stay.
+   CDXC:LivePages 2026-12-27 WHY: Nothing may be missing without a word, and nothing on paper can be pressed: a closed <details>, the other tabs, a sent card that folded and rows a filter hid are all printed open. The rules that hide those on screen are `@media screen` for this. */
+@media print{
+/* The page's colour runs to the paper's edges, in the theme on screen. */
+@page{margin:12mm 0;background:var(--gx-bg)}
+html:not(#gx-0),html:not(#gx-0) body{background:var(--gx-bg)!important}
+html body{border:0!important}
+html body::before,html body::after{display:none!important}
+*{-webkit-backdrop-filter:none!important;backdrop-filter:none!important}
+/* Blocks one under another in place of the page's grid: Chromium cuts a question in two at the end of a sheet when it is a grid's own row. */
+:is(gx-page,gx-questions,html:not([data-gx-app])>body:not(:has(gx-page,gx-questions:not([data-gx-seen]))),html:not([data-gx-app])>body:not(:has(gx-page,gx-questions:not([data-gx-seen])))>main,html:not([data-gx-app])>body:not(:has(gx-page,gx-questions:not([data-gx-seen])))>:has(>gx-wide),gx-wide):not(#gx-0){display:block!important;width:auto;max-width:none;padding:0;justify-self:stretch}
+:is(gx-page,gx-questions,html:not([data-gx-app])>body:not(:has(gx-page,gx-questions:not([data-gx-seen])))):not(#gx-0):not(:is(gx-page,body:not(:has(gx-page))) gx-questions[data-gx-seen]){padding:0 var(--gx-gutter)}
+:is(gx-page,gx-questions,html:not([data-gx-app])>body:not(:has(gx-page,gx-questions:not([data-gx-seen]))),html:not([data-gx-app])>body:not(:has(gx-page,gx-questions:not([data-gx-seen])))>main,html:not([data-gx-app])>body:not(:has(gx-page,gx-questions:not([data-gx-seen])))>:has(>gx-wide),gx-wide):not(#gx-0)>*{margin-bottom:20px}
+:is(gx-question,.gx-notes,.gx-card,.gx-row,gx-example,[data-question][data-choice]):not(#gx-0){box-shadow:none}
+
+.gx-send,.gx-bar-panels,.gx-bar-line,.gx-float,.gx-change-drawer,.gx-window-keys,.gx-theme-switch,.gx-review-info,.gx-send-info,.gx-mic,.gx-attach,.gx-paste,.gx-one-foot,.gx-one-line,.gx-row-tools,.gx-row-note-btn,.gx-more,.gx-example-bar,.gx-picked-chip>button:not(.gx-picked-go),.gx-picked-none>button,.gx-pill-x,.gx-pick:not([aria-pressed=true]),.gx-outside-bar:not(:has(.gx-outside-viewing)),.gx-outside-back,#gx-tip,#gx-peek,#gx-mention,#gx-ql,.gx-ql-list,#gx-layout-notice,[data-gx-page-scrollbar],[data-gx-picture-viewer]{display:none!important}
+/* Boxes with nothing in them, and the kit's own "Anything else?" with them. */
+.gx-field:has(>.gx-box.gx-empty),.gx-box.gx-empty,.gx-notes:has(.gx-box.gx-empty),gx-question[data-gx-own-notes]:has(.gx-box.gx-empty){display:none!important}
+gx-question,.gx-notes,.gx-choice,.gx-box{outline:none!important}
+.gx-box{caret-color:transparent!important;box-shadow:none!important}
+gx-wide:not(#gx-0)>*{width:100%}
+
+details::details-content{content-visibility:visible!important;display:block!important;block-size:auto!important}
+gx-tabs>.gx-seg{display:none!important}
+gx-tabs>[data-tab]{display:block!important}
+gx-tabs>[data-tab]::before{content:attr(data-tab);display:block;margin-bottom:6px;font-weight:600;color:var(--gx-fg)}
+
+pre{white-space:pre-wrap!important;overflow-wrap:anywhere}
+.gx-frame,.gx-row-scroll,pre{overflow:visible!important}
+:is(gx-page,gx-questions,body) img{max-height:170mm;object-fit:contain}
+.gx-figure>img{width:auto}
+
+h1,h2,h3,h4,h5,h6,summary,.gx-q-head,.gx-eyebrow{break-after:avoid}
+img,svg,video,figure,tr,blockquote,.gx-card,.gx-callout,.gx-stat,.gx-choice,.gx-row,.gx-options,.gx-options>*,pre,gx-question,.gx-notes{break-inside:avoid}
+thead{display:table-header-group}
+p,li{orphans:2;widows:2}
+}

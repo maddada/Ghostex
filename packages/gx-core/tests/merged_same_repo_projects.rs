@@ -583,3 +583,81 @@ fn a_disconnected_computer_leaves_the_list_while_the_setting_is_on() {
     let view = SidebarViewModel::build_from_scratch(&core, &hiding, NOW_MS);
     assert!(ids(&view).contains(&"R-HEALTH".to_string()));
 }
+
+#[test]
+fn renaming_a_guest_subgroup_updates_merged_sidebar_incrementally() {
+    use ghostex_gx_core::protocol::WorkspaceSessionGroupsState;
+    use ghostex_gx_core::ProjectKey;
+
+    let mut core = one_computer();
+    let remote = MachineId::Remote(REMOTE.to_string());
+    let remote_projects = [Project {
+        id: "R-ONLY",
+        path: "/home/me/other-app",
+        root: "/home/me/other-app",
+        sessions: &["RO1"],
+    }];
+    core.handle_raw_frame(
+        remote.clone(),
+        &frame("S4k", "git@github.com:me/other-app.git", &remote_projects),
+        NOW_MS,
+    )
+    .expect("remote frame parses");
+
+    let remote_project_key = ProjectKey {
+        machine: remote,
+        project_id: "R-ONLY".to_string(),
+    }
+    .to_workspace_project_id();
+    let groups_state = |title: &str| {
+        serde_json::from_value::<WorkspaceSessionGroupsState>(json!({
+            "projectOrder": [],
+            "projects": {
+                remote_project_key.clone(): {
+                    "groups": [{ "groupId": "g-1", "title": title, "sessionIds": ["RO1"] }],
+                    "nextGroupNumber": 2,
+                }
+            }
+        }))
+        .expect("workspace groups state")
+    };
+    core.handle(
+        Event::Intent(Intent::SetSideState {
+            machine: MachineId::Local,
+            update: Box::new(SideStateUpdate::WorkspaceGroups(groups_state("Old Group"))),
+        }),
+        NOW_MS,
+    );
+
+    let cfg = inputs(&["local", REMOTE], None);
+    let mut model = SidebarViewModel::default();
+    let initial_changes = ghostex_gx_core::ChangeSummary::default();
+    model.update(&core, &cfg, &initial_changes, NOW_MS);
+
+    let subgroup_title = |view: &SidebarView| -> Option<String> {
+        view.groups
+            .iter()
+            .find(|group| group.core.group_id.contains("g-1"))
+            .map(|group| group.core.title.clone())
+    };
+    assert_eq!(subgroup_title(model.view()).as_deref(), Some("Old Group"));
+
+    // Renaming a guest subgroup sets `changes.side_state.workspace_groups = true` without
+    // setting `session_order_changed`. Incremental `refresh_guest` must rebuild membership.
+    let output = core.handle(
+        Event::Intent(Intent::SetSideState {
+            machine: MachineId::Local,
+            update: Box::new(SideStateUpdate::WorkspaceGroups(groups_state(
+                "Renamed Group",
+            ))),
+        }),
+        NOW_MS + 1,
+    );
+    assert!(output.changes.side_state.workspace_groups);
+    assert!(output.changes.session_order_changed.is_empty());
+    assert!(model.update(&core, &cfg, &output.changes, NOW_MS + 1));
+    assert_eq!(
+        subgroup_title(model.view()).as_deref(),
+        Some("Renamed Group")
+    );
+}

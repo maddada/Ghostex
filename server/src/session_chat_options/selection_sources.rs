@@ -1,9 +1,12 @@
 use super::*;
+use crate::session_chat_history_facts::{history_facts, Newest, Window};
 
+/// BLOCKING: the last 6 MB of a history file, read whole. A loop that asks again after every new row
+/// belongs in `history_facts` instead.
 pub(crate) fn transcript_tail_text(path: &Path) -> std::io::Result<String> {
     let mut file = File::open(path)?;
     let length = file.metadata()?.len();
-    let start = length.saturating_sub(SESSION_CHAT_OPTION_TRANSCRIPT_SCAN_BYTES);
+    let start = length.saturating_sub(crate::session_chat_history_facts::WINDOW_BYTES);
     file.seek(SeekFrom::Start(start))?;
     let mut bytes = Vec::with_capacity((length - start) as usize);
     file.read_to_end(&mut bytes)?;
@@ -151,111 +154,123 @@ pub(crate) fn claude_transcript_mode_choice(mode: &str) -> Option<SessionChatDet
     })
 }
 
-pub(super) fn detect_session_chat_transcript_selection(
-    agent: SessionChatOptionAgent,
-    text: &str,
-) -> Option<SessionChatDetectedSelection> {
-    if agent == SessionChatOptionAgent::Claude {
-        return detect_claude_transcript_selection(text);
-    }
-    for line in text.lines().rev() {
-        let Ok(Value::Object(record)) = serde_json::from_str::<Value>(line) else {
-            continue;
-        };
-        let selection = match agent {
-            SessionChatOptionAgent::Codex
-                if transcript_text(record.get("type")) == Some("turn_context") =>
-            {
-                let payload = record.get("payload").and_then(Value::as_object);
-                SessionChatDetectedSelection {
-                    model: payload
-                        .and_then(|payload| transcript_text(payload.get("model")))
-                        .map(|model| SessionChatDetectedChoice {
-                            value: model.to_string(),
-                            label: model.to_string(),
-                            source: SessionChatOptionEvidence::Transcript,
-                        }),
-                    effort: payload
-                        .and_then(|payload| {
-                            transcript_text(payload.get("effort"))
-                                .or_else(|| transcript_text(payload.get("reasoning_effort")))
-                        })
-                        .and_then(transcript_effort_choice),
-                    mode: None,
-                    permissions: payload.and_then(codex_turn_context_permissions),
-                    permissions_recorded_at: transcript_text(record.get("timestamp"))
-                        .map(str::to_string),
-                    context_window: None,
-                    terminal_status_line: None,
-                    fast: None,
-                    plan: None,
-                    context_usage: None,
-                    claude_status: None,
-                    codex_status: None,
-                    cursor_status: None,
-                    hermes_status: None,
-                    pi_status: None,
-                    checkout_status: None,
-                    model_catalog: None,
-                    prompt_suggestion: None,
-                    claude_ultracode: None,
-                }
-            }
-            _ => continue,
-        };
-        if selection.model.is_some()
-            || selection.effort.is_some()
-            || selection.mode.is_some()
-            || selection.permissions.is_some()
-        {
-            return Some(selection);
-        }
-    }
-    None
+/// What the history file's rows say about the model, effort and mode (session_chat_history_facts.rs).
+#[derive(Clone, Default)]
+pub(crate) struct SelectionFacts {
+    /// Claude's newest reply: its model and effort as written.
+    claude_reply: Newest<(Option<String>, Option<String>)>,
+    /// The model Claude moved to after that reply, as written.
+    claude_model_change: Newest<String>,
+    claude_mode: Newest<SessionChatDetectedChoice>,
+    codex_turn: Newest<SessionChatDetectedSelection>,
 }
 
-/// Newest assistant row for model/effort, newest permission row for mode;
-/// the scan stops as soon as all three are known.
-fn detect_claude_transcript_selection(text: &str) -> Option<SessionChatDetectedSelection> {
-    let mut selection = SessionChatDetectedSelection::default();
-    let mut assistant_seen = false;
-    for line in text.lines().rev() {
-        if assistant_seen && selection.mode.is_some() {
-            break;
-        }
-        let Ok(Value::Object(record)) = serde_json::from_str::<Value>(line) else {
-            continue;
+impl SelectionFacts {
+    pub(crate) fn row(&mut self, at: u64, record: &Value) {
+        let Value::Object(record) = record else {
+            return;
         };
-        if record.get("isSidechain") == Some(&Value::Bool(true)) {
-            continue;
+        let kind = transcript_text(record.get("type"));
+        if kind == Some("turn_context") {
+            if let Some(selection) = codex_turn_context_selection(record) {
+                self.codex_turn.set(at, selection);
+            }
+            return;
         }
-        match transcript_text(record.get("type")) {
-            Some("assistant") if !assistant_seen => {
-                let message = record.get("message").and_then(Value::as_object);
-                if selection.model.is_none() {
-                    selection.model = message
-                        .and_then(|message| transcript_text(message.get("model")))
-                        .and_then(claude_transcript_model_choice);
-                }
-                selection.effort =
-                    transcript_text(record.get("effort")).and_then(transcript_effort_choice);
-                assistant_seen = true;
+        if record.get("isSidechain") == Some(&Value::Bool(true)) {
+            return;
+        }
+        let owned = |value: Option<&Value>| transcript_text(value).map(str::to_string);
+        match kind {
+            Some("assistant") => {
+                let model = record
+                    .get("message")
+                    .and_then(Value::as_object)
+                    .and_then(|message| owned(message.get("model")));
+                self.claude_reply
+                    .set(at, (model, owned(record.get("effort"))));
+                self.claude_model_change.clear();
             }
             // Claude left the last reply's model after a refusal; the next reply names the new one.
-            Some("system") if !assistant_seen && selection.model.is_none() => {
-                selection.model =
-                    crate::session_chat_claude_model_change::claude_model_change(&record)
-                        .and_then(|change| claude_transcript_model_choice(&change.to));
+            Some("system") => {
+                if let Some(change) =
+                    crate::session_chat_claude_model_change::claude_model_change(record)
+                        .filter(|change| claude_transcript_model_choice(&change.to).is_some())
+                {
+                    self.claude_model_change.set(at, change.to);
+                }
             }
-            Some("permission-mode") | Some("user") if selection.mode.is_none() => {
-                selection.mode = transcript_text(record.get("permissionMode"))
-                    .and_then(claude_transcript_mode_choice);
+            Some("permission-mode") | Some("user") => {
+                if let Some(mode) = transcript_text(record.get("permissionMode"))
+                    .and_then(claude_transcript_mode_choice)
+                {
+                    self.claude_mode.set(at, mode);
+                }
             }
             _ => {}
         }
     }
-    (selection.model.is_some() || selection.effort.is_some() || selection.mode.is_some())
+
+    pub(super) fn selection(
+        &self,
+        agent: SessionChatOptionAgent,
+        window: Window,
+    ) -> Option<SessionChatDetectedSelection> {
+        match agent {
+            SessionChatOptionAgent::Claude => {
+                let reply = self.claude_reply.get(window);
+                let model = |written: Option<&String>| {
+                    written.and_then(|model| claude_transcript_model_choice(model))
+                };
+                let selection = SessionChatDetectedSelection {
+                    model: model(self.claude_model_change.get(window))
+                        .or_else(|| model(reply.and_then(|(model, _)| model.as_ref()))),
+                    effort: reply
+                        .and_then(|(_, effort)| effort.as_deref())
+                        .and_then(transcript_effort_choice),
+                    mode: self.claude_mode.get(window).cloned(),
+                    ..Default::default()
+                };
+                (selection.model.is_some()
+                    || selection.effort.is_some()
+                    || selection.mode.is_some())
+                .then_some(selection)
+            }
+            SessionChatOptionAgent::Codex => self.codex_turn.get(window).cloned(),
+            _ => None,
+        }
+    }
+}
+
+/// What a Codex `turn_context` row records, or `None` when it names none of it.
+fn codex_turn_context_selection(
+    record: &Map<String, Value>,
+) -> Option<SessionChatDetectedSelection> {
+    let payload = record.get("payload").and_then(Value::as_object)?;
+    let selection = SessionChatDetectedSelection {
+        model: transcript_text(payload.get("model")).map(|model| SessionChatDetectedChoice {
+            value: model.to_string(),
+            label: model.to_string(),
+            source: SessionChatOptionEvidence::Transcript,
+        }),
+        effort: transcript_text(payload.get("effort"))
+            .or_else(|| transcript_text(payload.get("reasoning_effort")))
+            .and_then(transcript_effort_choice),
+        permissions: codex_turn_context_permissions(payload),
+        permissions_recorded_at: transcript_text(record.get("timestamp")).map(str::to_string),
+        ..Default::default()
+    };
+    (selection.model.is_some() || selection.effort.is_some() || selection.permissions.is_some())
         .then_some(selection)
+}
+
+#[cfg(test)]
+pub(super) fn detect_session_chat_transcript_selection(
+    agent: SessionChatOptionAgent,
+    text: &str,
+) -> Option<SessionChatDetectedSelection> {
+    let (facts, window) = crate::session_chat_history_facts::HistoryFacts::of_text(text);
+    facts.selection.selection(agent, window)
 }
 
 /*
@@ -700,97 +715,9 @@ fn read_session_chat_transcript_selection(
         agent_session_id,
         agent_session_path,
     )?;
-    let stamp = TranscriptStamp::read(&path)?;
-    let catalog = crate::agent_model_catalog::current();
-    if let Some(selection) = cached_transcript_selection(&path, agent, &stamp, &catalog) {
-        return selection;
-    }
-    let text = transcript_tail_text(&path).ok()?;
-    let selection = detect_session_chat_transcript_selection(agent, &text);
-    remember_transcript_selection(path, agent, stamp, catalog, selection.clone());
-    selection
-}
-
-/// What identifies one version of a transcript file: its size and modification time, and on Unix the file itself, so a file replaced at the same path is read again. Shared with `session_chat_notice_progress`.
-#[derive(Clone, PartialEq, Eq)]
-pub(crate) struct TranscriptStamp {
-    length: u64,
-    modified: Option<std::time::SystemTime>,
-    #[cfg(unix)]
-    file: (u64, u64),
-}
-
-impl TranscriptStamp {
-    pub(crate) fn read(path: &Path) -> Option<Self> {
-        let metadata = std::fs::metadata(path).ok()?;
-        Some(Self {
-            length: metadata.len(),
-            modified: metadata.modified().ok(),
-            #[cfg(unix)]
-            file: {
-                use std::os::unix::fs::MetadataExt;
-                (metadata.dev(), metadata.ino())
-            },
-        })
-    }
-}
-
-struct CachedTranscriptSelection {
-    agent: SessionChatOptionAgent,
-    stamp: TranscriptStamp,
-    /// The model catalog the reading was made with: a Claude model's 1M row depends on it.
-    catalog: Arc<Value>,
-    selection: Option<SessionChatDetectedSelection>,
-}
-
-/// Transcripts whose reading is kept; past it the one read longest ago goes (`LruMap`). Emptying
-/// the whole cache instead made the next probe of every followed session read its 6 MB tail again.
-const TRANSCRIPT_SELECTION_CACHE_LIMIT: usize = 512;
-
-/// CDXC:AgentScreenDetection 2026-10-23 WHY:
-/// Every screen probe (once a second for a followed session that is working) read the last 6 MB of the session's transcript to find the model and effort it records, even when the file had not changed since the previous probe. The reading depends only on the file's bytes and the model catalog, so it is kept per transcript and reused until the file's stamp or the catalog changes. The stamp is taken before the read, so an append that lands during it only causes one more read.
-static TRANSCRIPT_SELECTION_CACHE: std::sync::OnceLock<
-    Mutex<crate::lru_map::LruMap<std::path::PathBuf, CachedTranscriptSelection>>,
-> = std::sync::OnceLock::new();
-
-fn cached_transcript_selection(
-    path: &Path,
-    agent: SessionChatOptionAgent,
-    stamp: &TranscriptStamp,
-    catalog: &Arc<Value>,
-) -> Option<Option<SessionChatDetectedSelection>> {
-    let mut cache = TRANSCRIPT_SELECTION_CACHE.get()?.lock().ok()?;
-    let entry = cache.get(path)?;
-    (entry.agent == agent && &entry.stamp == stamp && Arc::ptr_eq(&entry.catalog, catalog))
-        .then(|| entry.selection.clone())
-}
-
-fn remember_transcript_selection(
-    path: std::path::PathBuf,
-    agent: SessionChatOptionAgent,
-    stamp: TranscriptStamp,
-    catalog: Arc<Value>,
-    selection: Option<SessionChatDetectedSelection>,
-) {
-    let Ok(mut cache) = TRANSCRIPT_SELECTION_CACHE
-        .get_or_init(|| {
-            Mutex::new(crate::lru_map::LruMap::new(
-                TRANSCRIPT_SELECTION_CACHE_LIMIT,
-            ))
-        })
-        .lock()
-    else {
-        return;
-    };
-    cache.insert(
-        path,
-        CachedTranscriptSelection {
-            agent,
-            stamp,
-            catalog,
-            selection,
-        },
-    );
+    history_facts(&path, |facts, window| {
+        facts.selection.selection(agent, window)
+    })?
 }
 
 /// Every `Some` in `layer` replaces the value beneath it.

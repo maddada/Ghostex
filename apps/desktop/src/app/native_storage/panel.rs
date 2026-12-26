@@ -133,7 +133,10 @@ impl StoragePage {
                         format!("{} ({})", group.title, group.items.len()),
                         subtitle,
                     ))
-                    .child(size_text(p, sized(space.sized, group.bytes))),
+                    .child(size_text(
+                        p,
+                        sized(space.sized || group.id == "livePages", group.bytes),
+                    )),
             );
             if open {
                 for item in &group.items {
@@ -150,6 +153,7 @@ impl StoragePage {
                                 | SpaceKind::IdleWorktree
                                 | SpaceKind::KeptWorktree
                         ),
+                        live_pages: item.kind == SpaceKind::LivePages,
                         removable: item.removable,
                     };
                     let row = h_flex()
@@ -159,7 +163,10 @@ impl StoragePage {
                         .items_start()
                         .child(check(p, checked, !item.removable))
                         .child(two_lines(p, item.title.clone(), item.detail.clone()))
-                        .child(size_text(p, sized(space.sized, item.bytes)));
+                        .child(size_text(
+                            p,
+                            sized(space.sized || item.kind == SpaceKind::LivePages, item.bytes),
+                        ));
                     list = list.child(if item.removable {
                         row.cursor_pointer()
                             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
@@ -207,6 +214,7 @@ impl StoragePage {
                     bytes: finding.bytes,
                     space_item: false,
                     worktree: false,
+                    live_pages: false,
                     removable: true,
                 };
                 list = list.child(

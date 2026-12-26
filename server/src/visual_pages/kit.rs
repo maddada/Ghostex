@@ -203,6 +203,8 @@ html:not([data-gx-app])>body:not(:has(gx-page,gx-questions:not([data-gx-seen])))
 :where(html:not([data-gx-app])>body:not(:has(gx-page,gx-questions:not([data-gx-seen])))>main){display:grid;grid-template-columns:minmax(0,1fr);row-gap:20px;align-content:start}
 :where(html:not([data-gx-app])>body:not(:has(gx-page,gx-questions:not([data-gx-seen])))>main>*){min-width:0}
 gx-wide>*{width:fit-content;max-width:100%;min-width:min(100%,var(--gx-text-width));box-sizing:border-box}
+/* A switch or button straight in the band keeps its own width and starts where the page's text does. */
+gx-wide>:is(.gx-seg,.gx-button){min-width:0;align-self:flex-start;margin-left:max(0px,(100% - var(--gx-text-width))/2)}
 gx-wide>p,gx-wide>*>p,gx-wide figcaption{max-width:var(--gx-text-width)}
 gx-wide,gx-choice{display:block;min-width:0}
 gx-page>gx-wide,gx-questions>gx-wide,html:not([data-gx-app])>body:not(:has(gx-page,gx-questions:not([data-gx-seen])))>gx-wide,html:not([data-gx-app])>body:not(:has(gx-page,gx-questions:not([data-gx-seen])))>:has(>gx-wide)>gx-wide{display:flex}
@@ -289,7 +291,7 @@ html:not([data-gx-app])>body:not(:has(gx-page,gx-questions:not([data-gx-seen])))
 @media (max-width:560px){:where(gx-page>header,gx-questions>header,html:not([data-gx-app])>body:not(:has(gx-page,gx-questions:not([data-gx-seen])))>header,html:not([data-gx-app])>body:not(:has(gx-page,gx-questions:not([data-gx-seen])))>main>header,html:not([data-gx-app])>body:not(:has(gx-page,gx-questions:not([data-gx-seen])))>:has(>gx-wide)>header,html:not([data-gx-app])>body:not(:has(gx-page,gx-questions:not([data-gx-seen])))>:not(.gx-card,.gx-callout,.gx-frame,.gx-figure,figure,nav,aside)>header:has(h1,.gx-theme-switch)){grid-template-columns:minmax(0,1fr)}.gx-theme-switch{grid-column:1!important;grid-row:auto;justify-self:start}}
 gx-tabs{display:flex;flex-direction:column;gap:14px;min-width:0}
 gx-tabs>.gx-seg{align-self:flex-start}
-gx-tabs>[data-tab][hidden]{display:none!important}
+@media screen{gx-tabs>[data-tab][hidden]{display:none!important}}
 gx-question{display:block;border:1px solid var(--gx-card-border);background:var(--gx-card);color:var(--gx-card-muted);border-radius:16px;padding:12px 14px 14px;box-shadow:var(--gx-glass-shadow);-webkit-backdrop-filter:blur(22px) saturate(1.15);backdrop-filter:blur(22px) saturate(1.15)}
 gx-questions gx-question{width:100%;box-sizing:border-box;min-width:0}
 .gx-q-head{display:flex;align-items:center;gap:10px;margin-bottom:12px}
@@ -522,7 +524,9 @@ tr.gx-row[aria-checked=true]>td{background:color-mix(in srgb,var(--gx-pick) 7%,t
 .gx-row-note-btn[hidden]{display:none}
 @media (hover:none){.gx-row-note-btn{border-color:var(--gx-line-strong)}}
 .gx-row-note>.gx-note,.gx-row-note .gx-field{margin-top:0}
-.gx-row-note[hidden],.gx-row-note-tr[hidden],.gx-folded,.gx-row-filtered{display:none!important}
+.gx-row-note[hidden],.gx-row-note-tr[hidden]{display:none!important}
+/* Printed, a folded or filtered row shows (kit/print.css). */
+@media screen{.gx-folded,.gx-row-filtered{display:none!important}}
 .gx-row-scroll{max-width:100%;overflow-x:auto}
 .gx-more{display:inline-block;max-width:100%;box-sizing:border-box;padding:4px 11px;border-radius:13px;border:1px solid var(--gx-line-strong);background:var(--gx-surface);color:var(--gx-fg);font:500 12px/16px var(--font-sans);text-align:left;cursor:pointer}
 .gx-more>span{color:var(--gx-muted);font-weight:400}
@@ -647,7 +651,6 @@ html[data-gx-bar=top]:not([data-gx-app])>body:not(:has(gx-page,gx-questions:not(
 html[data-gx-bar] :is(gx-page,body>gx-questions){padding-bottom:28px}
 html[data-gx-thumbnail] :is(.gx-send,.gx-bar-panels,.gx-bar-line,.gx-float,.gx-change-drawer){display:none!important}
 html[data-gx-thumbnail] body{border-top:0!important;border-bottom:0!important}
-@media print{body>.gx-send,.gx-bar-panels,.gx-bar-line,.gx-float,.gx-change-drawer{display:none!important}html[data-gx-bar] body{border-top:0;border-bottom:0}}
 /* Outside answerer chips and per-person read-only preview (CDXC:Sharing 2026-11-24).
    CDXC:Sharing 2026-12-26 WHY: the names scroll away with the page's top; pinned, they covered the letters at the questions (people.css), which are there to be clicked. While someone's answers are open they stay, for Back. */
 .gx-outside-bar{position:absolute;top:calc(14px + var(--gx-bar-top,0px));right:18px;z-index:25;display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:6px;max-width:min(480px,calc(100vw - 36px))}
@@ -675,6 +678,7 @@ gx-question.gx-outside-preview .gx-choice[aria-checked=true] .gx-mark{border-col
     include_str!("kit/people.css"),
     include_str!("kit/section_numbers.css"),
     include_str!("kit/question_list.css"),
+    include_str!("kit/print.css"),
     "</style>",
 );
 

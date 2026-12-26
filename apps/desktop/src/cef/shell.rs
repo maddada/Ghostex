@@ -171,6 +171,7 @@ mod offscreen;
 mod page_bridge;
 mod page_first_paint;
 mod page_keep_awake;
+mod page_pdf;
 mod page_screenshot;
 mod page_sound;
 mod page_swipe;

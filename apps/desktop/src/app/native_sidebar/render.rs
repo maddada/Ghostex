@@ -573,7 +573,7 @@ impl GhostexGpuiApp {
                                                     .map(|card| {
                                                         div()
                                                             .pl(px(18.0 * appearance.scale))
-                                                            .mr(px(5.0 * appearance.scale))
+                                                            .mr(px(8.0 * appearance.scale))
                                                             .mb(px(8.0 * appearance.scale))
                                                             .child(card)
                                                     }),
@@ -605,8 +605,10 @@ impl GhostexGpuiApp {
                         // Beside the scroll view, never inside it (GPUI moves a scrolling element's
                         // children with its offset).
                         .child(
-                            crate::app::window::native_modal_kit::app_vertical_scrollbar(
+                            crate::app::window::native_modal_kit::app_vertical_scrollbar_beside(
                                 &self.native_sidebar.scroll,
+                                self.native_sidebar_side_insets(appearance.scale).right,
+                                LIST_ROW_END_ROOM * appearance.scale,
                             )
                             .id("native-sidebar-scrollbar"),
                         )
@@ -738,14 +740,19 @@ fn track_pointer_presence(
     });
 }
 
+/// How much of a list row's right end the scrollbar may take the pointer in, before the zoom: less
+/// than the 6pt every row keeps empty there.
+const LIST_ROW_END_ROOM: f32 = 4.0;
+
 /// The list's own padding, in window points: the sidebar's side insets less how far its rows' boxes
 /// already sit in from the list's edges through their own margins. A project header (its block's
 /// 18pt less the 15pt it reaches back over its chevron) and the classic list's other top-level
 /// rows sit 3pt in on the left and 8pt in on the right (the block's 5pt and their own 3pt);
 /// the Unified sidebar's rows 3pt in on both sides. The right one goes below zero docked beside
-/// the work area card (`native_sidebar_right_gutter`). The scrollbar's strip on the right takes the
-/// pointer (it brings the bar up and a press there goes to the bar), so the rows' boxes stay out
-/// of it.
+/// the work area card (`native_sidebar_right_gutter`).
+///
+/// CDXC:Sidebar 2026-12-27 DECISION:
+/// User: "all the session cards have 18px from the right margin and 11 from the left should be 11 from both sides pls" (at 110% zoom; 10 before it). The rows no longer stay out of the scrollbar's 12pt strip, which held them 18pt from the work area card: the resting bar lies in the margin, and near the pointer it widens over at most the rows' empty right end (`LIST_ROW_END_ROOM`), never over a dot or a time.
 pub(super) fn native_sidebar_list_insets(
     insets: super::navigation::SidebarSideInsets,
     classic: bool,
@@ -753,11 +760,8 @@ pub(super) fn native_sidebar_list_insets(
 ) -> super::navigation::SidebarSideInsets {
     let row_left = 3.0 * scale;
     let row_right = if classic { 8.0 } else { 3.0 } * scale;
-    let right_edge = insets
-        .right
-        .max(crate::app::window::native_modal_kit::APP_SCROLLBAR_STRIP);
     super::navigation::SidebarSideInsets {
         left: insets.left - row_left,
-        right: right_edge - row_right,
+        right: insets.right - row_right,
     }
 }

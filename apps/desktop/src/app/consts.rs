@@ -749,6 +749,9 @@ pub(crate) const TITLEBAR_POPUP_NOTIFICATIONS_MAX_HEIGHT: f32 = 520.0;
 
 pub(crate) const TITLEBAR_POPUP_MENU_MAX_HEIGHT: f32 = 420.0;
 
+/// Commit's menu with all its rows and Unpin, which stood half under the edge at the height above.
+pub(crate) const TITLEBAR_POPUP_GIT_MENU_MAX_HEIGHT: f32 = 480.0;
+
 pub(crate) const TITLEBAR_POPUP_READING_MENU_MAX_HEIGHT: f32 = 650.0;
 
 pub(crate) const TITLEBAR_DROPDOWN_SCROLLBAR_WIDTH: f32 = 5.0;

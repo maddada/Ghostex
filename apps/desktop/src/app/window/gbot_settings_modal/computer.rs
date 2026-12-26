@@ -6,8 +6,12 @@
 //! Coordinator brief for M12: "Show the GBot's computer in GBot Settings (desktop/web and phone) and on its sidebar row", and "Only the user can give a GBot a computer". This tab is where the user gives it one; gxserver takes the pick only from the user's own devices (gbots/computer/ops.rs), so the same tab on the web build or another computer's window shows gxserver's refusal instead.
 //! SEE-ALSO: server/src/gbots/computer/ops.rs (`computer`, `computerSet`), apps/mobile/app/src/screens/sessions-screen/GbotComputerView.tsx (the phone's tab).
 use super::super::native_modal_kit::*;
+use super::super::settings_modal::fields::{
+    ComputerDropdownLook, ComputerOption, computer_dropdown,
+};
 use super::parts::{page_header, row, section};
 use super::window::{GbotSettingsModalCommand, GpuiGbotSettingsModalWindow};
+use crate::app::gx_chat::session_directory::{computer_icon, machine_icon};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, AnyWindowHandle, App, Context, FontWeight, InteractiveElement as _, IntoElement,
@@ -181,7 +185,11 @@ impl GpuiGbotSettingsModalWindow {
             .into_any_element()
     }
 
-    pub(super) fn render_computer(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_computer(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let p = self.palette;
         let kit = self.kit;
         let bot_name = match self.original.name.trim() {
@@ -220,44 +228,40 @@ impl GpuiGbotSettingsModalWindow {
             "" => crate::host_name::local_computer_name(),
             name => name.to_string(),
         };
-        // Computers listed with Agent access off: their rows grey out and one card under the
+        // Computers with Agent access off: greyed in the list and one card under the
         // list says what to turn on, instead of a line on each row.
         let mut access_off: Vec<String> = Vec::new();
-        let mut choices = vec![self.computer_choice(
-            "this".to_string(),
-            this_name,
-            "Its chats run here, beside its folder.".to_string(),
-            wire == "this" || wire.is_empty(),
-            false,
-            cx,
-        )];
+        let mut choices = vec![ComputerOption {
+            id: "this".to_string(),
+            name: this_name,
+            icon: Some(machine_icon(ghostex_gx_core::LOCAL_MACHINE_ID)),
+            this_computer: true,
+            unavailable: None,
+        }];
+        let wanted = if wire.is_empty() { "this" } else { wire };
+        let mut detail = match wanted {
+            "this" => "Its chats run here, beside its folder.".to_string(),
+            _ => String::new(),
+        };
         for computer in answer["choices"]["computers"]
             .as_array()
             .into_iter()
             .flatten()
         {
             let id = text(computer, "computer").to_string();
-            let chosen = id == wire;
             let access = computer["agentAccess"] == true;
-            let detail = if !access {
+            if !access {
                 access_off.push(text(computer, "name").to_string());
-                String::new()
-            } else if chosen {
-                format!("Its chats work in {} there.", text(current, "folder"))
-            } else {
-                format!(
-                    "Connected. Its chats would work in ~/GBots/{} there.",
-                    bot_name
-                )
-            };
-            choices.push(self.computer_choice(
+            } else if id == wire {
+                detail = format!("Its chats work in {} there.", text(current, "folder"));
+            }
+            choices.push(ComputerOption {
+                name: text(computer, "name").to_string(),
+                icon: Some(computer_icon(text(computer, "serverId"))),
+                this_computer: false,
+                unavailable: (!access).then(|| "Agent access is off".to_string()),
                 id,
-                text(computer, "name").to_string(),
-                detail,
-                chosen,
-                !access,
-                cx,
-            ));
+            });
         }
         // The one it was given, while that computer is away.
         if text(current, "kind") == "computer"
@@ -265,20 +269,52 @@ impl GpuiGbotSettingsModalWindow {
                 .as_array()
                 .is_some_and(|rows| rows.iter().any(|row| text(row, "computer") == wire))
         {
-            choices.push(self.computer_choice(
-                wire.to_string(),
-                text(current, "name").to_string(),
-                "Not connected now: its new chats can't start until it is.".to_string(),
-                true,
-                true,
-                cx,
-            ));
+            detail = "Its new chats can't start until this computer is connected.".to_string();
+            choices.push(ComputerOption {
+                id: wire.to_string(),
+                name: text(current, "name").to_string(),
+                icon: Some(computer_icon(
+                    wire.strip_prefix("computer:").unwrap_or_default(),
+                )),
+                this_computer: false,
+                unavailable: Some("Not connected".to_string()),
+            });
         }
         let boxes: Vec<&Value> = answer["choices"]["cloudBoxes"]
             .as_array()
             .into_iter()
             .flatten()
             .collect();
+        // With only this computer there is nothing to pick, so its name stands alone.
+        let label = if detail.is_empty() {
+            "Computer".to_string()
+        } else {
+            detail
+        };
+        let runs_on = if choices.len() == 1 && (boxes.is_empty() || wanted == "this") {
+            row(&p, &label, div().child(choices.remove(0).name))
+        } else {
+            let picker = computer_dropdown(
+                &p,
+                "gbot-computer",
+                choices,
+                wanted,
+                ComputerDropdownLook {
+                    placeholder: Some("A Cloud Box".into()),
+                    disabled: self.computer.busy,
+                    ..ComputerDropdownLook::fill()
+                },
+                |this: &mut Self, id, window, cx| {
+                    let now = this.computer.answer.as_ref();
+                    if now.is_none_or(|now| text(&now["computer"], "computer") != id) {
+                        this.pick_computer(id, window, cx);
+                    }
+                },
+                window,
+                cx,
+            );
+            row(&p, &label, picker)
+        };
         let mut box_choices = Vec::new();
         for cloud_box in &boxes {
             let id = text(cloud_box, "computer").to_string();
@@ -300,7 +336,7 @@ impl GpuiGbotSettingsModalWindow {
                 cx,
             ));
         }
-        column = column.child(section(&p, "Runs on", choices));
+        column = column.child(section(&p, "Runs on", vec![runs_on]));
         if !access_off.is_empty() {
             column = column.child(self.render_agent_access_off(&access_off, cx));
         }

@@ -13,7 +13,9 @@ use ghostex_gx_core::ProjectTooltip;
 
 use super::appearance::SidebarAppearance;
 use super::model::NativeSidebarGroup;
-use super::project_header::{LaneHeader, PROJECT_HEADER_CHEVRON_GUTTER};
+use super::project_header::{
+    LaneHeader, PROJECT_HEADER_CHEVRON_GUTTER, PROJECT_HEADER_CHEVRON_LEFT,
+};
 use super::threads;
 use crate::GhostexGpuiApp;
 use crate::app::helpers::*;
@@ -64,6 +66,7 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) {
         self.close_sidebar_extension_view(window, cx);
+        self.note_row_click(session_id, window.modifiers().alt);
         let select = json!({ "type": "selectSession", "sessionId": session_id, "mode": "focus" });
         self.dispatch_native_sidebar_ui(select, cx);
         let _ = self.react_to_native_sidebar_session_click(session_id, cx);
@@ -124,7 +127,7 @@ fn lane_mark_slot(group_id: &str, scale: f32) -> gpui::Stateful<gpui::Div> {
     div()
         .id(gpui::SharedString::from(format!("lane-crown-{group_id}")))
         .absolute()
-        .left(px(1.0 * scale))
+        .left(px((PROJECT_HEADER_CHEVRON_LEFT - 1.0) * scale))
         .top(px(6.0 * scale))
         .size(px(PROJECT_HEADER_CHEVRON_GUTTER * scale))
         .flex()

@@ -47,11 +47,12 @@ impl Scene {
                 let Some(c) = lane.and_then(|l| l.columns.get_mut(l.focus.col)) else {
                     return false;
                 };
-                c.width = if c.width == Width::Fill {
-                    Width::Auto
+                if c.width == Width::Fill {
+                    c.width = c.unfilled;
                 } else {
-                    Width::Fill
-                };
+                    c.unfilled = c.width;
+                    c.width = Width::Fill;
+                }
                 self.leave_overview();
                 self.relayout(true);
                 true
@@ -187,6 +188,29 @@ impl Scene {
         let at = self.lanes.index(id).unwrap_or_default();
         self.go_lane(at as i32);
         self.relayout(true);
+    }
+
+    /// Goes to it where it is open. Otherwise it takes the place of the first of `over` that is the
+    /// tab in front of an island of `row`'s lane, and with none of them there it opens as in `open`.
+    pub fn open_over(&mut self, content: Content, row: &Row, over: &[ContentId]) {
+        self.recall(|l| l.id == row.lane || l.place(content.id).is_some());
+        let front = |id: &ContentId| {
+            let place = self.lanes.get(row.lane)?.place(*id)?;
+            let tile = self.lanes.tile(place.0)?;
+            (tile.active == place.1).then_some((*id, tile.id))
+        };
+        let open = self.lanes.place(content.id).is_some();
+        let Some((old, tile)) = over.iter().find_map(front).filter(|_| !open) else {
+            self.open(content, row);
+            return;
+        };
+        self.drag_cancel();
+        self.end_coast();
+        self.finish_swipe();
+        self.unblur();
+        self.leave_overview();
+        self.replace_content(old, content);
+        self.focus_tile(tile);
     }
 
     fn step_tab(&mut self, dir: i32) -> bool {
@@ -351,10 +375,7 @@ impl Scene {
             return false;
         };
         if let Some(i) = tab.filter(|_| tile.tabs.len() > 1) {
-            tile.tabs.remove(i.min(tile.tabs.len() - 1));
-            if tile.active > i || tile.active >= tile.tabs.len() {
-                tile.active = tile.active.saturating_sub(1);
-            }
+            tile.remove(i.min(tile.tabs.len() - 1));
             self.relayout(true);
             return true;
         }

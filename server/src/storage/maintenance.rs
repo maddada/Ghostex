@@ -34,6 +34,8 @@ pub fn reclaim_free_database_pages(db: &Connection) -> Result<bool> {
     if !needs_reclaim_free_database_pages(db)? {
         return Ok(false);
     }
-    db.execute_batch("VACUUM")?;
+    // `VACUUM` may renumber the rows of a table without an integer primary key.
+    let _renumbering = super::kept_rows::Renumbering::begin();
+    super::vacuum(db)?;
     Ok(true)
 }

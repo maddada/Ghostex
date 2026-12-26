@@ -210,7 +210,7 @@ pub const STORAGE_STATE_ENDPOINT: &str = "/api/storageState";
 /// `/api/storageScan` `{ root?, fresh? }` → [`StorageScanReply`]. Starts a scan or joins the one
 /// running; the caller polls the same call until `result` is there.
 pub const STORAGE_SCAN_ENDPOINT: &str = "/api/storageScan";
-/// `/api/storageGhostexSpace` `{ refresh? }` → [`GhostexSpace`].
+/// `/api/storageGhostexSpace` `{ refresh?, livePages? }` → [`GhostexSpace`].
 pub const STORAGE_GHOSTEX_SPACE_ENDPOINT: &str = "/api/storageGhostexSpace";
 /// `/api/storageRemove` [`StorageRemoveRequest`] → [`RemoveResult`].
 pub const STORAGE_REMOVE_ENDPOINT: &str = "/api/storageRemove";
@@ -271,11 +271,15 @@ pub enum SpaceKind {
     TestCopy,
     /// Temp folders of chats that ended.
     AgentTemp,
+    /// One project's Live pages and their recordings. They do not come back once deleted. Sent only
+    /// to an app that asked for them (`livePages`): an older one can't read this kind.
+    LivePages,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct SpaceItem {
+    /// The folder, or for Live pages a name of their own (`live-pages:<projectId>`).
     pub path: String,
     pub title: String,
     /// One short line: "merged · nothing unpushed", "3 commits not pushed".
@@ -290,7 +294,7 @@ pub struct SpaceItem {
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct SpaceGroup {
-    /// `worktrees`, `buildOutput`, `testCopies`, `agentTemp`.
+    /// `worktrees`, `buildOutput`, `testCopies`, `agentTemp`, `livePages`.
     pub id: String,
     pub title: String,
     pub bytes: u64,

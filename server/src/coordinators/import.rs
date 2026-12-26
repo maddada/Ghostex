@@ -183,11 +183,11 @@ fn in_flight_summary_pages() -> &'static std::sync::Mutex<HashSet<String>> {
 }
 
 #[cfg(test)]
-pub(crate) fn in_flight_summary_reservation_count() -> usize {
+pub(crate) fn is_summary_reservation_in_flight(reservation: &str) -> bool {
     in_flight_summary_pages()
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .len()
+        .contains(reservation)
 }
 
 struct SummaryPageInFlightGuard {
@@ -295,10 +295,12 @@ impl ImportPostCommit {
                 &self.dest_key.1,
             );
         }
-        if let Some(ref pending) = self.summary_page {
-            self.summary_in_flight_guard = Some(SummaryPageInFlightGuard::acquire(
-                pending.reservation.clone(),
-            ));
+        if self.summary_in_flight_guard.is_none() {
+            if let Some(ref pending) = self.summary_page {
+                self.summary_in_flight_guard = Some(SummaryPageInFlightGuard::acquire(
+                    pending.reservation.clone(),
+                ));
+            }
         }
         let root_dir = &state.paths.root_dir;
         for entry in &self.page_file_moves {
@@ -402,6 +404,7 @@ impl ImportPostCommit {
         if !self.active {
             return;
         }
+        super::remote_threads::note_remote_threads_written();
         crate::server::session_change_committed(
             state,
             repository,
@@ -582,6 +585,7 @@ pub(crate) fn run_coordinator_import(
     );
     let needs_you_lock = crate::session_needs_you::write_lock();
     let threads_guard = super::records::CoordinatorThreadsWriteGuard::new();
+    let remote_threads_guard = super::remote_threads::RemoteThreadsWriteGuard::new();
     let (mut result, old_note, moved_remote, mut post_commit) =
         crate::server::presentation_write(state, db, |events| {
             run_coordinator_import_in_transaction(
@@ -596,6 +600,7 @@ pub(crate) fn run_coordinator_import(
             )
         })?;
     drop(threads_guard);
+    drop(remote_threads_guard);
     post_commit.apply_under_needs_you_lock(state, db, Some(&mut result));
     drop(needs_you_lock);
     post_commit.apply_after_commit(state, db, repository, Some(&mut result));
@@ -1974,7 +1979,11 @@ fn transfer_thread_owner(
             "The thread's owner changed. Refresh the handoff.",
         ));
     }
-    if server.is_none() {
+    if server.is_some() {
+        if db.is_autocommit() {
+            super::remote_threads::note_remote_threads_written();
+        }
+    } else {
         if db.is_autocommit() {
             super::records::note_coordinator_threads_written();
         }

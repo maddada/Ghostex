@@ -8631,7 +8631,7 @@
  "Whole": "全体",
  "Whole conversation": "会話全体",
  "Whole team": "チーム全体",
- "Whole: the agent says a question and every option in plain words, summarizing code, paths, commands and links inside them. Summarize: the gist in a few words. Omit: it only says that a question waits; you answer by the option's number or in the app. The provider still gets the question's text. Long questions and options can be shortened. What a session waits on, as the agent lists it, can carry a question's words in full.": "全体: エージェントは質問とすべての選択肢を、コード、パス、コマンド、リンクを要約しながら、平易な言葉で言います。要約: 数語で要点を伝えます。省略: 質問が待っていることだけを伝え、あなたは選択肢の番号またはアプリで回答します。プロバイダーには質問のテキストが引き続き送られます。長い質問や選択肢は短縮されることがあります。エージェントが一覧するセッションの待機内容には、質問の言葉がそのまま含まれることがあります。",
+ "Whole: the agent says a question and every option in plain words, summarizing code, paths, commands and links inside them. Summarize: the gist in a few words. Omit: it only says that a question waits; you answer by the option's number or in the app. The provider still gets the question's text. What cards and Needs you to-dos ask is not sent then. Long questions and options can be shortened. What a session waits on, as the agent lists it, can carry a question's words in full.": "全体: エージェントは質問とすべての選択肢を、コード、パス、コマンド、リンクを要約しながら、平易な言葉で言います。要約: 数語で要点を伝えます。省略: 質問が待っていることだけを伝え、あなたは選択肢の番号またはアプリで回答します。プロバイダーには質問のテキストが引き続き送られます。その場合、カードと「要対応」の To-Do の質問内容は送られません。長い質問や選択肢は短縮されることがあります。エージェントが一覧するセッションの待機内容には、質問の言葉がそのまま含まれることがあります。",
  "Width restored when double-clicking the sidebar resize handle.": "サイドバーのリサイズハンドルをダブルクリックしたときに復元される幅。",
  "Window": "ウィンドウ",
  "Window & Layout": "ウィンドウとレイアウト",
@@ -9286,5 +9286,10 @@
  "Phones and your other computers reach this one through {relay} first, then Tailscale's public relays. Phones paired earlier keep working.": "スマートフォンとほかのパソコンは、まず {relay}、次に Tailscale の公開リレーを通じてこのパソコンに接続します。以前にペアリングしたスマートフォンは引き続き動作します。",
  "Queue all": "すべてキューに追加",
  "Dismiss all": "すべて閉じる",
- "Why not? The next agent that finds this reads it…": "見送る理由は？次にこれを見つけたエージェントが読みます…"
+ "Why not? The next agent that finds this reads it…": "見送る理由は？次にこれを見つけたエージェントが読みます…",
+ "Back and forward buttons": "戻る・進むボタン",
+ "Moving around": "移動",
+ "Show Back and Forward in Flow, as in Classic. They go to the pane you were in before, in any project. They are at the top of the sidebar, or of the pane you are in while the sidebar is closed.": "Classic と同じように、Flow に「戻る」と「進む」を表示します。どのプロジェクトでも、直前にいたペインに移動します。ボタンはサイドバーの上部にあり、サイドバーを閉じている間は今いるペインの上部にあります。",
+ "Turn on Ghostex Flow, with your chats, terminals and web pages side by side, and choose how you move around it.": "チャット、ターミナル、Web ページを横に並べる Ghostex Flow をオンにして、移動方法を選びます。",
+ "A new way to work: chats, terminals and web pages sit side by side, and you swipe through them. Every project in the sidebar has a strip of its own. Adds two buttons at the top of the sidebar's rail, Classic for the window you know and Flow for the new one. An early version.": "新しい作業方法です。チャット、ターミナル、Web ページが横に並び、スワイプで移動します。サイドバーの各プロジェクトに専用のストリップがあります。レールの上部に、いつものウィンドウの Classic と新しい Flow の 2 つのボタンを追加します。初期バージョンです。"
 }

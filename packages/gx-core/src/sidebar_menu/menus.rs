@@ -21,6 +21,7 @@ use crate::sidebar_view::{
     LOCAL_MACHINE_ID,
 };
 
+use super::commands::message;
 use super::group::MenuGroup;
 use super::host::MenuHost;
 use super::hover::HoverAction;
@@ -91,12 +92,38 @@ pub struct SidebarMenus<'a> {
     /// The drawn orchestrators that have a thread Sleep Inactive Threads would sleep. Left empty
     /// when no orchestrator is drawn, so a list without one never walks the rows for it.
     coordinators_with_inactive_threads: std::collections::HashSet<SessionKey>,
+    /// The drawn projects with a row that looks inactive whose Sleep Inactive (`false`) or Close
+    /// Inactive (`true`) would leave every session alone, as the click resolves it.
+    takes_nothing: BTreeSet<(String, bool)>,
     /// This computer has a Cloud Box, so the Sort & Filter menu offers the Cloud Box filter.
     has_cloud_boxes: bool,
     now_ms: u64,
     /// The rows under a row where another list draws it (Ghostex Flow's); `None` for the row's place
     /// in `view`.
     below: Option<Vec<Arc<SessionRow>>>,
+}
+
+/// [`SidebarMenus::takes_nothing`]. A project the click refuses (its machine is not live) is left
+/// out: its menu stays as it was.
+fn takes_nothing(core: &Core, view: &SidebarView) -> BTreeSet<(String, bool)> {
+    let mut nothing = BTreeSet::new();
+    for group in &view.groups {
+        if !group.core.sessions.iter().any(project::looks_inactive) {
+            continue;
+        }
+        let id = group.core.group_id.as_str();
+        for (closes, message) in [
+            (false, message::sleep_inactive_project_sessions(id)),
+            (true, message::close_inactive_project_sessions(id)),
+        ] {
+            if crate::sidebar_actions::plan_bulk_request(core, &message)
+                .is_some_and(|request| request.messages.is_empty())
+            {
+                nothing.insert((id.to_string(), closes));
+            }
+        }
+    }
+    nothing
 }
 
 impl<'a> SidebarMenus<'a> {
@@ -231,16 +258,17 @@ impl<'a> SidebarMenus<'a> {
             } else {
                 Default::default()
             },
+            takes_nothing: takes_nothing(core, view),
             has_cloud_boxes: !core.cloud_boxes().is_empty(),
             now_ms,
             below: None,
         }
     }
 
-    /// One number over everything a menu reads from the store besides the row or group it is
-    /// built for: the custom tag catalog, the Spaces and the collections. A host that caches a
-    /// built menu compares this to know when the cached one went stale, because none of the three
-    /// touches the `GroupCore` the menu belongs to.
+    /// One number over what a menu reads from the store besides the row or group it is built for:
+    /// the custom tag catalog, the Spaces, the collections and `takes_nothing`, which a thread in
+    /// another project can change. A host that caches a built menu compares this to know when the
+    /// cached one went stale, because none of them touches the `GroupCore` the menu belongs to.
     pub fn context_fingerprint(&self) -> u64 {
         use std::hash::{Hash, Hasher};
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
@@ -254,6 +282,7 @@ impl<'a> SidebarMenus<'a> {
         self.window_workspace_id.hash(&mut hasher);
         self.server_id.hash(&mut hasher);
         self.server_ids.hash(&mut hasher);
+        self.takes_nothing.hash(&mut hasher);
         hasher.finish()
     }
 
@@ -373,20 +402,24 @@ impl<'a> SidebarMenus<'a> {
         session::session_hover_actions(&self.session_input(&menu_group, &session.row, &[], None))
     }
 
+    /// The menu of the whole multi-selection when `sidebar_session_id` is one of its rows, `None`
+    /// for any other row and below two selected rows. Only the list the user selects in (the
+    /// Project sidebar's) holds a selection, so a host asks that list first: every other list
+    /// answers with the one row's own menu.
+    pub fn selection_menu(&self, sidebar_session_id: &str) -> Option<Vec<MenuItem>> {
+        let selected = &self.inputs.ui.selected_session_ids;
+        if !selected.iter().any(|id| id == sidebar_session_id) {
+            return None;
+        }
+        self.bulk_menu()
+    }
+
     /// The whole context menu of one row: the bulk menu when the row is part of a multi-selection,
     /// its own menu otherwise. `None` when the list no longer draws the row.
     pub fn row_menu(&self, sidebar_session_id: &str) -> Option<Vec<MenuItem>> {
         let (group, session) = self.find_row(sidebar_session_id)?;
-        if self
-            .inputs
-            .ui
-            .selected_session_ids
-            .iter()
-            .any(|selected| selected == sidebar_session_id)
-        {
-            if let Some(menu) = self.bulk_menu() {
-                return Some(menu);
-            }
+        if let Some(menu) = self.selection_menu(sidebar_session_id) {
+            return Some(menu);
         }
         let below: Vec<&SessionRow> = match &self.below {
             Some(below) => below.iter().map(|row| &**row).collect(),
@@ -482,13 +515,7 @@ impl<'a> SidebarMenus<'a> {
     pub fn unified_row_menu(&self, sidebar_session_id: &str) -> Option<Vec<MenuItem>> {
         let mut menu = self.row_menu(sidebar_session_id)?;
         let (group, _) = self.find_row(sidebar_session_id)?;
-        let bulk = self
-            .inputs
-            .ui
-            .selected_session_ids
-            .iter()
-            .any(|selected| selected == sidebar_session_id)
-            && self.bulk_menu().is_some();
+        let bulk = self.selection_menu(sidebar_session_id).is_some();
         let worktree = group
             .core
             .project_context
@@ -589,7 +616,13 @@ impl<'a> SidebarMenus<'a> {
                 .and_then(|context| self.project_workspaces.get(&context.project_id))
                 .map(String::as_str),
         );
+        let takes_nothing = |closes| {
+            self.takes_nothing
+                .contains(&(group.core.group_id.clone(), closes))
+        };
         project::project_menu(&project::ProjectMenuInput {
+            sleeps_nothing: takes_nothing(false),
+            closes_nothing: takes_nothing(true),
             header: header::project_header_rows(
                 &self.action_menu_group(group),
                 &self.inputs.settings,

@@ -159,7 +159,11 @@ pub(super) async fn route_projects_http(
                 if slim_payloads::wants(params, "checkOnly") {
                     Ok(crate::domain::repository::ListProjectsResult::Read(Vec::new()))
                 } else if slim_payloads::wants(params, "slim") {
-                    repository.list_projects_slim_result()
+                    if slim_payloads::wants(params, "chosenIconRefs") {
+                        repository.list_projects_slim_chosen_icon_refs_result()
+                    } else {
+                        repository.list_projects_slim_result()
+                    }
                 } else if slim_payloads::wants(params, "omitHistory") {
                     use crate::domain::repository::ListProjectsResult;
                     let only = params
