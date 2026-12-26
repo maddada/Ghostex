@@ -61,8 +61,15 @@ pub(crate) fn agents_drop_split_feedback_color() -> Hsla {
     chrome_color(0xffffff, 0x000000).opacity(0.12).into()
 }
 
+/// What the two functions below take for a coordinator in place of its agent's key, so a list of
+/// sessions marks it with the coordinator icon, as the sidebar does.
+pub(crate) const COORDINATOR_AGENT_ICON: &str = "coordinator";
+
 pub(crate) fn workspace_tab_agent_icon_path(agent_icon: &str) -> Option<&'static str> {
     match agent_icon {
+        COORDINATOR_AGENT_ICON => {
+            Some(ghostex_gx_core::protocol::coordinator_icon::COORDINATOR_ICON_PATH)
+        }
         "amp-cli" => Some("agent-icons/amp-cli.svg"),
         "antigravity-cli" => Some("agent-icons/antigravity-cli.svg"),
         "browser" => Some("agent-icons/browser.svg"),

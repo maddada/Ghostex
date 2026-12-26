@@ -33,6 +33,7 @@ pub mod cloud_box;
 pub mod collab_component;
 pub mod component_signing;
 pub mod coordinator;
+pub mod coordinator_icon;
 pub mod de;
 pub mod delta;
 pub mod download_failure;

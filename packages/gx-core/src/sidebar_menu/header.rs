@@ -4,6 +4,8 @@
 //! deleted `tooling/gx-core/sidebar-page-frozen/project-actions.ts` and `agent-launcher.ts`; see
 //! git history).
 
+use ghostex_gx_protocol::coordinator_icon::COORDINATOR_ICON;
+
 use crate::sidebar_accounts::AccountsState;
 use crate::sidebar_view::SidebarSettings;
 
@@ -454,7 +456,7 @@ fn new_coordinator_row(group_id: &str) -> MenuItem {
         info: Some(NEW_ORCHESTRATOR_BENEFITS.to_string()),
         ..MenuItem::row(
             "Coordinator",
-            "coordinator-crown",
+            COORDINATOR_ICON,
             MenuCommand::project_action(group_id, "coordinator", None),
         )
     }

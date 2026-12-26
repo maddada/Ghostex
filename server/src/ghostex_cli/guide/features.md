@@ -6179,7 +6179,8 @@ stays free to talk to you while the threads work in parallel. It is Ghostex's
 version of the Projects features in Cursor and Claude Code.
 
 - **Start one**: click **New session** (Cmd+N) and turn on the **Coordinator**
-  toggle pill in the setup bar above the message box, or choose **Coordinator**
+  toggle pill in the setup bar above the message box (hover it, or hold it on the
+  phone, for what it does), or choose **Coordinator**
   in a project header's chat menu (hover the (i) beside it for why it is worth
   it) or in the sidebar main menu (☰). The new coordinator opens straight in
   Chat View as a draft with Coordinator mode on (no separate dialog): before
