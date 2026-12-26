@@ -463,7 +463,7 @@ impl GhostexGpuiApp {
         } else {
             format!("\"{title}\"")
         };
-        let message = format!("{what} has the same answers as before, so nothing was sent.");
+        let message = format!("Nothing was sent. {what} has the same answers as before.");
         self.dispatch_gpui_app_modal_toast("info", "Nothing changed", &message, cx);
         cx.notify();
     }
