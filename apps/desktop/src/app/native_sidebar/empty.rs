@@ -63,7 +63,7 @@ impl GhostexGpuiApp {
             .role(gpui::Role::Button)
             .aria_label(aria)
             .ml(px(18.0 * scale))
-            .mr(px(5.0 * scale))
+            .mr(px(8.0 * scale))
             .mt(px(4.0 * scale))
             .h(px(28.0 * scale))
             .px(px(6.0 * scale))

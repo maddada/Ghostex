@@ -247,6 +247,9 @@ pub(super) fn to_cli_session(
     insert_js(&mut map, "nonCliMode", &[p("nonCliMode")]);
     // A GBot chat's bot and who opened it; the phone folds it under its bot (apps/mobile/app GbotsRows).
     insert_js(&mut map, "gbotsChat", &[p("gbotsChat")]);
+    // What a coordinator said last and when the user wrote last, for the phone's Gx Air list (server/src/coordinators/last_line.rs).
+    insert_js(&mut map, "lastMessage", &[p("lastMessage")]);
+    insert_js(&mut map, "lastUserMessageAt", &[p("lastUserMessageAt")]);
     insert_js(
         &mut map,
         "coordinatorProjectId",

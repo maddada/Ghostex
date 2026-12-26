@@ -9,6 +9,7 @@ use super::pages::PageKey;
 use crate::GhostexGpuiApp;
 use crate::app::browser_tab_sound::mute;
 use crate::app::element::cef_surface::CefSurface;
+use crate::app::open_outside::Closed;
 use crate::app::window::GpuiTitlebarPopupKind;
 use crate::app::workspace_reconcile::browser_page_gpui_context_menu;
 use crate::cef;
@@ -87,10 +88,25 @@ impl GhostexGpuiApp {
         }
     }
 
+    /// In the default browser; its tab then closes here, and its pane with its last one
+    /// (CDXC:Browser 2026-12-27 DECISION in app/open_outside.rs).
     pub(super) fn open_island_page_outside(&mut self, page: &PageKey, cx: &mut Context<Self>) {
-        if let Some(tab) = self.island_page_tab(page).cloned() {
-            self.open_browser_page_externally(&tab, cx);
-        }
+        let Some(tab) = self.island_page_tab(page).cloned() else {
+            return;
+        };
+        let id = self.islands.contents.id_of_page(page);
+        let surface = id.and_then(|id| self.island_page_surface(id)).cloned();
+        let page = page.clone();
+        let address = tab.url.clone();
+        self.open_browser_page_externally(&tab, surface.as_ref(), cx, move |this, _, cx| {
+            let same = this
+                .island_page_tab(&page)
+                .is_some_and(|tab| tab.url == address);
+            if let Some(id) = id.filter(|_| same) {
+                this.close_island_page(id, cx);
+            }
+            Closed::Done
+        });
     }
 
     /// The same tab in today's window.

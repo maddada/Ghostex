@@ -1,19 +1,23 @@
-//! Drawing of the Add Project picker: the toolbar with its one path field, the sidebar of places
-//! and computers, the folder columns with the preview of the selected folder, Suggested, the
+//! Drawing of the Add Project picker: the toolbar with its one path field, the sidebar of places, the folder columns with the preview of the selected folder, Suggested, the
 //! notices and the footer, plus the window root with its keyboard routing. The side panels
 //! (Clone a repo, New project) are `sheets.rs`.
 use super::super::native_modal_kit::*;
+use super::super::settings_modal::fields::{
+    ComputerDropdownLook, ComputerOption, computer_dropdown,
+};
+use super::super::settings_modal::palette::SettingsPalette;
 use super::keyboard::Field;
 use super::model::*;
 use super::paths::*;
 use super::skin::*;
 use super::steps::folder_contains;
 use super::window::*;
+use crate::app::gx_chat::session_directory::place_icon;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, ClickEvent, Context, FontWeight, InteractiveElement as _, IntoElement,
-    KeyDownEvent, MouseButton, MouseDownEvent, ParentElement as _, Render, ScrollHandle,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Window, canvas, div, px,
+    KeyDownEvent, MouseButton, ParentElement as _, Render, ScrollHandle, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 use gpui_component::input::{Enter, Escape, IndentInline, Input, MoveDown, MoveUp};
 use gpui_component::{Sizable as _, Size as ComponentSize, h_flex, v_flex};
@@ -668,30 +672,6 @@ impl GpuiAddProjectModalWindow {
                 ));
             }
         }
-        let computers = self
-            .machines
-            .iter()
-            .map(|machine| {
-                let id = machine.machine_id.clone();
-                SidebarItem {
-                    icon: if machine.machine_id == LOCAL_MACHINE_ID {
-                        ICON_DEVICE_DESKTOP
-                    } else {
-                        ICON_SERVER
-                    },
-                    label: machine.label.clone(),
-                    note: Some(platform_word(machine.platform.as_deref()).to_string())
-                        .filter(|word| !word.is_empty()),
-                    active: self.machine_id.as_deref() == Some(machine.machine_id.as_str()),
-                    on_click: action(move |this, window, cx| {
-                        this.choose_machine(id.clone());
-                        this.settle(window, cx);
-                    }),
-                    unpin: None,
-                }
-            })
-            .collect();
-        sections.push((Some("Computers"), computers));
         sections
     }
 
@@ -1639,15 +1619,40 @@ impl GpuiAddProjectModalWindow {
         &mut self,
         skin: &AddProjectSkin,
         d: &Derived,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let label = d
-            .machine
-            .as_ref()
-            .map(|machine| machine.label.clone())
-            .unwrap_or_default();
-        let local = d.machine_id.as_deref() == Some(LOCAL_MACHINE_ID);
-        let hover = skin.muted_fill_at(0.6);
+        let options: Vec<ComputerOption> = self
+            .machines
+            .iter()
+            .map(|machine| ComputerOption {
+                id: machine.machine_id.clone(),
+                name: machine.label.clone(),
+                icon: Some(place_icon(&machine.machine_id)),
+                this_computer: machine.machine_id == LOCAL_MACHINE_ID,
+                unavailable: None,
+            })
+            .collect();
+        let open_now = std::mem::take(&mut self.machine_menu_open);
+        let picker = (options.len() > 1).then(|| {
+            computer_dropdown(
+                &SettingsPalette::resolve(&skin.p),
+                "add-project-computer",
+                options,
+                self.machine_id.as_deref().unwrap_or_default(),
+                ComputerDropdownLook {
+                    disabled: self.busy.is_some(),
+                    open_now,
+                    ..ComputerDropdownLook::default()
+                },
+                |this: &mut Self, id, window, cx| {
+                    this.choose_machine(id);
+                    this.settle(window, cx);
+                },
+                window,
+                cx,
+            )
+        });
         let submit_label = match self.busy {
             Some(Busy::Add) if self.sheet.is_none() => "Adding",
             _ => d.submit_action_label,
@@ -1656,7 +1661,6 @@ impl GpuiAddProjectModalWindow {
         let panel_open = self.sheet.is_some();
         let busy = self.busy.is_some();
         let can_submit = d.can_submit_browse_path && !busy && !self.suggested_mode;
-        let button_bounds = self.machine_button_bounds.clone();
         h_flex()
             .flex_shrink_0()
             .h(px(54.0))
@@ -1665,54 +1669,7 @@ impl GpuiAddProjectModalWindow {
             .px(px(12.0))
             .border_t_1()
             .border_color(hsla(skin.border_at(0.7)))
-            .child(
-                h_flex()
-                    .id("add-project-computer")
-                    .relative()
-                    .flex_shrink_0()
-                    .h(px(30.0))
-                    .items_center()
-                    .gap(px(7.0))
-                    .px(px(9.0))
-                    .rounded(px(7.0))
-                    .text_size(px(13.0))
-                    .text_color(hsla(skin.fg()))
-                    .when(busy, |this| this.opacity(0.5))
-                    .when(!busy, |this| {
-                        this.hover(move |this| this.bg(hsla(hover)))
-                            .when(self.machine_menu_open, |this| {
-                                this.bg(hsla(skin.muted_fill))
-                            })
-                            .on_mouse_down(MouseButton::Left, |_, window, _| {
-                                window.prevent_default()
-                            })
-                            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                                this.machine_menu_open = !this.machine_menu_open;
-                                cx.notify();
-                            }))
-                    })
-                    .child(
-                        canvas(
-                            move |bounds, _window, _cx| {
-                                button_bounds.set(Some(bounds));
-                            },
-                            |_, _, _, _| {},
-                        )
-                        .absolute()
-                        .size_full(),
-                    )
-                    .child(modal_icon(
-                        if local {
-                            ICON_DEVICE_DESKTOP
-                        } else {
-                            ICON_SERVER
-                        },
-                        15.0,
-                        skin.muted(),
-                    ))
-                    .child(label)
-                    .child(modal_icon(ICON_CHEVRON_DOWN, 12.0, skin.muted())),
-            )
+            .children(picker)
             .child(div().flex_1())
             .when(!panel_open, |this| {
                 this.child(self.filled_button(
@@ -1738,101 +1695,6 @@ impl GpuiAddProjectModalWindow {
                     cx,
                 ))
             })
-            .into_any_element()
-    }
-
-    fn render_machine_menu(&mut self, skin: &AddProjectSkin, cx: &mut Context<Self>) -> AnyElement {
-        let hover = skin.muted_fill_at(0.6);
-        let busy = self.busy.is_some();
-        let button_bounds = self.machine_button_bounds.clone();
-        let rows: Vec<AnyElement> = self
-            .machines
-            .iter()
-            .enumerate()
-            .map(|(index, machine)| {
-                let id = machine.machine_id.clone();
-                let current = self.machine_id.as_deref() == Some(machine.machine_id.as_str());
-                h_flex()
-                    .id(("add-project-machine", index))
-                    .h(px(34.0))
-                    .items_center()
-                    .gap(px(9.0))
-                    .px(px(8.0))
-                    .rounded(px(6.0))
-                    .text_size(px(13.0))
-                    .text_color(hsla(skin.fg()))
-                    .when(!busy, |this| {
-                        this.hover(move |this| this.bg(hsla(hover)))
-                            .on_mouse_down(MouseButton::Left, |_, window, _| {
-                                window.prevent_default()
-                            })
-                            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                                this.choose_machine(id.clone());
-                                this.settle(window, cx);
-                            }))
-                    })
-                    .child(modal_icon(
-                        if machine.machine_id == LOCAL_MACHINE_ID {
-                            ICON_DEVICE_DESKTOP
-                        } else {
-                            ICON_SERVER
-                        },
-                        15.0,
-                        skin.muted(),
-                    ))
-                    .child(div().flex_1().min_w_0().child(machine.label.clone()))
-                    .child(
-                        div()
-                            .text_size(px(11.5))
-                            .text_color(hsla(skin.muted()))
-                            .child(platform_word(machine.platform.as_deref())),
-                    )
-                    .when(current, |this| {
-                        this.child(modal_icon(ICON_CHECK, 14.0, skin.fg()))
-                    })
-                    .into_any_element()
-            })
-            .collect();
-        v_flex()
-            .id("add-project-machine-menu")
-            .occlude()
-            .absolute()
-            .left(px(12.0))
-            .bottom(px(50.0))
-            .w(px(260.0))
-            .p(px(4.0))
-            .rounded(px(10.0))
-            .border_1()
-            .border_color(hsla(skin.p.menu_border))
-            .bg(hsla(if skin.p.glass {
-                skin.p.lifted_menu_fill()
-            } else {
-                skin.p.menu_background
-            }))
-            .shadow_lg()
-            .on_mouse_down_out(
-                cx.listener(move |this, event: &MouseDownEvent, _window, cx| {
-                    if button_bounds
-                        .get()
-                        .is_some_and(|bounds| bounds.contains(&event.position))
-                    {
-                        return;
-                    }
-                    this.machine_menu_open = false;
-                    cx.notify();
-                }),
-            )
-            .child(
-                div()
-                    .px(px(8.0))
-                    .pt(px(6.0))
-                    .pb(px(4.0))
-                    .text_size(px(11.5))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(hsla(skin.muted()))
-                    .child(ghostex_i18n::tr("Add the project on")),
-            )
-            .children(rows)
             .into_any_element()
     }
 }
@@ -1884,10 +1746,7 @@ impl Render for GpuiAddProjectModalWindow {
             None if !self.suggested_mode => Some(self.render_preview(&skin, &d, cx)),
             None => None,
         };
-        let footer = self.render_footer(&skin, &d, cx);
-        let menu = self
-            .machine_menu_open
-            .then(|| self.render_machine_menu(&skin, cx));
+        let footer = self.render_footer(&skin, &d, window, cx);
         let remote = d
             .machine
             .as_ref()
@@ -1966,7 +1825,6 @@ impl Render for GpuiAddProjectModalWindow {
                     )
                     .child(footer),
             )
-            .children(menu)
     }
 }
 

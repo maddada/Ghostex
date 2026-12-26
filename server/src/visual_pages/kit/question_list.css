@@ -43,4 +43,4 @@ html[data-gx-bar=bottom] .gx-ql-dot{height:21px}
 html[data-gx-bar=bottom] .gx-ql-answer{font-size:13px;line-height:19px}
 html[data-gx-thumbnail] #gx-ql{display:none}
 @media (prefers-reduced-motion:reduce){.gx-ql-list,.gx-ql-list.gx-on,.gx-ql-mark{transition:none}.gx-ql-here{animation:none;outline-color:color-mix(in srgb,var(--gx-fg) 60%,transparent)}}
-@media print{#gx-ql,.gx-ql-list{display:none!important}}
+

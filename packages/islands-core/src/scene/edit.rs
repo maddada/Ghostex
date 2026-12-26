@@ -189,6 +189,29 @@ impl Scene {
         self.relayout(true);
     }
 
+    /// Goes to it where it is open. Otherwise it takes the place of the first of `over` that is the
+    /// tab in front of an island of `row`'s lane, and with none of them there it opens as in `open`.
+    pub fn open_over(&mut self, content: Content, row: &Row, over: &[ContentId]) {
+        self.recall(|l| l.id == row.lane || l.place(content.id).is_some());
+        let front = |id: &ContentId| {
+            let place = self.lanes.get(row.lane)?.place(*id)?;
+            let tile = self.lanes.tile(place.0)?;
+            (tile.active == place.1).then_some((*id, tile.id))
+        };
+        let open = self.lanes.place(content.id).is_some();
+        let Some((old, tile)) = over.iter().find_map(front).filter(|_| !open) else {
+            self.open(content, row);
+            return;
+        };
+        self.drag_cancel();
+        self.end_coast();
+        self.finish_swipe();
+        self.unblur();
+        self.leave_overview();
+        self.replace_content(old, content);
+        self.focus_tile(tile);
+    }
+
     fn step_tab(&mut self, dir: i32) -> bool {
         let lane = self.lanes.current_mut();
         let Some(tile) = lane.and_then(|l| l.tile_mut(l.focused()?.id)) else {

@@ -143,6 +143,41 @@ pub(crate) fn app_scrollbar_current_colors() -> (Hsla, Hsla) {
     app_scrollbar_colors(LIGHT.load(Ordering::Relaxed))
 }
 
+/// `app_vertical_scrollbar` for a list whose rows reach closer to the edge than the bar's strip:
+/// `margin` is the room between the rows and the edge, `over` how much of the rows' empty right end
+/// the bar may also take. At rest the hairline lies in the margin (flush to the edge when that is
+/// all it holds); it widens only into those two.
+#[track_caller]
+pub(crate) fn app_vertical_scrollbar_beside<H: ScrollbarHandle + Clone>(
+    handle: &H,
+    margin: f32,
+    over: f32,
+) -> Scrollbar {
+    let strip = (margin + over).clamp(APP_SCROLLBAR_REST_WIDTH, APP_SCROLLBAR_STRIP);
+    let gap = ((margin - APP_SCROLLBAR_REST_WIDTH) / 2.0)
+        .floor()
+        .clamp(0.0, APP_SCROLLBAR_EDGE_GAP);
+    let near_width = APP_SCROLLBAR_NEAR_WIDTH.min(strip - gap);
+    let near_radius = px(near_width / 2.0);
+    app_vertical_scrollbar(handle).styles(|styles| {
+        styles
+            .track(|track| track.width(px(strip)))
+            .thumb(|thumb| thumb.inset(px(gap)))
+            .thumb_hover(|thumb| {
+                thumb
+                    .width(px(near_width))
+                    .inset(px(gap))
+                    .radius(near_radius)
+            })
+            .thumb_active(|thumb| {
+                thumb
+                    .width(px(near_width))
+                    .inset(px(gap))
+                    .radius(near_radius)
+            })
+    })
+}
+
 fn hairline_styles(styles: ScrollbarStyles, rest: Hsla, near: Hsla) -> ScrollbarStyles {
     let gap: Pixels = px(APP_SCROLLBAR_EDGE_GAP);
     let rest_width = px(APP_SCROLLBAR_REST_WIDTH);

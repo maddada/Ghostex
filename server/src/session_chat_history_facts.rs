@@ -28,12 +28,22 @@ const SEAM_BYTES: usize = 512;
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Window {
     start: u64,
+    end: u64,
 }
 
 impl Window {
     fn of(length: u64) -> Self {
         Self {
             start: length.saturating_sub(WINDOW_BYTES),
+            end: length,
+        }
+    }
+
+    /// The last `bytes` of it.
+    pub(crate) fn last(self, bytes: u64) -> Self {
+        Self {
+            start: self.start.max(self.end.saturating_sub(bytes)),
+            ..self
         }
     }
 
@@ -77,6 +87,7 @@ pub(crate) struct HistoryFacts {
     pub(crate) refusals: crate::accounts::disabled::RefusalFacts,
     pub(crate) login: crate::accounts::login_expired::LoginFacts,
     pub(crate) failure: crate::accounts::api_errors::FailureFacts,
+    pub(crate) compaction: crate::coordinators::IdleCompactionFacts,
 }
 
 impl HistoryFacts {
@@ -85,6 +96,7 @@ impl HistoryFacts {
             return;
         };
         self.selection.row(at, &record);
+        self.compaction.row(at, &record);
         // A subagent's rows say nothing about the chat itself.
         if record["isSidechain"] == true {
             return;
@@ -109,7 +121,8 @@ impl HistoryFacts {
             facts.line(at, line.as_bytes());
             at += line.len() as u64 + 1;
         }
-        (facts, Window { start: 0 })
+        let end = text.len() as u64;
+        (facts, Window { start: 0, end })
     }
 }
 

@@ -77,6 +77,14 @@ pub(crate) mod gx_chat {
         pub(crate) fn machine_icon(_machine_id: &str) -> crate::native_modal_kit::ComputerGlyph {
             crate::native_modal_kit::ComputerGlyph::PLAIN
         }
+
+        pub(crate) fn place_icon(_machine_id: &str) -> crate::native_modal_kit::ComputerGlyph {
+            crate::native_modal_kit::ComputerGlyph::PLAIN
+        }
+
+        pub(crate) fn computer_icon(_server_id: &str) -> crate::native_modal_kit::ComputerGlyph {
+            crate::native_modal_kit::ComputerGlyph::PLAIN
+        }
     }
 }
 

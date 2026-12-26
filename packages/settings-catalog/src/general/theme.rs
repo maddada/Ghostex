@@ -128,6 +128,7 @@ pub(crate) fn window_layout() -> Section {
             row("panelAnimationSpeed", "Animations", "Set how fast the sidebar, the side panel, the Agents Panel and the bottom or right panel slide open and closed: Off, Slow, Normal or Fast. Off also stops the sliding in Ghostex Flow. Reduce Motion in your computer settings always turns it off.").options(PANEL_ANIMATION_SPEED_OPTIONS),
             row("sidebarCollapseAnimationDurationMs", "Fold speed", "How many milliseconds sidebar sections, groups and projects take to fold open and closed. 0 turns it off. Animations sets it too."),
             row("closeSidePanelWithLastTab", "Close side panel with its last tab", "Close the side panel when you close its last tab, instead of showing the Open a view picker."),
+            row("keepPageOpenWhenOpenedOutside", "Keep the page open in Ghostex too", "When you open a page or document outside Ghostex, leave it open here as well. Off closes it here."),
             row("commandsPanelSide", "Commands pane side", "Dock the command pane below the workspace or to its right.").options(COMMANDS_PANEL_SIDE_OPTIONS),
     ];
     section("windowLayout", "Window & Layout", rows)

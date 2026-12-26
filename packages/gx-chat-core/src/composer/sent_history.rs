@@ -251,7 +251,11 @@ fn searched_words(text: &str) -> String {
         .map(|answers| format!("answered {}", plain_words(&answers.title)))
         .collect();
     for change in &changes {
-        searched.push(format!("changes to {}", plain_words(&change.title)));
+        let title = plain_words(&change.title);
+        searched.push(match change.reply {
+            Some(_) => title,
+            None => format!("changes to {title}"),
+        });
     }
     if changes.is_empty() {
         searched.push(words);
@@ -880,7 +884,8 @@ pub fn item(card: &SentCard, context: &ChatContext) -> SentItem {
             }
         })
         .collect();
-    for change in &changes {
+    // A card's answer reads as the user's words; only a Live page's has something to open here.
+    for change in changes.iter().filter(|change| !change.page_id.is_empty()) {
         let title = plain_words(&change.title);
         answered.push(SentAnswered {
             id: change.page_id.clone(),

@@ -24,7 +24,7 @@ use super::{
 };
 
 const MAX_ANSWER_BYTES: usize = 64 * 1024;
-const MAX_LINE_BYTES: usize = 8 * 1024 * 1024;
+pub(super) const MAX_LINE_BYTES: usize = 8 * 1024 * 1024;
 
 #[derive(Clone, Debug)]
 pub struct TranscriptSource {
@@ -445,20 +445,23 @@ fn discover_copilot(home: &Path, out: &mut Vec<TranscriptSource>) {
     }
 }
 
-struct TurnAccumulator {
+#[derive(Clone)]
+pub(super) struct TurnAccumulator {
     agent: Agent,
-    session_id: String,
-    project: String,
-    title: String,
-    fallback_ts: i64,
+    pub(super) session_id: String,
+    pub(super) project: String,
+    pub(super) title: String,
+    pub(super) fallback_ts: i64,
     pending_text: Option<String>,
     pending_ts: i64,
     pending_interrupted: bool,
-    out: Vec<Record>,
+    /// An answer had no time of its own and took the file's.
+    pub(super) timeless: bool,
+    pub(super) out: Vec<Record>,
 }
 
 impl TurnAccumulator {
-    fn new(source: &TranscriptSource) -> Self {
+    pub(super) fn new(source: &TranscriptSource) -> Self {
         Self {
             agent: source.agent,
             session_id: source.session_id.clone(),
@@ -468,6 +471,7 @@ impl TurnAccumulator {
             pending_text: None,
             pending_ts: 0,
             pending_interrupted: false,
+            timeless: false,
             out: Vec::new(),
         }
     }
@@ -480,6 +484,7 @@ impl TurnAccumulator {
         let ts = if self.pending_ts > 0 {
             self.pending_ts
         } else {
+            self.timeless = true;
             self.fallback_ts
         };
         let interrupted = std::mem::take(&mut self.pending_interrupted);
@@ -516,7 +521,7 @@ impl TurnAccumulator {
         }
     }
 
-    fn finish(mut self) -> Vec<Record> {
+    pub(super) fn finish(mut self) -> Vec<Record> {
         self.flush_turn();
         // Backfill project/title/session learned later in the file onto earlier answers.
         for rec in &mut self.out {
@@ -599,149 +604,153 @@ pub fn extract_answers_from_file(source: &TranscriptSource) -> Vec<Record> {
 
 fn extract_claude_answers(source: &TranscriptSource) -> Vec<Record> {
     let mut acc = TurnAccumulator::new(source);
-    read_lines_stream(&source.path, |v| {
-        if field(v, "isSidechain").and_then(Value::as_bool) == Some(true) {
-            return;
-        }
-        if acc.project.is_empty() {
-            if let Some(cwd) = string_field(v, "cwd").filter(|s| !s.is_empty()) {
-                acc.project = cwd.to_string();
-            }
-        }
-        if acc.session_id.is_empty() {
-            if let Some(sid) = string_field(v, "sessionId").filter(|s| !s.is_empty()) {
-                acc.session_id = sid.to_string();
-            }
-        }
-        if acc.title.is_empty() {
-            if let Some(t) = string_field(v, "customTitle")
-                .or_else(|| string_field(v, "summary"))
-                .and_then(clean_title)
-            {
-                acc.title = t;
-            }
-        }
-        // A message Claude wrote again after a compaction; the first one is counted already.
-        if field(v, "copyOf").is_some() {
-            return;
-        }
-        let kind = string_field(v, "type").unwrap_or_default();
-        let ts = timestamp_from_object(v);
-        match kind {
-            "user" => {
-                if field(v, "isMeta").and_then(Value::as_bool) == Some(true) {
-                    return;
-                }
-                let content = field(v, "message").and_then(|m| field(m, "content"));
-                let is_tool_result_only = content.is_some_and(|c| {
-                    c.as_array().is_some_and(|arr| {
-                        !arr.is_empty()
-                            && arr
-                                .iter()
-                                .all(|b| string_field(b, "type") == Some("tool_result"))
-                    })
-                });
-                if is_tool_result_only {
-                    return;
-                }
-                if let Some(text) = content.and_then(extract_assistant_blocks_text) {
-                    if text.starts_with("[Request interrupted") {
-                        acc.on_interrupted();
-                        return;
-                    }
-                    if starts_a_turn(&text) {
-                        acc.on_user_turn();
-                    }
-                }
-            }
-            "assistant" => {
-                if let Some(content) = field(v, "message").and_then(|m| field(m, "content")) {
-                    if let Some(text) = extract_assistant_blocks_text(content) {
-                        acc.on_assistant_text(&text, ts);
-                    }
-                }
-            }
-            _ => {}
-        }
-    });
+    read_lines_stream(&source.path, |v| claude_row(&mut acc, v));
     acc.finish()
+}
+
+pub(super) fn claude_row(acc: &mut TurnAccumulator, v: &Value) {
+    if field(v, "isSidechain").and_then(Value::as_bool) == Some(true) {
+        return;
+    }
+    if acc.project.is_empty() {
+        if let Some(cwd) = string_field(v, "cwd").filter(|s| !s.is_empty()) {
+            acc.project = cwd.to_string();
+        }
+    }
+    if acc.session_id.is_empty() {
+        if let Some(sid) = string_field(v, "sessionId").filter(|s| !s.is_empty()) {
+            acc.session_id = sid.to_string();
+        }
+    }
+    if acc.title.is_empty() {
+        if let Some(t) = string_field(v, "customTitle")
+            .or_else(|| string_field(v, "summary"))
+            .and_then(clean_title)
+        {
+            acc.title = t;
+        }
+    }
+    // A message Claude wrote again after a compaction; the first one is counted already.
+    if field(v, "copyOf").is_some() {
+        return;
+    }
+    let kind = string_field(v, "type").unwrap_or_default();
+    let ts = timestamp_from_object(v);
+    match kind {
+        "user" => {
+            if field(v, "isMeta").and_then(Value::as_bool) == Some(true) {
+                return;
+            }
+            let content = field(v, "message").and_then(|m| field(m, "content"));
+            let is_tool_result_only = content.is_some_and(|c| {
+                c.as_array().is_some_and(|arr| {
+                    !arr.is_empty()
+                        && arr
+                            .iter()
+                            .all(|b| string_field(b, "type") == Some("tool_result"))
+                })
+            });
+            if is_tool_result_only {
+                return;
+            }
+            if let Some(text) = content.and_then(extract_assistant_blocks_text) {
+                if text.starts_with("[Request interrupted") {
+                    acc.on_interrupted();
+                    return;
+                }
+                if starts_a_turn(&text) {
+                    acc.on_user_turn();
+                }
+            }
+        }
+        "assistant" => {
+            if let Some(content) = field(v, "message").and_then(|m| field(m, "content")) {
+                if let Some(text) = extract_assistant_blocks_text(content) {
+                    acc.on_assistant_text(&text, ts);
+                }
+            }
+        }
+        _ => {}
+    }
 }
 
 fn extract_codex_answers(source: &TranscriptSource) -> Vec<Record> {
     let mut acc = TurnAccumulator::new(source);
-    read_lines_stream(&source.path, |v| {
-        let kind = string_field(v, "type").unwrap_or_default();
-        let ts = timestamp_from_object(v);
-        match kind {
-            "session_meta" => {
-                if let Some(payload) = field(v, "payload") {
-                    if acc.session_id.is_empty() {
-                        if let Some(id) = string_field(payload, "id") {
-                            acc.session_id = id.to_string();
-                        }
+    read_lines_stream(&source.path, |v| codex_row(&mut acc, v));
+    acc.finish()
+}
+
+pub(super) fn codex_row(acc: &mut TurnAccumulator, v: &Value) {
+    let kind = string_field(v, "type").unwrap_or_default();
+    let ts = timestamp_from_object(v);
+    match kind {
+        "session_meta" => {
+            if let Some(payload) = field(v, "payload") {
+                if acc.session_id.is_empty() {
+                    if let Some(id) = string_field(payload, "id") {
+                        acc.session_id = id.to_string();
                     }
-                    if acc.project.is_empty() {
-                        if let Some(cwd) = string_field(payload, "cwd") {
-                            acc.project = cwd.to_string();
-                        }
+                }
+                if acc.project.is_empty() {
+                    if let Some(cwd) = string_field(payload, "cwd") {
+                        acc.project = cwd.to_string();
                     }
                 }
             }
-            "event_msg" => {
-                if let Some(payload) = field(v, "payload") {
-                    let ev_type = string_field(payload, "type").unwrap_or_default();
-                    match ev_type {
-                        "user_message" => {
-                            if let Some(msg) = string_field(payload, "message") {
-                                if starts_a_turn(msg) {
+        }
+        "event_msg" => {
+            if let Some(payload) = field(v, "payload") {
+                let ev_type = string_field(payload, "type").unwrap_or_default();
+                match ev_type {
+                    "user_message" => {
+                        if let Some(msg) = string_field(payload, "message") {
+                            if starts_a_turn(msg) {
+                                acc.on_user_turn();
+                            }
+                        }
+                    }
+                    "agent_message" => {
+                        if let Some(msg) = string_field(payload, "message") {
+                            acc.on_assistant_text(msg, ts);
+                        }
+                    }
+                    "task_complete" => {
+                        if let Some(msg) = string_field(payload, "last_agent_message") {
+                            acc.on_assistant_text(msg, ts);
+                        }
+                        acc.flush_turn();
+                    }
+                    "turn_aborted" => {
+                        acc.on_interrupted();
+                    }
+                    _ => {}
+                }
+            }
+        }
+        "response_item" => {
+            if let Some(payload) = field(v, "payload") {
+                if string_field(payload, "type") == Some("message") {
+                    let role = string_field(payload, "role").unwrap_or_default();
+                    if role == "user" {
+                        if let Some(content) = field(payload, "content") {
+                            if let Some(text) = super::content_text(content) {
+                                if starts_a_turn(&text) {
                                     acc.on_user_turn();
                                 }
                             }
                         }
-                        "agent_message" => {
-                            if let Some(msg) = string_field(payload, "message") {
-                                acc.on_assistant_text(msg, ts);
-                            }
-                        }
-                        "task_complete" => {
-                            if let Some(msg) = string_field(payload, "last_agent_message") {
-                                acc.on_assistant_text(msg, ts);
-                            }
-                            acc.flush_turn();
-                        }
-                        "turn_aborted" => {
-                            acc.on_interrupted();
-                        }
-                        _ => {}
-                    }
-                }
-            }
-            "response_item" => {
-                if let Some(payload) = field(v, "payload") {
-                    if string_field(payload, "type") == Some("message") {
-                        let role = string_field(payload, "role").unwrap_or_default();
-                        if role == "user" {
-                            if let Some(content) = field(payload, "content") {
-                                if let Some(text) = super::content_text(content) {
-                                    if starts_a_turn(&text) {
-                                        acc.on_user_turn();
-                                    }
-                                }
-                            }
-                        } else if role == "assistant" {
-                            if let Some(content) = field(payload, "content") {
-                                if let Some(text) = extract_assistant_blocks_text(content) {
-                                    acc.on_assistant_text(&text, ts);
-                                }
+                    } else if role == "assistant" {
+                        if let Some(content) = field(payload, "content") {
+                            if let Some(text) = extract_assistant_blocks_text(content) {
+                                acc.on_assistant_text(&text, ts);
                             }
                         }
                     }
                 }
             }
-            _ => {}
         }
-    });
-    acc.finish()
+        _ => {}
+    }
 }
 
 fn extract_antigravity_answers(source: &TranscriptSource) -> Vec<Record> {

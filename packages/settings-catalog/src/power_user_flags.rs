@@ -89,6 +89,7 @@ pub const PAGES: &[PageFlags] = &[
             "workspacePaneGap",
             "sidebarCollapseAnimationDurationMs",
             "closeSidePanelWithLastTab",
+            "keepPageOpenWhenOpenedOutside",
             "closeButtonsOnRight",
             "scrollbars",
             "panelAnimationSpeed",

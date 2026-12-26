@@ -9,7 +9,7 @@
 .gx-one-b:focus-visible,.gx-one-what:focus-visible{outline:2px solid var(--gx-muted);outline-offset:2px}
 .gx-one-b small{font-size:11px;font-weight:400;color:var(--gx-muted);font-variant-numeric:tabular-nums}
 .gx-one-b small:empty{display:none}
-.gx-one-folded:not(.gx-one-moving)>:not(.gx-one-line){display:none!important}
+@media screen{.gx-one-folded:not(.gx-one-moving)>:not(.gx-one-line){display:none!important}}
 :is(.gx-card,gx-question).gx-one-folded:not(.gx-one-moving){padding:10px 14px}
 /* While a card folds or opens (kit/steady.js): its height moves, and its line crosses over with what the card shows. */
 .gx-one-moving{overflow:hidden!important;pointer-events:none}
