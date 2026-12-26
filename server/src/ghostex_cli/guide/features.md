@@ -4,6 +4,8 @@ Compact companion to `ghostex guide settings` (generated), `ghostex guide hotkey
 
 - **Turning features on/off**: Many optional features and views live in **Settings > Extensions** and are off by default. Turn them on there or with `ghostex features on <name>` (asks the user to approve) / `ghostex features off <name>` (immediate).
 - **Power User Flags**: Less-common rows live in **Power User Flags** at the bottom of a Settings page in a closed fold; Settings search finds them too.
+- **Settings pages**: The list on the left of Settings leaves out pages about things that aren't turned on or set up: extensions that are off, and **Dictation**, **Voice Agent**, **Media Gen**, **Autopilot**, **Secrets**, **Computer Use**, **Grok Bot**, **Remote screen**, **Sync**, **Share Links**, **Storage**, **Browser Profiles**, **Broadcast Mode** and **Debugging** until they are used or one of their settings is changed. Settings search finds every page, **Settings > Extensions > More settings** (at the end of Staff picks and Built-in) opens the ones not listed, and `ghostex settings open --tab <id>` opens any page. The page of an extension that is off has a **Turn on** button.
+- **Hotkeys page**: **Settings > Hotkeys** opens with the 25 most used and every hotkey the user changed; **Show all hotkeys** shows the rest, and search looks through all of them.
 - **Settings writes**: `ghostex settings set <key> <value>` saves through the running desktop app (or directly via `gxserver` on headless computers).
 - **Menus & hotkeys**: Right-click and `⋯` menus show single-letter mnemonics on the right (`S` Snooze, `D` Dismiss, `A` Approve, `R` Rename, `C` Copy); they never skip confirmations. Hotkeys render side-by-side without `+`.
 
@@ -150,7 +152,7 @@ Embedded Ghostty terminal surfaces with independent config, Kitty inline images,
 
 Configures built-in, custom, and ACP agents, Native vs. Terminal-based mode, CLI updates/hooks, saved Actions, Agents Hub & Agent Sync, subworkers, and cross-agent CLI messaging.
 
-- **Open / enable**: **Settings > Agents** (`Option+A` picks agent in a new chat).
+- **Open / enable**: **Settings > Agents** (`Option+A` picks agent in a new chat). An agent's row opens to its permission mode and default model; its name, command, memory, hooks and the rest are under **More settings** there.
   - **Actions**: Off by default (**Settings > Extensions > Built-in** or `ghostex features on Actions`, `actionsHidden`).
   - **Lean Codex workers**: Off by default (**Settings > Agents > Power User Flags**, `leanCodexWorkers`).
   - **Claude in Chrome**: On by default for Claude chats (`claudeInChrome`; user-only to turn back on).
