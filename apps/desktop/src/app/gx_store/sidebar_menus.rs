@@ -79,6 +79,11 @@ pub(super) struct MenuHostCache {
 }
 
 impl MenuHostCache {
+    /// The next install asks for the menus again.
+    fn moved(&mut self) {
+        self.generation += 1;
+    }
+
     pub(super) fn generation(&self) -> u64 {
         self.generation
     }
@@ -157,6 +162,11 @@ impl GhostexGpuiApp {
     /// In targets and the agentbox locations are in-memory reads and are re-read here at most once
     /// a second; the two client-storage values are read on the background executor by
     /// [`Self::gx_store_poll_menu_host`] and only the first read, at startup, happens here.
+    /// Something the menus read outside this cache changed (app/gx_air/).
+    pub(crate) fn gx_store_menu_host_moved(&mut self) {
+        self.gx_store.menu_host.moved();
+    }
+
     pub(super) fn gx_store_menu_host_generation(&mut self) -> u64 {
         let keep_awake_active = self.gx_store_active_keep_awake_minutes();
         let cache = &mut self.gx_store.menu_host;
@@ -359,6 +369,7 @@ impl GhostexGpuiApp {
             open_targets: self.gx_store.menu_host.open_targets.clone(),
             app_lifecycle: true,
             menu_panels: true,
+            gx_air_offered: self.gx_air_offered(),
             agentbox_locations: self.gx_store.menu_host.agentbox_locations.clone(),
             // No Browser row while the built-in browser is uninstalled (CDXC:CefRuntime 2026-12-08
             // in app/workarea/view_visibility.rs).

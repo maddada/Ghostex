@@ -92,6 +92,7 @@ impl GhostexGpuiApp {
         };
         let sidebar_visibility_memory =
             GpuiSidebarVisibilityMemory::from_shared_settings(&shared_settings_snapshot);
+        let gx_air = crate::app::gx_air::GxAir::restored(&mut shell_layout_state);
         let islands = crate::app::islands::Islands::restored(shell_layout_state.islands.as_ref());
         let restored_panes = shell_layout_state
             .view_pane_layouts
@@ -141,7 +142,10 @@ impl GhostexGpuiApp {
         let pending_command_gxserver_cleanup =
             shell_layout_state.pending_command_gxserver_cleanup.clone();
         let browser_url = shell_layout_state.browser_tabs.active_address_value();
-        let pending_project_view_restore = shell_layout_state.unsettled_project_view_restore();
+        // Gx Air opens no view of Gx Max's (app/gx_air/).
+        let pending_project_view_restore = shell_layout_state
+            .unsettled_project_view_restore()
+            .filter(|_| !gx_air.on());
         let project_editor_auto_sleep_policy = ProjectEditorAutoSleepPolicySnapshot::read_current();
         let gpui_reduce_motion_enabled = gpui_macos_reduce_motion_enabled();
         // GPUI's own flag is what `cx.reduce_motion()` answers (the panel slides, the composer), and
@@ -300,6 +304,7 @@ impl GhostexGpuiApp {
                 view_panel_maximized: shell_layout_state.view_panel_maximized,
                 view_panel_picker_open: shell_layout_state.view_panel_picker_open,
                 claude_takeover: shell_layout_state.claude_takeover,
+                gx_air,
                 islands,
                 agents_hub_takeover: None,
                 usage_takeover: None,

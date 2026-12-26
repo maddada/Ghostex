@@ -475,6 +475,11 @@ pub(crate) fn session_row(
         is_coordinator,
         is_main_coordinator: session.is_main_coordinator
             && session.coordinator_role.as_deref() == Some("coordinator"),
+        last_message: session
+            .last_message
+            .as_ref()
+            .filter(|last| !last.text.is_empty())
+            .map(|last| (last.text.clone(), last.at)),
         started_by_coordinator: session.started_by_coordinator,
         coordinator_parent: match (
             session.coordinator_project_id.as_deref(),

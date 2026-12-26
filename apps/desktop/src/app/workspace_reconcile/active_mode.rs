@@ -34,6 +34,9 @@ impl GhostexGpuiApp {
         if !self.titlebar_mode_available(mode) {
             return false;
         }
+        if mode != TitlebarMode::Agents && self.gx_air_keeps_out(cx) {
+            return false;
+        }
         // Claude is never a side panel view: opening it (the Open a view picker, a hotkey, a saved
         // tab) turns Claude on (CDXC:Extensions 2026-10-28 in app/claude_web/takeover.rs).
         if let Some(place) = crate::app::claude_web::WebPlace::from_mode(mode) {

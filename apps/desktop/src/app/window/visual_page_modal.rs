@@ -1551,7 +1551,7 @@ fn observe_presses_elsewhere(
 /// The page's right-click menu the app was asked to open over this window.
 ///
 /// CDXC:ContextMenus 2026-11-18 WHY:
-/// User: "when i right click in inline html i can't click outside that context menu to hide that context menu pls fix". The menu is the app's own (CDXC:ContextMenus 2026-11-16 in cef/shell/browser_handlers.rs), drawn in a non-activating popup window, so it closes on the presses GPUI sees and those the main window's pages report. A press in this window's page reached neither: the page is a native CEF view, and only the main window reports its page presses on macOS. The window now closes the menu itself, like every other menu: on a press in its page (`report_page_presses`) or its band, on Escape (which closed the whole window instead), and when the window loses focus or hides. Back and Forward are left out: a page in this window never navigates (its links open elsewhere), so they only ever showed disabled.
+/// User: "when i right click in inline html i can't click outside that context menu to hide that context menu pls fix". The menu is the app's own (CDXC:ContextMenus 2026-11-16 in cef/shell/browser_handlers.rs), drawn in a non-activating popup window, so it closes on the presses GPUI sees and those the main window's pages report. A press in this window's page reached neither: the page is a native CEF view, and only the main window reports its page presses on macOS. The window now closes the menu itself, like every other menu: on a press in its page (`report_page_presses`) or its band, on Escape (which closed the whole window instead), and when the window loses focus or hides.
 struct PageContextMenu {
     /// Held by the menu's rows: gone once the menu has closed, however it closed.
     run: std::rc::Weak<dyn Fn(i32)>,
@@ -1564,12 +1564,6 @@ impl GpuiVisualPageModalWindow {
         &mut self,
         menu: cef::BrowserPageContextMenu,
     ) -> cef::BrowserPageContextMenu {
-        let mut menu = menu.without_history();
-        // Inspect Element only for developers (CDXC:ContextMenus 2026-12-15 on
-        // `without_inspect_element`).
-        if !crate::shared_settings::shared_sidebar_settings_snapshot().debugging_mode() {
-            menu = menu.without_inspect_element();
-        }
         self.page_context_menu = Some(PageContextMenu {
             run: Rc::downgrade(&menu.run),
             opened_at: Instant::now(),

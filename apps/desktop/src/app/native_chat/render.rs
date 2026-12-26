@@ -249,6 +249,13 @@ impl NativeChatView {
             || self.snapshot["forkBranches"]["count"].as_u64().is_some()
     }
 
+    /// CDXC:GxAir 2026-12-26 DECISION:
+    /// User: "main thing is the pills bar above the chat box we'll need to move the stuff there to be in the sidebar instead". The chat and its box are otherwise Gx Max's own.
+    pub(crate) fn set_in_gx_air(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.in_gx_air = on;
+        cx.notify();
+    }
+
     /// True while the transcript shows its first row from its very top, so nothing sits above the
     /// header to fade out.
     /// Set by the app each frame from `agents_column_flows_under_workarea_header`; the first row is

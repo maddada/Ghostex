@@ -243,7 +243,7 @@ impl GhostexGpuiApp {
         // CDXC:SessionChat 2026-09-23 DECISION:
         // User: local folder links open in the system file explorer; remote folder links are browsed in this computer's Code view. This replaces the earlier explorer-only rule for remote folders. Since 2026-10-25 (runnable_links.rs) a folder macOS would launch, such as an app bundle, is shown in the file explorer instead of opened.
         if resolved.is_directory {
-            if gpui_path_is_launching_bundle(&resolved.file_path) {
+            if gpui_path_is_launching_bundle(&resolved.file_path) || self.gx_air_on() {
                 if let Err(message) = gpui_reveal_path_in_finder(&resolved.file_path) {
                     self.report_session_chat_file_open_failure(&message, cx);
                 }
@@ -315,6 +315,16 @@ impl GhostexGpuiApp {
                 shared_settings::SharedFileOpenTarget::Files
             }
             None => crate::app::native_docs::entry::local_file_open_target(&file_path),
+        };
+        // Gx Air has no Files or Code view, so a file opens in the app the computer has for it.
+        let target = match target {
+            shared_settings::SharedFileOpenTarget::Code
+            | shared_settings::SharedFileOpenTarget::Files
+                if self.gx_air_on() =>
+            {
+                shared_settings::SharedFileOpenTarget::SystemApp
+            }
+            target => target,
         };
         match &target {
             // HTML, SVG and PDF open in a browser by default (CDXC:SessionChat 2026-12-05 in
