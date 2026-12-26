@@ -63,7 +63,12 @@ fn tool_label(workspace: &Value, key: &str) -> (String, String) {
                 .map(|connection| text(connection, "name"))
                 .unwrap_or_else(|| "A removed connection".to_string());
             if tool == "*" {
-                return ("Everything it can do".to_string(), name);
+                // As the card's button names it (`Lasting::of` in server connectors/agent/calls.rs).
+                let name = match name.split_once(" · ") {
+                    Some((host, given)) if host.contains('.') => given.to_string(),
+                    _ => name,
+                };
+                return (format!("Everything in {name}"), "MCP server".to_string());
             }
             (tool.to_string(), name)
         }

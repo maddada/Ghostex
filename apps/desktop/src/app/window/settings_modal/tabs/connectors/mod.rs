@@ -282,7 +282,7 @@ impl Render for ConnectorsTab {
                 return self.finish(&p, blocks, window, cx);
             }
             view::View::SignIns => self.sub_view_header(&p, "Sign-ins", cx),
-            view::View::Rules => self.sub_view_header(&p, "Rules for single tools", cx),
+            view::View::Rules => self.sub_view_header(&p, "Rules for apps and tools", cx),
         };
         blocks.push(PageBlock::plain(header));
         let first_control_block = blocks.len();

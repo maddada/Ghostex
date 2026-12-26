@@ -113,7 +113,7 @@ These stay yours, in Settings › Connectors (an agent opens it for you with
   On a card, **Always allow** covers the tools it asks for and **Always allow
   <app>** everything the app can do in that workspace, tools it adds later
   included. Tools named for deleting, publishing, exporting or uploading still
-  ask. Take either back under Rules for single tools.
+  ask. Take either back under Rules for apps and tools.
 - Removing a connection, disconnecting an app or signing out.
 - Adding a service to a Claude login (open the app), and claude.ai's own pages.
 - A self-hosted Executor, This computer and installing Executor directly.

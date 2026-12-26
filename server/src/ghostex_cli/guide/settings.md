@@ -1214,7 +1214,7 @@ Turn it off to keep that list to the chats you started in Codex. New ones, coord
 ### When agents change something
 
 - **Ask, Allow or Never** `connectorRulesDefault` (Settings UI row without a settings key; use `ghostex settings open`): What a workspace does before an agent sends, posts, creates, changes or deletes something through a connector: ask on a card, allow it, or never run it.
-- **Rules for one tool** `connectorRulesTools` (Settings UI row without a settings key; use `ghostex settings open`): The tools, and whole apps, set to always allow or never run, for example after Always allow on a card. Open them from Rules for single tools.
+- **Rules for apps and tools** `connectorRulesTools` (Settings UI row without a settings key; use `ghostex settings open`): The tools and whole apps set to always allow or never run, for example after Always allow on a card.
 ## Dictation (tab `dictation`)
 
 ### Speech to text

@@ -488,11 +488,11 @@ impl ConnectorsTab {
                     p,
                     SharedString::from(format!("connectors-{id}-open-rules")),
                     None,
-                    "Rules for single tools",
+                    "Rules for apps and tools",
                     Some(if own == 1 {
-                        "1 tool has its own rule".to_string()
+                        "1 app or tool has its own rule".to_string()
                     } else {
-                        format!("{own} tools have their own rule")
+                        format!("{own} apps or tools have their own rule")
                     }),
                     None,
                     |page, _window, cx| page.set_view(View::Rules, cx),
