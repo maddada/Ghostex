@@ -1000,7 +1000,8 @@ work never adds to it.
 
 Click it for the whole list. **Urgent** is on top: the questions and approvals an agent has stopped
 for, from every project. Then it goes project by project in the sidebar's order: a project's pings
-first, then its finished work under **N finished**. Answer right there: **Done**, **Allow** or **Deny**
+first, then what waits for your review, then its finished work under **N finished**. **Suggestions**
+of every project come last. Answer right there: **Done**, **Allow** or **Deny**
 (with the command it allows), **Choices** for a question, **Seen** for finished work. For five seconds
 **Undo** takes an answer back; it goes out even if you close Ghostex meanwhile. Click an item to open
 it beside the list and go on from there; its **⋯** (or a right-click) has the rest: **Reply…**, **Ask
@@ -1009,8 +1010,8 @@ reference**. On the phone, tap an item to open it, or hold it for its answers an
 coordinator's threads aren't listed on their own: what they need is in their coordinator's Inbox.
 
 If a chat is deleted and Ghostex still has your waiting reply, look for **Answer not sent**
-in the project’s Inbox. This excludes automatic answers and answers from outside Ghostex. Select **Copy answer** to paste it where you choose. Copying
-leaves the saved answer in place. Ghostex never forwards it to a different chat.
+in the project’s Inbox. This excludes automatic answers and answers from outside Ghostex. The copy button on it copies your answer, to paste where you
+choose, and the bin takes it out of the Inbox, with **Undo** for five seconds. Ghostex never forwards it to a different chat.
 
 On the phone the Inbox is a card above the bottom bar, one item at a time, project by project. Answer
 right on it, or swipe it left to skip it: it stays away from the card, and still waits under **See all**
@@ -1024,20 +1025,27 @@ also under **Inbox** in the ☰ menu. Nothing shows when nothing waits.
 - **Catch up on every project**: the play button on the Inbox row, or **Catch up** at the top of the
   list. The list moves to the side and stays there. Beside it you see how much there is: untick the
   projects you want to leave out, then press **Start** (Enter), or pick just a part, such as **Quick
-  answers** or **Finished** (keys 1 to 4). With one thing to go through, it opens right away.
-  - Items come one by one as cards, **Urgent** first, then project by project. A question shows its
+  answers** or **To review** (keys 1 to 4). With one thing to go through, it opens right away.
+  - Items come one by one as cards, **Urgent** first, then project by project, suggestions last. A question shows its
     answers under its card, with keys 1 to 9. A Live page opens at its full size to read and answer
     right there, and grows out of its card when it comes after another kind of item; **Hide the list** at its top right gives it the list's room too, and **Show the
-    list** brings the list back. What a project finished comes as one card with **Mark all seen**.
+    list** brings the list back.
+  - What finished has a Catch up of its own: the play button beside **N finished**, or **Look at them** at the
+    end of Catch up. It goes through them one at a time, and **Clear all** marks the rest seen.
   - The bar under each item is always in the same place: **Later** (←), **Snooze**, **Reply** (R) and
     **Approve** or **Seen** (→). **Undo** (Z) takes the last step back for five seconds.
   - The list shows what is done and what is left. Click any row to jump to it: Catch up goes on with
     the one below it, and never goes back up by itself. At the end of the list it says how many wait
     above, with **Start from the top**. **Skip** on a project leaves it for later. **Stop** (Escape) ends it; the rest stays in your Inbox.
   - On the phone it fills the screen, and the list button at the top right opens the list.
-- **Dismiss all pings**: of one project, in its **⋯** (hold the project on the phone); of every project
-  shown, in the **⋯** at the top of the list (on the phone, at the end of the projects menu). It does what
-  Dismiss does to each ping. Permissions and secrets stay, and the notice says how many. **Undo** brings
+  - On the phone, something new that comes in meanwhile joins at the top of its group right away, marked
+    **New**, and Catch up comes back to it before it ends.
+- **Clear many at once**: **Clear all** beside **N finished** marks them seen, **Dismiss all** beside
+  **Suggestions** clears those, and agents don't send them again. The **⋯** of a project (hold the project on the phone), or the **⋯** at the
+  top for every project shown, has **Mark all pings as read**, **Dismiss all pings**, **Approve all in Review**,
+  **Clear all finished** and **Remove all answers not sent**. Each has **Undo** for five seconds, except marking
+  pings as read, which only makes them dimmer.
+- **Dismiss all pings** does what Dismiss does to each ping. Permissions and secrets stay, and the notice says how many. **Undo** brings
   them all back for five seconds, and nothing is dismissed before that: if you close Ghostex meanwhile,
   the pings are all still there.
 - **Mute a project**: its **⋯** (or a right-click; hold it on the phone) and **Mute project**. It leaves
