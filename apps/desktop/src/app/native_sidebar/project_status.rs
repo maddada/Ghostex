@@ -8,8 +8,6 @@ use gpui::{AnyElement, IntoElement, ParentElement, Styled, div, px};
 use gpui_component::h_flex;
 use serde_json::Value;
 
-/// The project header's "+N" (added lines) and "-N" (removed lines) colours, which the sidebar's
-/// link badge and the chat's Links pill take too (link_chips.rs `session_link_badge_color`).
 /// The opacity the project header draws its diff numbers at (the 2026-09-22 decision below).
 pub(crate) const PROJECT_DIFF_OPACITY: f32 = 0.7;
 

@@ -5,6 +5,8 @@ use gpui_component::h_flex;
 
 use crate::app::helpers::chrome_color;
 
+/// The project header's "+N" (added lines) and "-N" (removed lines) colours, which the sidebar's
+/// link badge and the chat's Links pill take too (link_chips.rs `session_link_badge_color`).
 pub(crate) fn project_diff_additions_color() -> gpui::Rgba {
     chrome_color(0x9cc894, 0x2a7a3a)
 }

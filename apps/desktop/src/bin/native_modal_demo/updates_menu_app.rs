@@ -999,15 +999,15 @@ pub(crate) mod gx_store {
     }
 }
 
-/// The sidebar items Settings reads (app/native_sidebar): the Ask Ghostex AI flower icon
-/// (Settings > Extensions) and the 4pt corner dot an account with an issue wears (Settings >
-/// Accounts). The demo already compiles the chief row's and the project icons' own files, so those
-/// are the app's.
 /// The ⋯ menu's Commit numbers, as the app draws them.
 #[allow(dead_code)]
 #[path = "../../app/native_sidebar/commit_lines.rs"]
 pub(crate) mod commit_lines;
 
+/// The sidebar items Settings reads (app/native_sidebar): the Ask Ghostex AI flower icon
+/// (Settings > Extensions) and the 4pt corner dot an account with an issue wears (Settings >
+/// Accounts). The demo already compiles the chief row's and the project icons' own files, so those
+/// are the app's.
 pub(crate) mod native_sidebar {
     pub(crate) use super::commit_lines;
     pub(crate) use crate::{chief_row_view, project_tile};
