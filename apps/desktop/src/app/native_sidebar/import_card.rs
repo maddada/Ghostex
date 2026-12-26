@@ -43,6 +43,7 @@ struct CardState {
     done: Option<bool>,
 }
 
+/// Shared by every window, so whatever changes it redraws them all (`refresh_windows`).
 static STATE: Mutex<Option<CardState>> = Mutex::new(None);
 
 #[cfg(not(ghostex_web))]
@@ -208,7 +209,7 @@ impl GhostexGpuiApp {
                 changed
             });
             if changed {
-                let _ = this.update(cx, |_, cx| cx.notify());
+                let _ = this.update(cx, |_, cx| cx.refresh_windows());
             }
         })
         .detach();
@@ -322,7 +323,7 @@ impl GhostexGpuiApp {
                         .on_click(cx.listener(|_, _, _, cx| {
                             cx.stop_propagation();
                             mark_done();
-                            cx.notify();
+                            cx.refresh_windows();
                         })),
                     ),
             )

@@ -87,6 +87,7 @@ struct CardState {
     away_pending: bool,
 }
 
+/// Shared by every window, so whatever changes it redraws them all (`refresh_windows`).
 static STATE: Mutex<Option<CardState>> = Mutex::new(None);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -325,7 +326,7 @@ impl GhostexGpuiApp {
                 changed
             });
             if changed {
-                let _ = this.update(cx, |_, cx| cx.notify());
+                let _ = this.update(cx, |_, cx| cx.refresh_windows());
             }
         })
         .detach();
@@ -445,7 +446,7 @@ impl GhostexGpuiApp {
                                     app.open_connect_phone(cx);
                                 }
                             }
-                            cx.notify();
+                            cx.refresh_windows();
                         })),
                     )
                     .child(
@@ -462,7 +463,7 @@ impl GhostexGpuiApp {
                                 PhoneCard::Update { os, version } => dismiss_update(os, version),
                                 _ => finish_away(),
                             }
-                            cx.notify();
+                            cx.refresh_windows();
                         })),
                     ),
             )
@@ -504,7 +505,7 @@ impl GhostexGpuiApp {
                 .on_click(cx.listener(|_, _, _, cx| {
                     cx.stop_propagation();
                     change_answers(|answers| answers.connect_hidden = true);
-                    cx.notify();
+                    cx.refresh_windows();
                 }))
                 .child(titlebar_svg_icon(
                     "titlebar/x.svg",
