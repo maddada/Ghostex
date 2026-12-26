@@ -38,10 +38,6 @@ use crate::zmx::{dispatch_zmx_lifecycle_endpoint, ZmxServerContext};
 
 pub(crate) const DRAFT_STATUS_KEY: &str = "draftStatus";
 pub(crate) const DRAFT_STATUS_DRAFT: &str = "draft";
-/// The first words of the message that starts a draft, as its row shows them. Read only while the
-/// session's own title is still the placeholder (`first_prompt_display_title`).
-const FIRST_PROMPT_TITLE_KEY: &str = "firstPromptTitle";
-
 /// Sidebar rows are one line; anything past this is noise the tooltip already
 /// carries. Measured in CHARACTERS, not bytes, so a prompt written in any
 /// script clamps to the same visual length.
@@ -259,17 +255,19 @@ The sidebar row's title while a draft waits: the first non-blank line of the
 text the user has typed, so a draft reads as what it is about instead of as
 "Claude Session". Projection-level only — the durable `title` stays the agent
 default, and a promoted draft keeps these words until its made title arrives
-(`first_prompt_display_title`).
+(`first_prompt_display_title` in provisional_title.rs).
 */
 pub(crate) fn draft_display_title(content: &str) -> Option<String> {
+    let content = clip(content);
     // A Boost pill is how the message is answered, not what it is about (server/src/boosts.rs).
     let content = ghostex_gx_chat_core::extras::boosts::without_boost_links(content);
     // A quote pill is what the message answers; its link would show as raw text.
     let content = ghostex_gx_chat_core::composer::quote_pills::without_quote_pills(&content);
+    let content = without_secrets(&content);
     let line = content
         .lines()
         .map(str::trim)
-        .find(|line| !line.is_empty())?;
+        .find(|line| line.chars().any(char::is_alphanumeric) && !line.starts_with("-----"))?;
     let normalized = line.split_whitespace().collect::<Vec<_>>().join(" ");
     if normalized.is_empty() {
         return None;
@@ -285,61 +283,6 @@ pub(crate) fn draft_display_title(content: &str) -> Option<String> {
         .to_string();
     clamped.push('\u{2026}');
     Some(clamped)
-}
-
-/// Keeps the words of the message that starts a draft, for its row to go on showing once they have
-/// left the chat box (session_chat_queue.rs, session_chat_queue_runtime/send.rs). A short slash
-/// command (`/clear`) is not what a chat is about and never names one, as in the first-prompt
-/// title rules. Returns whether the row changed.
-pub(crate) fn note_first_message_words(
-    repository: &DomainRepository<'_>,
-    project_id: &str,
-    session_id: &str,
-    message: &str,
-) -> Result<bool, DomainStateError> {
-    let Some(session) = repository
-        .get_session(project_id, session_id)?
-        .filter(session_is_draft)
-    else {
-        return Ok(false);
-    };
-    let mut runtime_settings = object_field(&session, "runtimeSettings");
-    let words = Some(message)
-        .filter(|message| {
-            !crate::server::is_first_prompt_slash_command(Some(message), message.trim())
-        })
-        .map(crate::coordinators::strip_agent_message_header)
-        .and_then(draft_display_title);
-    if words == read_text_from_map(&runtime_settings, FIRST_PROMPT_TITLE_KEY) {
-        return Ok(false);
-    }
-    match words {
-        Some(words) => runtime_settings.insert(FIRST_PROMPT_TITLE_KEY.to_string(), json!(words)),
-        None => runtime_settings.remove(FIRST_PROMPT_TITLE_KEY),
-    };
-    let mut update = Map::new();
-    update.insert("projectId".to_string(), json!(project_id));
-    update.insert("sessionId".to_string(), json!(session_id));
-    update.insert(
-        "runtimeSettings".to_string(),
-        Value::Object(runtime_settings),
-    );
-    repository.update_session(&update)?;
-    Ok(true)
-}
-
-/// The words a sent draft goes on showing while its title is still the placeholder.
-///
-/// CDXC:SessionTitles 2026-12-25 DECISION:
-/// User: "Keep your words until the title comes. The name goes from your words straight to the made title." Before this the row fell back to "∗ Claude Session" for the minute the agent takes to name the chat. gxserver projects it, so the desktop, the browser, the phone and the CLI all show it; the durable `title` and `titleSource` stay the placeholder, so every rule that waits for the made title is unchanged.
-pub(crate) fn first_prompt_display_title(session: &Value) -> Option<String> {
-    if provisional_fork_title(session).is_some() {
-        return None;
-    }
-    read_text_from_map(
-        &object_field(session, "runtimeSettings"),
-        FIRST_PROMPT_TITLE_KEY,
-    )
 }
 
 /*
