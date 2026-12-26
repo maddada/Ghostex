@@ -592,7 +592,7 @@ impl ComponentStore {
         );
         fs::create_dir_all(&install_path)
             .map_err(|error| format!("Could not prepare atomic component install: {error}"))?;
-        unpack_tar_gz(&archive_path, &install_path)?;
+        unpack_component(&archive_path, &install_path)?;
         remove_macos_quarantine(&install_path)?;
         if component.name == CODE_SERVER_COMPONENT_NAME && platform.starts_with("windows-") {
             verify_installed_windows_code_server(

@@ -354,7 +354,10 @@ async function validateOnDemandResourceShape({ arch, onDemandManifest, resources
     typeof cef?.componentVersion !== 'string' ||
     !cef.componentVersion ||
     cef.downloadTag !== `cef-${cef.componentVersion}` ||
-    cefAsset?.assetName !== `cef-${cef.componentVersion}-darwin-arm64.tar.gz` ||
+    // Which of the two is the packing rule in tooling/release-gpui/component-archive-name.mjs.
+    ![`cef-${cef.componentVersion}-darwin-arm64.tar.gz`, `cef-${cef.componentVersion}-darwin-arm64.tar.xz`].includes(
+      cefAsset?.assetName
+    ) ||
     !/^[0-9a-f]{64}$/.test(cefAsset?.sha256 ?? '') ||
     !Number.isSafeInteger(cefAsset?.sizeBytes) ||
     cefAsset.sizeBytes <= 0

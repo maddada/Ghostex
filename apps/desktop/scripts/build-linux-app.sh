@@ -149,7 +149,8 @@ prepare_cef_component() {
 	asset_dir="${GHOSTEX_ON_DEMAND_COMPONENT_ASSET_DIR:-$component_root/assets}"
 	component_manifest="${GHOSTEX_ON_DEMAND_COMPONENTS_MANIFEST:-$component_root/components.json}"
 	stage_root="$(mktemp -d "$GPUI_DIR/build/cef-linux-component-XXXXXX")"
-	archive_path="$asset_dir/cef-$CEF_COMPONENT_VERSION-linux-$CEF_COMPONENT_ARCH.tar.gz"
+	archive_path="$asset_dir/$(node "$REPO_ROOT/tooling/release-gpui/component-archive-name.mjs" \
+		cef "$CEF_COMPONENT_VERSION" "linux-$CEF_COMPONENT_ARCH")"
 	mkdir -p "$asset_dir"
 	printf '{"components":{}}\n' >"$component_manifest"
 	cp -R "$CEF_PAYLOAD/." "$stage_root/"

@@ -16,7 +16,7 @@ manifest="$2"
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 version="$(node "$root/tooling/code-grammars/component-identity.mjs")"
 tag="code-grammars-$version"
-asset="code-grammars-$version-$platform.tar.gz"
+asset="code-grammars-$version-$platform.tar.xz"
 repo="$(node "$root/tooling/release-gpui/components-repo.mjs")"
 wait_seconds="${GHOSTEX_CODE_GRAMMARS_WAIT_SECONDS:-1800}"
 deadline=$((SECONDS + wait_seconds))
@@ -40,6 +40,7 @@ node "$root/tooling/release-gpui/publish-component.mjs" \
   --reuse-published \
   --metadata-only \
   --require-sha256-sidecars \
+  --extension tar.xz \
   --component code-grammars \
   --version "$version" \
   --platform "$platform" \

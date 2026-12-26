@@ -595,8 +595,8 @@ jobs:
         with:
           name: release-linux-cef-component-${{ env.LINUX_ARCH }}
           path: |
-            build/on-demand-components/assets/cef-*-linux-${{ env.LINUX_ARCH }}.tar.gz
-            build/on-demand-components/assets/tailcat-*-linux-${{ env.LINUX_ARCH }}.tar.gz
+            build/on-demand-components/assets/cef-*-linux-${{ env.LINUX_ARCH }}.tar.?z
+            build/on-demand-components/assets/tailcat-*-linux-${{ env.LINUX_ARCH }}.tar.?z
             build/on-demand-components/components.json
           if-no-files-found: error
           retention-days: 14

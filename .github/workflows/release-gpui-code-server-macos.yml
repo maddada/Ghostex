@@ -53,7 +53,7 @@ jobs:
     timeout-minutes: 90
     outputs:
       action: ${{ steps.probe.outputs.action }}
-      archive_name: ${{ steps.code_server_identity.outputs.archive_name }}
+      archive_name: ${{ steps.archive.outputs.archive_name }}
       artifact_name: ${{ steps.code_server_identity.outputs.artifact_name }}
       component_version: ${{ steps.code_server_identity.outputs.component_version }}
     env:
@@ -68,13 +68,20 @@ jobs:
       - name: Resolve immutable code-server component identity
         id: code_server_identity
         run: node tooling/release-gpui/code-server-component-identity.mjs --root .dependencies/code-server --platform darwin-arm64 --github-output >> "$GITHUB_OUTPUT"
+      - name: Name the archive
+        id: archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ARCHIVE="$(node tooling/release-gpui/component-archive-name.mjs code-server '${{ steps.code_server_identity.outputs.component_version }}' darwin-arm64)"
+          printf 'archive_name=%s\nextension=tar.%s\n' "$ARCHIVE" "${ARCHIVE##*.}" >> "$GITHUB_OUTPUT"
       - name: Probe the published component tag
         id: probe
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p "$OUTPUT_DIR"
-          ARCHIVE='${{ steps.code_server_identity.outputs.archive_name }}'
+          ARCHIVE='${{ steps.archive.outputs.archive_name }}'
           TAG='${{ steps.code_server_identity.outputs.download_tag }}'
           COMPONENTS_REPO="$(node tooling/release-gpui/components-repo.mjs)"
           # Same probe as release-gpui-code-server.yml: retry transient API
@@ -146,10 +153,11 @@ jobs:
             --component code-server \
             --version '${{ steps.code_server_identity.outputs.component_version }}' \
             --platform darwin-arm64 \
+            --extension '${{ steps.archive.outputs.extension }}' \
             --asset-dir "$OUTPUT_DIR" \
             --output build/on-demand-components/components.json
           node tooling/release-gpui/verify-code-server-archive.mjs \
-            --archive "$OUTPUT_DIR/${{ steps.code_server_identity.outputs.archive_name }}" \
+            --archive "$OUTPUT_DIR/${{ steps.archive.outputs.archive_name }}" \
             --version '${{ steps.code_server_identity.outputs.component_version }}' \
             --platform darwin-arm64
       - name: Restore the code-server build tree
@@ -197,7 +205,7 @@ jobs:
       - name: Verify the built component
         if: ${{ steps.probe.outputs.action == 'build' }}
         run: |
-          ARCHIVE="$OUTPUT_DIR/${{ steps.code_server_identity.outputs.archive_name }}"
+          ARCHIVE="$OUTPUT_DIR/${{ steps.archive.outputs.archive_name }}"
           [[ -f "$ARCHIVE" && -f "$ARCHIVE.sha256" ]]
           node tooling/release-gpui/verify-code-server-archive.mjs \
             --archive "$ARCHIVE" \
@@ -210,7 +218,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           COMPONENTS_GITHUB_TOKEN: ${{ secrets.COMPONENTS_GITHUB_TOKEN }}
         run: |
-          ARCHIVE="$OUTPUT_DIR/${{ steps.code_server_identity.outputs.archive_name }}"
+          ARCHIVE="$OUTPUT_DIR/${{ steps.archive.outputs.archive_name }}"
           [[ -f "$ARCHIVE" && -f "$ARCHIVE.sha256" ]]
           tooling/release-gpui/retry.sh 4 2 -- node tooling/release-gpui/publish-component.mjs \
             --require-sha256-sidecars \
@@ -223,7 +231,7 @@ jobs:
         if: ${{ steps.probe.outputs.action == 'build' && github.ref == 'refs/heads/main' }}
         uses: actions/attest-build-provenance@v4
         with:
-          subject-path: ${{ env.OUTPUT_DIR }}/${{ steps.code_server_identity.outputs.archive_name }}
+          subject-path: ${{ env.OUTPUT_DIR }}/${{ steps.archive.outputs.archive_name }}
       - name: Record job observability
         if: ${{ always() }}
         run: |

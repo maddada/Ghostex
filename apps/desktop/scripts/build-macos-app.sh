@@ -1380,7 +1380,8 @@ prepare_cef_component_asset() {
 	component_tag="cef-$component_version"
 	asset_dir="${GHOSTEX_ON_DEMAND_COMPONENT_ASSET_DIR:-$REPO_ROOT/build/on-demand-components/assets}"
 	component_manifest="${GHOSTEX_ON_DEMAND_COMPONENTS_MANIFEST:-$REPO_ROOT/build/on-demand-components/components.json}"
-	asset_path="$asset_dir/cef-$component_version-darwin-$GHOSTEX_MACOS_ARCH.tar.gz"
+	asset_path="$asset_dir/$(node "$REPO_ROOT/tooling/release-gpui/component-archive-name.mjs" \
+		cef "$component_version" "darwin-$GHOSTEX_MACOS_ARCH")"
 	stage_root="$(mktemp -d "$GPUI_DIR/build/cef-component-stage-XXXXXX")"
 	staged_framework="$stage_root/Chromium Embedded Framework.framework"
 	mkdir -p "$asset_dir"
@@ -1394,7 +1395,7 @@ prepare_cef_component_asset() {
 			--pattern "$(basename "$asset_path")" \
 			--dir "$asset_dir" \
 			--clobber
-		/usr/bin/tar -xzf "$asset_path" -C "$stage_root"
+		/usr/bin/tar -xf "$asset_path" -C "$stage_root"
 		codesign --verify --deep --strict --verbose=2 "$staged_framework"
 		echo "Reused published signed CEF component $component_tag."
 	else

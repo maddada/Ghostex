@@ -543,7 +543,8 @@ COMPONENT_ASSET_DIR="${GHOSTEX_ON_DEMAND_COMPONENT_ASSET_DIR:-$COMPONENT_ROOT/as
 COMPONENT_MANIFEST="${GHOSTEX_ON_DEMAND_COMPONENTS_MANIFEST:-$COMPONENT_ROOT/components.json}"
 if [[ "$ON_DEMAND_COMPONENTS" == "1" ]]; then
 	CEF_STAGE="$(mktemp -d "$GPUI_DIR/build/cef-windows-component-XXXXXX")"
-	CEF_ASSET="$COMPONENT_ASSET_DIR/cef-$CEF_COMPONENT_VERSION-windows-$RELEASE_ARCH.tar.gz"
+	CEF_ASSET="$COMPONENT_ASSET_DIR/$(node "$REPO_ROOT/tooling/release-gpui/component-archive-name.mjs" \
+		cef "$CEF_COMPONENT_VERSION" "windows-$RELEASE_ARCH")"
 	mkdir -p "$COMPONENT_ASSET_DIR"
 	mkdir -p "$(dirname "$COMPONENT_MANIFEST")"
 	printf '{"components":{}}\n' >"$COMPONENT_MANIFEST"
@@ -564,6 +565,7 @@ if [[ "$ON_DEMAND_COMPONENTS" == "1" ]]; then
 	node "$REPO_ROOT/tooling/release-gpui/publish-component.mjs" \
 		--metadata-only \
 		--require-published-match \
+		--extension "tar.${CEF_ASSET##*.}" \
 		--component cef \
 		--version "$CEF_COMPONENT_VERSION" \
 		--platform "windows-$RELEASE_ARCH" \

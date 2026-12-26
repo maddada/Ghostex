@@ -319,7 +319,9 @@ $ComponentAssetDir = Join-Path $ComponentRoot "assets"
 $ComponentManifest = Join-Path $ComponentRoot "components.json"
 if ($OnDemandComponents) {
     $CefComponentStage = Join-Path $ComponentRoot "cef-windows-$ReleaseArch-stage"
-    $CefComponentAsset = Join-Path $ComponentAssetDir "cef-$CefComponentVersion-windows-$ReleaseArch.tar.gz"
+    $CefComponentName = & node (Join-Path $RepoRoot "tooling/release-gpui/component-archive-name.mjs") cef $CefComponentVersion "windows-$ReleaseArch"
+    if ($LASTEXITCODE -ne 0 -or -not $CefComponentName) { throw "Could not name the Windows CEF component archive" }
+    $CefComponentAsset = Join-Path $ComponentAssetDir $CefComponentName
     New-Item -ItemType Directory -Force -Path $ComponentAssetDir | Out-Null
     # CDXC:Build 2026-10-18 WHY: Windows PowerShell 5.1 (what local `cargo xtask start` runs) writes UTF8 with a BOM, which the Node component sealer rejects.
     [IO.File]::WriteAllText($ComponentManifest, '{"components":{}}' + "`n", [Text.UTF8Encoding]::new($false))
@@ -338,6 +340,7 @@ if ($OnDemandComponents) {
     & node (Join-Path $RepoRoot "tooling/release-gpui/publish-component.mjs") `
         --metadata-only `
         --require-published-match `
+        --extension "tar$([IO.Path]::GetExtension($CefComponentAsset))" `
         --component cef `
         --version $CefComponentVersion `
         --platform "windows-$ReleaseArch" `

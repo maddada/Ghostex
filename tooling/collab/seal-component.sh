@@ -15,7 +15,7 @@ manifest="$2"
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 version="$(node "$root/tooling/collab/component-identity.mjs")"
 tag="collab-$version"
-asset="collab-$version-$platform.tar.gz"
+asset="collab-$version-$platform.tar.xz"
 repo="$(node "$root/tooling/release-gpui/components-repo.mjs")"
 wait_seconds="${GHOSTEX_COLLAB_WAIT_SECONDS:-1800}"
 deadline=$((SECONDS + wait_seconds))
@@ -39,6 +39,7 @@ node "$root/tooling/release-gpui/publish-component.mjs" \
   --reuse-published \
   --metadata-only \
   --require-sha256-sidecars \
+  --extension tar.xz \
   --component collab \
   --version "$version" \
   --platform "$platform" \
