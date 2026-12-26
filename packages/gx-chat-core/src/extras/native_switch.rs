@@ -68,18 +68,14 @@ pub fn strip_switch_to_terminal(state: &ChatState, card: &mut serde_json::Value)
 
 /// Canonical family and user-facing display name for Native-capable agents.
 pub fn canonical_native_agent(raw: &str) -> Option<(&'static str, &'static str)> {
-    match raw.trim().to_ascii_lowercase().as_str() {
-        "antigravity" | "antigravity-cli" | "agy" => Some(("antigravity", "Antigravity")),
-        "claude" | "claude-code" => Some(("claude", "Claude Code")),
-        "codex" | "codex-cli" => Some(("codex", "Codex")),
-        "opencode" | "opencode-cli" => Some(("opencode", "OpenCode")),
-        "neon-hub" => Some(("opencode", "Neon Hub")),
-        "cursor" | "cursor-cli" | "cursor-agent" => Some(("cursor", "Cursor CLI")),
-        "omp" | "omp-cli" | "oh-my-pi" => Some(("omp", "OMP")),
-        "pi" | "pi-cli" => Some(("pi", "Pi")),
-        "muse" | "muse-code" => Some(("muse", "Muse Code")),
-        _ => None,
+    let agent = ghostex_settings_catalog::native_agent(raw)?;
+    if ghostex_gx_protocol::agent_presets::is_neon_hub(raw) {
+        return Some((
+            agent.family,
+            ghostex_gx_protocol::agent_presets::NEON_HUB_NAME,
+        ));
     }
+    Some((agent.family, agent.name))
 }
 
 /// Computes the "Switch to Native" offer for this chat, or `None` when switching does not apply or
