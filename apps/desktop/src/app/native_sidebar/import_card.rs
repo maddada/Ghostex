@@ -188,17 +188,25 @@ impl GhostexGpuiApp {
         cx.spawn(async move |this, cx| {
             let result =
                 crate::app::gx_store::gx_rpc(None, "/api/scanImportableChats", params).await;
-            with_state(|state| {
+            // The same count as before redraws nothing.
+            let changed = with_state(|state| {
                 state.asking = false;
                 match result {
                     Ok(scan) => {
+                        let changed = state.scan.as_ref() != Some(&scan);
                         state.scan = Some(scan);
                         state.scanned_at = Some(std::time::Instant::now());
+                        changed
                     }
-                    Err(_) => state.failed_at = Some(std::time::Instant::now()),
+                    Err(_) => {
+                        state.failed_at = Some(std::time::Instant::now());
+                        false
+                    }
                 }
             });
-            let _ = this.update(cx, |_, cx| cx.notify());
+            if changed {
+                let _ = this.update(cx, |_, cx| cx.notify());
+            }
         })
         .detach();
     }

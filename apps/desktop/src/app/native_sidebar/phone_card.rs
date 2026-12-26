@@ -297,13 +297,17 @@ impl GhostexGpuiApp {
             let result =
                 crate::app::gx_store::gx_rpc(None, "/api/pairedDevices", serde_json::json!({}))
                     .await;
-            with_state(|state| {
+            // The same answer as before redraws nothing.
+            let changed = with_state(|state| {
                 state.asking = false;
-                if let Ok(paired) = result {
-                    state.paired = Some(paired);
-                }
+                let Ok(paired) = result else { return false };
+                let changed = state.paired.as_ref() != Some(&paired);
+                state.paired = Some(paired);
+                changed
             });
-            let _ = this.update(cx, |_, cx| cx.notify());
+            if changed {
+                let _ = this.update(cx, |_, cx| cx.notify());
+            }
         })
         .detach();
     }
