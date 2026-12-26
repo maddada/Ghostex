@@ -162,13 +162,29 @@ mod windows {
             &mut output,
         )
         .map_err(|error| format!("Copying the launcher: {error}"))?;
-        let threads = std::thread::available_parallelism().map_or(1, |count| count.get() as u32);
-        let stream = liblzma::stream::MtStreamBuilder::new()
-            .preset(9 | liblzma::stream::PRESET_EXTREME)
-            .threads(threads)
-            .check(liblzma::stream::Check::Crc64)
-            .encoder()
-            .map_err(|error| format!("Starting the LZMA encoder: {error}"))?;
+        // CDXC:Release 2026-12-26 WHY:
+        // MtStreamBuilder split the stored Setup.exe into three independent XZ blocks with a
+        // 64 MiB dictionary and no branch/call/jump (BCJ) filter, so LZMA2 could not match shared
+        // Rust code across ghostex-gpui-runtime.exe (262 MB x64 / 219 MB arm64) and gxserver.exe
+        // (206 MB x64 / 166 MB arm64). A single solid stream with the architecture's BCJ filter
+        // and a 384 MiB dictionary spans both binaries in Velopack's original entry order
+        // (measured on v14.2.0: -13.20 MB x64, 112.81 -> 99.61 MB; -13.50 MB arm64, 98.30 ->
+        // 84.79 MB). Packing needs ~4.0 GiB RAM on the 16 GiB CI runners; unpacking needs
+        // ~386 MiB RAM (~7.7s x64, ~4.5s arm64), and ghostex-windows-installer.exe links the same
+        // liblzma 0.4 crate (XZ 5.6+, XzDecoder::new uses u64::MAX memlimit).
+        let mut filters = liblzma::stream::Filters::new();
+        #[cfg(target_arch = "x86_64")]
+        filters.x86();
+        #[cfg(target_arch = "aarch64")]
+        filters.arm64();
+        let mut lzma2 =
+            liblzma::stream::LzmaOptions::new_preset(9 | liblzma::stream::PRESET_EXTREME)
+                .map_err(|error| format!("Configuring the LZMA2 options: {error}"))?;
+        lzma2.dict_size(384 << 20);
+        filters.lzma2(&lzma2);
+        let stream =
+            liblzma::stream::Stream::new_stream_encoder(&filters, liblzma::stream::Check::Crc64)
+                .map_err(|error| format!("Starting the LZMA encoder: {error}"))?;
         let mut encoder = liblzma::write::XzEncoder::new_stream(&mut output, stream);
         let mut setup_hash = Sha256::new();
         let mut source =
