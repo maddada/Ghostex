@@ -13,8 +13,8 @@
 //! A dialog over a white web page turned mid-grey, because a third of what is behind it shows through. Behind a dark card nothing shows brighter than `MOST_LIGHT_ON_DARK`, and behind a light one nothing darker than `LEAST_LIGHT_ON_LIGHT`; everything else shows as it is, so over the app itself the card looks as the user picked it. macOS does it to the system's live blur (native/macos/GpuiCardGlass.m), the others to the picture (`hold_back`).
 
 use gpui::{
-    AnyElement, Bounds, Corners, Hsla, IntoElement as _, Pixels, RenderImage, Styled as _, point,
-    px,
+    AnyElement, Bounds, Corners, Hsla, IntoElement as _, ParentElement as _, Pixels, RenderImage,
+    Styled as _, point, px,
 };
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -44,8 +44,10 @@ const SATURATION: f32 = 1.8;
 /// How long the picture takes to come up in the card once it is ready.
 const REVEAL: Duration = Duration::from_millis(120);
 
-/// A card stops waiting for a picture that has not come by then.
-const GIVE_UP: Duration = Duration::from_secs(2);
+/// A card stops waiting for a picture that has not come by then. Long, because a very busy computer
+/// can take seconds to show the card's window at all, and the card is complete on its solid colour
+/// meanwhile.
+const GIVE_UP: Duration = Duration::from_secs(10);
 
 /// One blurred picture of the app's window, taken as a card opens. Held in memory only, as long as
 /// the card is open.
@@ -280,7 +282,8 @@ pub(crate) fn card_glass(
         return CardGlass {
             fill: color,
             radius,
-            backdrop: super::art_window_glass_backdrop(Corners::all(radius), light),
+            backdrop: super::art_window_glass_backdrop(Corners::all(radius), light)
+                .map(|art| under_more_color(art, color, radius)),
         };
     };
     CardGlass {
@@ -288,6 +291,23 @@ pub(crate) fn card_glass(
         radius,
         backdrop: Some(frozen_backdrop(frozen, tint, Corners::all(radius), place)),
     }
+}
+
+/// The theme's frosted artwork under more of the card's own colour: alone it is a window's
+/// background, too lively and in light mode too dark for the small text of a card.
+fn under_more_color(art: AnyElement, color: Hsla, radius: Pixels) -> AnyElement {
+    gpui::div()
+        .absolute()
+        .inset_0()
+        .child(art)
+        .child(
+            gpui::div()
+                .absolute()
+                .inset_0()
+                .rounded(radius)
+                .bg(color.opacity(0.5)),
+        )
+        .into_any_element()
 }
 
 /// The picture, lined up with the app behind the card, under `tint`. It is placed again in every

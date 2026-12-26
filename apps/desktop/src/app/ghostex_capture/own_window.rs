@@ -148,8 +148,7 @@ fn pixels(
     let small = |window: &PicturedWindow| {
         let side = |points: Pixels| (f32::from(points) / POINTS_PER_PIXEL).round().max(1.0) as u32;
         let size = window.frame.size;
-        window_pixels(window.native)
-            .map(|full| image::imageops::thumbnail(&full, side(size.width), side(size.height)))
+        window_pixels(window.native).map(|full| shrink(&full, side(size.width), side(size.height)))
     };
     let mut image = small(&window)?;
     for pixel in image.pixels_mut() {
@@ -164,6 +163,41 @@ fn pixels(
         lay_over(&mut image, &top, place(at.x), place(at.y));
     }
     Some(image)
+}
+
+/// CDXC:AppModal 2026-12-26 WHY:
+/// Each small pixel is the average of `SAMPLES` x `SAMPLES` spread over the ones it stands for. `image::imageops::thumbnail` reads all of them, which took over two seconds for a full window in a local start (the app's own crate, generic code included, is not optimized there), so its cards never got their picture. The blur that follows is far wider than what is skipped.
+fn shrink(full: &image::RgbaImage, width: u32, height: u32) -> image::RgbaImage {
+    const SAMPLES: usize = 3;
+    let (from_width, from_height) = (full.width() as usize, full.height() as usize);
+    let (width, height) = (width as usize, height as usize);
+    let source: &[u8] = full.as_raw();
+    let at = |index: usize, small: usize, full: usize| {
+        ((2 * index + 1) * full / (2 * small * SAMPLES)).min(full - 1)
+    };
+    let columns: Vec<usize> = (0..width * SAMPLES)
+        .map(|column| at(column, width, from_width) * 4)
+        .collect();
+    let mut small = Vec::with_capacity(width * height * 4);
+    for row in 0..height {
+        let rows: [usize; SAMPLES] = std::array::from_fn(|sample| {
+            at(row * SAMPLES + sample, height, from_height) * from_width * 4
+        });
+        for columns in columns.chunks_exact(SAMPLES) {
+            let mut sum = [0usize; 4];
+            for row in rows {
+                for column in columns {
+                    let pixel = &source[row + column..row + column + 4];
+                    sum[0] += pixel[0] as usize;
+                    sum[1] += pixel[1] as usize;
+                    sum[2] += pixel[2] as usize;
+                    sum[3] += pixel[3] as usize;
+                }
+            }
+            small.extend(sum.map(|sum| (sum / (SAMPLES * SAMPLES)) as u8));
+        }
+    }
+    image::RgbaImage::from_raw(width as u32, height as u32, small).unwrap_or_default()
 }
 
 /// `top`, whose colours are premultiplied, on the opaque `under`. A channel above the alpha means the
