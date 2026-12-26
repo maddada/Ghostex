@@ -1395,7 +1395,12 @@ pub(super) fn exited_agent_healer(
                     Some(reason),
                 );
                 return crate::session_chat_send_wake::queue_failed_send(
-                    &state, &target, &text, &reason,
+                    &state,
+                    &target,
+                    &text,
+                    &image_paths,
+                    None,
+                    &reason,
                 )
                 .is_ok();
             }

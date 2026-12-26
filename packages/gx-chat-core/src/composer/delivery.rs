@@ -411,8 +411,28 @@ fn take_unsent(state: &mut ChatState, prompt_id: &str) -> Option<UnsentSend> {
         .composer
         .unsent
         .iter()
-        .position(|unsent| unsent.echo.id == id)?;
-    let unsent = state.composer.unsent.remove(at);
+        .position(|unsent| unsent.echo.id == id);
+    let unsent = match at {
+        Some(at) => state.composer.unsent.remove(at),
+        None => {
+            // One the agent took and never recorded (`session/unrecorded.rs`). gxserver delivered
+            // its id, and answers it as sent, so a Retry goes under a new one.
+            let at =
+                state.pending.sends.iter().position(|send| {
+                    send.id == id && crate::session::unrecorded::is_marked(send)
+                })?;
+            let echo = state.pending.sends.remove(at);
+            UnsentSend {
+                typed: echo.text.clone(),
+                text: echo.text.clone(),
+                mode: SubmissionMode::Send,
+                image_paths: echo.image_paths.clone(),
+                send_request_id: None,
+                interrupt: false,
+                echo,
+            }
+        }
+    };
     state.messages.new_composition_identity();
     state.core.request_publish();
     Some(unsent)

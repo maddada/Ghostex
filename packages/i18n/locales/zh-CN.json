@@ -8623,7 +8623,7 @@
  "Whole": "完整",
  "Whole conversation": "整个对话",
  "Whole team": "整个团队",
- "Whole: the agent says a question and every option in plain words, summarizing code, paths, commands and links inside them. Summarize: the gist in a few words. Omit: it only says that a question waits; you answer by the option's number or in the app. The provider still gets the question's text. Long questions and options can be shortened. What a session waits on, as the agent lists it, can carry a question's words in full.": "完整：智能体用平白的语言说出一个问题和每个选项，并概述其中的代码、路径、命令和链接。摘要：用几个词概括要点。省略：只说有问题在等待；你按选项编号或在应用中回答。提供商仍会获得问题的文本。较长的问题和选项可能会被缩短。智能体列出的会话所等待的内容，可以完整带有问题的原文。",
+ "Whole: the agent says a question and every option in plain words, summarizing code, paths, commands and links inside them. Summarize: the gist in a few words. Omit: it only says that a question waits; you answer by the option's number or in the app. The provider still gets the question's text. What cards and Needs you to-dos ask is not sent then. Long questions and options can be shortened. What a session waits on, as the agent lists it, can carry a question's words in full.": "完整：智能体用平白的语言说出一个问题和每个选项，并概述其中的代码、路径、命令和链接。摘要：用几个词概括要点。省略：只说有问题在等待；你按选项编号或在应用中回答。提供商仍会获得问题的文本。此时不会发送卡片和“待你处理”待办所问的内容。较长的问题和选项可能会被缩短。智能体列出的会话所等待的内容，可以完整带有问题的原文。",
  "Width restored when double-clicking the sidebar resize handle.": "双击侧边栏调整手柄时恢复的宽度。",
  "Window": "窗口",
  "Window & Layout": "窗口与布局",
@@ -9243,6 +9243,10 @@
  "Save time": "节省时间",
  "Risk": "风险",
  "Save usage": "节省用量",
+ "Queue it": "加入队列",
+ "Take back": "撤回",
+ "Queued": "已排队",
+ "They go out as one message about a minute after the last one, once the agent isn't busy.": "在最后一条加入约一分钟后，等智能体空闲时合并为一条消息发送。",
  "Do it": "执行",
  "It also lets in {names}.": "它也会允许 {names} 使用。",
  "Phones that use all your computers can use the new ones, too.": "使用你所有电脑的手机也可以使用新电脑。",
@@ -9271,5 +9275,8 @@
  "Phones and your other computers reach this one only through Tailscale's public relays, not Ghostex's. It counts for this computer only, so pick it on each one. Phones paired earlier keep working.": "手机和你的其他电脑只通过 Tailscale 的公共中继连接这台电脑，不经过 Ghostex 的中继。此项只对这台电脑有效，请在每台电脑上分别选择。之前配对的手机仍可继续使用。",
  "How phones and your other computers reach this one: through Ghostex's relay first and Tailscale's public relays when it doesn't answer, public relays only, or a relay you run.": "手机和你的其他电脑连接这台电脑的方式：先用 Ghostex 的中继，没有响应时用 Tailscale 的公共中继；仅公共中继；或你自己运行的中继。",
  "{relay} isn't answering, so Tailscale's public relays are used for now.": "{relay} 没有响应，因此暂时使用 Tailscale 的公共中继。",
- "Phones and your other computers reach this one through {relay} first, then Tailscale's public relays. Phones paired earlier keep working.": "手机和你的其他电脑先通过 {relay}，再通过 Tailscale 的公共中继连接这台电脑。之前配对的手机仍可继续使用。"
+ "Phones and your other computers reach this one through {relay} first, then Tailscale's public relays. Phones paired earlier keep working.": "手机和你的其他电脑先通过 {relay}，再通过 Tailscale 的公共中继连接这台电脑。之前配对的手机仍可继续使用。",
+ "Queue all": "全部加入队列",
+ "Dismiss all": "全部忽略",
+ "Why not? The next agent that finds this reads it…": "为什么不做？下一个发现它的智能体会读到…"
 }

@@ -1164,6 +1164,8 @@ async fn send_session_chat_message_to_agent(
     } else {
         (Vec::new(), expanded)
     };
+    let without_notes = expanded.clone();
+    let send_began_ms = chrono::Utc::now().timestamp_millis();
     // Ghostex's notes and the held `--with-next` messages for Claude Code, in the block every chat
     // leaves out of the user's row (`takes_held_notes_inside`; CDXC:SessionChat 2026-11-20 in
     // with_next.rs, CDXC:Coordinators 2026-11-20 at `send_ghostex_notes`).
@@ -1519,7 +1521,26 @@ async fn send_session_chat_message_to_agent(
         )
         .await
         {
-            Ok(_) => {
+            Ok(answer) => {
+                if !matches!(
+                    source,
+                    SessionChatMessageSource::GhostexNote
+                        | SessionChatMessageSource::AutomaticRecovery
+                        | SessionChatMessageSource::AccountSwitch(_)
+                ) {
+                    crate::session_chat_native_watch::accepted(
+                        state,
+                        &target,
+                        terminal_agent.as_deref(),
+                        drafted_text,
+                        &without_notes,
+                        text,
+                        image_paths,
+                        send_began_ms,
+                        interrupt,
+                        &answer,
+                    );
+                }
                 if source != SessionChatMessageSource::GhostexNote {
                     crate::session_chat_send::remember_claude_sent_pictures(
                         &target.project_id,

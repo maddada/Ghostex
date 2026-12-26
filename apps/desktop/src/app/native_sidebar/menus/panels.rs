@@ -172,6 +172,8 @@ impl GhostexGpuiApp {
             let marks = rows
                 .iter()
                 .any(|item| row_has_arrow(item) || item["checked"] == true);
+            // The same for a pin that shows under the pointer: a row without one keeps its place.
+            let pins = rows.iter().any(super::menu_state::row_has_hover_pin);
             for (item_index, item) in rows.iter().enumerate() {
                 if item["separator"] == true {
                     content = content.child(
@@ -358,7 +360,14 @@ impl GhostexGpuiApp {
                 );
                 // A row without a key gives the arrow's column to its label.
                 let has_key = row_key.is_some();
+                let lines = item["lines"].as_array().map(|lines| {
+                    let count = |at: usize| lines.get(at).and_then(Value::as_u64).unwrap_or(0);
+                    (count(0), count(1))
+                });
                 let accessible_label = (!heading).then(|| {
+                    if let Some((added, removed)) = lines {
+                        return format!("{label} +{added} \u{2212}{removed}");
+                    }
                     match item["suffix"].as_str().or(item["keyLabel"].as_str()) {
                         Some(suffix) => format!("{label} {}", menu_text(suffix)),
                         None => label.clone(),
@@ -559,7 +568,22 @@ impl GhostexGpuiApp {
                                     },
                                 ),
                         )
+                        // Commit's lines added and removed.
+                        .children(lines.and_then(|(added, removed)| {
+                            use crate::app::native_sidebar::project_status::{
+                                commit_lines, compact_count,
+                            };
+                            commit_lines(added, removed, 12.0 * scale, compact_count)
+                        }))
                         .children(row_key.map(|key| menu_key_cell(key, foreground, scale)))
+                        .when(pins && has_key && item.get("secondary").is_none(), |row| {
+                            row.child(
+                                div()
+                                    .flex_shrink_0()
+                                    .w(px(22.0 * scale))
+                                    .mr(px(-4.0 * scale)),
+                            )
+                        })
                         // A row's (i) (Remove Active projects' way back): its note as a
                         // tooltip on the icon alone, never a second line under the label.
                         .when_some(

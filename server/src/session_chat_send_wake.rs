@@ -1004,11 +1004,14 @@ pub(crate) fn queue_failed_composer_send(
 }
 
 /// The same failed row for a message that has no send call left to answer: it was typed into an
-/// agent that then died and could not be restarted.
+/// agent that then died and could not be restarted, or a Native agent never recorded it.
+/// `sent_at_ms` is when it was sent, which Retry's transcript check starts from.
 pub(crate) fn queue_failed_send(
     state: &AppState,
     target: &SessionChatSendTarget,
     text: &str,
+    image_paths: &[String],
+    sent_at_ms: Option<i64>,
     reason: &str,
 ) -> Result<(), DomainStateError> {
     let mut params = Map::new();
@@ -1016,6 +1019,9 @@ pub(crate) fn queue_failed_send(
     params.insert("sessionId".to_string(), json!(target.session_id));
     params.insert("text".to_string(), json!(text));
     params.insert("startupSend".to_string(), json!(true));
+    if !image_paths.is_empty() {
+        params.insert("imagePaths".to_string(), json!(image_paths));
+    }
     let queued = crate::session_chat_queue::handle_session_chat_queue_endpoint(
         &state.paths,
         state.metadata.server_id.as_str(),
@@ -1027,6 +1033,13 @@ pub(crate) fn queue_failed_send(
         .pointer("/prompt/id")
         .and_then(Value::as_str)
         .unwrap_or_default();
+    if let Some(sent_at_ms) = sent_at_ms {
+        crate::session_chat_queue::date_session_chat_queued_prompt(
+            &state.paths,
+            prompt_id,
+            sent_at_ms,
+        )?;
+    }
     crate::session_chat_queue::fail_session_chat_queued_prompt(
         &state.paths,
         &target.project_id,

@@ -7,7 +7,6 @@ use gpui::IntoElement;
 use gpui::ParentElement as _;
 use gpui::Styled as _;
 use gpui::div;
-use gpui::prelude::FluentBuilder as _;
 use gpui::px;
 use gpui_component::h_flex;
 
@@ -91,12 +90,9 @@ impl WorkareaHeaderGitSummary {
     /// commits to push or pull show as one arrow without a count (↑ push, ↓ pull, ↕ both) before
     /// "+N -N"; with no lines changed the arrows keep their counts ("↑3 ↓12"). The commit icon is
     /// left out whenever an arrow shows (`shows_arrows`). The tooltip keeps every number in full.
-    /// Line numbers use the sidebar project header's own colours and opacity (`project_status.rs`).
+    /// The line numbers are `commit_lines` (`project_status.rs`).
     pub(crate) fn render(self) -> Option<AnyElement> {
-        use crate::app::native_sidebar::project_status::{
-            PROJECT_DIFF_OPACITY, compact_count, project_diff_additions_color,
-            project_diff_deletions_color,
-        };
+        use crate::app::native_sidebar::project_status::{commit_lines, compact_count};
         if self.is_empty() {
             return None;
         }
@@ -120,24 +116,12 @@ impl WorkareaHeaderGitSummary {
                 .items_center()
                 .gap(px(8.0))
                 .children(arrows.into_iter().map(|arrow| div().child(arrow)))
-                .when(self.has_diff(), |this| {
-                    this.child(
-                        h_flex()
-                            .items_center()
-                            .gap(px(8.0))
-                            .opacity(PROJECT_DIFF_OPACITY)
-                            .child(
-                                div()
-                                    .text_color(project_diff_additions_color())
-                                    .child(format!("+{}", compact_count(self.additions))),
-                            )
-                            .child(
-                                div()
-                                    .text_color(project_diff_deletions_color())
-                                    .child(format!("-{}", compact_count(self.deletions))),
-                            ),
-                    )
-                })
+                .children(commit_lines(
+                    self.additions,
+                    self.deletions,
+                    12.5,
+                    compact_count,
+                ))
                 .into_any_element(),
         )
     }

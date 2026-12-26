@@ -58,6 +58,11 @@ fn menu_action(action: &str, label: &str, row: &Value) -> Option<Value> {
             dismiss_tooltip(label, row, &row[action]),
             row[action].clone(),
         ),
+        "dismissWhy" => (
+            "titlebar/x.svg",
+            "Dismiss this and write why. The next agent that comes across the same thing reads it.",
+            write(&row["dismissWhy"]),
+        ),
         "copyCommand" => (
             "titlebar/copy.svg",
             "Copy the command this to-do asks you to run, ready to paste in a terminal.",
