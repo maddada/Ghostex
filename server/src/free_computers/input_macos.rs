@@ -159,36 +159,90 @@ fn session_value(key: &CStr) -> Option<bool> {
 /// A call (the microphone or a camera is on), or a film or game: sound plays while a window fills
 /// the screen or a player keeps the screen on.
 fn busy() -> bool {
-    audio_running(b"dIn ") == Some(true)
+    (audio_running(b"dIn ") == Some(true) && !only_ghostex_listens())
         || camera_running()
         || (audio_running(b"dOut") == Some(true) && (screen_filled() || player_keeps_screen_on()))
 }
 
-fn audio_running(default_device: &[u8; 4]) -> Option<bool> {
-    /// `kAudioObjectSystemObject`.
-    const SYSTEM: u32 = 1;
-    let read = |object: u32, selector: u32| -> Option<u32> {
-        let address = PropertyAddress {
-            selector,
-            scope: GLOBAL,
-            element: 0,
-        };
-        let mut value = 0u32;
-        let mut size = 4u32;
-        let status = unsafe {
-            AudioObjectGetPropertyData(
-                object,
-                &address,
-                0,
-                std::ptr::null(),
-                &mut size,
-                (&mut value as *mut u32).cast(),
-            )
-        };
-        (status == 0).then_some(value)
+/// The numbers a CoreAudio property holds, at most `most` of them.
+fn audio_values(object: u32, selector: u32, scope: u32, most: usize) -> Option<Vec<u32>> {
+    let address = PropertyAddress {
+        selector,
+        scope,
+        element: 0,
     };
-    let device = read(SYSTEM, code(default_device)).filter(|device| *device != 0)?;
-    read(device, RUNNING_SOMEWHERE).map(|running| running != 0)
+    let mut values = vec![0u32; most];
+    let mut size = most as u32 * 4;
+    let status = unsafe {
+        AudioObjectGetPropertyData(
+            object,
+            &address,
+            0,
+            std::ptr::null(),
+            &mut size,
+            values.as_mut_ptr().cast(),
+        )
+    };
+    values.truncate(size as usize / 4);
+    (status == 0).then_some(values)
+}
+
+fn audio_value(object: u32, selector: u32) -> Option<u32> {
+    audio_values(object, selector, GLOBAL, 1)?.first().copied()
+}
+
+/// `kAudioObjectSystemObject`.
+const AUDIO_SYSTEM: u32 = 1;
+
+fn audio_running(default_device: &[u8; 4]) -> Option<bool> {
+    audio_value(default_audio_device(default_device)?, RUNNING_SOMEWHERE)
+        .map(|running| running != 0)
+}
+
+fn default_audio_device(kind: &[u8; 4]) -> Option<u32> {
+    audio_value(AUDIO_SYSTEM, code(kind)).filter(|device| *device != 0)
+}
+
+/// Whether the microphone is on for Ghostex alone, which plays nothing: Hey Ghostex waiting for
+/// its name. A call with an agent also plays, and whoever dictates pressed a key for it.
+///
+/// CDXC:FreeComputers 2026-12-26 WHY:
+/// Hey Ghostex keeps the microphone open for as long as it is on, so Mac16 read as in use for hours after the user had left: no agent could start work there and what ran stayed slowed. A call in any other app still counts.
+/// SEE-ALSO: `ghostex_listens` in input_linux.rs. Windows is never asked about microphones.
+fn only_ghostex_listens() -> bool {
+    /// `kAudioHardwarePropertyProcessObjectList`, and of each process
+    /// `kAudioProcessPropertyIsRunningInput`, `…IsRunningOutput`, `…PID` and, in the input
+    /// scope, `…Devices`: Live Captions listens too, but to what the Mac plays.
+    const PROCESSES: u32 = code(b"prs#");
+    const INPUT: u32 = code(b"piri");
+    const OUTPUT: u32 = code(b"piro");
+    const PID: u32 = code(b"ppid");
+    const DEVICES: u32 = code(b"pdv#");
+    const INPUT_SCOPE: u32 = code(b"inpt");
+    let Some(microphone) = default_audio_device(b"dIn ") else {
+        return false;
+    };
+    let listening: Vec<u32> = audio_values(AUDIO_SYSTEM, PROCESSES, GLOBAL, 4096)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|process| {
+            audio_value(*process, INPUT) == Some(1)
+                && audio_values(*process, DEVICES, INPUT_SCOPE, 64)
+                    .is_some_and(|devices| devices.contains(&microphone))
+        })
+        .collect();
+    !listening.is_empty()
+        && listening.into_iter().all(|process| {
+            audio_value(process, OUTPUT) == Some(0)
+                && audio_value(process, PID).is_some_and(|pid| is_ghostex(pid as i32))
+        })
+}
+
+fn is_ghostex(pid: i32) -> bool {
+    let mut path = vec![0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
+    let length = unsafe { libc::proc_pidpath(pid, path.as_mut_ptr().cast(), path.len() as u32) };
+    path.truncate(usize::try_from(length).unwrap_or(0));
+    super::presence::is_ghostex_program(&String::from_utf8_lossy(&path))
 }
 
 fn camera_running() -> bool {
@@ -309,6 +363,7 @@ fn player_keeps_screen_on() -> bool {
                         "(Ghostex",
                         "(ghostex",
                         "(gxserver",
+                        "(cua-driver)",
                         "(TwinDesk",
                         "(Amphetamine",
                         "(KeepingYouAwake",

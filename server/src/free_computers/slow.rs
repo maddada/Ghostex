@@ -1,13 +1,17 @@
 //! Work agents started on a computer that is set to Only when I'm away keeps running when its
 //! user comes back, at low priority: their own programs get the processor first. It goes back to
-//! normal when they leave. Sessions the user started themselves are never touched.
+//! normal when they leave, with everything it started meanwhile. Sessions the user started
+//! themselves, coordinators, and agents the user wrote to are never slowed.
 //!
 //! CDXC:FreeComputers 2026-12-23 DECISION:
 //! User, on what happens to running work when they come back: "It keeps going at low priority. Your apps get the processor first. Its memory stays in use." New work stops either way.
 //! CDXC:FreeComputers 2026-12-23 WHY:
 //! Linux uses a systemd scope's CPU weight, not `nice`: an ordinary user may raise a program's nice value but never lower it again, so work slowed that way would stay slow after the user left. Without a systemd user manager nothing is slowed. The terminal host (zmx) itself is left alone so typing in the chat stays quick.
+//! CDXC:FreeComputers 2026-12-26 WHY:
+//! Work leaves its session: an agent's background build outlives the shell that started it and then hangs below pid 1, still at the low priority it inherited. Restoring only what hangs below the session's host left it there for good, and so did a gxserver restart meanwhile (both seen on a MacBook on 2026-12-26). So on a Mac a session's processes are those of the host's coalition, which macOS keeps for every program the host's launchd job started, whatever its parent is; Linux's scope already holds them. What is slowed is written down (macOS) or asked from systemd (Linux), never taken from the sessions' saved state, which a restarted gxserver has not checked yet.
+//! Windows slows nothing: its process list has no arguments, so no session's host is found.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde_json::Value;
 
@@ -15,15 +19,20 @@ use super::presence::Use;
 use super::rules::{ComputerRules, Rule};
 use crate::domain::DomainRepository;
 use crate::server::AppState;
+use crate::session_chat_send::sender_mark::LAST_USER_MESSAGE_AT_KEY;
 
 /// On a session another computer's agent started here: that computer's server id. The gate that
 /// lets the create in writes it (server/route_http/dispatch.rs), never the caller.
 pub(crate) const STARTED_FROM_COMPUTER_KEY: &str = "startedFromComputer";
 
+const SLOWED_FILE: &str = "slowed-work.json";
+
 #[derive(Default)]
 pub(super) struct Slowed {
-    /// The sessions slowed now, by zmx name.
-    names: HashSet<String>,
+    /// The sessions slowed now, by zmx name, and what the system knows their processes by (`os`).
+    groups: BTreeMap<String, String>,
+    /// Restored by the last pass. Once more, for what a busy build started during it.
+    again: BTreeMap<String, String>,
     /// The first pass restores what an earlier gxserver slowed before it stopped.
     checked: bool,
 }
@@ -37,48 +46,59 @@ impl Slowed {
             Use::NotSure if self.checked => return,
             Use::NotSure => false,
         };
-        if !slow && self.checked && self.names.is_empty() {
+        if !slow && self.checked && self.groups.is_empty() && self.again.is_empty() {
             return;
         }
-        let work = started_by_agents(state, rules);
-        let wanted: HashSet<&String> = if slow {
-            work.iter().collect()
+        let file = state.paths.runtime_dir.join(SLOWED_FILE);
+        let wanted: HashSet<String> = if slow {
+            started_by_agents(state, rules).into_iter().collect()
         } else {
             HashSet::new()
         };
-        let restore: Vec<String> = if self.checked {
-            self.names
-                .iter()
-                .filter(|name| !wanted.contains(name))
-                .cloned()
-                .collect()
+        let mut restore = std::mem::take(&mut self.again);
+        let trees = if self.checked && wanted.is_empty() {
+            HashMap::new()
         } else {
-            work.iter()
-                .filter(|name| !wanted.contains(name))
-                .cloned()
-                .collect()
+            trees()
         };
-        self.checked = true;
-        if wanted.is_empty() && restore.is_empty() {
-            return;
+        if !self.checked {
+            self.checked = true;
+            os::free_this_server();
+            let own = format!("{}-", state.metadata.server_id);
+            restore.extend(os::slowed_before(&own, &file, &trees));
         }
-        let trees = trees();
-        for name in &restore {
-            os::normal(name, trees.get(name).map(Vec::as_slice).unwrap_or_default());
-            self.names.remove(name);
+        let saved = self.groups.clone();
+        self.groups.retain(|name, group| {
+            let keep = wanted.contains(name);
+            if !keep {
+                restore.insert(name.clone(), group.clone());
+                self.again.insert(name.clone(), group.clone());
+            }
+            keep
+        });
+        restore.retain(|name, _| !wanted.contains(name));
+        for group in restore.values() {
+            os::normal(group);
         }
         for name in wanted {
-            let Some(pids) = trees.get(name).filter(|pids| !pids.is_empty()) else {
+            let Some(tree) = trees.get(&name).filter(|tree| !tree.pids.is_empty()) else {
                 continue;
             };
-            if os::slow(name, pids) {
-                self.names.insert(name.clone());
+            let Some(group) = os::group(&name, tree.host) else {
+                continue;
+            };
+            if os::slow(&group, &tree.pids) {
+                self.groups.insert(name, group);
             }
+        }
+        if self.groups != saved {
+            os::write_down(&self.groups, &file);
         }
     }
 }
 
-/// The zmx names of running sessions agents started here under the Only when I'm away rule.
+/// The zmx names of running sessions agents started here under the Only when I'm away rule, but
+/// for coordinators and every agent the user has written to: those are the user's own chats.
 fn started_by_agents(state: &AppState, rules: &ComputerRules) -> Vec<String> {
     let Ok(db) = crate::storage::open_gxserver_database(&state.paths) else {
         return Vec::new();
@@ -90,12 +110,19 @@ fn started_by_agents(state: &AppState, rules: &ComputerRules) -> Vec<String> {
     if !from_here && !from_elsewhere {
         return Vec::new();
     }
+    let threads = crate::coordinators::ThreadSessions::read(&db);
     DomainRepository::new(&db, own)
         .running_sessions()
         .unwrap_or_default()
         .iter()
         .filter(|session| {
             let setting = |key: &str| session.pointer(&format!("/runtimeSettings/{key}"));
+            let text = |key: &str| session[key].as_str().unwrap_or_default().to_string();
+            if setting(LAST_USER_MESSAGE_AT_KEY).is_some_and(|at| !at.is_null())
+                || threads.is_coordinator(&(text("projectId"), text("sessionId")))
+            {
+                return false;
+            }
             let elsewhere = setting(STARTED_FROM_COMPUTER_KEY).is_some()
                 || crate::coordinators::remote_coordinator_of_session(session).is_some();
             let here = [
@@ -110,8 +137,14 @@ fn started_by_agents(state: &AppState, rules: &ComputerRules) -> Vec<String> {
         .collect()
 }
 
-/// Every process below each zmx session's host, by session name.
-fn trees() -> HashMap<String, Vec<u32>> {
+struct Tree {
+    host: u32,
+    /// Every process below it.
+    pids: Vec<u32>,
+}
+
+/// Each zmx session's host and the processes below it, by session name.
+fn trees() -> HashMap<String, Tree> {
     let processes = os::processes();
     let mut children: HashMap<u32, Vec<u32>> = HashMap::new();
     for (pid, parent, _) in &processes {
@@ -130,7 +163,9 @@ fn trees() -> HashMap<String, Vec<u32>> {
                 found.push(pid);
                 stack.extend(children.get(&pid).into_iter().flatten());
             }
-            (name, found)
+            // A gxserver an agent started is the user's too.
+            found.retain(|pid| *pid != std::process::id());
+            (name, Tree { host, pids: found })
         })
         .collect()
 }
@@ -170,7 +205,13 @@ fn ps() -> Vec<(u32, u32, String)> {
 
 #[cfg(target_os = "linux")]
 mod os {
+    use std::collections::{BTreeMap, HashMap};
+    use std::path::Path;
     use std::process::{Command, Stdio};
+
+    use super::Tree;
+
+    const PREFIX: &str = "ghostex-work-";
 
     pub(super) fn processes() -> Vec<(u32, u32, String)> {
         super::ps()
@@ -181,7 +222,79 @@ mod os {
             .chars()
             .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
             .collect();
-        format!("ghostex-work-{name}.scope")
+        format!("{PREFIX}{name}.scope")
+    }
+
+    /// The scope, named after the session.
+    pub(super) fn group(name: &str, _host: u32) -> Option<String> {
+        Some(unit(name))
+    }
+
+    /// systemd itself knows which scopes there are.
+    pub(super) fn write_down(_groups: &BTreeMap<String, String>, _file: &Path) {}
+
+    /// The scopes an earlier gxserver made, also those whose session is over: `own` begins the
+    /// names of this gxserver's sessions. A session's name has no `_`.
+    pub(super) fn slowed_before(
+        own: &str,
+        _file: &Path,
+        _trees: &HashMap<String, Tree>,
+    ) -> Vec<(String, String)> {
+        let pattern = format!("{}*", unit(own).trim_end_matches(".scope"));
+        Command::new("systemctl")
+            .args(["--user", "list-units", "--type=scope", "--state=active"])
+            .args(["--plain", "--no-legend", "--no-pager", &pattern])
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .output()
+            .map(|output| {
+                String::from_utf8_lossy(&output.stdout)
+                    .lines()
+                    .filter_map(|line| {
+                        let unit = line.split_whitespace().next()?;
+                        let name = unit.strip_prefix(PREFIX)?.strip_suffix(".scope")?;
+                        Some((name.replace('_', "-"), unit.to_string()))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// A gxserver an agent of slowed work started sits in that work's scope, and so would every
+    /// session it starts, the user's own too.
+    pub(super) fn free_this_server() {
+        let pid = std::process::id();
+        if std::fs::read_to_string("/proc/self/cgroup").is_ok_and(|group| group.contains(PREFIX)) {
+            scope(&format!("ghostex-server-{pid}.scope"), "Ghostex", &[pid]);
+        }
+    }
+
+    fn list(pids: &[u32]) -> Vec<String> {
+        std::iter::once(pids.len().to_string())
+            .chain(pids.iter().map(u32::to_string))
+            .collect()
+    }
+
+    /// Starts a scope that holds these processes.
+    fn scope(unit: &str, description: &str, pids: &[u32]) -> bool {
+        let mut args: Vec<String> = [
+            unit,
+            "fail",
+            "3",
+            "Description",
+            "s",
+            description,
+            "CollectMode",
+            "s",
+            "inactive-or-failed",
+            "PIDs",
+            "au",
+        ]
+        .map(str::to_string)
+        .to_vec();
+        args.extend(list(pids));
+        args.push("0".to_string());
+        manager("StartTransientUnit", "ssa(sv)a(sa(sv))", args)
     }
 
     fn quiet(program: &str, args: &[String]) -> bool {
@@ -226,138 +339,196 @@ mod os {
 
     /// Puts the processes in a scope of their own (new ones they start follow) and gives it a
     /// small share of the processor when others want it.
-    pub(super) fn slow(name: &str, pids: &[u32]) -> bool {
-        let unit = unit(name);
+    pub(super) fn slow(unit: &str, pids: &[u32]) -> bool {
         let group = |pid: u32| std::fs::read_to_string(format!("/proc/{pid}/cgroup"));
         let outside: Vec<u32> = pids
             .iter()
             .copied()
-            .filter(|pid| group(*pid).is_ok_and(|group| !group.contains(&unit)))
+            .filter(|pid| group(*pid).is_ok_and(|group| !group.contains(unit)))
             .collect();
         if !outside.is_empty() {
-            let list = |pids: &[u32]| -> Vec<String> {
-                std::iter::once(pids.len().to_string())
-                    .chain(pids.iter().map(u32::to_string))
-                    .collect()
-            };
             if outside.len() < pids.len() {
-                let mut args = vec![unit.clone(), String::new()];
+                let mut args = vec![unit.to_string(), String::new()];
                 args.extend(list(&outside));
                 manager("AttachProcessesToUnit", "ssau", args);
             } else {
-                let mut args: Vec<String> = [
-                    unit.as_str(),
-                    "fail",
-                    "3",
-                    "Description",
-                    "s",
-                    "Ghostex agent work",
-                    "CollectMode",
-                    "s",
-                    "inactive-or-failed",
-                    "PIDs",
-                    "au",
-                ]
-                .map(str::to_string)
-                .to_vec();
-                args.extend(list(&outside));
-                args.push("0".to_string());
-                if !manager("StartTransientUnit", "ssa(sv)a(sa(sv))", args) {
+                if !scope(unit, "Ghostex agent work", &outside) {
                     return false;
                 }
                 // The unit starts a moment after the call answers.
                 std::thread::sleep(std::time::Duration::from_millis(200));
             }
         }
-        weigh(&unit, 10)
+        weigh(unit, 10)
     }
 
-    pub(super) fn normal(name: &str, _pids: &[u32]) {
-        let unit = unit(name);
+    pub(super) fn normal(unit: &str) {
         let exists = Command::new("systemctl")
-            .args(["--user", "is-active", "--quiet", &unit])
+            .args(["--user", "is-active", "--quiet", unit])
             .stdin(Stdio::null())
             .status()
             .is_ok_and(|status| status.success());
         if exists {
-            weigh(&unit, 100);
+            weigh(unit, 100);
         }
     }
 }
 
 #[cfg(target_os = "macos")]
 mod os {
+    use std::collections::{BTreeMap, HashMap, HashSet};
+    use std::path::Path;
+
+    use serde_json::{json, Value};
+
+    use super::Tree;
+    use crate::computer_startup::boot_mark::{self, BootMark};
+
     /// `PRIO_DARWIN_PROCESS` and `PRIO_DARWIN_BG` of <sys/resource.h>: what `taskpolicy -b -p`
-    /// sets. The background state goes away again with 0, and children inherit it.
+    /// sets. The background state goes away again with 0, and children inherit it. What one
+    /// process sets on another is kept apart from what a program asks for itself, so 0 never
+    /// speeds up a program that chose to run in the background.
     const DARWIN_PROCESS: i32 = 4;
     const DARWIN_BACKGROUND: i32 = 0x1000;
+    /// `PROC_PIDCOALITIONINFO` of <sys/proc_info.h>: two ids (the first is the one that counts)
+    /// and three reserved numbers.
+    const COALITION_INFO: i32 = 20;
+    /// A build starts programs while it is being restored; what is new gets another look.
+    const PASSES: usize = 5;
 
     pub(super) fn processes() -> Vec<(u32, u32, String)> {
         super::ps()
     }
 
-    fn set(pids: &[u32], value: i32) -> bool {
-        let mut any = false;
-        for pid in pids {
-            any |= unsafe { libc::setpriority(DARWIN_PROCESS, *pid, value) } == 0;
-        }
-        any
+    fn coalition(pid: u32) -> Option<u64> {
+        let mut info = [0u64; 5];
+        let size = std::mem::size_of_val(&info) as i32;
+        let read = unsafe {
+            libc::proc_pidinfo(
+                pid as i32,
+                COALITION_INFO,
+                0,
+                info.as_mut_ptr().cast(),
+                size,
+            )
+        };
+        (read == size && info[0] != 0).then_some(info[0])
     }
 
-    pub(super) fn slow(_name: &str, pids: &[u32]) -> bool {
-        set(pids, DARWIN_BACKGROUND)
-    }
-
-    pub(super) fn normal(_name: &str, pids: &[u32]) {
-        set(pids, 0);
-    }
-}
-
-#[cfg(windows)]
-mod os {
-    use windows_sys::Win32::Foundation::CloseHandle;
-    use windows_sys::Win32::System::Threading::{
-        OpenProcess, SetPriorityClass, BELOW_NORMAL_PRIORITY_CLASS, NORMAL_PRIORITY_CLASS,
-        PROCESS_SET_INFORMATION,
-    };
-
-    pub(super) fn processes() -> Vec<(u32, u32, String)> {
-        crate::resources::platform::sample_processes()
-            .into_iter()
-            .map(|process| (process.pid, process.ppid, process.command))
+    fn members(id: u64) -> Vec<u32> {
+        let count = unsafe { libc::proc_listallpids(std::ptr::null_mut(), 0) };
+        let mut pids = vec![0i32; usize::try_from(count).unwrap_or(0) + 256];
+        let size = std::mem::size_of_val(pids.as_slice()) as i32;
+        let count = unsafe { libc::proc_listallpids(pids.as_mut_ptr().cast(), size) };
+        pids.truncate(usize::try_from(count).unwrap_or(0));
+        pids.into_iter()
+            .filter_map(|pid| u32::try_from(pid).ok())
+            .filter(|pid| *pid > 1 && coalition(*pid) == Some(id))
             .collect()
     }
 
-    fn set(pids: &[u32], class: u32) -> bool {
-        let mut any = false;
-        for pid in pids {
-            unsafe {
-                let process = OpenProcess(PROCESS_SET_INFORMATION, 0, *pid);
-                if !process.is_null() {
-                    any |= SetPriorityClass(process, class) != 0;
-                    CloseHandle(process);
-                }
+    /// The coalition of the session's host.
+    pub(super) fn group(_name: &str, host: u32) -> Option<String> {
+        coalition(host).map(|id| id.to_string())
+    }
+
+    /// Coalitions are counted from every boot anew.
+    pub(super) fn write_down(groups: &BTreeMap<String, String>, file: &Path) {
+        let text = json!({ "boot": boot_mark::current(), "sessions": groups }).to_string();
+        let _ = crate::agent_folder_trust::files::write_atomically(file, &text);
+    }
+
+    /// What an earlier gxserver wrote down, and every session still running, for one that wrote
+    /// nothing down.
+    pub(super) fn slowed_before(
+        own: &str,
+        file: &Path,
+        trees: &HashMap<String, Tree>,
+    ) -> Vec<(String, String)> {
+        let saved = std::fs::read_to_string(file)
+            .ok()
+            .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+            .filter(|saved| {
+                let before = serde_json::from_value::<BootMark>(saved["boot"].clone());
+                before.is_ok_and(|before| {
+                    boot_mark::current().and_then(|now| now.restarted_since(&before)) == Some(false)
+                })
+            });
+        let running = trees
+            .iter()
+            .filter(|(name, _)| name.starts_with(own))
+            .filter_map(|(name, tree)| Some((name.clone(), group(name, tree.host)?)));
+        saved
+            .iter()
+            .filter_map(|saved| saved["sessions"].as_object())
+            .flatten()
+            .filter_map(|(name, group)| Some((name.clone(), group.as_str()?.to_string())))
+            .chain(running)
+            .collect()
+    }
+
+    /// Only another process can take back what a gxserver inherited from slowed work that
+    /// started it. The sessions' hosts are launchd's and inherit nothing.
+    pub(super) fn free_this_server() {
+        let _ = std::process::Command::new("/usr/sbin/taskpolicy")
+            .args(["-B", "-p", &std::process::id().to_string()])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status();
+    }
+
+    fn set(pid: u32, value: i32) -> bool {
+        (unsafe { libc::setpriority(DARWIN_PROCESS, pid, value) }) == 0
+    }
+
+    pub(super) fn slow(_group: &str, pids: &[u32]) -> bool {
+        pids.iter()
+            .fold(false, |any, pid| set(*pid, DARWIN_BACKGROUND) || any)
+    }
+
+    pub(super) fn normal(group: &str) {
+        let Ok(id) = group.parse() else {
+            return;
+        };
+        let mut seen = HashSet::new();
+        for _ in 0..PASSES {
+            let mut new = false;
+            for pid in members(id) {
+                new |= seen.insert(pid);
+                set(pid, 0);
+            }
+            if !new {
+                return;
             }
         }
-        any
-    }
-
-    pub(super) fn slow(_name: &str, pids: &[u32]) -> bool {
-        set(pids, BELOW_NORMAL_PRIORITY_CLASS)
-    }
-
-    pub(super) fn normal(_name: &str, pids: &[u32]) {
-        set(pids, NORMAL_PRIORITY_CLASS);
     }
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 mod os {
+    use std::collections::{BTreeMap, HashMap};
+    use std::path::Path;
+
+    use super::Tree;
+
     pub(super) fn processes() -> Vec<(u32, u32, String)> {
         Vec::new()
     }
-    pub(super) fn slow(_name: &str, _pids: &[u32]) -> bool {
+    pub(super) fn group(_name: &str, _host: u32) -> Option<String> {
+        None
+    }
+    pub(super) fn write_down(_groups: &BTreeMap<String, String>, _file: &Path) {}
+    pub(super) fn slowed_before(
+        _own: &str,
+        _file: &Path,
+        _trees: &HashMap<String, Tree>,
+    ) -> Vec<(String, String)> {
+        Vec::new()
+    }
+    pub(super) fn free_this_server() {}
+    pub(super) fn slow(_group: &str, _pids: &[u32]) -> bool {
         false
     }
-    pub(super) fn normal(_name: &str, _pids: &[u32]) {}
+    pub(super) fn normal(_group: &str) {}
 }
