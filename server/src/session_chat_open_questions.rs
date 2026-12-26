@@ -1644,6 +1644,49 @@ pub(crate) fn unset_opened(
     Ok(())
 }
 
+/// Updates the session's `LINKED_KEY` (and `OPENED_KEY` when `awaits_seen`) on an existing SQLite
+/// connection without opening a second connection or calling `refresh`. Safe to call inside an
+/// active transaction (skips pre-commit prompt-state emission when `!db.is_autocommit()`).
+pub(crate) fn note_linked_page_on_db(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    project_id: &str,
+    session_id: &str,
+    page_id: &str,
+    awaits_seen: bool,
+) -> bool {
+    let mut changed = false;
+    let mut linked = read_id_list(db, project_id, session_id, LINKED_KEY);
+    if !linked
+        .iter()
+        .any(|known| known.eq_ignore_ascii_case(page_id))
+    {
+        linked.push(page_id.to_string());
+        if linked.len() > LINKED_LIMIT {
+            linked.drain(..linked.len() - LINKED_LIMIT);
+        }
+        if write_id_list(state, db, project_id, session_id, LINKED_KEY, &linked).is_err() {
+            return false;
+        }
+        changed = true;
+    }
+    if awaits_seen {
+        let mut opened = read_opened_page_ids(db, project_id, session_id);
+        if !opened
+            .iter()
+            .any(|known| known.eq_ignore_ascii_case(page_id))
+        {
+            opened.push(page_id.to_string());
+            if opened.len() > OPENED_LIMIT {
+                opened.drain(..opened.len() - OPENED_LIMIT);
+            }
+            let _ = write_id_list(state, db, project_id, session_id, OPENED_KEY, &opened);
+            changed = true;
+        }
+    }
+    changed
+}
+
 /// A reader opened `page_id` through a link on a cover page `session_ref` published, and the page
 /// answers to that session (visual_pages/file_page.rs `page_for_cover_link`, where the decision
 /// lives): the session lists it from now on, as opened (a page that asks nothing leaves the count
@@ -1663,36 +1706,7 @@ pub(crate) fn note_linked_page(
     let Ok(db) = open_gxserver_database(&state.paths) else {
         return;
     };
-    let mut changed = false;
-    let mut linked = read_id_list(&db, &project_id, &session_id, LINKED_KEY);
-    if !linked
-        .iter()
-        .any(|known| known.eq_ignore_ascii_case(page_id))
-    {
-        linked.push(page_id.to_string());
-        if linked.len() > LINKED_LIMIT {
-            linked.drain(..linked.len() - LINKED_LIMIT);
-        }
-        if write_id_list(state, &db, &project_id, &session_id, LINKED_KEY, &linked).is_err() {
-            return;
-        }
-        changed = true;
-    }
-    if awaits_seen {
-        let mut opened = read_opened_page_ids(&db, &project_id, &session_id);
-        if !opened
-            .iter()
-            .any(|known| known.eq_ignore_ascii_case(page_id))
-        {
-            opened.push(page_id.to_string());
-            if opened.len() > OPENED_LIMIT {
-                opened.drain(..opened.len() - OPENED_LIMIT);
-            }
-            let _ = write_id_list(state, &db, &project_id, &session_id, OPENED_KEY, &opened);
-            changed = true;
-        }
-    }
-    if changed {
+    if note_linked_page_on_db(state, &db, &project_id, &session_id, page_id, awaits_seen) {
         refresh(state, &project_id, &session_id, None);
     }
 }
