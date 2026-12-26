@@ -729,7 +729,14 @@ impl NativeChatView {
                         .flex_shrink_0()
                         .text_color(amber),
                 )
-                .child(text(pill, "label"))
+                .children(self.band_label(
+                    super::pills_strip::SQUEEZE_CHIPS,
+                    &text(pill, "label"),
+                    gpui::FontWeight::NORMAL,
+                    13.0,
+                    p,
+                    cx,
+                ))
                 .child(
                     div()
                         .id("chat-pill-coordinator-quality-x")

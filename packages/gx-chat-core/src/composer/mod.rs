@@ -11,7 +11,6 @@ pub mod auto_list;
 pub mod catch_up;
 pub mod clear_arm;
 pub mod code_blocks;
-pub mod compact_hint;
 pub mod compact_prompt;
 pub mod delivery;
 pub mod delivery_card;

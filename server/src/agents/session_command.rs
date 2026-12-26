@@ -377,6 +377,24 @@ pub(crate) fn with_agent_model_options(
         words.push(word);
     }
     let codex_effort = is_codex_effort_override;
+    // A model id the profile knows as it stands (`qwen3:8b`) keeps its colon; any other loses the
+    // `<provider>:` Hermes ACP puts in front.
+    let mut hermes_model = None;
+    let mut hermes_provider = None;
+    if let Some(model) = model.filter(|_| matches!(agent, "hermes" | "hermes-agent")) {
+        let lookup =
+            |model| crate::session_chat_hermes_status::hermes_launch_provider(command, model);
+        let bare = crate::acp::hermes::strip_hermes_provider_prefix(model);
+        hermes_provider = lookup(model);
+        hermes_model = Some(if hermes_provider.is_some() {
+            model
+        } else {
+            bare
+        });
+        if hermes_provider.is_none() && bare != model {
+            hermes_provider = lookup(bare);
+        }
+    }
     let mut removed = Vec::new();
     let mut index = 0;
     while index < words.len() {
@@ -419,6 +437,13 @@ pub(crate) fn with_agent_model_options(
             }
             ("hermes" | "hermes-agent", value)
                 if effort.is_some() && value.starts_with("--reasoning=") =>
+            {
+                (true, false)
+            }
+            // A known provider goes with the new model (`hermes_launch_provider`).
+            ("hermes" | "hermes-agent", "--provider") if hermes_provider.is_some() => (true, true),
+            ("hermes" | "hermes-agent", value)
+                if hermes_provider.is_some() && value.starts_with("--provider=") =>
             {
                 (true, false)
             }
@@ -474,12 +499,11 @@ pub(crate) fn with_agent_model_options(
     }
     let mut result = result.trim().to_string();
     if let Some(model) = model {
-        let cli_model = if matches!(agent, "hermes" | "hermes-agent") {
-            crate::acp::hermes::strip_hermes_provider_prefix(model)
-        } else {
-            model
-        };
+        let cli_model = hermes_model.unwrap_or(model);
         result.push_str(&format!(" --model {}", shell_word(cli_model)));
+    }
+    if let Some(provider) = hermes_provider {
+        result.push_str(&format!(" --provider {}", shell_word(&provider)));
     }
     if let Some(effort) = effort {
         match agent {
@@ -503,6 +527,45 @@ pub(crate) fn with_agent_model_options(
         }
     }
     Ok(result)
+}
+
+/// A Hermes command without its model, provider and reasoning options, for `--resume`.
+///
+/// CDXC:AgentProviders 2026-12-26 WHY:
+/// Hermes keeps each conversation's own model, provider and reasoning and brings them back on a plain `--resume`. It exits with "Resume retains gateway session policy; creation overrides are unsupported on resume" when a flag differs from what the conversation was created with, and after a `/model` switch it refuses even the model it now runs (measured on 27ee5cc1), so a chat switched to another model could not be woken with the remembered model pinned.
+pub(crate) fn without_hermes_route_options(command: &str) -> String {
+    let mut result = String::new();
+    let mut kept_to = 0;
+    let mut offset = 0;
+    let mut in_hermes = false;
+    while let Some((start, end, word)) = command_word(command, offset) {
+        offset = end;
+        if matches!(&command[start..end], "&&" | "||" | "|" | ";") {
+            in_hermes = false;
+        }
+        // Only Hermes' own options: `python -m …` ahead of it keeps its `-m`.
+        if !in_hermes {
+            in_hermes =
+                super::infer_agent_id_from_command(&word).as_deref() == Some("hermes-agent");
+            continue;
+        }
+        if !is_option_word(&command[start..end], &word) {
+            continue;
+        }
+        let name = word.split_once('=').map_or(word.as_str(), |(name, _)| name);
+        let takes_next = !word.contains('=') && option_takes_value("hermes-agent", &word);
+        if takes_next {
+            if let Some((_, value_end, _)) = command_word(command, offset) {
+                offset = value_end;
+            }
+        }
+        if matches!(name, "-m" | "--model" | "--provider" | "--reasoning") {
+            result.push_str(command[kept_to..start].trim_end());
+            kept_to = offset;
+        }
+    }
+    result.push_str(&command[kept_to..]);
+    result.trim().to_string()
 }
 
 /// A Codex `-c` override that sets the effort: `model_reasoning_effort=…`, with or without spaces

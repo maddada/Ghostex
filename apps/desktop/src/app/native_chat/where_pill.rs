@@ -13,7 +13,8 @@
 //!
 //! The pill counts in the strip's fit (`pills_strip.rs`, `plan_strip_with_where`): the panel pills
 //! drop their labels first, then the pill shortens its texts (`WhereTier::Short`), then drops the
-//! project (`WhereTier::Icon`), and only then do panel pills go into the "+N" pill.
+//! project (`WhereTier::Icon`), and only then do panel pills go into the "+N" pill. In a
+//! band still too narrow it keeps its two icons alone (`WhereTier::Glyphs`).
 //!
 //! CDXC:SessionChat 2026-11-18 DECISION:
 //! User, of the pill reading "Ghostex · This computer | main": "no need to mention the name of the
@@ -71,16 +72,25 @@ pub(super) enum WhereTier {
     Short,
     /// The computer's icon | branch, shorter.
     Icon,
+    /// The computer's icon | the branch's icon, in a band too narrow for anything more
+    /// (pills_strip.rs `plan_band`).
+    Glyphs,
 }
 
 impl WhereTier {
-    pub(super) const ALL: [WhereTier; 3] = [WhereTier::Full, WhereTier::Short, WhereTier::Icon];
+    pub(super) const ALL: [WhereTier; 4] = [
+        WhereTier::Full,
+        WhereTier::Short,
+        WhereTier::Icon,
+        WhereTier::Glyphs,
+    ];
 
     pub(super) fn index(self) -> usize {
         match self {
             WhereTier::Full => 0,
             WhereTier::Short => 1,
             WhereTier::Icon => 2,
+            WhereTier::Glyphs => 3,
         }
     }
 
@@ -90,6 +100,7 @@ impl WhereTier {
             WhereTier::Full => (170.0, 220.0),
             WhereTier::Short => (130.0, 150.0),
             WhereTier::Icon => (0.0, 110.0),
+            WhereTier::Glyphs => (0.0, 0.0),
         }
     }
 }
@@ -349,7 +360,7 @@ impl NativeChatView {
 
     /// The pill's border box width at each tier (unscaled), before it is drawn, for the strip's
     /// fit (`plan_strip_with_where`).
-    pub(super) fn where_pill_widths(&self, p: &ChatAppearance, cx: &gpui::App) -> Option<[f32; 3]> {
+    pub(super) fn where_pill_widths(&self, p: &ChatAppearance, cx: &gpui::App) -> Option<[f32; 4]> {
         let pill = self.where_pill()?;
         let width = |label: &str| {
             super::fonts::label_width(label, &p.font, FontWeight::NORMAL, 13.0 * p.scale, cx)

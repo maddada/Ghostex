@@ -126,6 +126,8 @@
 - **A tooltip waits until you move the mouse.** When a click changed what is under your mouse, the new button's tooltip opened by itself. In Catch up it covered Undo after a Dismiss.
 - **Dismiss on a suggestion can be taken back** as long as Catch up is open, with Undo or with Restore in the list, as Dismiss in the three dots could.
 - **The other ways to send open on a right-click only.** Pointing at Send no longer opens the list over your text. It shows a tooltip, Right click for more options, while there are any. The list stays open until you pick, press Escape or click elsewhere, and the arrow keys work in it.
+- **Bold text next to Chinese and Japanese punctuation shows as bold.** Text like `**注意：**请先保存` kept its asterisks in chats and Live pages.
+- **Large files from the iPhone survive a dropped connection.** A file over 10 MB to a Mac or Linux computer arrives whole or not at all. If the connection is back within about a minute, sending goes on where it stopped, and it also goes on when you come back from another app within about two hours. Slow lines no longer end it after ten minutes. Smaller files go as before.
 
 ## 14.2.0 - 2026-12-25
 

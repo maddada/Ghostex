@@ -107,6 +107,29 @@ pub fn classify_opt(char_opt: Option<char>) -> Kind {
     char_opt.map_or(Kind::Whitespace, classify)
 }
 
+/// Ghostex patch: whether a `char` belongs to Chinese, Japanese or Korean text:
+/// ideographs, kana, bopomofo, Hangul, CJK punctuation, full-width forms.
+///
+/// These scripts put no spaces between words, which attention (emphasis,
+/// strong) otherwise counts on.
+pub fn is_cjk(char: char) -> bool {
+    matches!(
+        char,
+        '\u{1100}'..='\u{11FF}' // Hangul Jamo.
+            | '\u{2E80}'..='\u{A4CF}' // Radicals, CJK punctuation, kana, bopomofo, ideographs, Yi.
+            | '\u{A960}'..='\u{A97F}' // Hangul Jamo Extended-A.
+            | '\u{AC00}'..='\u{D7FF}' // Hangul syllables, Jamo Extended-B.
+            | '\u{F900}'..='\u{FAFF}' // Compatibility ideographs.
+            | '\u{FE10}'..='\u{FE1F}' // Vertical forms.
+            | '\u{FE30}'..='\u{FE6F}' // Compatibility and small forms.
+            | '\u{FF00}'..='\u{FFEF}' // Half-width and full-width forms.
+            | '\u{1AFF0}'..='\u{1B16F}' // Kana supplements.
+            | '\u{1F200}'..='\u{1F2FF}' // Enclosed ideographs.
+            | '\u{20000}'..='\u{3FFFF}' // Supplementary ideographs.
+            | '\u{E0100}'..='\u{E01EF}' // Variation selectors after ideographs.
+    )
+}
+
 /// Format an optional `char` (`none` means eof).
 pub fn format_opt(char: Option<char>) -> String {
     char.map_or("end of file".into(), |char| {

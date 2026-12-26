@@ -1906,8 +1906,17 @@ pub fn build_cli_switch_argv_with_options(
             .is_some_and(|s| !s.is_empty());
         if !is_resume {
             if let Some(m) = model {
+                let bare = super::hermes::strip_hermes_provider_prefix(m);
                 inner_args.push("--model".to_string());
-                inner_args.push(super::hermes::strip_hermes_provider_prefix(m).to_string());
+                inner_args.push(bare.to_string());
+                let profile = profile.hermes_profile.as_deref().unwrap_or("default");
+                if let Some(provider) = crate::session_chat_hermes_status::hermes_launch_provider(
+                    &format!("hermes -p {profile}"),
+                    bare,
+                ) {
+                    inner_args.push("--provider".to_string());
+                    inner_args.push(provider);
+                }
             }
             if let Some(e) = effort.filter(|e| !e.eq_ignore_ascii_case("default")) {
                 inner_args.push("--reasoning".to_string());
