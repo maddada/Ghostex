@@ -17,6 +17,9 @@ function embedHtmlPageName(path: string, resourcePath: string): string {
   return outsideFile ? (path.split(/[\\/]/u).pop() ?? path) : path;
 }
 
+/** Set on the window while a drawing has changes that are not in its file yet; Ghostex asks before it closes the page (UNSENT_INPUT_QUESTION in apps/desktop/src/app/open_outside.rs). */
+const SAVING_MARK = Symbol.for('ghostex.savingWork');
+
 /** The Docs resource origin's URL for one file, or `undefined` when the app gave no origin. */
 function manageDocsResourceUrl(path: string): string | undefined {
   const configuredBaseUrl = (window as ManageWebKitWindow).ghostexGpui?.manageDocsResourceBaseUrl;
@@ -259,8 +262,15 @@ function ManageEmbedDocument() {
     // CDXC:Docs 2026-09-15 DECISION: Excalidraw drawings keep the one-second autosave because drawing gestures have no natural save moment.
     const save = (next: string) => {
       window.clearTimeout(saveTimer.current);
+      const marked = window as unknown as Record<symbol, symbol | undefined>;
+      const change = Symbol('change');
+      marked[SAVING_MARK] = change;
       saveTimer.current = window.setTimeout(() => {
-        void requestManageFiles({ action: 'save', content: next, path, projectEditorId, projectId });
+        void requestManageFiles({ action: 'save', content: next, path, projectEditorId, projectId }).then((answer) => {
+          if (!answer.error && marked[SAVING_MARK] === change) {
+            marked[SAVING_MARK] = undefined;
+          }
+        });
       }, MANAGE_CONTENT_AUTOSAVE_DELAY_MS);
     };
     return (

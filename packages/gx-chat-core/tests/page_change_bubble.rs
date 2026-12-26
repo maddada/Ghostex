@@ -106,7 +106,7 @@ fn chat_bubble_projects_user_words_and_quiet_page_chip_without_raw_tag() {
     assert!(chip.is_object(), "expected pageChange chip metadata");
     assert_eq!(chip["pageId"], PAGE_ID);
     assert_eq!(chip["title"], "Pricing options");
-    assert_eq!(chip["label"], "Changes to \u{201c}Pricing options\u{201d}");
+    assert_eq!(chip["label"], "Pricing options");
     assert_eq!(chip["pickedCount"], 2);
     assert_eq!(
         chip["page"]["url"],
@@ -159,10 +159,7 @@ fn quiet_view_keeps_page_change_visible_with_clean_text_and_chip() {
     }
     if let Some(TranscriptItem::Message { message }) = rows.iter().nth(user_idx) {
         assert_eq!(message["text"], "Drop tier C");
-        assert_eq!(
-            message["pageChange"]["label"],
-            "Changes to \u{201c}Pricing options\u{201d}"
-        );
+        assert_eq!(message["pageChange"]["label"], "Pricing options");
     } else {
         panic!("expected user message at user_idx");
     };
@@ -255,10 +252,7 @@ fn previews_history_queue_inbox_minimap_and_delivery_notice_never_show_raw_tag()
         being_built_reading::reading_value(&state, &context, &fake_page, "asked now".into())
             .expect("reading value");
     assert_eq!(reading["message"]["text"], "Add annual tier");
-    assert_eq!(
-        reading["message"]["pageChange"]["label"],
-        "Changes to \u{201c}Pricing options\u{201d}"
-    );
+    assert_eq!(reading["message"]["pageChange"]["label"], "Pricing options");
 
     // 4. Minimap hover preview
     let reply = chat_msg("m-reply", "assistant", "Done.", 1_800_000_010_000);

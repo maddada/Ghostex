@@ -18,6 +18,7 @@ use gpui::{
 
 use super::card::stand_in;
 use super::doorstep::{doorstep, undrawn_keyboard};
+use super::from_sidebar;
 use super::overview::floating;
 use super::picture::{Coming, Look};
 use super::pointer::{self, Held};
@@ -123,6 +124,8 @@ impl Element for StageElement {
         self.stage
             .update(cx, |stage, _| stage.lid = Some(lid.clone()));
         strip.paint(window, cx);
+        // After them, so a row let go of here reaches none of them.
+        from_sidebar::listen(&self.stage, lid.clone(), window);
         let stage = self.stage.read(cx);
         match stage.held.as_ref().map(|hold| hold.what) {
             Some(Held::Gap(edge)) => window.set_window_cursor_style(gap_cursor(edge)),
@@ -175,7 +178,9 @@ impl IslandsStage {
     fn strip(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let frame = self.scene.frame();
         let mut strip = div().relative().size_full().overflow_hidden();
-        if self.scene.lanes.list().is_empty() && frame.islands.is_empty() {
+        if self.takes_whole_strip() {
+            strip = strip.child(self.slot(self.scene.view(), 1.0));
+        } else if self.scene.lanes.list().is_empty() && frame.islands.is_empty() {
             let there = 1.0 - frame.overview;
             strip = strip.child(
                 at(self.scene.view())

@@ -304,6 +304,10 @@ impl GhostexGpuiApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        let strip = self.islands_strip();
+        if strip.is_some_and(|stage| stage.read(cx).escape_used) {
+            return true;
+        }
         if !self.islands_on()
             || self.islands_field_focused(window, cx)
             || page_has_key_first(window, cx)

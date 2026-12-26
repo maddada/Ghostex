@@ -3,7 +3,7 @@
 //! up) are built from this one list.
 //!
 //! CDXC:LivePages 2026-12-26 DECISION:
-//! User, of a done page in Recent whose menu had only Show in chat: "show all the options i get if i open that page and look on the top right of it or click the 3 dots there. and allow me to also unanswer a page which just takes it out of answered state (doesn't take agent anything) then i do my edits and send it againt othat agent". So a row has what the open page has, and Take back answer stands first on an answered one. Only the open page has Reload, the switch of its theme, Keep open, Hide and Close: they act on what is on screen.
+//! User, of a done page in Recent whose menu had only Show in chat: "show all the options i get if i open that page and look on the top right of it or click the 3 dots there. and allow me to also unanswer a page which just takes it out of answered state (doesn't take agent anything) then i do my edits and send it againt othat agent". So a row has what the open page has, and Take back answer stands first on an answered one. Only the open page has Export as PDF, Reload, the switch of its theme, Keep open, Hide and Close: they act on what is on screen.
 //! SEE-ALSO: apps/desktop/src/app/window/visual_page_modal/more_menu_panel.rs (the open page's
 //! menu), inbox_menu.rs (the rows of the lists), server/src/visual_pages/take_back.rs (what taking
 //! an answer back does), apps/mobile/app/src/chat/native/cards/CardMoreMenu.tsx (the phone's page).
@@ -27,6 +27,7 @@ pub enum PageAction {
     Star,
     Unstar,
     Export,
+    ExportPdf,
     Import,
     Light,
     Dark,
@@ -48,6 +49,7 @@ impl PageAction {
             Self::More => "more",
             Self::Star | Self::Unstar => "star",
             Self::Export => "exportPage",
+            Self::ExportPdf => "exportPdf",
             Self::Import => "importAnswers",
             Self::Light | Self::Dark => "pageTheme",
             Self::Reload => "reload",
@@ -85,6 +87,7 @@ impl PageAction {
             Self::Star => "Star page",
             Self::Unstar => "Unstar page",
             Self::Export => "Export page",
+            Self::ExportPdf => "Export as PDF",
             Self::Import => "Import answers",
             Self::Light => "Light theme",
             Self::Dark => "Dark theme",
@@ -106,6 +109,7 @@ impl PageAction {
             Self::Star => "titlebar/star.svg",
             Self::Unstar => "titlebar/star-filled.svg",
             Self::Export => "titlebar/file-down.svg",
+            Self::ExportPdf => "titlebar/file-text.svg",
             Self::Import => "titlebar/file-up.svg",
             Self::Light => "modals/settings/sun.svg",
             Self::Reload => "titlebar/reload.svg",
@@ -127,6 +131,7 @@ impl PageAction {
             Self::Export => {
                 "Save this page as one file that anyone can open and answer in a browser."
             }
+            Self::ExportPdf => "Save this page as a PDF, with your answers and notes.",
             Self::Import => "Send the agent the answers someone gave in an exported page.",
             Self::Reload => "Load this page again. What you picked and wrote stays.",
             _ => "",
@@ -158,7 +163,7 @@ pub struct PageOffers {
     pub starred: Option<bool>,
     /// Whether the open page is light; `None` where its theme can't be switched.
     pub light: Option<bool>,
-    /// The page is on screen, so it can be loaded again.
+    /// The page is on screen, so it can be loaded again and printed as a PDF.
     pub reload: bool,
 }
 
@@ -240,7 +245,9 @@ pub fn more(offers: &PageOffers) -> Vec<PageAction> {
     // server/src/visual_pages/kit.rs), and named by what a press does.
     let theme = offers.light.map(theme_action);
     star.into_iter()
-        .chain([PageAction::Export, PageAction::Import])
+        .chain([PageAction::Export])
+        .chain(offers.reload.then_some(PageAction::ExportPdf))
+        .chain([PageAction::Import])
         .chain(theme)
         // Here and not in the page's right-click menu (CDXC:ContextMenus 2026-12-26 DECISION in
         // apps/desktop/src/cef/shell/browser_handlers.rs).
