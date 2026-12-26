@@ -305,7 +305,9 @@ fn merge_and_write_with(
                     None
                 };
                 let local_settled = settled_map.get(&entry.id.to_ascii_lowercase()).copied();
-                entry.settled_at_ms = [disk_answered, local_settled].into_iter().flatten().max();
+                // An answered page is handled when it was answered: publishing its file again
+                // takes the old page off the lists later, which is no new answer.
+                entry.settled_at_ms = disk_answered.or(local_settled);
                 if entry.from_thread.is_none() {
                     if let Some(from) = crate::visual_pages::page_from_thread(root_dir, &entry.id) {
                         let title = from
@@ -601,10 +603,14 @@ pub(crate) fn frame_index_with_digest(
                 } else {
                     None
                 };
-            entry.settled_at_ms = [overlay_or_answered_at, local_settled]
-                .into_iter()
-                .flatten()
-                .max();
+            entry.settled_at_ms = if entry.status == "answered" {
+                overlay_or_answered_at.or(local_settled)
+            } else {
+                [overlay_or_answered_at, local_settled]
+                    .into_iter()
+                    .flatten()
+                    .max()
+            };
             crate::visual_pages::hydrate_page_resource_entry(&root_dir, &mut entry);
             entry
         })

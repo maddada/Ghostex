@@ -225,6 +225,8 @@ pub struct IndexView {
     waiting_linked_page_indices: Vec<usize>,
     /// Indices into `records` of direct worker-published Live pages (`published_pages.rs`).
     direct_published_page_indices: Vec<usize>,
+    /// Indices into `records` of worker pages the reader answered, with a time (`published_pages.rs`).
+    answered_worker_page_indices: Vec<usize>,
     /// Page ids with `kind == "page"` and `linked_from == Some("published")`.
     unpasted_published_pages: HashSet<String>,
     /// First record index for each lowercased `entry.id` with `entry.kind == "page"`.
@@ -358,6 +360,7 @@ impl IndexView {
         let mut records = Vec::with_capacity(index.len());
         let mut waiting_linked_page_indices = Vec::new();
         let mut direct_published_page_indices = Vec::new();
+        let mut answered_worker_page_indices = Vec::new();
         let mut unpasted_published_pages = HashSet::new();
         let mut first_page_by_id_lower = HashMap::new();
         let mut requested_pages_lower = HashSet::new();
@@ -625,6 +628,13 @@ impl IndexView {
                 if entry.linked_from.is_some() && entry.status == "waiting" {
                     waiting_linked_page_indices.push(idx);
                 }
+                if entry.status == "answered"
+                    && entry.settled_at_ms.is_some()
+                    && (entry.thread.is_some() || entry.from_thread.is_some())
+                    && !entry.seen_only()
+                {
+                    answered_worker_page_indices.push(idx);
+                }
                 if entry.linked_from.as_deref() == Some("published") {
                     unpasted_published_pages.insert(entry.id.clone());
                     if entry.thread.is_none()
@@ -746,6 +756,7 @@ impl IndexView {
             records: std::sync::Arc::new(records),
             waiting_linked_page_indices,
             direct_published_page_indices,
+            answered_worker_page_indices,
             unpasted_published_pages,
             first_page_by_id_lower,
             requested_pages_lower,
@@ -793,6 +804,11 @@ impl IndexView {
     /// Indices into [`Self::records`] of direct worker-published Live pages (`published_pages.rs`).
     pub fn direct_published_page_indices(&self) -> &[usize] {
         &self.direct_published_page_indices
+    }
+
+    /// Indices into [`Self::records`] of worker pages the reader answered, with a time.
+    pub fn answered_worker_page_indices(&self) -> &[usize] {
+        &self.answered_worker_page_indices
     }
 
     /// Whether `id` is a published Live page auto-surfaced via `linkedFrom: "published"`.

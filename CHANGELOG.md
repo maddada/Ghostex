@@ -92,6 +92,7 @@
 - **Easy Connect is back sooner after sleep.** When its link stopped working while your computer slept, Ghostex now notices as the computer wakes and starts a new one. It took up to a minute before.
 - **A tooltip waits until you move the mouse.** When a click changed what is under your mouse, the new button's tooltip opened by itself. In Catch up it covered Undo after a Dismiss.
 - **Dismiss on a suggestion can be taken back** as long as Catch up is open, with Undo or with Restore in the list, as Dismiss in the three dots could.
+- **The other ways to send open on a right-click only.** Pointing at Send no longer opens the list over your text. It shows a tooltip, Right click for more options, while there are any. The list stays open until you pick, press Escape or click elsewhere, and the arrow keys work in it.
 
 ## 14.2.0 - 2026-12-25
 
