@@ -630,6 +630,45 @@ pub fn named<'a>(text: &str, targets: &'a [Target]) -> Option<&'a Target> {
     lead(&projects.1)
 }
 
+/// Whether `text` tells who it is for, "send this to…" or "tell…", with `target`'s name right there.
+/// A name anywhere else may only be talked about: "in the same style as the one from Maestro".
+pub fn addresses(text: &str, target: &Target) -> bool {
+    let said = heard(text, false);
+    let title = letters(&target.title);
+    let core: Vec<String> = title
+        .iter()
+        .filter(|word| !FILLER.contains(&word.as_str()))
+        .cloned()
+        .collect();
+    let lane = target.lane.as_deref().filter(|_| target.leads);
+    let names = [title, core, letters(&target.project)]
+        .into_iter()
+        .chain(lane.map(letters))
+        .chain(target.workers.iter().map(|title| letters(title)));
+    let mut names = names.filter(|name| !name.is_empty());
+    names.any(|name| finds(&said, &name).any(|at| addressed(&said[..at])))
+}
+
+/// Whether the user takes back what they said: "Send this to Maestro. No wait, …".
+pub fn takes_back(text: &str) -> bool {
+    const BACK: [&[&str]; 6] = [
+        &["no", "wait"],
+        &["no", "not"],
+        &["wait", "no"],
+        &["no", "sorry"],
+        &["actually", "no"],
+        &["i", "mean"],
+    ];
+    let said = words(text);
+    BACK.iter().any(|back| {
+        said.windows(back.len()).any(|said| {
+            said.iter()
+                .zip(*back)
+                .all(|(said, back)| said.letters == *back)
+        })
+    })
+}
+
 /// The most words a name is taken apart into: "Ghost X P M".
 const APART: usize = 5;
 /// Fewer consonants than this sound like too many things.

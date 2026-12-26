@@ -17,6 +17,7 @@ use gpui::{
 };
 use image::RgbaImage;
 
+use super::app_windows::{self, AppWindow};
 use super::card;
 use super::floating::{Floating, watch_only};
 use super::flow::render_image;
@@ -46,11 +47,18 @@ pub(super) struct PenScreen {
     pub(super) screen: Screen,
     pub(super) shot: Arc<RgbaImage>,
     render: Arc<RenderImage>,
+    /// The windows on every screen when the picture was taken.
+    windows: Arc<Vec<AppWindow>>,
     window: Option<Floating<PenView>>,
 }
 
-/// A screen and its picture, in memory and as GPUI draws it.
-pub(super) type Shot = (Screen, RgbaImage, Arc<RenderImage>);
+/// A screen and its picture, in memory and as GPUI draws it, with the windows there were.
+pub(super) struct Shot {
+    screen: Screen,
+    picture: RgbaImage,
+    render: Arc<RenderImage>,
+    windows: Arc<Vec<AppWindow>>,
+}
 
 /// The pictures of `screens`; none when the computer doesn't allow it.
 pub(super) async fn pictures(
@@ -61,15 +69,27 @@ pub(super) async fn pictures(
     if !grab::screen_access(false) {
         return Vec::new();
     }
+    let places = screens.clone();
+    let windows = executor.spawn(async move { app_windows::read(&places, scale) });
     let shots = screens.into_iter().map(|screen| {
         executor.spawn(async move {
-            let shot = grab::grab_area(screen.bounds, scale)?;
-            let render = render_image(&shot);
-            Some((screen, shot, render))
+            let picture = grab::grab_area(screen.bounds, scale)?;
+            let render = render_image(&picture);
+            Some((screen, picture, render))
         })
     });
-    let shots = futures::future::join_all(shots).await;
-    shots.into_iter().flatten().collect()
+    let (windows, shots) = futures::join!(windows, futures::future::join_all(shots));
+    let windows = Arc::new(windows);
+    shots
+        .into_iter()
+        .flatten()
+        .map(|(screen, picture, render)| Shot {
+            screen,
+            picture,
+            render,
+            windows: windows.clone(),
+        })
+        .collect()
 }
 
 impl GhostexGpuiApp {
@@ -112,7 +132,7 @@ impl GhostexGpuiApp {
             self.unhide_hey_ghostex_card(cx);
             return self.show_hey_ghostex_card(cx);
         }
-        let places: Vec<Screen> = shots.iter().map(|(screen, ..)| screen.clone()).collect();
+        let places: Vec<Screen> = shots.iter().map(|shot| shot.screen.clone()).collect();
         if places.is_empty() {
             talk.no_pen = true;
             self.hey_ghostex.early = None;
@@ -122,10 +142,11 @@ impl GhostexGpuiApp {
         talk.pen_round += 1;
         talk.screens = shots
             .into_iter()
-            .map(|(screen, shot, render)| PenScreen {
-                screen,
-                shot: Arc::new(shot),
-                render,
+            .map(|shot| PenScreen {
+                screen: shot.screen,
+                shot: Arc::new(shot.picture),
+                render: shot.render,
+                windows: shot.windows,
                 window: None,
             })
             .collect();
@@ -308,13 +329,21 @@ impl GhostexGpuiApp {
         } else {
             talk.circles.last().map_or(1, |last| last.number + 1)
         };
-        let size = entry.screen.bounds.size;
-        let (Some(cut), Some(preview)) = (
-            picture::cut(&entry.shot, size, &strokes),
-            picture::preview(&entry.shot, size, &strokes, card::PREVIEW, scale),
-        ) else {
+        let screen = entry.screen.bounds;
+        let size = screen.size;
+        let Some(circle) = picture::around(&strokes) else {
             return;
         };
+        let circle = Bounds::new(circle.origin + screen.origin, circle.size);
+        let window = app_windows::at(&entry.windows, circle.center());
+        let window = window.map(|window| window.name.clone());
+        let part = app_windows::part(&entry.windows, circle, screen);
+        let part = Bounds::new(part.origin - screen.origin, part.size);
+        let Some(preview) = picture::preview(&entry.shot, size, &strokes, card::PREVIEW, scale)
+        else {
+            return;
+        };
+        let cut = picture::cut(&entry.shot, size, &strokes, part);
         talk.circles.push(Circle {
             number,
             round,
@@ -324,6 +353,7 @@ impl GhostexGpuiApp {
             at,
             said,
             drawn: ended,
+            window: window.unwrap_or_default(),
             picture: Arc::new(cut),
             preview: render_image(&preview),
         });

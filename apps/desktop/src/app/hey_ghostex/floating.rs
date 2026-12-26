@@ -2,11 +2,12 @@
 //!
 //! CDXC:HeyGhostex 2026-12-24 WHY: these are windows of their own although Ghostex draws what floats
 //! inside its window: they belong over the app the user is in, like the capture tool's. They never
-//! take the keyboard, so typing and shortcuts keep going to that app.
+//! take the keyboard by themselves, so typing and shortcuts keep going to that app; the card does after
+//! a click on its list, and when the shortcut opened it to type in (`typing.rs`).
 
 use gpui::{
-    App, Bounds, Context, Entity, Pixels, Render, Subscription, WeakEntity, Window,
-    WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind, WindowOptions,
+    App, Bounds, Context, Entity, Pixels, Render, Subscription, TitlebarOptions, WeakEntity,
+    Window, WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind, WindowOptions,
 };
 
 use crate::GhostexGpuiApp;
@@ -54,6 +55,10 @@ pub(super) fn watch_only<V: 'static>(
     }
 }
 
+/// The name of these windows on Linux, where the desktop lists them among the user's own
+/// (`app_windows.rs`) and has rules by name (`linux_hyprland.rs`).
+pub(crate) const TITLE: &str = "Hey Ghostex";
+
 pub(super) struct Floating<V> {
     pub(super) handle: WindowHandle<V>,
     pub(super) native: NativeWindow,
@@ -74,7 +79,10 @@ impl<V: Render + 'static> Floating<V> {
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
                     display_id,
-                    titlebar: None,
+                    titlebar: cfg!(target_os = "linux").then(|| TitlebarOptions {
+                        title: Some(TITLE.into()),
+                        ..Default::default()
+                    }),
                     focus: false,
                     show: true,
                     kind: WindowKind::PopUp,

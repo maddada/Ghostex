@@ -15,6 +15,7 @@
 #include <math.h>
 
 extern void GhostexGpuiCaptureHotkeyPressed(uint32_t hotkey_id);
+extern void GhostexGpuiHeyHotkeyPressed(void);
 
 static const OSType GhostexGpuiCaptureHotkeySignature = 'GXCP';
 static EventHandlerRef GhostexGpuiCaptureHotkeyHandler = NULL;
@@ -300,6 +301,54 @@ bool GhostexGpuiFrontWindowDescription(char *text, size_t capacity) {
   }
 }
 
+/// One window of an app on the screen, in the global space GPUI and Quartz share.
+typedef struct {
+  double x, y, width, height;
+  int32_t pid;
+  char name[512];
+} GhostexGpuiAppWindow;
+
+/// The windows of the apps on every screen, the front one first, each named "App — Title". Any
+/// thread may call it.
+uint32_t GhostexGpuiAppWindows(GhostexGpuiAppWindow *found, uint32_t capacity) {
+  @autoreleasepool {
+    uint32_t count = 0;
+    NSArray *windows = CFBridgingRelease(CGWindowListCopyWindowInfo(
+        kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements,
+        kCGNullWindowID));
+    for (NSDictionary *info in windows) {
+      if (count >= capacity) {
+        break;
+      }
+      // Windows, palettes, dialogs and open menus. The Dock, the menu bar and Hey Ghostex's own card
+      // are on other levels.
+      NSInteger layer = [info[(__bridge NSString *)kCGWindowLayer] integerValue];
+      BOOL ofAnApp = layer == kCGNormalWindowLevel || layer == kCGFloatingWindowLevel ||
+                     layer == kCGModalPanelWindowLevel || layer == kCGPopUpMenuWindowLevel;
+      NSNumber *alpha = info[(__bridge NSString *)kCGWindowAlpha];
+      NSDictionary *frame = info[(__bridge NSString *)kCGWindowBounds];
+      CGRect bounds = CGRectZero;
+      if (!ofAnApp || (alpha && alpha.doubleValue <= 0.0) || !frame ||
+          !CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)frame, &bounds)) {
+        continue;
+      }
+      NSString *name = info[(__bridge NSString *)kCGWindowOwnerName] ?: @"";
+      NSString *title = info[(__bridge NSString *)kCGWindowName];
+      if (title.length > 0) {
+        name = [NSString stringWithFormat:@"%@ \u2014 %@", name, title];
+      }
+      GhostexGpuiAppWindow *window = &found[count++];
+      window->x = bounds.origin.x;
+      window->y = bounds.origin.y;
+      window->width = bounds.size.width;
+      window->height = bounds.size.height;
+      window->pid = [info[(__bridge NSString *)kCGWindowOwnerPID] intValue];
+      strlcpy(window->name, name.UTF8String ?: "", sizeof(window->name));
+    }
+    return count;
+  }
+}
+
 bool GhostexGpuiCaptureScreenAccess(bool request) {
   if (@available(macOS 10.15, *)) {
     if (CGPreflightScreenCaptureAccess()) {
@@ -507,8 +556,9 @@ static OSStatus GhostexGpuiCaptureHotkeyEvent(EventHandlerCallRef next,
                         sizeof(hotkey), NULL, &hotkey) == noErr &&
       hotkey.signature == GhostexGpuiCaptureHotkeySignature) {
     GhostexGpuiCaptureHotkeyPressed(hotkey.id);
+    return noErr;
   }
-  return noErr;
+  return CallNextEventHandler(next, event);
 }
 
 void GhostexGpuiCaptureUnregisterHotkeys(void) {
@@ -540,6 +590,42 @@ uint32_t GhostexGpuiCaptureRegisterHotkeys(const uint32_t *key_codes,
     }
   }
   return registered;
+}
+
+/// Hey Ghostex's own key (src/app/hey_ghostex/shortcut.rs).
+static const OSType GhostexGpuiHeyHotkeySignature = 'GXHG';
+static EventHandlerRef GhostexGpuiHeyHotkeyHandler = NULL;
+static EventHotKeyRef GhostexGpuiHeyHotkeyRef = NULL;
+
+/// Passes on every other key, or the capture tool's would stop here.
+static OSStatus GhostexGpuiHeyHotkeyEvent(EventHandlerCallRef next, EventRef event, void *data) {
+  EventHotKeyID hotkey = {0, 0};
+  if (GetEventParameter(event, kEventParamDirectObject, typeEventHotKeyID, NULL, sizeof(hotkey),
+                        NULL, &hotkey) == noErr &&
+      hotkey.signature == GhostexGpuiHeyHotkeySignature) {
+    GhostexGpuiHeyHotkeyPressed();
+    return noErr;
+  }
+  return CallNextEventHandler(next, event);
+}
+
+void GhostexGpuiHeyUnregisterHotkey(void) {
+  if (GhostexGpuiHeyHotkeyRef) {
+    UnregisterEventHotKey(GhostexGpuiHeyHotkeyRef);
+    GhostexGpuiHeyHotkeyRef = NULL;
+  }
+}
+
+bool GhostexGpuiHeyRegisterHotkey(uint32_t key_code, uint32_t modifiers) {
+  GhostexGpuiHeyUnregisterHotkey();
+  if (!GhostexGpuiHeyHotkeyHandler) {
+    EventTypeSpec spec = {kEventClassKeyboard, kEventHotKeyPressed};
+    InstallApplicationEventHandler(&GhostexGpuiHeyHotkeyEvent, 1, &spec, NULL,
+                                   &GhostexGpuiHeyHotkeyHandler);
+  }
+  EventHotKeyID hotkey = {GhostexGpuiHeyHotkeySignature, 0};
+  return RegisterEventHotKey(key_code, modifiers, hotkey, GetApplicationEventTarget(), 0,
+                             &GhostexGpuiHeyHotkeyRef) == noErr;
 }
 
 /// Whether each display has its own Spaces (System Settings > Desktop & Dock > Displays have

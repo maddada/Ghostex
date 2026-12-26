@@ -8,13 +8,14 @@ use std::time::{Duration, Instant};
 use ghostex_gx_chat_core::composer::unsend;
 use ghostex_gx_core::{MachineId, SessionKey};
 use ghostex_hey_ghostex::guess;
-use ghostex_hey_ghostex::words::{self, Ending, Target};
+use ghostex_hey_ghostex::words::{self, Target};
 use gpui::{Context, Task, WeakEntity};
 use image::RgbaImage;
 use serde_json::json;
 
 use super::back::{self, Shown};
 use super::state::{Outgoing, Pick, Picked, Stage, Talk, Why};
+use super::typing;
 use crate::GhostexGpuiApp;
 use crate::app::ghostex_capture::{save, send};
 use crate::app::gx_store::{gx_rpc, gx_rpc_with_timeout};
@@ -77,7 +78,11 @@ impl Request {
         };
         Self {
             text: words::with_circles(said, &places),
-            note: format!("(Spoken with Hey Ghostex, so a word may be misheard.{front})"),
+            note: if talk.words_were_typed {
+                format!("(Typed with Hey Ghostex.{front})")
+            } else {
+                format!("(Spoken with Hey Ghostex, so a word may be misheard.{front})")
+            },
             pictures: talk
                 .circles
                 .iter()
@@ -125,15 +130,33 @@ impl GhostexGpuiApp {
             (None, _) if words.trim().is_empty() => Some(Picked::Ask(None)),
             _ => None,
         };
+        if let Some(answer) = &answer {
+            talk.likely = match answer {
+                Picked::One(target) => Some(target.clone()),
+                Picked::Ask(_) => None,
+            };
+        }
         let asking = if answer.is_some() {
             Task::ready(())
         } else {
             let mut asked: Vec<&Target> = talk.targets.iter().collect();
             asked.sort_by_key(|target| !target.coordinator);
             let asked = asked.into_iter().take(MOST_ASKED);
+            let mut pointed: Vec<&str> = Vec::new();
+            for circle in &talk.circles {
+                if !circle.window.is_empty() && !pointed.contains(&circle.window.as_str()) {
+                    pointed.push(&circle.window);
+                }
+            }
+            let learned = self.hey_ghostex.saved.learned.iter();
+            let learned: Vec<_> = learned
+                .map(|learned| json!({"said": learned.said, "id": learned.chat}))
+                .collect();
             let request = json!({
                 "text": words,
                 "screen": talk.front,
+                "pointed": pointed,
+                "learned": learned,
                 "targets": asked.map(|target| json!({
                     "id": target.id,
                     "title": target.title,
@@ -143,6 +166,8 @@ impl GhostexGpuiApp {
                     "main": target.main,
                     "lane": target.lane,
                     "leads": target.leads,
+                    "about": talk.about.get(&target.id),
+                    "open": talk.on_screen.as_ref() == Some(&target.id),
                 })).collect::<Vec<_>>(),
             });
             cx.spawn(async move |this, cx| {
@@ -157,6 +182,7 @@ impl GhostexGpuiApp {
                     {
                         let picked = picked
                             .and_then(|id| talk.targets.iter().find(|target| target.id == id));
+                        talk.likely = picked.cloned();
                         pick.answer = Some(match picked {
                             Some(target) => Picked::One(target.clone()),
                             None => Picked::Ask(likely.map(str::to_string)),
@@ -184,12 +210,11 @@ impl GhostexGpuiApp {
         let Some(talk) = self.hey_ghostex.talk.as_ref() else {
             return;
         };
-        let said = words::without_name(&text, &self.hey_ghostex.saved.like);
-        let said = match words::ending(said) {
-            Ending::Over(before) => before,
-            _ => said,
+        let said = typing::spoken(talk, &text, &self.hey_ghostex.saved.like).trim();
+        let said = match talk.typed {
+            Some(_) => said.to_string(),
+            None => words::sentence(said),
         };
-        let said = words::sentence(said.trim());
         if said.is_empty() && talk.circles.is_empty() {
             return self.hey_ghostex_note(
                 "I didn't catch that",
@@ -303,10 +328,25 @@ impl GhostexGpuiApp {
         let Some(talk) = self.hey_ghostex.talk.as_mut() else {
             return;
         };
-        let Stage::Choosing { message, why, .. } = &mut talk.stage else {
+        let Stage::Choosing {
+            message,
+            why,
+            targets,
+            ..
+        } = &mut talk.stage
+        else {
             return;
         };
+        // The best guess is on top of the list. After Change even that one is a correction.
+        let corrected = match why {
+            Why::Unsure => targets.first().is_some_and(|guess| guess.id != target.id),
+            Why::Back | Why::Moving(_) => message.target != target.id,
+            Why::Again => false,
+        };
         let (mut message, why) = (std::mem::take(message), why.clone());
+        if corrected {
+            self.hey_ghostex.saved.learn(&message.text, &target.id);
+        }
         self.stop_hey_ghostex_choice(cx);
         let Why::Moving(from) = why else {
             return self.send_hey_ghostex_to(target, message, cx);
@@ -579,7 +619,9 @@ impl GhostexGpuiApp {
         let Some(message) = self.hey_ghostex.saved.waiting.clone() else {
             return;
         };
-        if self.hey_ghostex.saved.paused || !self.hey_ghostex.on {
+        // One without a recording was typed.
+        let spoken = message.recording.is_some();
+        if spoken && (self.hey_ghostex.saved.paused || !self.hey_ghostex.on) {
             self.hey_ghostex.saved.waiting = None;
             self.hey_ghostex.saved.save();
             return;

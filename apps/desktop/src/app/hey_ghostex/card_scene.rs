@@ -19,6 +19,10 @@ use crate::app::window::native_modal_kit::ComputerGlyph;
 pub(super) enum Mark {
     /// Bars that follow the voice.
     Voice,
+    /// The same on a card to type in, where a click ends it.
+    Talks,
+    /// A button that turns the microphone on.
+    Microphone,
     /// The seconds until the message goes out.
     Countdown,
     Ghostex,
@@ -271,15 +275,35 @@ impl Scene {
             Ending::Over(before) => before,
             _ => &talk.words,
         };
+        let types = talk.types();
+        let hint = match &talk.deaf {
+            Some(problem) if types => problem,
+            _ if types => "Press Enter to send",
+            _ => hint,
+        };
         Self {
-            said: Some(words::with_circles(said, &circles)),
+            // The field shows the words as they are.
+            said: Some(if types {
+                talk.words.clone()
+            } else {
+                words::with_circles(said, &circles)
+            }),
             pictures: talk
                 .circles
                 .iter()
                 .map(|circle| (circle.number, circle.preview.clone()))
                 .collect(),
-            mark: Mark::Voice,
-            title: Title::Hint(hint.to_string()),
+            mark: match talk.typed {
+                Some(_) if types => Mark::Microphone,
+                Some(_) => Mark::Talks,
+                None => Mark::Voice,
+            },
+            // Where it would go so far, so a wrong chat shows before anything is sent.
+            label: talk.likely.as_ref().map(|_| hint.to_string()),
+            title: match &talk.likely {
+                Some(target) => chat(talk, &target.id, &target.title),
+                None => Title::Hint(hint.to_string()),
+            },
             beside: (!talk.no_pen).then_some(Beside::Tools),
             pen: !talk.screens.is_empty() || talk.opening_pen,
             main: Some(Main::Send),

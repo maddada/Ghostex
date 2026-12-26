@@ -166,7 +166,7 @@ pub(super) async fn route_chat_http(
             crate::voice_agent::handle_dictate_http(&state, endpoint.path, request_id, &body_json)
                 .await
         }
-        "/api/heyGhostexCheck" | "/api/heyGhostexPick" => {
+        "/api/heyGhostexAbout" | "/api/heyGhostexCheck" | "/api/heyGhostexPick" => {
             crate::voice_agent::handle_hey_ghostex_http(
                 &state,
                 endpoint.path,

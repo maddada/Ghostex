@@ -6,10 +6,6 @@ use image::RgbaImage;
 /// The pen, in points.
 pub(super) const PEN: f32 = 4.0;
 pub(super) const INK: u32 = 0xff3b30;
-/// Kept around a circle, so it is clear where on the screen it was.
-const AROUND: f32 = 56.0;
-/// The least of the screen a picture shows.
-const LEAST: (f32, f32) = (480.0, 320.0);
 
 /// The box around `strokes`.
 pub(super) fn around(strokes: &[Vec<Point<Pixels>>]) -> Option<Bounds<Pixels>> {
@@ -24,34 +20,24 @@ pub(super) fn around(strokes: &[Vec<Point<Pixels>>]) -> Option<Bounds<Pixels>> {
     Some(Bounds::from_corners(from, to))
 }
 
-/// The part of a screen of `screen` points to show for `circle`: at least `least`, `margin` around
-/// it, and inside the screen.
-fn part(
-    circle: Bounds<Pixels>,
-    screen: gpui::Size<Pixels>,
-    margin: f32,
-    least: (f32, f32),
-) -> Bounds<Pixels> {
-    let width = (circle.size.width + px(2.0 * margin))
-        .max(px(least.0))
-        .min(screen.width);
-    let height = (circle.size.height + px(2.0 * margin))
-        .max(px(least.1))
-        .min(screen.height);
+/// The part of a screen of `screen` points to show for `circle`: `shows` big, and inside the screen.
+fn part(circle: Bounds<Pixels>, screen: gpui::Size<Pixels>, shows: (f32, f32)) -> Bounds<Pixels> {
+    let width = px(shows.0).max(circle.size.width).min(screen.width);
+    let height = px(shows.1).max(circle.size.height).min(screen.height);
     let center = circle.center();
     let x = (center.x - width / 2.0).clamp(px(0.0), screen.width - width);
     let y = (center.y - height / 2.0).clamp(px(0.0), screen.height - height);
     Bounds::new(point(x, y), size(width, height))
 }
 
-/// Cuts the circled part out of `shot`, a picture of a screen of `screen` points.
+/// Cuts `part` out of `shot`, a picture of a screen of `screen` points, with `strokes` on it.
 pub(super) fn cut(
     shot: &RgbaImage,
     screen: gpui::Size<Pixels>,
     strokes: &[Vec<Point<Pixels>>],
-) -> Option<RgbaImage> {
-    let part = part(around(strokes)?, screen, AROUND, LEAST);
-    Some(cut_part(shot, screen, strokes, part, PEN))
+    part: Bounds<Pixels>,
+) -> RgbaImage {
+    cut_part(shot, screen, strokes, part, PEN)
 }
 
 /// The small picture on the card, in its shape.
@@ -70,7 +56,7 @@ pub(super) fn preview(
         height = least;
         width = height * shape.0 / shape.1;
     }
-    let part = part(circle, screen, 0.0, (width, height));
+    let part = part(circle, screen, (width, height));
     // Drawn thicker: the picture is shrunk.
     let shrunk = f32::from(part.size.width) / shape.0;
     let picture = cut_part(shot, screen, strokes, part, (1.6 * shrunk).max(PEN));

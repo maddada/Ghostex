@@ -251,6 +251,8 @@ impl GhostexGpuiApp {
     ) {
         // The card only shows something else.
         let keyboard = self.hey_ghostex.card.keyboard && self.hey_ghostex.talk.is_some();
+        let talk = self.hey_ghostex.talk.as_ref();
+        let typed = talk.and_then(|talk| talk.typed.clone());
         let (on_screen, likely) = match self.hey_ghostex.talk.as_mut() {
             Some(talk) => (
                 talk.on_screen.take(),
@@ -268,6 +270,7 @@ impl GhostexGpuiApp {
             return;
         };
         talk.on_screen = on_screen.or(talk.on_screen.take());
+        talk.typed = typed;
         let began = talk.began;
         let had_it = match &why {
             Why::Moving(from) => Some(from.target.clone()),
@@ -289,11 +292,13 @@ impl GhostexGpuiApp {
             );
         }
         // What the words are about, when the small model said so in time; nobody waits for it.
-        let hint = likely.as_deref().or(talk.on_screen.as_deref());
-        let guess = guess::guess(&message.text, &targets, &used, hint);
+        let likely = targets
+            .iter()
+            .position(|target| Some(&target.id) == likely.as_ref());
+        let guess = guess::guess(&message.text, &targets, &used, talk.on_screen.as_deref());
         // Change: it was the wrong one, so another one is picked.
         let picked = guess
-            .map(|guess| guess.index)
+            .map(|guess| likely.filter(|_| !guess.sure).unwrap_or(guess.index))
             .filter(|index| targets[*index].id != message.target)
             .or_else(|| targets.iter().position(|other| other.id != message.target))
             .unwrap_or(0);

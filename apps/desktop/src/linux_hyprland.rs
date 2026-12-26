@@ -29,6 +29,7 @@ use std::time::Duration;
 
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender};
 
+pub(crate) mod global_shortcut;
 mod minimize_places;
 pub(crate) use minimize_places::{
     learn_active_window, omarchy_minimizes_window, watch_minimize_places,
@@ -94,6 +95,15 @@ fn menu_window_rule_requests() -> [String; 2] {
         format!("eval hl.window_rule({{ match = {{ {MENU_WINDOW_MATCH_LUA} }}, no_anim = true }})"),
         format!("keyword windowrulev2 noanim, {MENU_WINDOW_MATCH_V2}"),
     ]
+}
+
+/// The request for Hey Ghostex's card, pen and tab: windows larger than what they show. Hyprland's
+/// blur would show the whole of them.
+fn hey_ghostex_rule_request() -> String {
+    let title = crate::app::hey_ghostex::floating::TITLE;
+    format!(
+        r#"eval hl.window_rule({{ match = {{ class = "^(ghostex)$", initial_title = "^({title})$" }}, no_anim = true, no_blur = true }})"#
+    )
 }
 
 /// CDXC:Titlebar 2026-11-15 WHY:
@@ -232,6 +242,7 @@ fn apply_rule(directory: &PathBuf) {
     apply_first_accepted(directory, &owned_window_rule_requests(), "the dialog rules");
     apply_first_accepted(directory, &menu_window_rule_requests(), "the menu rule");
     let _ = send_request(directory, &own_frame_rule_request());
+    let _ = send_request(directory, &hey_ghostex_rule_request());
     // Refused where the titlebar plugin is not loaded, which needs no rule.
     for request in titlebar_requests() {
         if send_request(directory, &request).is_ok_and(|answer| answer.trim() == "ok") {
@@ -285,9 +296,11 @@ fn watch_reloads(directory: &PathBuf) {
             return;
         };
         minimize_places::note_event(&line);
+        global_shortcut::note_event(&line);
         if is_config_reloaded_event(&line) {
             apply_rule(directory);
             read_blur(directory);
+            global_shortcut::renew(directory);
         }
     }
 }

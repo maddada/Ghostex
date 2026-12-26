@@ -17693,6 +17693,30 @@
       "agentWritable": false
     },
     {
+      "key": "heyGhostexShortcutOn",
+      "title": "Open with a shortcut",
+      "subtitle": "Press it in any app and type what you want. Enter sends it, and the microphone stays off until you press its button. Works without listening for the name.",
+      "tab": "dictation",
+      "tabTitle": "Dictation",
+      "section": "heyGhostex",
+      "sectionTitle": "Hey Ghostex",
+      "type": "boolean",
+      "default": false,
+      "agentWritable": true
+    },
+    {
+      "key": "heyGhostexShortcut",
+      "title": "Shortcut",
+      "subtitle": "Click it and press the keys you want.",
+      "tab": "dictation",
+      "tabTitle": "Dictation",
+      "section": "heyGhostex",
+      "sectionTitle": "Hey Ghostex",
+      "type": "string",
+      "default": "cmd+ctrl+d",
+      "agentWritable": true
+    },
+    {
       "key": "heyGhostexSetup",
       "title": "Your voice",
       "subtitle": "Say the name three times again, for example when it often misses you.",

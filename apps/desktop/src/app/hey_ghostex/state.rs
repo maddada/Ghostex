@@ -59,6 +59,11 @@ pub(crate) struct HeyGhostex {
     pub(super) talk: Option<Talk>,
     pub(super) held: Option<Held>,
     pub(super) setup: Option<Setup>,
+    /// The shortcut to type, as the settings have it, and who waits for it.
+    pub(super) shortcut: String,
+    pub(super) shortcut_presses: Option<Task<()>>,
+    /// Typed, and closed before it was sent.
+    pub(super) unsent: String,
 }
 
 /// A line of the pen, in points from the corner of its screen in `Talk::screens`.
@@ -82,6 +87,8 @@ pub(super) struct Circle {
     pub(super) at: Duration,
     pub(super) said: Said,
     pub(super) drawn: Instant,
+    /// The app and the window it is in, "Chrome — Ghostex website".
+    pub(super) window: String,
     pub(super) picture: Arc<RgbaImage>,
     pub(super) preview: Arc<RenderImage>,
 }
@@ -90,6 +97,12 @@ pub(super) struct Circle {
 pub(super) struct Talk {
     pub(super) stage: Stage,
     pub(super) recording: Option<ActiveRecording>,
+    /// It began with the shortcut (`typing.rs`): what was there before the microphone was turned on.
+    pub(super) typed: Option<String>,
+    /// Sent with the microphone off.
+    pub(super) words_were_typed: bool,
+    /// Why the microphone doesn't open.
+    pub(super) deaf: Option<String>,
     /// Hex isn't done checking the name: the pen is there, and nothing is recorded yet.
     pub(super) unchecked: bool,
     /// When the first sound of the recording was heard.
@@ -131,11 +144,17 @@ pub(super) struct Talk {
     pub(super) looks: HashMap<String, Look>,
     /// When each of `targets` was last used.
     pub(super) used: Vec<Used>,
+    /// What each chat works on, by its id, as its computer tells it (`chats::ask_about`).
+    pub(super) about: HashMap<String, Vec<String>>,
+    /// The chat the words so far are for, shown while the user still talks.
+    pub(super) likely: Option<Target>,
     /// The chat that was open when Ghostex itself was in front.
     pub(super) on_screen: Option<String>,
     /// The message the user picks a chat for.
     pub(super) shown: Option<Shown>,
     pub(super) pick: Option<Pick>,
+    /// How often the small model was asked before the user was done.
+    pub(super) looks_ahead: u32,
     /// The screens being drawn on; empty while the mouse is free.
     pub(super) screens: Vec<PenScreen>,
     /// Counts the times the pen was picked up: the screen may have changed in between.
@@ -149,7 +168,22 @@ pub(super) struct Talk {
     pub(super) _tick: Task<()>,
 }
 
+/// The small model is asked this often while the user talks, and each time about this many words
+/// more: it costs a little of the user's plan.
+const LOOKS_AHEAD: u32 = 4;
+const WORDS_AHEAD: usize = 5;
+
 impl Talk {
+    /// Enough was said since the small model was asked last to ask it again.
+    pub(super) fn wants_a_look(&self) -> bool {
+        let asked = match &self.pick {
+            Some(pick) if pick.waits() => return false,
+            Some(pick) => words::count(&pick.words),
+            None => 0,
+        };
+        self.looks_ahead < LOOKS_AHEAD && words::count(&self.words) >= asked + WORDS_AHEAD
+    }
+
     /// Hex writes no full stop before a "cancel" said after a pause, so the sound tells: a voice
     /// this short after a pause said one word.
     pub(super) fn ending(&self) -> Ending<'_> {
@@ -240,6 +274,13 @@ pub(super) struct Pick {
     pub(super) words: String,
     pub(super) answer: Option<Picked>,
     pub(super) _asking: Task<()>,
+}
+
+impl Pick {
+    /// The small model is still at it.
+    pub(super) fn waits(&self) -> bool {
+        self.answer.is_none()
+    }
 }
 
 #[derive(Clone)]

@@ -25,13 +25,40 @@ pub(crate) struct Saved {
     /// The last thing said, for "bring back the last one".
     pub(super) last: Option<super::state::Last>,
     pub(super) waiting: Option<super::state::Outgoing>,
+    /// What was said when the user had to pick another chat than the one Hey Ghostex had, the newest
+    /// first.
+    pub(super) learned: Vec<Learned>,
 }
+
+/// CDXC:HeyGhostex 2026-12-26 DECISION: User: "we need to make the detection of which agent to send to flawless please". A correction is the best sign there is of what the user means by such words, so the next pick is told of the last ones. They stay on this computer, and go to the user's own Quick tasks model with the request.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub(crate) struct Learned {
+    pub(super) said: String,
+    /// The chat's sidebar session id.
+    pub(super) chat: String,
+}
+
+const MOST_LEARNED: usize = 12;
+const LEARNED_CHARS: usize = 240;
 
 fn path() -> PathBuf {
     ghostex_state_root().join("hey-ghostex.json")
 }
 
 impl Saved {
+    pub(super) fn learn(&mut self, said: &str, chat: &str) {
+        let said: String = said.chars().take(LEARNED_CHARS).collect();
+        if said.trim().is_empty() {
+            return;
+        }
+        self.learned.retain(|learned| learned.said != said);
+        let chat = chat.to_string();
+        self.learned.insert(0, Learned { said, chat });
+        self.learned.truncate(MOST_LEARNED);
+        self.save();
+    }
+
     pub(super) fn load() -> Self {
         std::fs::read(path())
             .ok()

@@ -1204,6 +1204,8 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         // A recorded or typed turn for a call the client opened (`voice_agent/clip.rs`): any client that may call.
         "/api/voiceAgentClip" | "/api/voiceAgentText" => remote_allowed(path),
         "/api/setVoiceAgentKey" => full_local(path),
+        // What this computer's chats work on, for Hey Ghostex on the user's other computers.
+        "/api/heyGhostexAbout" => remote_allowed(path),
         // Hey Ghostex's check of the name, its pick of the chat and what it keeps of a request, for
         // the app on this computer, whose microphone listens (voice_agent/hey_ghostex.rs).
         "/api/heyGhostexCheck" | "/api/heyGhostexPick" | "/api/noteDictationRequest" => {

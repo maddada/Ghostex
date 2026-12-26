@@ -20,6 +20,8 @@ use crate::app::window::*;
 use crate::shared_settings;
 
 use ghostex_settings_catalog::help::HEY_GHOSTEX_SETTING as SETTING;
+/// Hey Ghostex comes with its shortcut; Settings shows it right under the switch, to change it there.
+const SHORTCUT_ON: &str = "heyGhostexShortcutOn";
 const KIND: GpuiAppModalKind = GpuiAppModalKind::HeyGhostexSetup;
 const TRIES: usize = 3;
 /// Anything the listener is less sure of was not a try.
@@ -287,7 +289,7 @@ impl GhostexGpuiApp {
         }
         self.handle_gpui_app_modal_update_settings_patch_message(
             &json!({
-                "patch": { SETTING: true },
+                "patch": { SETTING: true, SHORTCUT_ON: true },
                 "source": "heyGhostex:setup",
                 "type": "updateSettingsPatch",
             }),

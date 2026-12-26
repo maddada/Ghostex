@@ -201,7 +201,10 @@ impl GpuiHeyGhostexSetupModalWindow {
             ),
             HeyGhostexSetupStep::Ready => (
                 "Hey Ghostex is on",
-                "In any app, say \u{201c}Hey Ghostex\u{201d}, talk, circle what you mean, and end with \u{201c}over\u{201d}.".into(),
+                match crate::app::hey_ghostex::shortcut::label() {
+                    Some(keys) => format!("In any app, say \u{201c}Hey Ghostex\u{201d}, talk, circle what you mean, and end with \u{201c}over\u{201d}. To type instead, press {keys}. Click it in Settings to pick other keys."),
+                    None => "In any app, say \u{201c}Hey Ghostex\u{201d}, talk, circle what you mean, and end with \u{201c}over\u{201d}.".into(),
+                },
             ),
         }
     }

@@ -9,9 +9,12 @@ use std::time::{Duration, Instant};
 use ghostex_islands_core::spring::Spring;
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, Bounds, BoxShadow, Div, FontWeight, Hsla, ImageSource, MouseButton, PathBuilder,
-    Pixels, RenderImage, Stateful, WeakEntity, Window, canvas, div, hsla, img, point, px, rgb,
+    AnyElement, Bounds, BoxShadow, Div, Entity, FontWeight, Hsla, ImageSource, MouseButton,
+    PathBuilder, Pixels, RenderImage, Stateful, WeakEntity, Window, canvas, div, hsla, img, point,
+    px, rgb,
 };
+
+use gpui_component::input::{Textarea, TextareaState};
 
 use super::card_motion::{Swap, fades, goes, moves, send};
 use super::card_scene::{Beside, List, Main, Mark, Scene, Title};
@@ -59,6 +62,7 @@ const GONE: f32 = 0.02;
 
 const PEN_ICON: &str = "titlebar/pencil.svg";
 const MOUSE_ICON: &str = "titlebar/pointer.svg";
+const MICROPHONE_ICON: &str = "titlebar/microphone.svg";
 const CLOSE_ICON: &str = "titlebar/x.svg";
 const CHECK_ICON: &str = "titlebar/check-bold.svg";
 const FAILED_ICON: &str = "titlebar/alert-triangle.svg";
@@ -225,6 +229,9 @@ impl Motion {
         let comes = self.shown.target == 0.0 && self.shown.value < GONE;
         let still = still || comes;
         let wide = room.0 - TEXT_LEFT - SIDE;
+        // The field breaks a line a little earlier than the card would.
+        let types = scene.mark == Mark::Microphone;
+        let wide = if types { wide - 10.0 } else { wide };
         if let Some(said) = &scene.said {
             let at_once = !self.said;
             self.words.set(said, wide, at_once, still, now, window);
@@ -441,6 +448,8 @@ pub(super) struct Card<'a> {
     /// Its buttons work. A card that goes only fades.
     pub(super) works: bool,
     pub(super) motion: &'a Motion,
+    /// To type in, in place of the words.
+    pub(super) field: Option<&'a Entity<TextareaState>>,
     pub(super) now: Instant,
 }
 
@@ -488,6 +497,23 @@ impl Card<'_> {
     }
 
     fn words(&self) -> Div {
+        if let Some(field) = self.field {
+            let field = Textarea::new(field)
+                .appearance(false)
+                .p_0()
+                .w_full()
+                .h_full()
+                .text_size(px(15.0))
+                .line_height(px(LINE))
+                .text_color(self.c.strong);
+            return div()
+                .absolute()
+                .left(px(TEXT_LEFT))
+                .right(px(SIDE))
+                .top(px(3.0))
+                .bottom_0()
+                .child(field);
+        }
         let motion = self.motion;
         let drawn = motion.words.drawn(self.now);
         let ink = self.c.strong;
@@ -644,6 +670,15 @@ impl Card<'_> {
             .into_any_element()
     }
 
+    fn microphone(&self, id: &'static str, label: &'static str, on: bool) -> Stateful<Div> {
+        let works = self.works && on;
+        let card = Card { works, ..*self };
+        card.pressable(id, |app, cx| app.toggle_hey_ghostex_microphone(cx))
+            .size_full()
+            .rounded_full()
+            .aria_label(label)
+    }
+
     fn marks(&self, whole: Duration) -> Div {
         let marks = self.motion.mark.layers().map(|(mark, shown, on)| {
             let round = div()
@@ -654,6 +689,15 @@ impl Card<'_> {
                 .rounded_full();
             let mark = match mark {
                 Mark::Voice => self.voice().into_any_element(),
+                Mark::Talks => self
+                    .microphone("hey-ghostex-talks", "Turn the microphone off", on)
+                    .child(self.voice())
+                    .into_any_element(),
+                Mark::Microphone => self
+                    .microphone("hey-ghostex-microphone", "Talk instead", on)
+                    .bg(self.c.raised)
+                    .child(self.icon(MICROPHONE_ICON, 17.0, self.c.strong))
+                    .into_any_element(),
                 Mark::Countdown => self.countdown(whole, on),
                 Mark::Ghostex => round.child(app_icon(ICON)).into_any_element(),
                 Mark::Nothing => round.into_any_element(),

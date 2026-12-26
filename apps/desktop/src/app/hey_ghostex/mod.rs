@@ -4,6 +4,7 @@
 //! - `listening.rs`: the microphone that waits for the name (packages/hey-ghostex hears it).
 //! - `flow.rs`: what happens from the name to the end; `state.rs` what it keeps meanwhile.
 //! - `screens.rs`, `floating.rs`: the monitors, and opening a window over other apps.
+//! - `app_windows.rs`: the windows of the apps on them, and how much of them a picture shows.
 //! - `pen.rs`: the pictures of the screens the user draws on; `picture.rs` cuts out each circle,
 //!   `early.rs` takes in what is drawn before the pen is there, and `said.rs` finds the word each
 //!   circle belongs to.
@@ -13,6 +14,7 @@
 //! - `tab.rs`: the tab at the screen's edge that shows it is listening.
 //! - `send.rs`: which chat (gxserver's `/api/heyGhostexPick`), the time to undo it, and the
 //!   message; `chats.rs` has every chat there is, and `back.rs` undoes, brings back and moves.
+//! - `shortcut.rs`: the key that opens the card from any app, and `typing.rs` the card to type in.
 //! - `setup.rs`: hearing the user say the name three times.
 //!
 //! CDXC:HeyGhostex 2026-12-24 DECISION: User: "When I say "Hey Ghostex" and then speak, I should see a thing where I can annotate on the screen so I can circle certain things ... when I finish speaking and say "over" at the end, if "over" is the last word and then I pause for 3 seconds or a few seconds, we send it directly to Ghostex", with "screenshots of every part that I circled on the screen". The pause is two seconds since 2026-12-26 (`state::OVER_PAUSE`). Picked on the Live page: the pen is on right away (Q2473) and the sign that it listens is a tab at the screen's edge (Q2474).
@@ -21,6 +23,7 @@
 //!
 //! SEE-ALSO: server/src/voice_agent/hey_ghostex.rs.
 
+mod app_windows;
 mod back;
 mod card;
 mod card_list;
@@ -30,7 +33,7 @@ mod card_window;
 mod card_words;
 mod chats;
 mod early;
-mod floating;
+pub(crate) mod floating;
 mod flow;
 mod front_window;
 mod listening;
@@ -41,7 +44,9 @@ mod saved;
 mod screens;
 mod send;
 pub(crate) mod setup;
+pub(crate) mod shortcut;
 mod state;
 mod tab;
+mod typing;
 
 pub(crate) use state::HeyGhostex;

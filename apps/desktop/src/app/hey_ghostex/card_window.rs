@@ -2,13 +2,16 @@
 //!
 //! CDXC:HeyGhostex 2026-12-26 WHY: the window keeps one place and one size, with room for the biggest card, and the card moves in it. It used to be as big as the card, and a second card was drawn on the pictures of the screens: a window that grows shows its old content stretched or cut for a frame, and the card jumped from the one window into the other. Only the card takes clicks (`platform::set_window_region`).
 
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::prelude::*;
 use gpui::{
-    App, Bounds, Context, FocusHandle, KeyDownEvent, Pixels, ScrollHandle, Subscription, Task,
-    WeakEntity, Window, WindowBackgroundAppearance, div, point, px, size,
+    App, Bounds, Context, Entity, FocusHandle, KeyDownEvent, Pixels, ScrollHandle, Subscription,
+    Task, WeakEntity, Window, WindowBackgroundAppearance, div, point, px, size,
 };
+use gpui_component::input::{InputEvent, Position, TextareaState};
 use image::RgbaImage;
 
 use super::card::{self, Card, Colors, Motion, Next};
@@ -16,7 +19,7 @@ use super::card_list;
 use super::card_scene::{List, Mark, Scene};
 use super::floating::Floating;
 use super::screens;
-use super::state::{Stage, Stroke};
+use super::state::{Stage, Stroke, Talk};
 use crate::GhostexGpuiApp;
 use crate::app::ghostex_capture::{grab, own_window, platform};
 use crate::app::helpers::{
@@ -45,7 +48,8 @@ const NEAR: f32 = 28.0;
 
 #[derive(Default)]
 pub(super) struct CardWindow {
-    window: Option<Floating<CardView>>,
+    window: Option<Floating<gpui_component::Root>>,
+    view: Option<Entity<CardView>>,
     opening: bool,
     /// Where the window is, for the whole talk.
     frame: Option<Bounds<Pixels>>,
@@ -197,23 +201,38 @@ impl GhostexGpuiApp {
                 let hey = &app.read(cx).hey_ghostex;
                 hey.card.opening && hey.talk.is_some()
             });
+            let mut card_view = None;
+            let made: Rc<RefCell<Option<Entity<CardView>>>> = Default::default();
             let window = wanted.then(|| {
+                let made = made.clone();
                 Floating::open(
                     frame,
                     WindowBackgroundAppearance::Transparent,
                     cx,
-                    move |_, cx| cx.new(|cx| CardView::new(owner, &redraw, cx)),
+                    move |window, cx| {
+                        let view = cx.new(|cx| CardView::new(owner, &redraw, window, cx));
+                        *made.borrow_mut() = Some(view.clone());
+                        // A field to type in needs it.
+                        cx.new(|cx| {
+                            gpui_component::Root::new(view, window, cx)
+                                .bg(gpui::transparent_black())
+                        })
+                    },
                 )
             });
+            if let Some(view) = made.borrow_mut().take() {
+                card_view = Some(view);
+            }
             let Some(app) = app.upgrade() else {
                 return;
             };
             app.update(cx, |app, cx| {
                 let card = &mut app.hey_ghostex.card;
                 card.opening = false;
-                let Some(window) = window.flatten() else {
+                let (Some(window), Some(view)) = (window.flatten(), card_view) else {
                     return card.close(cx);
                 };
+                card.view = Some(view.clone());
                 let (handle, native, scale) = (window.handle, window.native, window.scale);
                 // Nothing of it takes a click until it is drawn.
                 platform::set_window_region(native, None, scale);
@@ -221,9 +240,11 @@ impl GhostexGpuiApp {
                 card.raise();
                 let keyboard = card.keyboard;
                 cx.defer(move |cx| {
-                    let _ = handle.update(cx, |view, _, cx| {
-                        view.native = Some((native, scale));
-                        cx.notify();
+                    let _ = handle.update(cx, |_, _, cx| {
+                        view.update(cx, |view, cx| {
+                            view.native = Some((native, scale));
+                            cx.notify();
+                        })
                     });
                 });
                 if keyboard {
@@ -280,7 +301,9 @@ impl GhostexGpuiApp {
         }
         self.hey_ghostex.card.keyboard = true;
         self.redraw_hey_ghostex(cx);
-        let Some(window) = &self.hey_ghostex.card.window else {
+        let types = self.hey_ghostex.talk.as_ref().is_some_and(Talk::types);
+        let card = &self.hey_ghostex.card;
+        let (Some(window), Some(view)) = (&card.window, card.view.clone()) else {
             return;
         };
         let (handle, native) = (window.handle, window.native);
@@ -290,7 +313,9 @@ impl GhostexGpuiApp {
             platform::show_window(native, true);
             #[cfg(not(target_os = "linux"))]
             platform::focus_window(native);
-            let _ = handle.update(cx, |view, window, cx| view.keys.focus(window, cx));
+            let _ = handle.update(cx, |_, window, cx| {
+                view.update(cx, |view, cx| view.take_keys(types, window, cx))
+            });
         });
     }
 
@@ -343,6 +368,8 @@ impl GhostexGpuiApp {
             },
             Stage::Going { .. } if key == "enter" => self.send_hey_ghostex_now(true, cx),
             Stage::Going { .. } if key == "escape" => self.undo_hey_ghostex(cx),
+            Stage::Talking if key == "escape" => self.cancel_hey_ghostex(cx),
+            Stage::Talking if key == "enter" => self.finish_hey_ghostex_talk(Instant::now(), cx),
             _ => {}
         }
     }
@@ -350,6 +377,10 @@ impl GhostexGpuiApp {
 
 pub(super) struct CardView {
     keys: FocusHandle,
+    /// What is typed, and whether it is shown.
+    field: Entity<TextareaState>,
+    types: bool,
+    _typed: Subscription,
     app: WeakEntity<GhostexGpuiApp>,
     /// The window and its scale, once the app knows it.
     native: Option<(platform::NativeWindow, f32)>,
@@ -375,10 +406,36 @@ impl CardView {
     fn new(
         app: WeakEntity<GhostexGpuiApp>,
         redraw: &gpui::Entity<super::floating::Redraw>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let field = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .submit_on_enter(true)
+                .placeholder("What should an agent do?")
+        });
+        let typed = cx.subscribe_in(
+            &field,
+            window,
+            |this: &mut Self, field, event: &InputEvent, _, cx| {
+                let app = this.app.clone();
+                match event {
+                    InputEvent::Change => {
+                        let text = field.read(cx).value().to_string();
+                        let _ = app.update(cx, |app, cx| app.hey_ghostex_typed(text, cx));
+                    }
+                    InputEvent::PressEnter { shift: false, .. } => {
+                        let _ = app.update(cx, |app, cx| app.send_typed_hey_ghostex(cx));
+                    }
+                    _ => {}
+                }
+            },
+        );
         Self {
             keys: cx.focus_handle(),
+            field,
+            types: false,
+            _typed: typed,
             app,
             native: None,
             see_through: own_window::see_through_windows(),
@@ -396,6 +453,39 @@ impl CardView {
                 this.stale = true;
                 cx.notify();
             }),
+        }
+    }
+
+    fn take_keys(&mut self, types: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if types {
+            self.field.update(cx, |field, cx| field.focus(window, cx));
+        } else {
+            self.keys.focus(window, cx);
+        }
+    }
+
+    /// The field shows what the app has, such as words that were spoken, and hands the keys over when
+    /// it goes.
+    fn sync_field(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(app) = self.app.upgrade() else {
+            return;
+        };
+        let hey = &app.read(cx).hey_ghostex;
+        let talk = hey.talk.as_ref().filter(|talk| talk.types());
+        let (words, keyboard) = (talk.map(|talk| talk.words.clone()), hey.card.keyboard);
+        let types = words.is_some();
+        if let Some(words) = words
+            && *self.field.read(cx).value() != *words
+        {
+            let end = words.split('\n').count().saturating_sub(1) as u32;
+            self.field.update(cx, |field, cx| {
+                field.set_value(words, window, cx);
+                // Ready to go on typing behind what was said.
+                field.set_cursor_position(Position::new(end, u32::MAX), window, cx);
+            });
+        }
+        if std::mem::replace(&mut self.types, types) != types && keyboard {
+            self.take_keys(types, window, cx);
         }
     }
 
@@ -512,12 +602,18 @@ impl CardView {
 
 impl Render for CardView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.sync_field(window, cx);
         let works = self.step(window, cx);
         let keys = self.app.clone();
+        let types = self.types;
         let root = div()
             .track_focus(&self.keys)
             .on_key_down(move |event: &KeyDownEvent, _, cx| {
                 let key = event.keystroke.key.clone();
+                // Every other key is the field's.
+                if types && key != "escape" {
+                    return;
+                }
                 cx.stop_propagation();
                 let _ = keys.update(cx, |app, cx| app.hey_ghostex_key(&key, cx));
             })
@@ -549,6 +645,7 @@ impl Render for CardView {
             owner: &self.app,
             works,
             motion: &self.motion,
+            field: self.types.then_some(&self.field),
             now: self.drawn,
         };
         let glass = app.read(cx).hey_ghostex.card.glass.clone();

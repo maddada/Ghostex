@@ -34,6 +34,8 @@ const OLD_LINE: f32 = 0.4;
 enum Piece {
     Word(SharedString),
     Circle(u32),
+    /// The user began a new line while typing.
+    Break,
 }
 
 impl Piece {
@@ -110,15 +112,17 @@ impl Default for Words {
 }
 
 fn pieces(text: &str) -> Vec<Piece> {
-    text.split_whitespace()
-        .filter(|word| *word != "[Image")
-        .map(
-            |word| match word.strip_prefix('#').and_then(|word| word.split_once(']')) {
-                Some((number, _)) => Piece::Circle(number.parse().unwrap_or(0)),
-                None => Piece::Word(word.to_string().into()),
-            },
-        )
-        .collect()
+    let piece = |word: &str| match word.strip_prefix('#').and_then(|word| word.split_once(']')) {
+        Some((number, _)) => Piece::Circle(number.parse().unwrap_or(0)),
+        None => Piece::Word(word.to_string().into()),
+    };
+    let mut pieces = Vec::new();
+    for (index, line) in text.split('\n').enumerate() {
+        pieces.extend((index > 0).then_some(Piece::Break));
+        let words = line.split_whitespace().filter(|word| *word != "[Image");
+        pieces.extend(words.map(piece));
+    }
+    pieces
 }
 
 fn run(text: &str, font: Font, color: Hsla) -> TextRun {
@@ -211,7 +215,9 @@ impl Words {
                     f32::from(line.width)
                 }
                 Piece::Circle(number) => badge_width(*number),
+                Piece::Break => 0.0,
             };
+            let breaks = piece == Piece::Break;
             if x > 0.0 && x + wide > width {
                 (x, line) = (0.0, line + 1);
             }
@@ -246,7 +252,11 @@ impl Words {
                 }
             };
             self.tokens.push(token);
-            x += wide + SPACE;
+            if breaks {
+                (x, line) = (0.0, line + 1);
+            } else {
+                x += wide + SPACE;
+            }
         }
         self.gone
             .extend(old.into_iter().flatten().map(|token| (token, now)));
@@ -318,6 +328,7 @@ pub(super) fn paint(
     for one in drawn {
         let origin = point(bounds.left() + px(one.x), snap(bounds.top() + px(one.y)));
         match &one.piece {
+            Piece::Break => {}
             Piece::Word(word) => {
                 let run = run(word, font.clone(), ink.opacity(one.shown));
                 let line = window
