@@ -35,12 +35,6 @@ use crate::app::render::window_drag_region::window_drag_region;
 use crate::app::view_strip_order::ViewStripEntry;
 use crate::prelude::*;
 
-/// What is above a tab in the strip, less the split divider's column left of it.
-const VIEW_TAB_STRIP_CORNER_INSET: f32 =
-    (WORKAREA_VIEW_TAB_STRIP_HEIGHT - 2.0 * WORK_AREA_FRAME_BORDER - WORKAREA_VIEW_TAB_HEIGHT)
-        / 2.0
-        - WORKSPACE_SPLIT_HANDLE_THICKNESS;
-
 const VIEW_TAB_GROUP: &str = "ghostex-gpui-view-tab";
 /// The strip in `GhostexGpuiApp::tab_strips`.
 pub(crate) const VIEW_TAB_STRIP: &str = "view";
@@ -183,13 +177,7 @@ impl GhostexGpuiApp {
             .w_full()
             .items_center()
             .gap(px(WORKAREA_VIEW_TAB_GAP))
-            // Expanded, its first tab is in the rounded corner of the card, as far from its left
-            // edge as from its top, so the two curves run parallel.
-            .pl(px(if !in_panel_window && self.view_panel_maximized() {
-                VIEW_TAB_STRIP_CORNER_INSET
-            } else {
-                6.0
-            }))
+            .pl(px(6.0))
             // Matches the header's trailing padding so the panel toggles at the end of this strip
             // sit exactly where they sit in the header while the panel is closed.
             .pr(px(if in_panel_window {

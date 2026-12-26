@@ -63,7 +63,7 @@ pub(crate) const WORKAREA_VIEW_TAB_CLOSE_SIZE: f32 = 16.0;
 pub(crate) const WORKAREA_VIEW_TAB_WIDTH: f32 = 200.0;
 
 /// Its icon, a few letters, and the dot or the close button.
-pub(crate) const WORKAREA_VIEW_TAB_LEAST_WIDTH: f32 = 88.0;
+pub(crate) const WORKAREA_VIEW_TAB_LEAST_WIDTH: f32 = 100.0;
 
 pub(crate) const WORKAREA_VIEW_TAB_PINNED_WIDTH: f32 = 32.0;
 
