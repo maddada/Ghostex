@@ -1576,7 +1576,7 @@ fn rebuild_coordinator_panels(
         .iter()
         .map(|coordinator| coordinator.key.clone())
         .collect();
-    // The open threads read now, the resolved ones from memory unless one changed (thread_reads.rs).
+    // From memory, with only the changed ones read again (thread_reads.rs).
     let all_threads = super::read_all_threads(db).ok();
     let threads = all_threads
         .as_ref()

@@ -50,6 +50,7 @@ mod serve_lane;
 mod shared;
 mod size_report;
 mod source;
+pub(crate) mod space;
 mod status_page;
 mod store;
 mod take_back;
@@ -131,7 +132,7 @@ pub(crate) use questions::{
 pub use retire::RETIRE_VISUAL_PAGES_ENDPOINT;
 pub(crate) use retire::{
     handle_retire_visual_pages_http, is_page_retired, page_id_of, read_retired_page_ids,
-    retire_pages, take_back_retired_pages,
+    retire_pages, retired_page_ids, take_back_retired_pages,
 };
 pub(crate) use scroll::{handle as page_scroll, is_scroll_route};
 pub(crate) use section_numbers::{section_numbers, SectionNumber};

@@ -593,6 +593,8 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     // CDXC:DesignSystem 2026-12-05 DECISION in the desktop's native_modal_kit/app_scrollbar.rs: starts on System.
     ("scrollbars", J::Str("system")),
     ("closeSidePanelWithLastTab", J::Bool(true)),
+    // CDXC:Browser 2026-12-27 DECISION in the desktop's app/open_outside.rs: off by default.
+    ("keepPageOpenWhenOpenedOutside", J::Bool(false)),
     ("sidebarTooltipDelayMs", J::Num(600.0)),
     // CDXC:Sidebar 2026-06-05-04:40:
     // First-run reset target is 275px, but users can change this Settings

@@ -1157,6 +1157,10 @@ impl CefSurface {
         }
     }
 
+    pub(crate) fn typed_in_frame(&self) -> bool {
+        self.browser.typed_in_frame()
+    }
+
     pub(crate) fn page_keep_awake(&self) -> crate::cef::PageKeepAwake {
         self.browser.page_keep_awake()
     }

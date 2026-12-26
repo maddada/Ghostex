@@ -1,13 +1,75 @@
+use std::borrow::Borrow;
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, OnceLock};
 
-use rusqlite::{Connection, OptionalExtension};
+use rusqlite::{Connection, OptionalExtension, Row};
 
 use super::{SessionForkFacts, SessionForkFamilies};
-use crate::domain::{sql_error, DomainRepository, DomainStateError};
+use crate::domain::{
+    repository::session::{read_session_fork_row, SESSION_FORK_COLUMNS},
+    sql_error, DomainRepository, DomainStateError,
+};
+use crate::storage::kept_rows::{kept, FollowedTable, KeptTable, Rows, Store};
 
 const MAX_DATABASES: usize = 4;
-const MAX_CACHED_SESSIONS: usize = 16_384;
+
+/// What the graph needs of every chat, in the order the builder picks among duplicates.
+struct KeptForkFacts(Vec<Arc<ForkRow>>);
+
+#[derive(PartialEq)]
+struct ForkRow {
+    updated_at: String,
+    facts: SessionForkFacts,
+}
+
+impl Borrow<SessionForkFacts> for Arc<ForkRow> {
+    fn borrow(&self) -> &SessionForkFacts {
+        &self.facts
+    }
+}
+
+/// CDXC:StateSync 2026-12-27 WHY:
+/// The graph is built again whenever a chat starts, sleeps, closes or gets a new agent conversation, about 15 times a minute with 40 working agents, and each time every chat's JSON was read for it: 18 MB for 2,300 chats, and on every single update past 16,384 chats, which were never cached (issue #2587). The facts stay in memory now and only the rows written since the last build are read.
+impl KeptTable for KeptForkFacts {
+    type Row = ForkRow;
+    const TABLE: FollowedTable = FollowedTable::Sessions;
+    const NAME: &'static str = "sessions";
+    const COLUMNS: &'static str = SESSION_FORK_COLUMNS;
+
+    fn store() -> &'static Store<Self> {
+        static STORE: Store<KeptForkFacts> = Store::new();
+        &STORE
+    }
+
+    fn read(row: &Row<'_>) -> rusqlite::Result<ForkRow> {
+        Ok(ForkRow {
+            updated_at: row.get("updatedAt")?,
+            facts: SessionForkFacts::from_session(&read_session_fork_row(row)?),
+        })
+    }
+
+    fn shape(rows: &Rows<ForkRow>, _before: Option<&Self>) -> Self {
+        let mut ordered: Vec<_> = rows.values().cloned().collect();
+        ordered.sort_by(|left, right| {
+            right
+                .updated_at
+                .cmp(&left.updated_at)
+                .then_with(|| left.facts.project_id.cmp(&right.facts.project_id))
+                .then_with(|| left.facts.session_id.cmp(&right.facts.session_id))
+        });
+        Self(ordered)
+    }
+}
+
+/// The graph of the chats as `db` sees them now.
+fn build(db: &Connection, server_id: &str) -> Result<SessionForkFamilies, DomainStateError> {
+    if let Some(kept) = kept::<KeptForkFacts>(db) {
+        return Ok(SessionForkFamilies::build_from_facts(&kept.0));
+    }
+    let facts = DomainRepository::new(db, server_id)
+        .map_session_fork_rows(|row| SessionForkFacts::from_session(&row))?;
+    Ok(SessionForkFamilies::build_from_facts(&facts))
+}
 
 struct CachedFamilies {
     database: String,
@@ -18,17 +80,12 @@ struct CachedFamilies {
 
 /// CDXC:StateSync 2026-09-13 WHY:
 /// A presentation delta formerly extracted every session's JSON and rebuilt the fork graph, even for a title-only update.
-/// Read the durable lineage token and rows in one SQLite snapshot, and never publish a caller's uncommitted graph into the shared cache.
+/// The durable lineage token a graph is cached under must belong to the same moment as its rows, and a caller's uncommitted graph is never published into the shared cache.
 pub(crate) fn read_session_fork_families(
     db: &Connection,
     server_id: &str,
 ) -> Result<Arc<SessionForkFamilies>, DomainStateError> {
-    let build_uncached = || -> Result<Arc<SessionForkFamilies>, DomainStateError> {
-        Ok(Arc::new(SessionForkFamilies::build_from_facts(
-            &DomainRepository::new(db, server_id)
-                .map_session_fork_rows(|row| SessionForkFacts::from_session(&row))?,
-        )))
-    };
+    let build_uncached = || build(db, server_id).map(Arc::new);
     let Some(database) = db.path().filter(|path| !path.is_empty()) else {
         return build_uncached();
     };
@@ -89,13 +146,16 @@ pub(crate) fn read_session_fork_families(
         transaction.commit().map_err(sql_error)?;
         return Ok(families);
     }
-    let rows = DomainRepository::new(&transaction, server_id)
-        .map_session_fork_rows(|row| SessionForkFacts::from_session(&row))?;
-    let families = Arc::new(SessionForkFamilies::build_from_facts(&rows));
     transaction.commit().map_err(sql_error)?;
-    let cacheable = rows.len() <= MAX_CACHED_SESSIONS;
-    drop(rows);
-    if cacheable {
+    let Some(facts) = kept::<KeptForkFacts>(db) else {
+        return build_uncached();
+    };
+    // The token belongs to these facts only when they are the same before and after it is read. A
+    // graph that is already behind is right for this caller, but not kept.
+    let revision = lineage_revision(db, database)?;
+    let unchanged = kept::<KeptForkFacts>(db).is_some_and(|now| Arc::ptr_eq(&now, &facts));
+    let families = Arc::new(SessionForkFamilies::build_from_facts(&facts.0));
+    if unchanged {
         let mut cache = cache
             .lock()
             .map_err(|_| DomainStateError::corrupt_state("Session fork cache is poisoned."))?;

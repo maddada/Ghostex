@@ -20,6 +20,7 @@ use rusqlite::{
 
 use crate::agent::{Agent, ALL_AGENTS};
 use crate::favorites;
+use crate::scan::added_answers::{self, Answers, ReadSoFar, Stamp};
 use crate::scan::answers::{
     discover_transcript_sources, extract_answers_from_file, TranscriptSource,
 };
@@ -262,6 +263,28 @@ fn ensure_extra_indexes(conn: &mut Connection) -> Result<(), InitError> {
     tx.execute_batch(EXTRA_INDEXES_SQL)?;
     tx.commit()?;
     Ok(())
+}
+
+/// The key of an answer in the store: the same words from the same agent are one answer.
+fn answer_key(answer: &Record) -> u64 {
+    favorites::key_for_kind(answer.agent.label(), RecordKind::AgentAnswer, &answer.text)
+}
+
+fn item_key(key: u64) -> String {
+    format!("{key:016x}")
+}
+
+/// Whether the store holds the answers of the transcript as it was with this size and time.
+fn file_is_marked(conn: &Connection, path_str: &str, size: u64, mtime_ns: i64) -> bool {
+    conn.query_row(
+        "SELECT size, mtime_ns FROM indexed_files WHERE path = ?1",
+        [path_str],
+        |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
+    )
+    .optional()
+    .ok()
+    .flatten()
+    .is_some_and(|(s, m)| s == size as i64 && m == mtime_ns)
 }
 
 impl SearchStore {
@@ -559,34 +582,37 @@ impl SearchStore {
     }
 
     fn file_is_current(&self, path_str: &str, size: u64, mtime_ns: i64) -> bool {
-        self.conn
-            .query_row(
-                "SELECT size, mtime_ns FROM indexed_files WHERE path = ?1",
-                [path_str],
-                |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
-            )
-            .optional()
-            .ok()
-            .flatten()
-            .is_some_and(|(s, m)| s == size as i64 && m == mtime_ns)
+        file_is_marked(&self.conn, path_str, size, mtime_ns)
     }
 
     fn write_source_answers(&mut self, source: &TranscriptSource, answers: &[Record]) -> usize {
+        self.write_answers(source, answers, &HashSet::new(), None)
+            .unwrap_or(0)
+    }
+
+    /// Stores the answers of a transcript: `answers`, and the ones with a key in `stored`, which an
+    /// earlier call wrote and marked with `stored_under`. `None`, with nothing written, when the
+    /// store has another mark now, or one of those is no longer this transcript's (another one with
+    /// the same answer took it, or the store was emptied), and when the store cannot be written.
+    fn write_answers(
+        &mut self,
+        source: &TranscriptSource,
+        answers: &[Record],
+        stored: &HashSet<u64>,
+        stored_under: Option<Stamp>,
+    ) -> Option<usize> {
         let path_str = source.path.to_string_lossy().to_string();
         let now = now_unix();
         let prepared_answers: Vec<(String, &Record)> = answers
             .iter()
-            .map(|rec| {
-                let item_key = format!(
-                    "{:016x}",
-                    favorites::key_for_kind(rec.agent.label(), RecordKind::AgentAnswer, &rec.text)
-                );
-                (item_key, rec)
-            })
+            .map(|rec| (item_key(answer_key(rec)), rec))
             .collect();
+        let stored: HashSet<String> = stored.iter().map(|key| item_key(*key)).collect();
         let new_keys: HashSet<&str> = prepared_answers
             .iter()
-            .map(|(key, _)| key.as_str())
+            .map(|(key, _)| key)
+            .chain(&stored)
+            .map(String::as_str)
             .collect();
 
         let _guard = write_lock();
@@ -594,8 +620,11 @@ impl SearchStore {
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
         else {
-            return 0;
+            return None;
         };
+        if stored_under.is_some_and(|(size, time)| !file_is_marked(&tx, &path_str, size, time)) {
+            return None;
+        }
         if new_keys.is_empty() {
             let _ = tx.execute(
                 "DELETE FROM search_items WHERE source_path = ?1 AND kind = 'agent_answer'",
@@ -603,6 +632,7 @@ impl SearchStore {
             );
         } else {
             let mut stale_keys = Vec::new();
+            let mut found = 0;
             if let Ok(mut select_stmt) = tx.prepare_cached(
                 "SELECT item_key FROM search_items WHERE source_path = ?1 AND kind = 'agent_answer'",
             ) {
@@ -610,11 +640,15 @@ impl SearchStore {
                     select_stmt.query_map([&path_str], |row| row.get::<_, String>(0))
                 {
                     for key in rows.flatten() {
+                        found += usize::from(stored.contains(&key));
                         if !new_keys.contains(key.as_str()) {
                             stale_keys.push(key);
                         }
                     }
                 }
+            }
+            if found != stored.len() {
+                return None;
             }
             if !stale_keys.is_empty() {
                 if let Ok(mut delete_stmt) = tx.prepare_cached(
@@ -649,7 +683,7 @@ impl SearchStore {
                     OR (excluded.session_id <> '' AND excluded.session_id <> search_items.session_id)
                 "#,
             ) else {
-                return 0;
+                return None;
             };
             for (item_key, rec) in &prepared_answers {
                 let meta_json =
@@ -688,14 +722,11 @@ impl SearchStore {
                 now,
             ],
         );
-        if tx.commit().is_ok() {
-            if written > 0 {
-                self.write_gen = self.write_gen.wrapping_add(1);
-            }
-            written
-        } else {
-            0
+        tx.commit().ok()?;
+        if written > 0 {
+            self.write_gen = self.write_gen.wrapping_add(1);
         }
+        Some(written)
     }
 
     fn load_indexed_file_stamps(&self) -> HashMap<String, (u64, i64)> {
@@ -801,8 +832,27 @@ impl SearchStore {
             mtime_ns,
             mtime_sec,
         };
-        let answers = extract_answers_from_file(&source);
-        self.write_source_answers(&source, &answers)
+        let added = added_answers::take(&self.db_path, path)
+            .and_then(|so_far| so_far.added(&source))
+            .and_then(|added| self.store_and_remember(&source, added));
+        if let Some(written) = added {
+            return written;
+        }
+        match ReadSoFar::whole(&source) {
+            Some(whole) => self.store_and_remember(&source, whole).unwrap_or(0),
+            None => self.write_source_answers(&source, &extract_answers_from_file(&source)),
+        }
+    }
+
+    fn store_and_remember(&mut self, source: &TranscriptSource, answers: Answers) -> Option<usize> {
+        let written = self.write_answers(
+            source,
+            &answers.records,
+            &answers.so_far.stored,
+            answers.stored_under,
+        )?;
+        added_answers::remember(&self.db_path, &source.path, answers.stored(answer_key));
+        Some(written)
     }
 
     /// Build a safe FTS5 trigram query expression for queries that contain at least one >= 3-char token.

@@ -1,11 +1,10 @@
 //! Popping a view out of the window. Reordering and pinning live in `view_strip_order.rs`.
 
 use crate::app::core::*;
-use crate::app::helpers::titlebar::urls_and_sessions::*;
 use crate::app::model::browser_tabs::types::*;
 use crate::app::model::runtime_state::*;
 use crate::app::model::titlebar_mode::*;
-use crate::app::window::toast::*;
+use crate::app::open_outside::{Closed, Leaving};
 use crate::prelude::*;
 
 impl GhostexGpuiApp {
@@ -14,7 +13,8 @@ impl GhostexGpuiApp {
     /// monitor." Every view Ghostex can pop out is a page served over local HTTP (code-server for
     /// Code, gxserver for Kanban, Automate and Docs, the extension's own server, the tab's own
     /// address for Browser), so popping out hands that exact page to a window of its own instead of
-    /// building a second CEF host inside the app. A view with no page yet cannot be popped out, and
+    /// building a second CEF host inside the app. Since 2026-12-27 the view then closes here
+    /// (CDXC:Browser 2026-12-27 DECISION in open_outside.rs). A view with no page yet cannot be popped out, and
     /// the control says so rather than opening an empty window. Since 2026-11-27 the Browser's
     /// control sits in its toolbar (DECISION in titlebar/icon_button_and_browser_toolbar.rs).
     /// CDXC:Docs 2026-10-01 DECISION:
@@ -93,25 +93,43 @@ impl GhostexGpuiApp {
             }
             return;
         }
-        let Some(url) = self.view_pop_out_url(mode) else {
+        if mode == TitlebarMode::Browser {
+            if let Some(tab) = self.browser_tabs.active_tab().cloned() {
+                self.open_browser_tab_outside(&tab, cx);
+            }
+            return;
+        }
+        let Some(Ok(url)) = self.view_pop_out_url(mode) else {
             return;
         };
-        if let Err(message) = url.and_then(|url| gpui_open_external_http_url(&url)) {
-            self.upsert_gpui_app_toast(
-                GpuiAppToast {
-                    copy_text: None,
-                    id: "gpui-view-pop-out-failed".to_string(),
-                    level: GpuiAppToastLevel::from_raw(Some("warning")),
-                    title: format!("Could not pop out {}", mode.tab_label()),
-                    description: Some(message),
-                    loading: false,
-                    persistent: false,
-                    duration_ms: GPUI_APP_TOAST_DEFAULT_DURATION_MS,
-                    action: None,
-                    epoch: 0,
-                },
-                cx,
-            );
-        }
+        let slot = ProjectWorkareaCefSurfaceSlotKey::for_titlebar_mode(mode)
+            .map(|slot| self.shown_workarea_slot(slot));
+        let page = slot
+            .as_ref()
+            .and_then(|slot| self.project_workarea_runtime_cef_surfaces.get(slot))
+            .map(|page| page.surface.clone());
+        let code_window = self
+            .code_windows
+            .active
+            .filter(|_| mode == TitlebarMode::Source);
+        let opened = url.clone();
+        self.open_outside(
+            Leaving::web(url, page.as_ref(), move |this, window, cx| {
+                // Another project, or another VS Code window, may be in front by now.
+                let window_shown = this
+                    .code_windows
+                    .active
+                    .filter(|_| mode == TitlebarMode::Source);
+                let same = window_shown == code_window
+                    && matches!(this.view_pop_out_url(mode), Some(Ok(url)) if url == opened);
+                match code_window {
+                    _ if !same => {}
+                    Some(id) => this.close_code_window(id, window, cx),
+                    None => this.close_view_tab(mode, window, cx),
+                }
+                Closed::Done
+            }),
+            cx,
+        );
     }
 }

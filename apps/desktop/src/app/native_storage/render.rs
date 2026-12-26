@@ -1,10 +1,7 @@
-//! What the Storage page draws: the top bar (title, computer switcher, path, Size/Files/Age,
+//! What the Storage page draws: the top bar (title, computer dropdown, path, Size/Files/Age,
 //! Rescan), the line under it (totals and legend, or a scan's progress), the map beside its panel,
 //! the hint line, and over it all the review dialog. A computer whose scanner is missing shows the
 //! Install card instead of the map.
-
-use std::collections::HashMap;
-use std::sync::Mutex;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -22,21 +19,10 @@ use crate::app::window::native_modal_kit::{
     ModalButtonTone, ModalPalette, ModalSegmentedItem, hsla, modal_action_button, modal_icon,
     modal_segmented_control,
 };
-
-/// The segmented control takes `'static` labels; computer names are few, so each is kept once.
-fn interned(name: &str) -> &'static str {
-    static NAMES: Mutex<Option<HashMap<String, &'static str>>> = Mutex::new(None);
-    let mut names = NAMES
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let names = names.get_or_insert_with(HashMap::new);
-    if let Some(name) = names.get(name) {
-        return name;
-    }
-    let leaked: &'static str = Box::leak(name.to_string().into_boxed_str());
-    names.insert(name.to_string(), leaked);
-    leaked
-}
+use crate::app::window::settings_modal::fields::{
+    ComputerDropdownLook, ComputerOption, computer_dropdown,
+};
+use crate::app::window::settings_modal::palette::SettingsPalette;
 
 impl StoragePage {
     fn palette(&self, cx: &gpui::App) -> ModalPalette {
@@ -48,7 +34,12 @@ impl StoragePage {
         }
     }
 
-    fn render_top(&self, p: &ModalPalette, cx: &mut Context<Self>) -> AnyElement {
+    fn render_top(
+        &self,
+        p: &ModalPalette,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let mut bar = h_flex()
             .flex_shrink_0()
             .gap(px(10.0))
@@ -66,37 +57,27 @@ impl StoragePage {
                     .child("Storage"),
             );
         if self.computers.len() > 1 {
-            let items: Vec<ModalSegmentedItem> = self
+            let options = self
                 .computers
                 .iter()
-                .map(|computer| ModalSegmentedItem {
+                .map(|computer| ComputerOption {
+                    id: computer.id.clone(),
+                    name: computer.name.clone(),
                     icon: Some(computer.icon),
-                    label: interned(&computer.name),
+                    this_computer: computer.id == "local",
+                    unavailable: None,
                 })
                 .collect();
-            let selected = self
-                .computers
-                .iter()
-                .position(|c| c.id == self.selected)
-                .unwrap_or(0);
-            let width = 120.0 * self.computers.len() as f32;
-            bar = bar.child(
-                div()
-                    .flex_shrink_0()
-                    .w(px(width))
-                    .child(modal_segmented_control(
-                        p,
-                        "storage-computers",
-                        &items,
-                        selected,
-                        |this: &mut Self, index, _window, cx| {
-                            if let Some(id) = this.computers.get(index).map(|c| c.id.clone()) {
-                                this.select(id, cx);
-                            }
-                        },
-                        cx,
-                    )),
-            );
+            bar = bar.child(computer_dropdown(
+                &SettingsPalette::resolve(p),
+                "storage-computers",
+                options,
+                &self.selected,
+                ComputerDropdownLook::default(),
+                |this: &mut Self, id, _window, cx| this.select(id, cx),
+                window,
+                cx,
+            ));
         }
         bar = bar.child(self.render_crumbs(p, cx));
         bar = bar.child(div().flex_1());
@@ -377,11 +358,11 @@ impl StoragePage {
                 .iter()
                 .take(3)
                 .map(|refused| {
-                    let name = refused
-                        .path
-                        .rsplit(['/', '\\'])
-                        .next()
-                        .unwrap_or(&refused.path);
+                    // A project's Live pages have a name in place of a folder.
+                    let name = match refused.path.starts_with("live-pages") {
+                        true => "Live pages",
+                        false => (refused.path.rsplit(['/', '\\']).next()).unwrap_or(&refused.path),
+                    };
                     format!("{name} ({})", refused.reason)
                 })
                 .collect();
@@ -673,7 +654,7 @@ impl StoragePage {
 }
 
 impl Render for StoragePage {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = self.palette(cx);
         let colors = MapColors::new(
             p.light,
@@ -681,7 +662,7 @@ impl Render for StoragePage {
             hsla(p.foreground),
             hsla(p.destructive),
         );
-        let top = self.render_top(&p, cx);
+        let top = self.render_top(&p, window, cx);
         let outcome = self.render_outcome(&p, cx);
         let body = self.render_body(&p, colors, cx);
         let footer = self.render_footer(&p, self.current());

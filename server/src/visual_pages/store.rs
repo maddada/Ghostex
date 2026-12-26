@@ -116,18 +116,7 @@ pub(crate) fn prune_old_pages(
             .is_ok_and(|metadata| is_older(&metadata, Since::Modified, PAGE_MAX_AGE, now));
         let retired = !old && retired_past_limit(&dir.join(format!("{id}.json")), now);
         if old || retired {
-            for extension in ALL_PAGE_EXTENSIONS {
-                let path = dir.join(format!("{id}.{extension}"));
-                if let Ok(metadata) = fs::metadata(&path) {
-                    remove_file(&path, &metadata, &mut tally);
-                    if extension == "json" {
-                        invalidate_record_cache(&path);
-                        // The chats that list the page read their lists again.
-                        PAGE_RECORDS_GENERATION.fetch_add(1, std::sync::atomic::Ordering::Release);
-                        crate::session_chat_resources::invalidate_page(&id);
-                    }
-                }
-            }
+            remove_page_files(&dir, &id, &mut tally);
             continue;
         }
         surviving_ids.insert(id.clone());
@@ -153,6 +142,45 @@ pub(crate) fn prune_old_pages(
         }
     }
     tally
+}
+
+/// Deletes one page's files. The caller holds [`RECORD_WRITE_LOCK`].
+fn remove_page_files(dir: &Path, id: &str, tally: &mut crate::storage_cleanup::Tally) {
+    for extension in ALL_PAGE_EXTENSIONS {
+        let path = dir.join(format!("{id}.{extension}"));
+        if let Ok(metadata) = fs::metadata(&path) {
+            crate::storage_cleanup::remove_file(&path, &metadata, tally);
+            if extension == "json" {
+                invalidate_record_cache(&path);
+                // The chats that list the page read their lists again.
+                PAGE_RECORDS_GENERATION.fetch_add(1, std::sync::atomic::Ordering::Release);
+                crate::session_chat_resources::invalidate_page(id);
+            }
+        }
+    }
+}
+
+/// Deletes the pages `ids` (space.rs, which decides that they may go), and answers which are gone.
+pub(super) fn delete_pages(
+    gxserver_state_dir: &Path,
+    ids: &[&str],
+) -> (
+    std::collections::HashSet<String>,
+    crate::storage_cleanup::Tally,
+) {
+    let dir = visual_pages_dir(gxserver_state_dir);
+    let mut tally = crate::storage_cleanup::Tally::default();
+    let _guard = RECORD_WRITE_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut gone = std::collections::HashSet::new();
+    for id in ids.iter().filter(|id| is_page_id(id)) {
+        remove_page_files(&dir, id, &mut tally);
+        if !dir.join(format!("{id}.html")).exists() {
+            gone.insert((*id).to_string());
+        }
+    }
+    (gone, tally)
 }
 
 /// 128 random bits from the operating system's generator, as 32 lowercase hex characters.

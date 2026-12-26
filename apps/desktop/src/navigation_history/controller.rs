@@ -348,7 +348,13 @@ impl GhostexGpuiApp {
             let session = SessionKey::parse_sidebar_session_id(id);
             let presentation = self.gx_store.core.presentation();
             let exists = session.is_some_and(|key| presentation.session(&key).is_some());
-            return exists && self.gx_store_focus_activated_session(id, cx);
+            if !exists {
+                return false;
+            }
+            // As a click on its row: a chat that a click put another one in the place of comes back in
+            // that place, not in one more pane.
+            self.note_row_click(id, false);
+            return self.gx_store_focus_activated_session(id, cx);
         }
         let groups = self.gx_store.sidebar_list.model().built_groups();
         if let Some(session_id) = entry.session_id.as_deref() {

@@ -68,6 +68,7 @@ pub fn advance(state: &mut ChatState, request_id: u64, outcome: &RpcOutcome) -> 
                 .and_then(|prompt| prompt.get("text"))
                 .and_then(Value::as_str)
                 .map_or(edit.text, str::to_string);
+            let text = crate::extras::reply_cards::for_editing(state, text);
             let request_id = state.core.allocate_request_id();
             state.composer.queue_edit = Some(QueueEdit {
                 request_id,
