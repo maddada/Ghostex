@@ -489,18 +489,28 @@ pub(super) fn supervise(
                 idle_wait_report(db, memory, &thread, &session, turn_open, now).or_else(|| {
                     let (max_age_reached, idle_flush_due) = {
                         let held = memory.held_reports.get(&key)?;
-                        if held.is_empty() {
+                        // An answer to Ghostex's own reminder that said nothing new waits for the
+                        // thread's next report (`reminder_answer_has_nothing_new`).
+                        if held.is_empty()
+                            || memory
+                                .turns
+                                .get(&key)
+                                .is_some_and(|turn| turn.answered_reminder)
+                        {
                             return None;
                         }
+                        let job_runs = memory.idle_waits.get(&key).is_some_and(|watch| {
+                            watch.reason() == Some(coordinators::IdleWaitReason::JobRunning)
+                        });
                         let oldest_held_at =
                             held.first().map(|item| item.held_at_ms).unwrap_or(now);
                         let last_held_at = held.last().map(|item| item.held_at_ms).unwrap_or(now);
                         let max_age_reached =
                             now - oldest_held_at >= coordinators::held_report_max_age_ms();
-                        let idle_flush_due =
-                            crate::presentation::session_background_work_detected_at(&session)
+                        let idle_flush_due = !job_runs
+                            && crate::presentation::session_background_work_detected_at(&session)
                                 .is_none()
-                                && now - last_held_at >= coordinators::held_report_idle_flush_ms();
+                            && now - last_held_at >= coordinators::held_report_idle_flush_ms();
                         (max_age_reached, idle_flush_due)
                     };
                     if !(max_age_reached || idle_flush_due) {

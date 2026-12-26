@@ -32,7 +32,7 @@ impl DomainRepository<'_> {
                                     'previousAgentSessionIds', 'sessionPersistenceProvider',
                                     'sessionPersistenceName',
                                     'coordinatorThread', 'remoteCoordinatorThreadOf', 'remoteSubworkerOf',
-                                    'flowChat'))
+                                    'openedByAgent', 'flowChat'))
                        END AS runtimeSettingsJson,
                        CASE WHEN NOT json_valid(completionRulesJson) THEN completionRulesJson
                             WHEN json_type(completionRulesJson) = 'object' THEN '{}'

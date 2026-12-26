@@ -44,6 +44,7 @@ impl GhostexGpuiApp {
             .take_if(|(refused, _)| refused == group_id)
             .map(|(_, edit)| edit);
         let config = EditProjectModalConfig {
+            project: scope.key.clone(),
             name: scope.title.clone(),
             identity_icon,
             refused,
@@ -78,6 +79,7 @@ impl GhostexGpuiApp {
     /// Has gxserver look for a logo in the project's folder, and tells the window what it found.
     fn look_for_project_logo(&self, scope: &GitScope, cx: &mut gpui::Context<Self>) {
         let remote = scope.remote.clone();
+        let project = scope.key.clone();
         let params = json!({ "projectId": scope.project_id() });
         cx.spawn(async move |this, cx| {
             let result = call(remote, FIND_ICON_PATH, params, None).await;
@@ -97,7 +99,10 @@ impl GhostexGpuiApp {
                     GpuiAppModalKind::EditProject,
                     cx,
                     |modal: &mut GpuiEditProjectModalWindow, _window, cx| {
-                        modal.set_found(found, url, cx)
+                        // Another project's window may be open by now.
+                        if modal.project == project {
+                            modal.set_found(found, url, cx)
+                        }
                     },
                 );
             });
