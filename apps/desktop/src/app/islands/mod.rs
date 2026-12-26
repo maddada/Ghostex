@@ -23,6 +23,7 @@
 //! CDXC:Islands 2026-12-23 WHY:
 //! The strip is an entity of its own beside the app's, so only it repaints while islands move. The app calls into it; it never calls the app back (but for the header's controls in its bar and menu, `bar_buttons`, which only reads the app), and emits `StageChanged`, and `islands_reconcile` then brings the chats, the keyboard, the sidebar and the saved layout in line with what the strip shows. One direction each way keeps the two from borrowing each other.
 
+pub(crate) mod back_forward;
 mod bar;
 mod bar_buttons;
 #[cfg(target_os = "macos")]

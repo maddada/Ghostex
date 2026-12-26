@@ -9265,5 +9265,10 @@
  "Phones and your other computers reach this one only through Tailscale's public relays, not Ghostex's. It counts for this computer only, so pick it on each one. Phones paired earlier keep working.": "スマートフォンとほかのパソコンは、Ghostex のリレーではなく Tailscale の公開リレーだけを通じてこのパソコンに接続します。このパソコンだけの設定なので、それぞれのパソコンで選んでください。以前にペアリングしたスマートフォンは引き続き動作します。",
  "How phones and your other computers reach this one: through Ghostex's relay first and Tailscale's public relays when it doesn't answer, public relays only, or a relay you run.": "スマートフォンとほかのパソコンがこのパソコンに接続する方法: まず Ghostex のリレー、応答しない場合は Tailscale の公開リレー。または公開リレーのみ、またはご自身で運用するリレー。",
  "{relay} isn't answering, so Tailscale's public relays are used for now.": "{relay} が応答しないため、当面は Tailscale の公開リレーを使います。",
- "Phones and your other computers reach this one through {relay} first, then Tailscale's public relays. Phones paired earlier keep working.": "スマートフォンとほかのパソコンは、まず {relay}、次に Tailscale の公開リレーを通じてこのパソコンに接続します。以前にペアリングしたスマートフォンは引き続き動作します。"
+ "Phones and your other computers reach this one through {relay} first, then Tailscale's public relays. Phones paired earlier keep working.": "スマートフォンとほかのパソコンは、まず {relay}、次に Tailscale の公開リレーを通じてこのパソコンに接続します。以前にペアリングしたスマートフォンは引き続き動作します。",
+ "Back and forward buttons": "戻る・進むボタン",
+ "Moving around": "移動",
+ "Show Back and Forward in Flow, as in Classic. They go to the pane you were in before, in any project. They are at the top of the sidebar, or of the pane you are in while the sidebar is closed.": "Classic と同じように、Flow に「戻る」と「進む」を表示します。どのプロジェクトでも、直前にいたペインに移動します。ボタンはサイドバーの上部にあり、サイドバーを閉じている間は今いるペインの上部にあります。",
+ "Turn on Ghostex Flow, with your chats, terminals and web pages side by side, and choose how you move around it.": "チャット、ターミナル、Web ページを横に並べる Ghostex Flow をオンにして、移動方法を選びます。",
+ "A new way to work: chats, terminals and web pages sit side by side, and you swipe through them. Every project in the sidebar has a strip of its own. Adds two buttons at the top of the sidebar's rail, Classic for the window you know and Flow for the new one. An early version.": "新しい作業方法です。チャット、ターミナル、Web ページが横に並び、スワイプで移動します。サイドバーの各プロジェクトに専用のストリップがあります。レールの上部に、いつものウィンドウの Classic と新しい Flow の 2 つのボタンを追加します。初期バージョンです。"
 }

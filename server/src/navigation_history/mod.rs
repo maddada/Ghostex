@@ -173,19 +173,23 @@ impl ScopeHistory {
         self.cursor = next_cursor.min(self.entries.len().saturating_sub(1));
     }
 
-    fn go(&mut self, back: bool) -> Option<NavigationHistoryEntry> {
-        if back {
-            if self.entries.is_empty() || self.cursor == 0 {
-                return None;
-            }
-            self.cursor -= 1;
+    /// The next stop that way whose session id does not start with `skip`. With none left the
+    /// cursor stays where it is.
+    fn go(&mut self, back: bool, skip: Option<&str>) -> Option<NavigationHistoryEntry> {
+        let skipped = |entry: &NavigationHistoryEntry| {
+            let session = entry.session_id.as_deref();
+            skip.zip(session)
+                .is_some_and(|(skip, session)| session.starts_with(skip))
+        };
+        let stop = if back {
+            let before = self.entries.get(..self.cursor)?;
+            before.iter().rposition(|entry| !skipped(entry))?
         } else {
-            if self.cursor + 1 >= self.entries.len() {
-                return None;
-            }
-            self.cursor += 1;
-        }
-        self.entries.get(self.cursor).cloned()
+            let after = self.entries.get(self.cursor + 1..)?;
+            self.cursor + 1 + after.iter().position(|entry| !skipped(entry))?
+        };
+        self.cursor = stop;
+        self.entries.get(stop).cloned()
     }
 }
 
@@ -275,6 +279,9 @@ pub fn record_navigation_visit(params: &Map<String, Value>) -> Result<Value, Dom
 /// `forgetKeys` carries entries the client just failed to resolve, so a killed
 /// session or a removed project is dropped from the trail on the retry instead
 /// of parking Back on a stop that can never be reached again.
+///
+/// `skipSessionPrefix` goes past the stops whose session id starts with it: the desktop's hotkeys do
+/// not stop on the web pages of Ghostex Flow, its buttons do.
 pub fn navigate_history(params: &Map<String, Value>) -> Result<Value, DomainStateError> {
     let scope_id = normalize_scope_id(params.get("scopeId").and_then(Value::as_str));
     let direction = params
@@ -302,9 +309,14 @@ pub fn navigate_history(params: &Map<String, Value>) -> Result<Value, DomainStat
         })
         .unwrap_or_default();
 
+    let skip = bounded_string(
+        params.get("skipSessionPrefix").and_then(Value::as_str),
+        MAX_ID_CHARS,
+    );
+
     let (target, state) = with_scope(&scope_id, |history| {
         history.forget(&forget_keys);
-        let target = history.go(back);
+        let target = history.go(back, skip.as_deref());
         (target, history.state())
     });
 

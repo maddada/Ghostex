@@ -47,6 +47,10 @@ use crate::{
 };
 
 const NAVIGATION_ICON_SIZE: f32 = 15.0;
+/// Between the two buttons, and how wide both are with that.
+const BACK_FORWARD_GAP: f32 = 2.0;
+pub(crate) const BACK_FORWARD_WIDTH: f32 =
+    2.0 * (NAVIGATION_ICON_SIZE + 2.0 * TITLEBAR_BUTTON_HORIZONTAL_PADDING) + BACK_FORWARD_GAP;
 const NAVIGATION_ICON_BACK: &str = "titlebar/chevron-left.svg";
 const NAVIGATION_ICON_FORWARD: &str = "titlebar/chevron-right.svg";
 
@@ -70,13 +74,13 @@ pub(crate) fn navigation_history_hotkey_direction(action_id: &str) -> Option<&'s
 }
 
 impl GhostexGpuiApp {
-    /// Walk the trail one stop (`controller.rs`).
+    /// Walk the trail one stop (`controller.rs`): a hotkey, a mouse button or a swipe.
     pub(crate) fn request_navigation_history_navigation(
         &mut self,
         direction: &'static str,
         cx: &mut gpui::Context<Self>,
     ) {
-        self.navigate_history(direction, cx);
+        self.navigate_history(direction, false, cx);
     }
 
     /// CDXC:Navigation 2026-10-01 DECISION:
@@ -150,9 +154,26 @@ impl GhostexGpuiApp {
             .gap(px(2.0))
             .flex_shrink_0()
             .items_center()
-            .child(self.render_titlebar_navigation_history_button(true, cx))
+            .child(self.render_titlebar_navigation_history_button(true, 1.0, cx))
             .child(self.render_titlebar_session_reveal_button(cx))
-            .child(self.render_titlebar_navigation_history_button(false, cx))
+            .child(self.render_titlebar_navigation_history_button(false, 1.0, cx))
+    }
+
+    /// The two buttons without the circle between them that shows Classic's session in the sidebar:
+    /// Flow's (app/islands/back_forward.rs), `scale` times as big.
+    pub(crate) fn render_back_forward_buttons(
+        &self,
+        scale: f32,
+        cx: &mut gpui::Context<Self>,
+    ) -> AnyElement {
+        h_flex()
+            .w(px(BACK_FORWARD_WIDTH * scale))
+            .gap(px(BACK_FORWARD_GAP * scale))
+            .flex_none()
+            .items_center()
+            .child(self.render_titlebar_navigation_history_button(true, scale, cx))
+            .child(self.render_titlebar_navigation_history_button(false, scale, cx))
+            .into_any_element()
     }
 
     /// One arrow. Unavailable directions render dimmed and install no click
@@ -160,6 +181,7 @@ impl GhostexGpuiApp {
     fn render_titlebar_navigation_history_button(
         &self,
         back: bool,
+        scale: f32,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
         let state = &self.navigation_history_state;
@@ -202,12 +224,12 @@ impl GhostexGpuiApp {
             control height at the top and the bottom and the arrows still sit in a
             taller strip than the sidebar toggle next to them.
             */
-            .h(px(TITLEBAR_LEADING_TALL_BUTTON_HEIGHT))
-            .px(px(TITLEBAR_BUTTON_HORIZONTAL_PADDING))
+            .h(px(TITLEBAR_LEADING_TALL_BUTTON_HEIGHT * scale))
+            .px(px(TITLEBAR_BUTTON_HORIZONTAL_PADDING * scale))
             .flex_shrink_0()
             .items_center()
             .justify_center()
-            .rounded(px(TITLEBAR_BUTTON_RADIUS))
+            .rounded(px(TITLEBAR_BUTTON_RADIUS * scale))
             .cursor_default()
             .when(enabled, |this| {
                 this.hover(|this| this.bg(titlebar_button_hover_color()))
@@ -216,17 +238,19 @@ impl GhostexGpuiApp {
                         cx.listener(move |this, _: &MouseDownEvent, window, cx| {
                             window.prevent_default();
                             cx.stop_propagation();
-                            this.request_navigation_history_navigation(
-                                if back { "back" } else { "forward" },
-                                cx,
-                            );
+                            let direction = if back { "back" } else { "forward" };
+                            this.navigate_history(direction, true, cx);
                         }),
                     )
             })
             .managed_tooltip_with_placement(ManagedTooltipPlacement::Right, move |window, cx| {
                 titlebar_tooltip(tooltip.clone(), window, cx)
             })
-            .child(titlebar_svg_icon(icon, NAVIGATION_ICON_SIZE, icon_color))
+            .child(titlebar_svg_icon(
+                icon,
+                NAVIGATION_ICON_SIZE * scale,
+                icon_color,
+            ))
             .into_any_element()
     }
 }

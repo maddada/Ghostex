@@ -17,6 +17,7 @@ mod coordinators;
 mod debugging;
 mod dictation;
 mod extensions;
+mod flow;
 mod freefall;
 mod grok_bot;
 mod integrations;
@@ -38,6 +39,11 @@ mod workspaces;
 
 pub use remote::{devices_page_title, DEVICES_PAGES};
 
+/// The page with everything that only counts in Ghostex Flow.
+pub const FLOW_PAGE: &str = "flow";
+/// Whether Flow shows the Back and Forward buttons.
+pub const FLOW_BACK_FORWARD: &str = "flowBackForwardButtons";
+
 use crate::rows::Page;
 use crate::Platform;
 
@@ -48,6 +54,7 @@ pub fn pages(platform: Platform) -> Vec<Page> {
         about::page(),
         actions::page(),
         broadcast_mode::page(),
+        flow::page(platform),
         accounts::page(),
         coordinators::page(),
         permissions::page(),

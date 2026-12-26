@@ -5,7 +5,8 @@
 //!
 //! A whole-feature entry has `placement: "feature"` and lists what it owns:
 //! `settingsPages` (Settings page ids), `settingKeys` (rows on other pages) and `hotkeys` (hotkey
-//! ids). Adding another feature is one entry in `data/official_extensions.rs`; the readers below and
+//! ids). `switchPage` names the Settings page with its switch when that is not its card on Settings >
+//! Extensions. Adding another feature is one entry in `data/official_extensions.rs`; the readers below and
 //! the Settings window pick it up without new code.
 //!
 //! CDXC:Extensions 2026-10-01 DECISION:
@@ -198,9 +199,36 @@ pub fn key_unavailable_on(platform: Platform, key: &str) -> bool {
     })
 }
 
-/// Whether Settings page `page_id` exists on `platform`: no feature owns it, or its feature does.
+/// Whether Settings page `page_id` exists on `platform`: no feature owns it or has its switch
+/// there, or that feature does.
 pub fn page_available_on(page_id: &str, platform: Platform) -> bool {
-    feature_owning_page(page_id).is_none_or(|id| available_on(id, platform))
+    feature_owning_page(page_id)
+        .or_else(|| feature_switched_on_page(page_id))
+        .is_none_or(|id| available_on(id, platform))
+}
+
+/// The Settings page with built-in extension `id`'s switch (`switchPage`), when that is a page of
+/// its own and not its card on Settings > Extensions. The page shows while the extension is off
+/// too, so it can be turned on there.
+pub fn switch_page(id: &str) -> Option<&'static str> {
+    entry(id)?.get("switchPage").and_then(J::as_str)
+}
+
+fn switch_page_title(id: &str) -> Option<&'static str> {
+    let page_id = switch_page(id)?;
+    crate::pages::pages(Platform::current())
+        .into_iter()
+        .find(|page| page.id == page_id)
+        .map(|page| page.title)
+}
+
+/// The built-in extension whose switch is on Settings page `page_id`, if any.
+pub fn feature_switched_on_page(page_id: &str) -> Option<&'static str> {
+    GHOSTEX_OFFICIAL_EXTENSIONS
+        .as_array()
+        .iter()
+        .find(|entry| entry.get("switchPage").and_then(J::as_str) == Some(page_id))
+        .and_then(|entry| entry.get("id").and_then(J::as_str))
 }
 
 /// Whether built-in extension `id` is on, reading saved values through `read` and falling back to
@@ -348,8 +376,10 @@ pub fn hidden_setting_keys_with(read: impl Fn(&str) -> Option<bool>) -> Vec<&'st
 }
 
 /// Settings page `page_id` shows: no feature owns it, or its feature is on.
+/// A page with a feature's switch on it shows wherever that feature exists, on or off.
 pub fn page_shown_with(page_id: &str, read: impl Fn(&str) -> Option<bool>) -> bool {
-    feature_owning_page(page_id).is_none_or(|id| enabled_with(id, read))
+    page_available_on(page_id, Platform::current())
+        && feature_owning_page(page_id).is_none_or(|id| enabled_with(id, read))
 }
 
 /// Hotkey `hotkey_id` is listed and fires: no feature owns it, or its feature is on and its gate
@@ -430,8 +460,9 @@ pub fn off_search_line(id: &str, page: bool) -> String {
 
 /// The one sentence every surface shows when something belongs to a feature that is off.
 pub fn turned_off_message(id: &str) -> String {
+    let page = switch_page_title(id).unwrap_or("Extensions");
     format!(
-        "{} is turned off. Turn it on in Settings > Extensions.",
+        "{} is turned off. Turn it on in Settings > {page}.",
         title(id)
     )
 }
@@ -449,6 +480,12 @@ pub const COMPUTER_SWITCHES: &[&str] = &[GBOTS, CLI_PROXY_API];
 /// [`turned_off_message`] naming the computer whose switch is off, for a refusal that may reach
 /// another computer's app: where to turn it on, there or from a computer connected to it.
 pub fn turned_off_on_message(id: &str, computer: &str) -> String {
+    if let Some(page) = switch_page_title(id) {
+        return format!(
+            "{} is turned off on {computer}. Turn it on in Settings > {page} on that computer.",
+            title(id)
+        );
+    }
     format!(
         "{} is turned off on {computer}. Turn it on in Settings > Extensions; from another computer, pick {computer} at the top of that page first.",
         title(id)

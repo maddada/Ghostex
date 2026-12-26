@@ -49,6 +49,9 @@ pub(crate) enum SettingsTabId {
     /// Broadcast Mode (id `broadcastMode`): what Ghostex hides while the screen is shared
     /// (tabs/broadcast_mode.rs), the Interface group's last page.
     BroadcastMode,
+    /// Flow (id `flow`): turning Ghostex Flow on and every setting that only counts in it
+    /// (tabs/flow.rs), wherever Flow exists.
+    Flow,
     Integrations,
     /// Browser Use (id `browserUse`) and Computer Use (id `computerUse`), right after Integrations
     /// (CDXC:Settings 2026-12-09 at `RAIL_ORDER`).
@@ -265,7 +268,7 @@ impl SettingsTabId {
     /// The rail order across all its entries (CDXC:Settings 2026-12-05 at `RailTier`). Pages the
     /// shell filters (Collab while uninstalled, OS Integration, Connectors, the built-in
     /// extensions' pages while off) leave the rail while hidden.
-    pub(crate) const RAIL_ORDER: [SettingsTabId; 59] = [
+    pub(crate) const RAIL_ORDER: [SettingsTabId; 60] = [
         SettingsTabId::Updates,
         SettingsTabId::Experience,
         SettingsTabId::Theme,
@@ -275,6 +278,8 @@ impl SettingsTabId {
         // CDXC:Settings 2026-12-07 DECISION (#1353, in the settings catalog's general/sidebar.rs `sidebar_look`): the Sidebar page sits right before Sidebar & Sessions.
         SettingsTabId::SidebarLook,
         SettingsTabId::Sidebar,
+        // CDXC:Islands 2026-12-26 DECISION (in packages/settings-catalog/src/pages/flow.rs): "a new settings page in settings under interface called flow".
+        SettingsTabId::Flow,
         // CDXC:ScreenshotMode 2026-12-23 DECISION (in app/screenshot_mode.rs): Broadcast Mode is a page of the Interface group, last because it covers the whole app and not one part of its look.
         SettingsTabId::BroadcastMode,
         SettingsTabId::Chat,
@@ -383,6 +388,7 @@ impl SettingsTabId {
             // User: "please move sidebar related stuff to interface since it's interface not "working" IMO". Sidebar and Sidebar & Sessions are Interface pages, right after Window & Layout (only Broadcast Mode follows them since 2026-12-23); Working keeps Chat, Boosts, Terminal, Files & Links, Browser, Browser Profiles and Projects.
             | SettingsTabId::SidebarLook
             | SettingsTabId::Sidebar
+            | SettingsTabId::Flow
             | SettingsTabId::BroadcastMode => RailTier::Interface,
             SettingsTabId::Chat
             | SettingsTabId::ChatBox
@@ -490,6 +496,7 @@ impl SettingsTabId {
             SettingsTabId::SizeZoom => "sizeZoom",
             SettingsTabId::WindowLayout => "windowLayout",
             SettingsTabId::BroadcastMode => "broadcastMode",
+            SettingsTabId::Flow => ghostex_settings_catalog::FLOW_PAGE,
             SettingsTabId::Integrations => "integrations",
             SettingsTabId::BrowserUse => "browserUse",
             SettingsTabId::ComputerUse => "computerUse",
@@ -588,7 +595,7 @@ impl SettingsTabId {
     /// CDXC:Connectors 2026-12-11 DECISION: the user asked to mark the Connectors page and the Connectors Hub as Beta for now: a Beta badge beside its title in Settings, its Settings search row and the phone's Connectors screen.
     pub(crate) fn badge(self) -> Option<&'static str> {
         match self {
-            SettingsTabId::Connectors => Some("Beta"),
+            SettingsTabId::Connectors | SettingsTabId::Flow => Some("Beta"),
             _ => None,
         }
     }
@@ -619,6 +626,7 @@ impl SettingsTabId {
             SettingsTabId::SizeZoom => "Size & Zoom",
             SettingsTabId::WindowLayout => "Window & Layout",
             SettingsTabId::BroadcastMode => "Broadcast Mode",
+            SettingsTabId::Flow => "Flow",
             SettingsTabId::Integrations => "Integrations",
             SettingsTabId::BrowserUse => "Browser Use",
             SettingsTabId::ComputerUse => "Computer Use",
@@ -685,6 +693,7 @@ impl SettingsTabId {
             SettingsTabId::SizeZoom => "modals/settings/arrows-maximize.svg",
             SettingsTabId::WindowLayout => "modals/settings/browser.svg",
             SettingsTabId::BroadcastMode => "titlebar/broadcast.svg",
+            SettingsTabId::Flow => "titlebar/islands.svg",
             SettingsTabId::Integrations => "modals/settings/tools.svg",
             SettingsTabId::BrowserUse => "modals/settings/browser.svg",
             SettingsTabId::ComputerUse => "modals/settings/device-laptop.svg",
