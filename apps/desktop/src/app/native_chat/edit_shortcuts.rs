@@ -481,7 +481,7 @@ impl NativeChatView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if REPLAYING.with(Cell::get) {
+        if REPLAYING.with(Cell::get) || self.catch_up_keeps_keys(window, cx) {
             return false;
         }
         /*

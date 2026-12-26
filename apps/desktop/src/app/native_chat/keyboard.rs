@@ -263,12 +263,14 @@ impl NativeChatView {
             }
             return;
         }
-        // Catch up's card takes its keys (Settings > Hotkeys' Catch up rows), Enter and Escape while it shows and the chat box is empty
+        // Catch up's card takes its keys (Settings > Hotkeys' Catch up rows), Enter and Escape while it has the keyboard, or shows and the chat box is empty
         // (inbox_catch_up.rs), so typing is never taken.
-        let draft_typed = self
-            .input
-            .as_ref()
-            .is_some_and(|input| !input.read(cx).value().is_empty());
+        let catch_up_has_keys = self.catch_up_has_keys(window, cx);
+        let draft_typed = !catch_up_has_keys
+            && self
+                .input
+                .as_ref()
+                .is_some_and(|input| !input.read(cx).value().is_empty());
         // The transcript's find field and the chat's other fields keep their own typing.
         let other_field_focused = self
             .search_input
@@ -289,6 +291,20 @@ impl NativeChatView {
                     .secret_fields()
                     .any(|input| input.focus_handle(cx).is_focused(window));
         if !draft_typed && !other_field_focused && self.inbox_catch_up_key_down(event, window, cx) {
+            cx.stop_propagation();
+            window.prevent_default();
+            return;
+        }
+        // A letter or an arrow that is none of its keys stays out of the chat, which it covers.
+        // Chords go on (Copy of the card's text), but not into the chat box
+        // (`composer_background_key`).
+        let keys = &event.keystroke;
+        let modifiers = keys.modifiers;
+        let plain = !modifiers.platform && !modifiers.control && !modifiers.alt;
+        if self.catch_up_keeps_keys(window, cx)
+            && (super::edit_shortcuts::typed_text(keys).is_some()
+                || plain && !matches!(keys.key.as_str(), "enter" | "escape" | "tab"))
+        {
             cx.stop_propagation();
             window.prevent_default();
             return;

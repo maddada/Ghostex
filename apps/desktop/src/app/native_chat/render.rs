@@ -334,6 +334,7 @@ impl Render for NativeChatView {
             self.refresh_minimized_pages(cx);
         }
         self.note_drawn_in(window, cx);
+        self.settle_catch_up_keys(window, cx);
         if self.maximized_window.is_none() {
             self.ensure_input_in_render(window, cx);
         }

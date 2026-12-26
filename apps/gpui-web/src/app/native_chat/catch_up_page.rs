@@ -410,6 +410,16 @@ impl NativeChatView {
         false
     }
 
+    /// Taking the keyboard back looks for the page's frame itself (focus.rs).
+    pub(super) fn catch_up_page_has_keyboard(&self, _: &gpui::App) -> bool {
+        false
+    }
+
+    /// Whether the "Ask for changes" box over the page is being typed in.
+    pub(super) fn catch_up_page_writes(&self, window: &gpui::Window, cx: &gpui::App) -> bool {
+        self.board.catch_up_page.change_box.has_keyboard(window, cx)
+    }
+
     /// The desktop's find bar over the page has no web counterpart (`open_catch_up_page_find`).
     pub(super) fn sync_catch_up_find(
         &mut self,
