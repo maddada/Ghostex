@@ -5,6 +5,7 @@
 use ghostex_gx_chat_core::extras::inbox_hints::PINGS_READ;
 use ghostex_gx_chat_core::extras::page_menu::{self, PageAction};
 use ghostex_gx_core::{InboxList, InboxMark, InboxProject, InboxStepId, MachineId, SessionKey};
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Bounds, Context, InteractiveElement as _, IntoElement as _,
     StatefulInteractiveElement as _, Styled as _, Window, point, px,
@@ -141,6 +142,21 @@ pub(super) fn item_menu(
             "command": write("forAgents"),
         })
     });
+    // What its row has no button for: Always allow.
+    let mut more_answers: Vec<Value> = (row["answers"].as_array().into_iter().flatten())
+        .filter(|answer| !on_screen && !answered && answer["role"] == "more")
+        .filter_map(|answer| {
+            let label = text(answer, "label");
+            let mut entry = item(label, "check", run("answered", label, &answer["command"]))?;
+            // A plain check would say that it is on.
+            entry["iconPath"] = json!("titlebar/shield-check.svg");
+            entry["tooltip"] = answer["description"].clone();
+            Some(entry)
+        })
+        .collect();
+    if !more_answers.is_empty() {
+        more_answers.push(json!({ "separator": true }));
+    }
     let menu = (row["pageRows"].as_array())
         .or_else(|| row["menu"].as_array())
         .filter(|_| !answered);
@@ -154,7 +170,8 @@ pub(super) fn item_menu(
         let (_, page) = page_menu::row_entries(row);
         let elsewhere = json!({ "label": page_menu::ELSEWHERE, "heading": true });
         return done(
-            (dismiss.into_iter())
+            (more_answers.into_iter())
+                .chain(dismiss)
                 .chain([elsewhere])
                 .chain(item("Show in chat", "message-share", chat))
                 .chain(page_rows(&page))
@@ -223,7 +240,9 @@ pub(super) fn item_menu(
         json!({ "label": "Remove", "icon": "trash", "command": remove })
     });
     done(
-        rows.chain(own_page)
+        (more_answers.into_iter())
+            .chain(rows)
+            .chain(own_page)
             .chain(for_agents)
             .chain(remove)
             .collect(),
@@ -487,12 +506,12 @@ impl InboxPage {
         );
     }
 
-    /// The ⋯ at the end of a row, there while the pointer is on the row (`group`) or the keyboard
-    /// on the button. It opens `items` under it.
+    /// The ⋯ at the end of a row: always there without a `group`, else while the pointer is on the
+    /// row (`group`) or the keyboard on the button. It opens `items` under it.
     pub(super) fn more_button(
         &self,
         id: gpui::SharedString,
-        group: gpui::SharedString,
+        group: Option<gpui::SharedString>,
         items: Vec<Value>,
         p: &ModalPalette,
         cx: &mut Context<Self>,
@@ -502,8 +521,11 @@ impl InboxPage {
         let (raised, ring) = (p.raised, p.focus_border);
         gpui_component::ElementExt::on_prepaint(
             icon_button(id.clone(), "titlebar/dots.svg", "More", p)
-                .invisible()
-                .group_hover(group, |button| button.visible())
+                .when_some(group, |button, group| {
+                    button
+                        .invisible()
+                        .group_hover(group, |button| button.visible())
+                })
                 .focus_visible(move |button| {
                     button
                         .visible()

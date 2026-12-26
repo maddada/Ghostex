@@ -22,6 +22,7 @@ use super::super::space_apps::Reach;
 use super::cards::{self, Answer, CARD_TIMEOUT};
 use super::rules::{self, Decision, Rule};
 use super::session::AgentSession;
+use super::titles;
 use super::whole_app::{self, AppRef, ToolFacts};
 
 /// How much of a call's input a card shows.
@@ -175,6 +176,7 @@ async fn settle_rule(
     named: &str,
     tools: Vec<ToolFacts>,
     app: Option<AppRef>,
+    title: String,
     question: String,
     timeout: Duration,
 ) -> Permission {
@@ -191,6 +193,7 @@ async fn settle_rule(
                 &session.project_id,
                 &session.session_id,
                 call_id,
+                title,
                 question,
                 cards::CONNECTOR_CARD,
                 app.as_ref().map(|app| app.name.clone()),
@@ -268,9 +271,10 @@ pub(super) async fn permission(
             .unwrap_or_else(Decision::ask)
     };
     let app = whole_app(&tools);
+    let title = titles::of_tools(provider, &tools, &labels);
     let question = card_question(provider, &labels, &inputs);
     settle_rule(
-        state, session, call_id, decision, &named, tools, app, question, timeout,
+        state, session, call_id, decision, &named, tools, app, title, question, timeout,
     )
     .await
 }
@@ -357,6 +361,7 @@ async fn program_permission(
             .await
             .unwrap_or(Rule::Ask)
     };
+    let title = titles::of_program(&program.tools, &program.whole_apps);
     let question = program_question(&program.labels, &program.code);
     // A program that may use any tool of an app can use the ones that keep asking.
     let app = whole_app(&program.tools).filter(|_| program.whole_apps.is_empty());
@@ -371,6 +376,7 @@ async fn program_permission(
         "this program",
         program.tools,
         app,
+        title,
         question,
         EXECUTOR_CARD_TIMEOUT,
     )

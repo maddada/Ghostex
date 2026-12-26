@@ -52,6 +52,7 @@ impl NativeChatView {
         let count = prompt["questions"].as_array().map(Vec::len).unwrap_or(0);
         let question = &prompt["questions"][index];
         let draft = self.snapshot["questionCard"]["drafts"][index].clone();
+        let permission = self.snapshot["questionCard"]["permission"] == true;
         let header = text(question, "header");
         let collapse_key = format!("question:{}", prompt);
         let collapsed = self.collapsed.contains(&collapse_key);
@@ -107,6 +108,7 @@ impl NativeChatView {
                     enabled: !busy,
                     answered: false,
                     stepped: false,
+                    permission,
                     action: json!({"type":"questionOption","index":option_index}),
                 },
                 p,
@@ -380,8 +382,17 @@ impl NativeChatView {
         let head = press_head(
             question_ask_head(
                 CHECKLIST_GLYPH,
-                QuestionBadge::Asking,
-                "Needs your answer".to_string(),
+                if permission {
+                    QuestionBadge::Permission
+                } else {
+                    QuestionBadge::Asking
+                },
+                if permission {
+                    "Needs your approval"
+                } else {
+                    "Needs your answer"
+                }
+                .to_string(),
                 detail,
                 trailing,
                 p,

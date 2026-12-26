@@ -73,7 +73,30 @@ pub enum InteractivePrompt {
     },
 }
 
+/// Whether the card with this id asks for the user's permission although it is stored as a question:
+/// an app's or Ghostex's own tool that waits for an Allow (server/src/connectors/agent/cards.rs).
+/// SEE-ALSO: `session_asks_permission` in server/src/session_approval.rs, its red dot.
+pub fn is_permission_card(tool_use_id: Option<&str>) -> bool {
+    tool_use_id.is_some_and(|id| id.starts_with("connectorcard:"))
+}
+
+impl Question {
+    /// What a permission card asks for in a few words ("Doop: create components"). A gxserver from
+    /// before 2026-12-26 sends the same words over every one of them.
+    pub fn permission_title(&self) -> Option<&str> {
+        self.header
+            .as_deref()
+            .map(str::trim)
+            .filter(|title| !title.is_empty() && *title != "Needs your approval")
+    }
+}
+
 impl InteractivePrompt {
+    /// Whether this is a question that asks for the user's permission ([`is_permission_card`]).
+    pub fn is_permission_card(&self) -> bool {
+        self.is_question() && is_permission_card(self.tool_use_id())
+    }
+
     /// The questions of a question prompt, empty for an approval.
     pub fn questions(&self) -> &[Question] {
         match self {

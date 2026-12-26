@@ -206,8 +206,10 @@ fn configured_variant(model: &Value) -> Option<&str> {
         })
 }
 
-/// A Terminal-based default can take the place of an automatic coordinator catalog pick.
+/// A Terminal-based default of `agent_id` can take the place of an automatic coordinator catalog
+/// pick.
 pub(crate) fn terminal_launch_default(
+    agent_id: &str,
     settings: &Map<String, Value>,
 ) -> Option<crate::agent_model_pins::ModelPin> {
     let native = crate::acp::agent_acp_setting(settings, "opencode")
@@ -215,7 +217,8 @@ pub(crate) fn terminal_launch_default(
     if native {
         return None;
     }
-    crate::agent_model_pins::resolve_launch_default("opencode", Some(settings))
+    let key = crate::agent_model_pins::default_key(agent_id, "opencode");
+    crate::agent_model_pins::resolve_launch_default(key, Some(settings))
 }
 
 /// Queues the startup model for a newly created chat before the caller submits its first prompt.

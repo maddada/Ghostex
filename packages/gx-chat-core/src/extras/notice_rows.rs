@@ -8,7 +8,11 @@
 //! of pings / and if i click u show me this floating basically / please fix for all siilar cases".
 //! Secret requests, approvals (this chat's and a thread's: a connector, a command, a file, a plan, a
 //! folder), what only the user may allow (pairing), sign-ins, usage limits and held Collab messages
-//! are plain rows, first in Pings. Every answer is on the floating card, never on the row.
+//! are plain rows, first in Pings. Every answer is on the floating card.
+//! Later that day, shown the full Inbox's rows with one Answer button or with Deny and Allow, the
+//! user picked the two buttons (Q3091): "would be good if all those rows had allow and deny etc
+//! buttons aligned and 3 dots on the right most right". So a permission's row there also has Allow
+//! and Deny (`inbox_catch_up/answers.rs` `with_roles`).
 //! SEE-ALSO: `inbox_catch_up` (`open`, the card), apps/desktop/src/app/native_chat/work_cards/row.rs,
 //! apps/desktop/src/app/native_inbox/rows.rs, apps/mobile/app/src/chat/native/cards/WorkCards.tsx.
 
@@ -50,6 +54,11 @@ pub(crate) fn mark(state: &ChatState, rows: &mut [Value]) {
 
 /// What a thread's card asks, in a few words.
 pub(crate) fn title_of(card: &Value) -> String {
+    // Its computer names it, unless that is one from before 2026-12-26.
+    let short = relayed_approvals::short_title(card);
+    if !short.is_empty() {
+        return short;
+    }
     let (_, title, _, code, code_label, _) = relayed_approvals::body(card);
     match text(card, "kind") {
         "connector" if code_label == "Command" => asked(&title, "", &code),

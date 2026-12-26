@@ -209,7 +209,9 @@ pub(crate) fn follow_saved_pick(
     }
     let model = params.get("agentModel").and_then(Value::as_str)?.trim();
     let effort = params.get("agentEffort").and_then(Value::as_str);
-    let newer = follow(family?, model, effort, Some(settings))?;
+    let agent_id = params.get("agentId").and_then(Value::as_str);
+    let key = crate::agent_model_pins::default_key(agent_id.unwrap_or_default(), family?);
+    let newer = follow(key, model, effort, Some(settings))?;
     let mut params = params.clone();
     params.insert("agentModel".to_string(), json!(newer.model));
     match newer.effort.filter(|_| effort.is_some()) {

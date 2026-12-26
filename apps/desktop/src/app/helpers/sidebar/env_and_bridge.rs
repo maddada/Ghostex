@@ -146,6 +146,7 @@ pub(crate) fn gpui_sidebar_agent_icon(value: Option<&str>) -> Option<&'static st
         "openclaude" | "open claude" | "open-claude" => Some("openclaude"),
         "command-code" | "command code" | "commandcode" => Some("command-code"),
         "mastra" | "mastracode" | "mastra code" => Some("mastra"),
+        "neon" | "neon-hub" | "neon hub" => Some("neon"),
         "zcode" => Some("zcode"),
         "freebuff" => Some("freebuff"),
         "dsh" | "dsh-tui" | "deepseek" | "deepseek harness" => Some("dsh"),

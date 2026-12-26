@@ -19,7 +19,7 @@ use super::parts::{Look, RunButton, key_cap, key_of, tick_box};
 use crate::app::native_chat::card_deck::{CARD_WIDTH, CardDeck as _, PageCard};
 use crate::app::native_chat::fonts::label_width;
 use crate::app::native_chat::low_room::{
-    ANSWERS_SHARE, AnswerWords, answer_lines, answers_per_line, key_over,
+    ANSWERS_SHARE, AnswerWords, answer_lines, answers_per_line, key_over, short_answers_per_line,
 };
 use crate::app::native_chat::zoom::chat_scale;
 use crate::app::native_inbox::menus::item_menu;
@@ -29,7 +29,7 @@ use crate::app::native_inbox::parts::{
 };
 use crate::app::native_inbox::rows::text;
 use crate::app::native_sidebar::menus::{press_position, record_menu_owner};
-use crate::app::native_sidebar::status::QUESTION_COLOR;
+use crate::app::native_sidebar::status::{APPROVAL_COLOR, QUESTION_COLOR};
 use crate::app::screenshot_mode::{masked_command, masked_string};
 use crate::app::window::native_modal_kit::{
     MarkdownBox, ModalPalette, hsla, neutral_button_fills, ui_focus_ring_inset,
@@ -228,7 +228,11 @@ impl InboxPage {
                         div()
                             .min_w_0()
                             .truncate()
-                            .text_color(hsla(gpui::rgb(QUESTION_COLOR)))
+                            .text_color(hsla(gpui::rgb(if first.row["kind"] == "approval" {
+                                APPROVAL_COLOR
+                            } else {
+                                QUESTION_COLOR
+                            })))
                             .child(waits),
                     )
                 },
@@ -494,14 +498,14 @@ impl InboxPage {
             (label, more)
         };
         let per_line = match answers {
-            Some(answers) if self.look().low => {
+            Some(answers) => {
                 let words = answers.iter().map(|answer| {
                     let (label, more) = words(answer);
                     (label, more, answer["recommended"] == true)
                 });
                 self.answers_per_line(words, several.is_some(), cx)
             }
-            _ => 1,
+            None => 1,
         };
         let lines: Vec<AnyElement> = answers
             .into_iter()
@@ -628,7 +632,11 @@ impl InboxPage {
         };
         let column = (self.page_width() - list - 48.0).min(CARD_WIDTH);
         let box_width = if ticks { 27.0 } else { 0.0 };
-        answers_per_line(&answers, column, ANSWERS_GAP, AROUND_WORDS + box_width)
+        let fit = match self.look().low {
+            true => answers_per_line,
+            false => short_answers_per_line,
+        };
+        fit(&answers, column, ANSWERS_GAP, AROUND_WORDS + box_width)
     }
 
     #[allow(clippy::too_many_arguments)]

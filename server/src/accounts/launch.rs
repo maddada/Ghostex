@@ -487,7 +487,7 @@ pub(crate) fn apply_new_session(
     // CDXC:Workspaces 2026-10-09 DECISION:
     // User: each workspace can pick one or more of the user's Claude accounts for its agents; it
     // applies when a session starts in one of the workspace's projects, unless the user picked an
-    // account for that session. A picked account (`accountId`) wins, then the workspace's account
+    // account for that session. User (27 Dec, Q3065, issue #2274): "Start a thread for Codex accounts and post the reply", so a workspace picks its Codex accounts the same way; waiting instead of leaving them (a strict mode) was offered apart and not picked. A picked account (`accountId`) wins, then the workspace's account
     // pool (ranked by the provider's rule when several are chosen), then the provider's rule.
     let pool_account = pool.and_then(|pool| {
         super::default_account::quick_launch_account_from_pool(

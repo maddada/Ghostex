@@ -9,7 +9,10 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::menus::picker::model_menu::model_menu_entries;
+use ghostex_gx_protocol::agent_presets::{NEON_HUB_AGENT_ID, NEON_HUB_ICON, NEON_HUB_NAME};
+
+use crate::menus::picker::agent_tabs;
+use crate::menus::picker::model_menu::{model_menu_entries, ModelMenuEntries};
 use crate::menus::picker::model_picker::ModelPickerProvider;
 use crate::state::ChatState;
 
@@ -20,7 +23,7 @@ pub const MODEL_LINK_SCHEME: &str = "model:";
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelMention {
-    /// The model family's wire id (`claude`, `opencode`).
+    /// The model family's wire id (`claude`, `opencode`), or `neon-hub`.
     pub provider: String,
     /// The agent's logo id, drawn in its heading.
     pub icon: String,
@@ -30,22 +33,42 @@ pub struct ModelMention {
     pub label: String,
 }
 
-/// Every model the `@` list offers, agent by agent in Settings > Agents order.
+/// Every model the `@` list offers, agent by agent in Settings > Agents order. Neon Hub's own
+/// heading, with the gateway's models, follows OpenCode's, and stands alone while OpenCode is off.
 pub fn model_mentions(state: &ChatState) -> Vec<ModelMention> {
     let entries = model_menu_entries(&state.pickers.catalogs);
+    let opencode = agent_tabs::opencode_agents(state);
     let mut mentions = Vec::new();
-    for provider in crate::menus::picker::agent_tabs::provider_order(state) {
-        for entry in entries.get(provider.as_str()).into_iter().flatten() {
-            mentions.push(ModelMention {
-                provider: provider.as_str().to_string(),
-                icon: entry.icon.clone(),
-                agent_name: mention_agent_name(provider, &entry.agent_name),
-                value: entry.value.clone(),
-                label: entry.label.clone(),
-            });
+    for provider in agent_tabs::provider_order(state) {
+        let runs_opencode = provider == ModelPickerProvider::OpenCode;
+        if !(runs_opencode && opencode.only_neon_hub()) {
+            mentions.extend(mentions_of(&entries, provider, provider.as_str()));
+        }
+        if runs_opencode && opencode.neon_hub {
+            let offered = agent_tabs::offered_entries(&entries, Some(NEON_HUB_AGENT_ID));
+            mentions.extend(mentions_of(&offered, provider, NEON_HUB_AGENT_ID));
         }
     }
     mentions
+}
+
+fn mentions_of(
+    entries: &ModelMenuEntries,
+    provider: ModelPickerProvider,
+    wire: &str,
+) -> Vec<ModelMention> {
+    entries
+        .get(provider.as_str())
+        .into_iter()
+        .flatten()
+        .map(|entry| ModelMention {
+            provider: wire.to_string(),
+            icon: entry.icon.clone(),
+            agent_name: mention_agent_name(provider, &entry.agent_name),
+            value: entry.value.clone(),
+            label: entry.label.clone(),
+        })
+        .collect()
 }
 
 /// The agent's name in the `@` list and in what the agent receives: Claude Code for Claude's
@@ -103,6 +126,9 @@ fn agent_name_of_href(href: &str) -> Option<String> {
         .trim()
         .strip_prefix(MODEL_LINK_SCHEME)?
         .split_once('/')?;
+    if provider == NEON_HUB_AGENT_ID {
+        return Some(NEON_HUB_NAME.to_string());
+    }
     let provider = ModelPickerProvider::from_wire(provider)?;
     Some(mention_agent_name(
         provider,
@@ -116,6 +142,9 @@ pub fn icon_of_href(href: &str) -> Option<&'static str> {
         .trim()
         .strip_prefix(MODEL_LINK_SCHEME)?
         .split_once('/')?;
+    if provider == NEON_HUB_AGENT_ID {
+        return Some(NEON_HUB_ICON);
+    }
     let provider = ModelPickerProvider::from_wire(provider)?;
     Some(crate::menus::picker::agents::picker_agent(provider).icon)
 }

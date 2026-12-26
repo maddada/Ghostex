@@ -78,4 +78,5 @@ use claude_liveness::*;
 use delivery_match::*;
 pub(crate) use delivery_match::{note_ghostex_typed, transcript_line_records_prompt};
 pub use probe::*;
+pub(crate) use task::send_recorded;
 use task::*;

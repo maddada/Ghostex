@@ -204,6 +204,7 @@ fn agent_label(agent: &str) -> String {
         ("claude", "Claude"),
         ("codex", "Codex"),
         ("opencode", "OpenCode"),
+        ("neon-hub", "Neon Hub"),
         ("cursor", "Cursor"),
         ("grok", "Grok"),
         ("copilot", "Copilot"),

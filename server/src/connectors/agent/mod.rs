@@ -12,6 +12,7 @@ mod rules;
 mod rules_by_app;
 mod server_calls;
 mod session;
+mod titles;
 mod whole_app;
 
 pub(crate) use api::*;

@@ -13,6 +13,7 @@ mod codex_profile_roots;
 pub(crate) mod command_turns;
 mod draft_run_location;
 mod draft_switch;
+mod draft_switch_recovery;
 pub mod drafts;
 pub mod endpoint;
 pub(crate) mod extra_folders;
@@ -69,6 +70,7 @@ pub(crate) use codex_lean::{
 pub(crate) use codex_profile_roots::*;
 pub(crate) use draft_run_location::*;
 pub(crate) use draft_switch::*;
+pub(crate) use draft_switch_recovery::*;
 pub(crate) use drafts::*;
 pub use endpoint::*;
 pub(crate) use fork::*;

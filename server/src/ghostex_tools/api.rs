@@ -14,7 +14,7 @@ use crate::server::AppState;
 use crate::storage::open_gxserver_database;
 
 use super::argv::{command_of, Command};
-use super::card::{question, CARD};
+use super::card::{question, title, CARD};
 use super::decide::{decide, send_goes_to, Ask, Decision};
 use super::rules;
 
@@ -200,6 +200,7 @@ async fn permitted(
         &caller.project_id,
         &caller.session_id,
         call_id,
+        title(ask),
         question(ask, command),
         CARD,
         None,

@@ -1,7 +1,7 @@
 //! The Workspaces page: every workspace with its name, color, kind (Work or Personal), Linear API
-//! key, Jira sign-in, Claude account and browser sign-ins, plus New workspace and Delete. It reads
+//! key, Jira sign-in, Claude and Codex accounts and browser sign-ins, plus New workspace and Delete. It reads
 //! `/api/readWorkspaces`, `/api/readWorkModeStatus` (which keys exist, never their values) and
-//! `/api/agentAccounts` (the Claude accounts), and writes through `/api/createWorkspace`,
+//! `/api/agentAccounts` (the Claude and Codex accounts), and writes through `/api/createWorkspace`,
 //! `/api/updateWorkspace`, `/api/deleteWorkspace`, `/api/setLinearApiKey` and
 //! `/api/setJiraSignIn` (`workspaces/jira.rs`).
 //!
@@ -65,6 +65,8 @@ pub(crate) fn workspaces_tab_view(store: &Entity<SettingsStore>, cx: &mut App) -
 
 pub(crate) struct WorkspacesTab {
     store: Entity<SettingsStore>,
+    /// Whether this is the page Settings shows, as of the store's last change.
+    shown: bool,
     fields: FieldStates,
     /// `sidebarWorkspaces` from the last read.
     workspaces: Option<Value>,
@@ -76,7 +78,8 @@ pub(crate) struct WorkspacesTab {
     /// Workspaces whose Jira sign-in is being checked and saved.
     saving_jira: HashSet<String>,
     /// The saved Claude accounts with their detected `claude.ai` connectors.
-    claude_accounts: Vec<claude_accounts::ClaudeAccountInfo>,
+    claude_accounts: Vec<claude_accounts::WorkspaceAccountInfo>,
+    codex_accounts: Vec<claude_accounts::WorkspaceAccountInfo>,
     /// Whether `/api/agentAccounts` is being refreshed.
     reloading_accounts: bool,
     /// Per-workspace file-backed agent instructions from `/api/readWorkspaceInstructions`.
@@ -115,13 +118,24 @@ impl SettingsPage for WorkspacesTab {
 
 impl WorkspacesTab {
     fn new(store: Entity<SettingsStore>, cx: &mut Context<Self>) -> Self {
-        cx.observe(&store, |_, _, cx| cx.notify()).detach();
+        cx.observe(&store, |page, store, cx| {
+            // Back on this page: an account added in Accounts meanwhile shows.
+            let shown = store.read(cx).active_tab() == SettingsTabId::Workspaces;
+            if shown && !page.shown {
+                page.reload_accounts(cx);
+            }
+            page.shown = shown;
+            cx.notify();
+        })
+        .detach();
+        let shown = store.read(cx).active_tab() == SettingsTabId::Workspaces;
         cx.spawn(async move |page, cx| {
             let _ = page.update(cx, |page, cx| page.reload(cx));
         })
         .detach();
         Self {
             store,
+            shown,
             fields: FieldStates::default(),
             workspaces: None,
             error: None,
@@ -129,6 +143,7 @@ impl WorkspacesTab {
             jira: None,
             saving_jira: HashSet::new(),
             claude_accounts: Vec::new(),
+            codex_accounts: Vec::new(),
             reloading_accounts: false,
             instructions: HashMap::new(),
             instructions_failed: false,
@@ -155,7 +170,7 @@ impl WorkspacesTab {
             .update(cx, |store, cx| store.toast(level, title, description, cx));
     }
 
-    /// Reads the workspaces, which Linear keys exist, and the Claude accounts.
+    /// Reads the workspaces, which Linear keys exist, and the Claude and Codex accounts.
     fn reload(&mut self, cx: &mut Context<Self>) {
         if !self.rpc_available(cx) {
             self.error = Some("Ghostex's background service is not reachable.".to_string());
@@ -199,7 +214,7 @@ impl WorkspacesTab {
             },
             cx,
         );
-        self.reload_claude_accounts(cx);
+        self.reload_accounts(cx);
         self.reload_all_workspace_instructions(cx);
     }
 
@@ -534,7 +549,7 @@ impl WorkspacesTab {
         rows.push(self.jira_row(p, &workspace_id, window, cx));
 
         // Workspace computer (shown when remote computers are saved or this workspace lives on
-        // another computer). Instructions, Claude accounts and connectors live only on that one
+        // another computer). Instructions, accounts and connectors live only on that one
         // computer's gxserver with no multi-machine sync.
         if let Some(row) = self.workspace_computer_row(p, workspace, window, cx) {
             rows.push(row);
@@ -547,6 +562,7 @@ impl WorkspacesTab {
 
             // Claude accounts (multi-account) and per-account claude.ai connectors + guide.
             rows.extend(self.claude_accounts_rows(p, workspace, cx));
+            rows.extend(self.codex_accounts_row(p, workspace, cx));
         } else {
             rows.push(self.remote_workspace_local_only_row(p, workspace, cx));
         }
@@ -756,7 +772,7 @@ impl WorkspacesTab {
             p,
             format!("workspace-home-machine-{workspace_id}"),
             RowSpec::new("Workspace computer").description(
-                "Which computer owns this workspace's instructions file, Claude accounts and claude.ai connectors. They stay on that one computer and are not synced to other PCs.",
+                "Which computer owns this workspace's instructions file, Claude and Codex accounts and claude.ai connectors. They stay on that one computer and are not synced to other PCs.",
             ),
             None,
             select,
@@ -825,7 +841,7 @@ impl WorkspacesTab {
                             .line_height(px(16.0))
                             .text_color(super::super::super::native_modal_kit::hsla(p.muted))
                             .child(format!(
-                                "This workspace's instructions file, Claude accounts and claude.ai connectors live on {machine_label}'s Ghostex service and are not synced across computers. Open Settings > Workspaces on {machine_label} to edit them."
+                                "This workspace's instructions file, Claude and Codex accounts and claude.ai connectors live on {machine_label}'s Ghostex service and are not synced across computers. Open Settings > Workspaces on {machine_label} to edit them."
                             )),
                     ),
             )
@@ -1089,7 +1105,7 @@ impl Render for WorkspacesTab {
         }
         let intro = static_note(
             &p,
-            "Each workspace has its own projects, Spaces, Linear key, agent instructions, Claude accounts and browser sign-ins. Switch workspaces with the button left of your Spaces; each window shows one workspace.",
+            "Each workspace has its own projects, Spaces, Linear key, agent instructions, Claude and Codex accounts and browser sign-ins. Switch workspaces with the button left of your Spaces; each window shows one workspace.",
             false,
         );
         let new_button = settings_button(
