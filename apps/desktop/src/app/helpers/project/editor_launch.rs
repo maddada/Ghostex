@@ -6,8 +6,14 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::helpers::os_cli::attention_and_menu_bar::*;
+use crate::app::helpers::os_cli::folder_stats_and_zmx::*;
+use crate::app::helpers::os_cli::open_target::*;
+#[cfg(any(target_os = "linux", target_os = "windows", test))]
+use crate::app::helpers::project::open_target_scan::*;
+use crate::app::helpers::sidebar::native_action_types::*;
+use crate::prelude::*;
+use crate::shared_settings;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum GpuiWorkspaceEditorLaunchKind {

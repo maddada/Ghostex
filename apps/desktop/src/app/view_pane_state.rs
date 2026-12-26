@@ -1,4 +1,7 @@
-use crate::*;
+use crate::app::core::*;
+use crate::app::model::titlebar_mode::*;
+use crate::app::model::view_pane_layouts::*;
+use crate::shared_settings;
 
 impl GhostexGpuiApp {
     fn view_pane_layout_kind(&self) -> GpuiViewPaneLayoutKind {
@@ -37,7 +40,8 @@ impl GhostexGpuiApp {
         mode: TitlebarMode,
         cx: &mut gpui::Context<Self>,
     ) {
-        if mode == self.active_mode {
+        // Gx Air opens no view (`gx_air_keeps_out`); what an agent opens waits in Gx Max.
+        if mode == self.active_mode || (mode != TitlebarMode::Agents && self.gx_air_on()) {
             return;
         }
         self.capture_view_pane_layout();

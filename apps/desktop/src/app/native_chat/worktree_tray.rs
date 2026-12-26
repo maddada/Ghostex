@@ -647,6 +647,11 @@ impl NativeChatView {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let tray = self.effective_draft_tray()?;
+        // No folder or branch to pick in Gx Air, whose box has no pills; it shows how it goes when
+        // the chat gets a worktree.
+        if self.in_gx_air && tray["busy"] != true && tray["status"].is_null() {
+            return None;
+        }
         let s = p.scale;
         let busy = tray["busy"] == true;
         let row = self.render_tray_row(&tray, p, busy, window, cx);

@@ -2,8 +2,39 @@
 // move, no logic changes; items made pub(crate) so main.rs and sibling
 // modules can still reach them). See docs/2026-08-22/repo-restructure/SPLITS.md C1.
 
+use crate::app::consts::*;
+use crate::app::element::cef_surface::*;
+use crate::app::helpers::agents_hub::catalog_fs_scan::*;
+#[cfg(not(target_os = "windows"))]
+use crate::app::helpers::board_gxserver::gxserver_start_failure::*;
+use crate::app::helpers::os_cli::cli_install::*;
+use crate::app::helpers::project::contract_and_paths::*;
+use crate::app::helpers::project::terminal_state_types::*;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+use crate::app::helpers::remote::askpass_broker::*;
+use crate::app::helpers::remote::attach::*;
+use crate::app::helpers::remote::ide_open::*;
+use crate::app::helpers::remote::reverse_tunnel::*;
+use crate::app::helpers::remote::ssh_connection_share::*;
+use crate::app::helpers::remote::ssh_process::*;
+use crate::app::helpers::remote::tunnel_and_auth::*;
+use crate::app::helpers::remote::tunnel_liveness::*;
+use crate::app::helpers::remote::tunnel_registry::*;
+use crate::app::helpers::remote::types::*;
+use crate::app::helpers::sidebar::runtime_settings::*;
+use crate::app::helpers::source_server::*;
+use crate::app::helpers::titlebar::mode_switcher::*;
 use crate::app::helpers::web_bridge_types::SidebarRuntimeSettingsSnapshot;
-use crate::*;
+use crate::app::helpers::web_bridge_types::*;
+use crate::app::model::code_windows::*;
+use crate::app::model::sidebar_bridge_messages::*;
+use crate::app::model::titlebar_mode::*;
+use crate::app::os_integration::app_update_remote_control::*;
+use crate::component_store;
+use crate::prelude::*;
+use crate::shared_settings;
+use crate::support_logs;
+use crate::support_logs::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum GpuiKeepAwakeRuntimeSource {

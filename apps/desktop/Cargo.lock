@@ -2655,6 +2655,7 @@ dependencies = [
  "ghostex-client-storage",
  "ghostex-docs",
  "ghostex-editor-client",
+ "ghostex-gx-air-core",
  "ghostex-gx-chat-client",
  "ghostex-gx-chat-core",
  "ghostex-gx-client",
@@ -2743,6 +2744,14 @@ dependencies = [
  "zip 9.10.0",
  "zorite-editor",
  "zstd",
+]
+
+[[package]]
+name = "ghostex-gx-air-core"
+version = "0.1.0"
+dependencies = [
+ "ghostex-gx-core",
+ "ghostex-gx-protocol",
 ]
 
 [[package]]

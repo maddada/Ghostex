@@ -103,7 +103,7 @@ pub use crate::claude_cloud::{
 };
 pub use crate::claude_cloud::{
     claude_cloud_page_account, claude_cloud_session_link, close_keeps_claude_cloud_row,
-    is_claude_cloud_agent, is_claude_cloud_run_location, is_claude_cloud_session,
+    is_claude_cloud_agent, is_claude_cloud_run_location, is_claude_cloud_session, is_github_remote,
     is_running_claude_cloud_page, project_last_cloud_account, session_claude_cloud_page,
     CLAUDE_CLOUD_AGENT_ID, CLAUDE_CLOUD_RUN_LOCATION, THIS_COMPUTER_DESCRIPTION,
 };
@@ -266,9 +266,9 @@ pub use crate::sidebar_menu::{
     MachineLauncher, MenuCommand, MenuGroup, MenuHost, MenuItem, MenuOpenTarget, MenuSecondary,
     MenuSplit, SessionActions, SidebarMenus, ADD_PROJECT_ACTION, ASK_FOR_PROJECT_ACTION,
     CLONE_PROJECT_ON_MACHINE, COLLAPSE_ALL_ICON, COMMANDS_ACTION, EXPAND_ALL_ICON,
-    MENU_PANEL_DEV_SERVERS, MENU_PANEL_EXTENSIONS, MENU_PANEL_HELP, MENU_PANEL_MESSAGE_TYPE,
-    MENU_PANEL_RESOURCES, NEW_COORDINATOR_ACTION, NEW_ORCHESTRATOR_BENEFITS,
-    SHOW_ONLY_TAGGED_LABEL, UNIFIED_TOGGLE_GROUPS_ACTION,
+    GX_AIR_MESSAGE_TYPE, MENU_PANEL_DEV_SERVERS, MENU_PANEL_EXTENSIONS, MENU_PANEL_HELP,
+    MENU_PANEL_MESSAGE_TYPE, MENU_PANEL_RESOURCES, NEW_COORDINATOR_ACTION,
+    NEW_ORCHESTRATOR_BENEFITS, SHOW_ONLY_TAGGED_LABEL, UNIFIED_TOGGLE_GROUPS_ACTION,
 };
 /// The one session menu the sidebar row, the chat box ⋯ and the phone's menus all show, and the
 /// project menu built by the same rules (sidebar_menu/layout.rs).
@@ -288,7 +288,7 @@ pub mod quick_tiles {
     };
 }
 pub use crate::sidebar_menu::{
-    AgentChoicePlace, AgentChoiceScope, AgentChoices, AGENT_CHOICES_STORAGE_KEY,
+    starts_by_itself, AgentChoicePlace, AgentChoiceScope, AgentChoices, AGENT_CHOICES_STORAGE_KEY,
     AGENT_CHOICE_SCOPE_SETTING_KEY,
 };
 pub use crate::sidebar_ui::{

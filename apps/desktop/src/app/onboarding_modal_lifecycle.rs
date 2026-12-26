@@ -338,7 +338,7 @@ impl GhostexGpuiApp {
                     // launch focuses is the one the user types into.
                     FinishTarget::Chat(agent_id) if has_projects => {
                         self.defer_in_main_window(cx, move |app, _window, cx| {
-                            app.launch_agent_in_group(agent_id, None, None, None, cx);
+                            app.launch_agent_in_group(agent_id, None, None, None, false, cx);
                         });
                     }
                     FinishTarget::None | FinishTarget::Chat(_) => {

@@ -17,9 +17,17 @@ use serde_json::{Map, Value, json};
 
 use super::place::WebPlace;
 use super::view::grok_web_start_page;
+use crate::app::consts::*;
 use crate::app::context_menu::GpuiContextMenu;
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::browser::*;
+use crate::app::helpers::chrome_palette::*;
+use crate::app::helpers::titlebar::chrome_colors::*;
+use crate::app::helpers::titlebar::tooltips_and_popup_geometry::*;
+use crate::app::model::runtime_state::*;
+use crate::prelude::*;
+use crate::shared_settings;
+use crate::support_logs;
 
 const SELECTION_FILE: &str = "grok-web-login.json";
 const LOGINS_SETTING: &str = "grokWebLogins";

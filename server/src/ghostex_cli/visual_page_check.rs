@@ -2129,7 +2129,7 @@ mod tests {
     }
 
     /// What the kit tied and what is on the page, as JSON text.
-    const PICKS: &str = r#"JSON.stringify({kit:window.__ghostexKit,picks:Array.prototype.map.call(document.querySelectorAll(".gx-pick"),function(p){var h=p.parentElement;return{text:h.textContent.replace(/Pick$/,"").trim(),tag:h.tagName,last:h.lastElementChild===p};})})"#;
+    const PICKS: &str = r#"JSON.stringify({kit:window.__ghostexKit,picks:Array.prototype.map.call(document.querySelectorAll(".gx-pick"),function(p){var h=p.parentElement,n=h.querySelector(".gx-n");return{text:h.textContent.slice(n?n.textContent.length:0).replace(/Pick$/,"").trim(),tag:h.tagName,last:h.lastElementChild===p};})})"#;
 
     fn question(tag: &str, title: &str, choices: &[&str]) -> String {
         let choices = choices

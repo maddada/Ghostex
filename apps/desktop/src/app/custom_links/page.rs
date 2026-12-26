@@ -23,11 +23,30 @@ use gpui_component::tooltip::{ManagedTooltipExt as _, ManagedTooltipPlacement};
 use serde_json::json;
 
 use super::store::*;
+use crate::app::actions::*;
 use crate::app::claude_web::WebPlace;
 use crate::app::consts::*;
-use crate::app::helpers::*;
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::element::cef_surface::*;
+use crate::app::helpers::browser::*;
+use crate::app::helpers::browser_favicon_cache::*;
+use crate::app::helpers::copy_picture::*;
+use crate::app::helpers::os_cli::notifications::*;
+use crate::app::helpers::titlebar::chrome_colors::*;
+use crate::app::helpers::titlebar::mode_switcher::*;
+use crate::app::helpers::titlebar::tooltips_and_popup_geometry::*;
+use crate::app::helpers::titlebar::urls_and_sessions::*;
+use crate::app::model::browser_profiles::*;
+use crate::app::model::browser_tabs::device_view::*;
+use crate::app::model::browser_tabs::types::*;
+use crate::app::model::browser_toolbar_and_media::*;
+use crate::app::model::focus_and_keyboard::*;
+use crate::app::model::runtime_state::*;
+use crate::app::model::titlebar_mode::*;
+use crate::app::window::agent_update_password_modal::*;
+use crate::app::window::hey_ghostex_setup_modal::*;
+use crate::cef;
+use crate::prelude::*;
 
 /// The pane id the Browser toolbar is drawn for on the link page: no Browser pane has it, and the
 /// toolbar's buttons, popups and actions that read a pane hand this one to the link page

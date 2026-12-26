@@ -3,7 +3,13 @@
 // C1) into this descriptively named module per its FOLLOW-UPS.md note (pure
 // move, no logic changes).
 
-use crate::*;
+use crate::app::hotkeys::*;
+use crate::app::model::command_pane::state::*;
+use crate::app::model::command_pane_ids::*;
+use crate::app::model::focus_and_keyboard::*;
+use crate::app::model::titlebar_mode::*;
+use crate::app::model::workspace::defaults::*;
+use crate::app::model::workspace_tree::*;
 
 pub(crate) fn focused_command_pane_create_split_hotkey_source(
     shell_focus: ShellFocusTarget,

@@ -605,7 +605,7 @@ impl GhostexGpuiApp {
     }
 
     /// `machine_id`'s Chief.
-    fn native_sidebar_chief_of(&self, machine_id: &str) -> Option<NativeSidebarChief> {
+    pub(crate) fn native_sidebar_chief_of(&self, machine_id: &str) -> Option<NativeSidebarChief> {
         let snapshot = self.native_sidebar.snapshot.as_ref()?;
         snapshot
             .chiefs

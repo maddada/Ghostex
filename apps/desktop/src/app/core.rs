@@ -395,6 +395,8 @@ pub struct GhostexGpuiApp {
     /// Claude is on in this window, with the layout to put back when it goes off
     /// (`app/claude_web/takeover.rs`).
     pub(crate) claude_takeover: Option<crate::app::claude_web::ClaudeTakeover>,
+    /// Which of Gx Air and Gx Max this window shows (app/gx_air/).
+    pub(crate) gx_air: crate::app::gx_air::GxAir,
     /// The strip of chats this window shows instead of its work area (app/islands/).
     pub(crate) islands: crate::app::islands::Islands,
     /// The Agents Hub the rail's takeover draws in the sessions column, made the first time it shows

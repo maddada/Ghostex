@@ -114,6 +114,9 @@ pub const FLOATING_CAPTURE: &str = "floatingCapture";
 /// Ghostex Flow (the rail's two window buttons and the strips of chats, terminals and web pages the second one shows); its
 /// switch is `islandsEnabled`. Beta, macOS only, off by default.
 pub const ISLANDS: &str = "islands";
+/// Gx Air (the simple window over the same chats: apps/desktop/src/app/gx_air/); its switch is
+/// `gxAirEnabled`. Beta, off by default.
+pub const GX_AIR: &str = "gxAir";
 
 fn entry(id: &str) -> Option<&'static J> {
     GHOSTEX_OFFICIAL_EXTENSIONS

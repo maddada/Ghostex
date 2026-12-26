@@ -13,7 +13,8 @@ use gpui::{
 use super::page_bar::PageWish;
 use super::page_pane::PagePane;
 use crate::GhostexGpuiApp;
-use crate::app::helpers::*;
+use crate::app::helpers::chrome_palette::*;
+use crate::app::helpers::titlebar::tooltips_and_popup_geometry::*;
 use crate::app::model::TitlebarMode;
 use crate::app::render::sleeping_card::{view_card_button, view_card_frame};
 use crate::app::window::toast::{GpuiAppToast, GpuiAppToastLevel};

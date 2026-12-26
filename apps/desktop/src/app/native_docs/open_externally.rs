@@ -14,8 +14,22 @@ use super::entry::is_review_path;
 use super::state::DocsFileKind;
 use crate::GhostexGpuiApp;
 use crate::app::context_menu::GpuiContextMenu;
-use crate::app::helpers::*;
+use crate::app::core::*;
+use crate::app::helpers::board_gxserver::gxserver_health_and_daemon::*;
+use crate::app::helpers::manage_docs::files_bridge::*;
+use crate::app::helpers::os_cli::open_target::*;
+use crate::app::helpers::os_cli::process_and_constants::*;
+#[cfg(target_os = "windows")]
+use crate::app::helpers::os_cli::windows_open_with::*;
+use crate::app::helpers::remote::attach::*;
+use crate::app::helpers::remote::types::*;
+use crate::app::helpers::remote::websocket_presentation::*;
+use crate::app::helpers::titlebar::urls_and_sessions::*;
 use crate::app::model::GpuiRemoteGxserverRequestTarget;
+use crate::app::model::runtime_state::*;
+use crate::app::os_integration::app_update_remote_control::*;
+use crate::app::window::agent_update_password_modal::*;
+use crate::prelude::*;
 
 thread_local! {
     /// Where the header's Open With chevron is, so its menu opens below it.

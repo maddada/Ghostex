@@ -1,13 +1,37 @@
 //! Where a chat page card opens its page (Settings > Chat > Open Ghostex pages in), and the open and
 //! close plumbing for the floating window, the default.
 //! SEE-ALSO: apps/desktop/src/app/window/visual_page_modal.rs (the window entity), apps/desktop/src/app/native_docs/published_page.rs (the page in the Files view), apps/desktop/src/app/native_app_modal_lifecycle.rs (the shared window path), apps/desktop/src/app/cef_deferred_startup.rs (an open that waits for the web runtime).
+use crate::app::actions::*;
+use crate::app::core::*;
+use crate::app::gx_store::*;
+use crate::app::helpers::project::terminal_state_types::*;
+use crate::app::helpers::remote::browser_sites::*;
+use crate::app::helpers::remote::config::*;
+use crate::app::helpers::remote::machine_urls::*;
+use crate::app::helpers::remote::types::*;
+use crate::app::helpers::titlebar::mode_switcher::*;
+use crate::app::helpers::titlebar::urls_and_sessions::*;
+use crate::app::helpers::web_runtime::*;
 use crate::app::helpers::web_runtime::{web_runtime_available, web_runtime_loading};
-use crate::app::helpers::*;
+use crate::app::helpers::web_runtime_removed::*;
+use crate::app::helpers::window_glass::*;
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
+use crate::app::model::app_modal_kind::*;
+use crate::app::model::runtime_state::*;
+use crate::app::model::titlebar_mode::*;
 use crate::app::native_chat::minimized_pages::PageOwnerChat;
+use crate::app::native_chat::minimized_pages::*;
+use crate::app::os_integration::app_update_remote_control::*;
 use crate::app::visual_page_hidden::same_page;
-use crate::app::window::*;
+use crate::app::window::agent_update_password_modal::*;
+use crate::app::window::new_coordinator_modal::*;
+use crate::app::window::titlebar_panels::*;
+use crate::app::window::visual_page_modal;
+use crate::app::window::visual_page_modal::*;
+use crate::cef;
+use crate::prelude::*;
+use crate::shared_settings;
 use crate::web_bridge_types::AppModalHostBridgeEvent;
-use crate::*;
 
 /// Where a session's Live page address resolves on this computer, shared by every surface that
 /// opens, embeds, exports or pictures one (page cards, Inbox, Pop out, Catch up, background
