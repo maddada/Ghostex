@@ -252,7 +252,13 @@ impl GhostexGpuiApp {
         } + first_room;
         let folded =
             machines > 0 && row_room - computers_room(machines) - workspace_room < spaces_need;
-        let leading = computers_room(if folded { 1 } else { machines }) + workspace_room;
+        // Folded into one button they keep its full width (machines.rs); only the tiles narrow.
+        let leading = workspace_room
+            + if folded {
+                super::machines::machine_icons_room(1)
+            } else {
+                computers_room(machines)
+            };
         let capacity = ((row_room + 4.0 - leading - plus_room - first_room) / pitch_min)
             .floor()
             .max(2.0) as usize;

@@ -52,16 +52,18 @@ impl SpaceRowTiles {
     pub(super) fn fit(mut self, room: f32, tile_min: f32, picked: Option<&str>) -> (Self, f32) {
         loop {
             let width = self.tile_width(room).min(tile_min);
+            let star_folds = self.star && picked != Some(ghostex_gx_core::ACTIVE_SPACE_ID);
             if width >= TIGHT_TILE {
                 return (self, width);
             }
             if self.plus && self.more {
                 // The dots' menu has New Space.
                 self.plus = false;
-            } else if self.other && picked != Some("other") {
+            } else if self.other && picked != Some("other") && (self.more || star_folds) {
+                // Alone it would only trade places with the dots.
                 self.other = false;
                 self.more = true;
-            } else if self.star && picked != Some(ghostex_gx_core::ACTIVE_SPACE_ID) {
+            } else if star_folds {
                 self.star = false;
                 self.more = true;
             } else if self.create && self.more {
