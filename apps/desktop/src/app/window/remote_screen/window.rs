@@ -106,15 +106,19 @@ pub(crate) fn remote_screen_settings_changed(
     // The Linux viewer looks both up as it sends.
     #[cfg(target_os = "linux")]
     let _ = cx;
+    // Not now: a choice in a screen's own pop-up comes while that window is being updated, and
+    // it can't be reached until that is over.
     #[cfg(not(target_os = "linux"))]
-    for handle in OPEN_WINDOWS.with(|open| open.borrow().clone()) {
-        let _ = handle.update(cx, |root, _, _| {
-            if let Some(web_view) = &root.web_view {
-                web_view.tell(&scroll_direction::for_page());
-            }
-            root.tell_keys();
-        });
-    }
+    cx.defer(|cx| {
+        for handle in OPEN_WINDOWS.with(|open| open.borrow().clone()) {
+            let _ = handle.update(cx, |root, _, _| {
+                if let Some(web_view) = &root.web_view {
+                    web_view.tell(&scroll_direction::for_page());
+                }
+                root.tell_keys();
+            });
+        }
+    });
 }
 
 /// Whose gxserver serves the screen.
