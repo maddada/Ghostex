@@ -324,10 +324,7 @@ impl ExtensionsTab {
                     ("", "Early features. Most are off until you turn them on.")
                 }
                 // The tab above names a tab's only section, so it has no title of its own.
-                _ => (
-                    "",
-                    "Optional built-in features you can turn on or off. Enabled features with their own settings appear in the Settings sidebar.",
-                ),
+                _ => ("", "Parts of Ghostex you can switch off."),
             }
         };
         plain_section(
