@@ -7,7 +7,7 @@
 //! opening or closing a session does), `chats`, `terminals` and `pages` (the live ones), `body`,
 //! `terminal_pane` and `page_pane` (what an island shows of them), `flow` (the sidebar's projects, which the
 //! strips are: the window only knows what of each is open and where), `lanes` (what happens to whole strips),
-//! `stage` with `driver`, `pointer`, `element`, `bar`, `bar_project`, `menu` and `overview` (what is on screen),
+//! `stage` with `driver`, `pointer`, `element`, `bar`, `bar_buttons`, `menu` and `overview` (what is on screen),
 //! `picture` and `bar_picture` (how a chat and its bar are drawn while they move or are small),
 //! `popouts` (the chats and terminals in windows of their own), `project` (whose files and changes its views show), `view_pages` with `code_runtimes` (the web pages of its views, and VS Code's servers), `doorstep` (typing into a chat that is not drawn yet), `inbox` (the Inbox in the strip's place), `keys`, and `control` (tests).
 //!
@@ -21,12 +21,12 @@
 //! User: "I removed the requirement for no git or folders for flow for now." So a chat's island shows its project, folder, branch and worktree as Classic does (`NativeChatConfig::in_flow`). It replaces the 2026-12-23 decision that kept them out of Flow.
 //!
 //! CDXC:Islands 2026-12-23 WHY:
-//! The strip is an entity of its own beside the app's, so only it repaints while islands move. The app calls into it; it never calls the app back (but for the app's buttons in its bar, `bar_project`, which only reads the app), and emits `StageChanged`, and `islands_reconcile` then brings the chats, the keyboard, the sidebar and the saved layout in line with what the strip shows. One direction each way keeps the two from borrowing each other.
+//! The strip is an entity of its own beside the app's, so only it repaints while islands move. The app calls into it; it never calls the app back (but for the header's controls in its bar and menu, `bar_buttons`, which only reads the app), and emits `StageChanged`, and `islands_reconcile` then brings the chats, the keyboard, the sidebar and the saved layout in line with what the strip shows. One direction each way keeps the two from borrowing each other.
 
 mod bar;
+mod bar_buttons;
 #[cfg(target_os = "macos")]
 mod bar_picture;
-mod bar_project;
 mod body;
 mod card;
 mod chats;
