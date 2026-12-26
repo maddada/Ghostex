@@ -2,7 +2,7 @@
 //! its three dots and its close button. The one the user is in has the controls of Classic's header too (`bar_buttons`).
 //!
 //! CDXC:Islands 2026-12-26 DECISION:
-//! User: "for the flow panes we should never have them show the close button on the left side, it should always be on the top right pls even no matter the setting about placement of close button". So the close button is last in every bar, after the three dots, also with tabs, and Close buttons on the right (`closeButtonsOnRight`) has no say here. Supersedes the same day's icon at the bar's start that turned into the close button under the pointer.
+//! User: "for the flow panes we should never have them show the close button on the left side, it should always be on the top right pls even no matter the setting about placement of close button". So the close button is last in every bar, after the three dots, and Close buttons on the right (`closeButtonsOnRight`) has no say here. Since it is always in sight in the pane the user is in, it closes only the tab in front, and the pane with its last one; the three dots close all. Supersedes the same day's icon at the bar's start that turned into the close button under the pointer.
 
 use ghostex_islands_core::{Action, ContentId, ContentKind, DragSource, Tile, TileId};
 use gpui::{
@@ -375,11 +375,12 @@ impl IslandsStage {
                             })
                     })
                     .child({
-                        // With tabs the keys close the one in front only.
-                        let keys = if alone { "cmd+w" } else { "" };
-                        button("close", "titlebar/x.svg", 15.0, BUTTON, "Close", keys).on_click(
+                        // What the keys do too: of several tabs the one in front.
+                        let (label, front) =
+                            (if alone { "Close" } else { "Close tab" }, tile.active);
+                        button("close", "titlebar/x.svg", 15.0, BUTTON, label, "cmd+w").on_click(
                             cx.listener(move |_, _, _, cx| {
-                                cx.emit(CloseAsked(Action::CloseTile(id)));
+                                cx.emit(CloseAsked(Action::CloseTab(id, front)));
                             }),
                         )
                     }),
