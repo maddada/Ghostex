@@ -219,11 +219,7 @@ fn ping(state: &ChatState, context: &ChatContext, row: &Value) -> Value {
         Value::Null
     };
     let urgent = is_approval || is_urgent(state, row);
-    // A row's title is one line: what a longer question says after it (an app's card has the call
-    // there) stands under it.
-    let whole = text(row, "title").trim();
-    let (asked, rest) = whole.split_once('\n').unwrap_or((whole, ""));
-    let (asked, rest) = (asked.trim_end(), rest.trim());
+    let (asked, rest) = title_and_rest(text(row, "title"));
     // One ticked in a menu: its choices, sent together through its Reply.
     let choices = if row["multiple"] == true {
         row["buttons"]
@@ -428,6 +424,14 @@ fn open_prompt(state: &ChatState) -> Option<(String, InteractivePrompt)> {
     Some((id, prompt))
 }
 
+/// A row's title is one line: what a longer question says after it (an app's card has the call
+/// there) stands under it.
+fn title_and_rest(whole: &str) -> (&str, &str) {
+    let whole = whole.trim();
+    let (title, rest) = whole.split_once('\n').unwrap_or((whole, ""));
+    (title.trim_end(), rest.trim())
+}
+
 fn card_title(prompt: &InteractivePrompt) -> Option<String> {
     let first = prompt.questions().first()?;
     Some(match first.question.trim() {
@@ -465,6 +469,7 @@ fn question_card(state: &ChatState) -> Option<Value> {
             });
     };
     let title = card_title(&prompt)?;
+    let (title, rest) = title_and_rest(&title);
     let only = one_question(&prompt);
     let answers = only.map_or(Value::Null, |question| {
         answers::numbered(question.options.iter().enumerate().map(|(index, option)| {
@@ -481,15 +486,15 @@ fn question_card(state: &ChatState) -> Option<Value> {
     });
     let words = only.is_some_and(|question| question.allow_custom != Some(false));
     let detail = match prompt.questions().len() {
-        0 | 1 => String::new(),
+        0 | 1 => cut(rest),
         count => format!("{count} questions"),
     };
     let reply = if words {
-        reply_of(&id, &work_cards::reply_name(&title))
+        reply_of(&id, &work_cards::reply_name(title))
     } else {
         Value::Null
     };
-    Some(card(state, &id, &title, &detail, answers, reply))
+    Some(card(state, &id, title, &detail, answers, reply))
 }
 
 fn card(
