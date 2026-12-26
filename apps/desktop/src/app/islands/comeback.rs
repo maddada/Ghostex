@@ -123,6 +123,7 @@ impl GhostexGpuiApp {
             return false;
         }
         let listed = self.gx_store.core.presentation().session(now).is_some();
+        self.take_back_finishing(now);
         let contents = &mut self.islands.contents;
         let content = contents.came_back(now.clone(), was.kind(), listed);
         for page in pages {

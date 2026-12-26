@@ -46,7 +46,7 @@ pub(crate) use main_computer::{
 pub(crate) use map::{read_connectors_map, service_key as connector_service_key};
 pub(crate) use owner_only::refused_for_agents as connectors_refused_for_agents;
 pub(crate) use reload::{
-    handle_reload_session_connectors_http, read_connectors_reload, resume_waiting_reloads,
+    connectors_reload_state, handle_reload_session_connectors_http, resume_waiting_reloads,
     start_reload_watch,
 };
 pub(crate) use servers::{

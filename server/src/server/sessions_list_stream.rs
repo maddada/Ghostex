@@ -124,6 +124,9 @@ async fn build(shape: SummaryShape) -> Option<Map<String, Value>> {
         if shape.icon_refs {
             flags.insert_bool("iconRefs", true);
         }
+        if shape.chosen_icon_refs {
+            flags.insert_bool("chosenIconRefs", true);
+        }
         flags.insert_bool("recentPreview", shape.recent_preview);
         flags.insert_bool("flowLanes", shape.flow_lanes);
         match mobile_summary_value(&flags, false) {

@@ -1014,6 +1014,13 @@ fn spawn_post_subscribe_repair(state: &AppState) {
             return;
         };
         let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
+        let clean_before = (db.is_autocommit() && crate::domain::sessions_active_writers() == 0)
+            .then(|| {
+                crate::presentation::read_presentation_revision(&db)
+                    .ok()
+                    .map(|rev| (crate::domain::sessions_write_generation(), rev))
+            })
+            .flatten();
         let Ok(sessions) = repository.list_presentation_sessions() else {
             return;
         };
@@ -1023,6 +1030,7 @@ fn spawn_post_subscribe_repair(state: &AppState) {
             &repository,
             &sessions,
             "presentation-subscribe",
+            clean_before,
         );
     });
 }

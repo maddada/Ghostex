@@ -39,8 +39,17 @@ fn repaired_db_aliases() -> &'static Mutex<HashMap<PathBuf, String>> {
     ALIASES.get_or_init(Default::default)
 }
 
-fn full_repaired_at() -> &'static Mutex<HashMap<String, Instant>> {
-    static FULL_REPAIRED: OnceLock<Mutex<HashMap<String, Instant>>> = OnceLock::new();
+#[derive(Clone, Copy)]
+struct FullRepairStamp {
+    earliest: Instant,
+    /// When set, the full presentation session set of `db` was read and repaired at this
+    /// `(sessions_write_generation, presentationRevision)` with no concurrent session writers,
+    /// guaranteeing no newly inserted session can be missing from `repaired_at()` while both match.
+    clean_snapshot: Option<(u64, i64)>,
+}
+
+fn full_repaired_at() -> &'static Mutex<HashMap<String, FullRepairStamp>> {
+    static FULL_REPAIRED: OnceLock<Mutex<HashMap<String, FullRepairStamp>>> = OnceLock::new();
     FULL_REPAIRED.get_or_init(Default::default)
 }
 
@@ -54,7 +63,28 @@ pub(crate) fn has_fresh_full_repair(db: &rusqlite::Connection) -> bool {
         .lock()
         .ok()
         .and_then(|map| map.get(path).copied())
-        .is_some_and(|at| at.elapsed() < REPAIR_EVERY)
+        .is_some_and(|stamp| stamp.earliest.elapsed() < REPAIR_EVERY)
+}
+
+/// Whether a full repair pass already covered every presentation session of `db` within
+/// `REPAIR_EVERY` at `revision` and no session row has been written since. Used by the
+/// `unlessRevision` fast path so a newly inserted session can never skip its first repair pass.
+pub(crate) fn has_fresh_full_repair_at_revision(db: &rusqlite::Connection, revision: i64) -> bool {
+    let Some(path) = db.path().filter(|path| !path.is_empty()) else {
+        return false;
+    };
+    if !db.is_autocommit() || crate::domain::sessions_active_writers() != 0 {
+        return false;
+    }
+    let current_gen = crate::domain::sessions_write_generation();
+    full_repaired_at()
+        .lock()
+        .ok()
+        .and_then(|map| map.get(path).copied())
+        .is_some_and(|stamp| {
+            stamp.earliest.elapsed() < REPAIR_EVERY
+                && stamp.clean_snapshot == Some((current_gen, revision))
+        })
 }
 
 /// Whether every requested `(projectId, sessionId)` for `state_db_file` currently has a fresh
@@ -126,16 +156,26 @@ pub(crate) fn all_snapshot_sessions_fresh(db: &rusqlite::Connection, snapshot: &
 /// Records the earliest actual per-session repair timestamp across all presentation sessions of
 /// `db`, so a gated pass that skipped already-fresh sessions never extends their 5-second repair
 /// deadline.
-fn note_full_repair(db: &rusqlite::Connection, earliest_repaired_at: Option<Instant>) {
+fn note_full_repair(
+    db: &rusqlite::Connection,
+    earliest_repaired_at: Option<Instant>,
+    clean_snapshot: Option<(u64, i64)>,
+) {
     let Some(path) = db.path().filter(|path| !path.is_empty()) else {
         return;
     };
     if let Ok(mut map) = full_repaired_at().lock() {
         let now = Instant::now();
-        map.retain(|_, at| now.duration_since(*at) < REPAIR_EVERY * 4);
+        map.retain(|_, stamp| now.duration_since(stamp.earliest) < REPAIR_EVERY * 4);
         match earliest_repaired_at {
-            Some(at) => {
-                map.insert(path.to_string(), at);
+            Some(earliest) => {
+                map.insert(
+                    path.to_string(),
+                    FullRepairStamp {
+                        earliest,
+                        clean_snapshot,
+                    },
+                );
             }
             None => {
                 map.remove(path);
@@ -247,15 +287,26 @@ pub(crate) fn run_due_repair_passes(
 
 /// Runs `run_due_repair_passes` over the full presentation session list of `db` and records the
 /// earliest actual per-session repair timestamp so `has_fresh_full_repair` stays true only while
-/// every session remains within its repair window.
+/// every session remains within its repair window. When `clean_before` is supplied as
+/// `(sessions_write_generation, presentation_revision)` captured before reading `sessions` with no
+/// active session writers, and nothing wrote during the pass, records that exact snapshot so
+/// `has_fresh_full_repair_at_revision` can safely short-circuit unchanged `unlessRevision` polls.
 pub(crate) fn run_due_full_repair_passes(
     state: &AppState,
     db: &rusqlite::Connection,
     repository: &DomainRepository<'_>,
     sessions: &[Value],
     reason: &str,
+    clean_before: Option<(u64, i64)>,
 ) -> std::result::Result<bool, DomainStateError> {
     let (changed, earliest) = run_due_repair_passes_inner(state, db, repository, sessions, reason)?;
-    note_full_repair(db, earliest);
+    let clean_snapshot = clean_before.filter(|&(gen_before, rev_before)| {
+        !changed
+            && db.is_autocommit()
+            && crate::domain::sessions_active_writers() == 0
+            && crate::domain::sessions_write_generation() == gen_before
+            && crate::presentation::read_presentation_revision(db).ok() == Some(rev_before)
+    });
+    note_full_repair(db, earliest, clean_snapshot);
     Ok(changed)
 }

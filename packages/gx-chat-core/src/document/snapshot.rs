@@ -421,6 +421,10 @@ pub struct Document {
     /// a sent message's answering pill reads. Family f.
     #[serde(default, skip_serializing_if = "Tri::is_absent")]
     pub question_states: Tri<SharedValue>,
+    /// The cards the user's messages here answered, by the `ref` of the message's `pageChange`
+    /// chip (`extras::reply_cards`): its title and what a click opens. Family f.
+    #[serde(default, skip_serializing_if = "Tri::is_absent")]
+    pub reply_cards: Tri<SharedValue>,
     /// The background tasks the agent left running (`extras::background_tasks`), which the
     /// Background pill's menu lists, or `null`. Family f.
     pub background_tasks_panel: Tri<Value>,

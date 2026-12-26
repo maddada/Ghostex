@@ -169,6 +169,8 @@ pub struct Column {
     pub id: ColumnId,
     pub tiles: Vec<Tile>,
     pub width: Width,
+    /// The width it goes back to when it no longer fills the view.
+    pub unfilled: Width,
 }
 
 impl Column {
@@ -177,6 +179,7 @@ impl Column {
             id: ColumnId(fresh()),
             tiles,
             width,
+            unfilled: Width::Auto,
         }
     }
 }
@@ -476,6 +479,12 @@ impl Lanes {
     /// Everything open in any lane.
     pub fn contents(&self) -> impl Iterator<Item = Content> {
         self.all().flat_map(|l| l.contents())
+    }
+
+    /// What each lane's focused island shows.
+    pub fn contents_in_front(&self) -> Vec<ContentId> {
+        let focused = self.all().filter_map(|l| l.focused());
+        focused.map(|tile| tile.content().id).collect()
     }
 
     /// Where something is in the strip.

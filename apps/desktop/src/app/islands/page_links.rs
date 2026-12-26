@@ -327,7 +327,7 @@ impl GhostexGpuiApp {
                 stage.update(cx, |stage, cx| stage.open_tab_behind(content, by, go, cx));
             }
             Near::Lane(row, order) => stage.update(cx, |stage, cx| {
-                stage.open_content(content, &row, &order, cx)
+                stage.open_content(content, &row, &order, &[], cx)
             }),
         }
         self.islands_reconcile(cx);

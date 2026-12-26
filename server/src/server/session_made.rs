@@ -10,14 +10,129 @@
 
 use super::*;
 
-use std::collections::{BTreeSet, HashMap, HashSet};
-use std::io::BufRead;
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+use std::hash::{Hash, Hasher};
+use std::io::{BufRead, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
+use std::time::UNIX_EPOCH;
 
 use super::session_keep_open::{
     branch_is_merged, folder_is_merged, git_root, is_merged, link_is_finished,
 };
 use crate::session_git_status::run_git_probe_command_with_status;
+
+const SCAN_CACHE_MAX_ENTRIES: usize = 64;
+const SCAN_CACHE_MAX_EDITED_PER_ENTRY: usize = 16;
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct TranscriptFingerprint {
+    path: PathBuf,
+    len: u64,
+    modified_ns: u128,
+    edge_hash: u64,
+}
+
+#[derive(Clone, Debug)]
+struct RawCheckoutSegment {
+    is_worktree_add: bool,
+    is_copy: bool,
+    unread: bool,
+    candidate_folders: Vec<String>,
+}
+
+#[derive(Clone, Debug)]
+struct RawCheckoutCommand {
+    candidate_bases: Vec<PathBuf>,
+    segments: Vec<RawCheckoutSegment>,
+}
+
+/// Pure transcript-extracted facts (no live filesystem checks). Live filesystem state
+/// (`git_root`, `canonicalize`, `is_dir`, `is_linked_worktree`, `.git`) is resolved on every
+/// `left_work` call so deleted worktrees or visited clones never stick in the cache.
+#[derive(Clone, Default)]
+struct RawTranscriptFacts {
+    cwds: Vec<String>,
+    checkout_commands: Vec<RawCheckoutCommand>,
+    branches: BTreeSet<String>,
+    pulls: BTreeSet<String>,
+    branch_unsure: bool,
+}
+
+#[derive(Clone)]
+struct CachedScan {
+    key: TranscriptFingerprint,
+    raw: RawTranscriptFacts,
+    worktrees_named: Option<(Vec<(PathBuf, String)>, BTreeSet<PathBuf>)>,
+    edited_by_files: HashMap<(PathBuf, u64), Option<String>>,
+}
+
+fn scan_cache() -> &'static Mutex<VecDeque<CachedScan>> {
+    static CACHE: OnceLock<Mutex<VecDeque<CachedScan>>> = OnceLock::new();
+    CACHE.get_or_init(Default::default)
+}
+
+fn hash_file_list(files: &[String]) -> u64 {
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    files.len().hash(&mut hasher);
+    for file in files {
+        file.hash(&mut hasher);
+    }
+    hasher.finish()
+}
+
+/// Fingerprints `path` using `(len, mtime)` plus a 1 KiB head+tail content hash so unchanged
+/// multi-hundred-MB finished-worker transcripts are never re-read on every 5m/30m retry pass,
+/// while same-length edits within coarse filesystem timestamp ticks still invalidate cleanly.
+fn open_and_fingerprint(path: &Path) -> Option<(std::fs::File, TranscriptFingerprint)> {
+    let mut file = std::fs::File::open(path).ok()?;
+    let meta = file.metadata().ok()?;
+    let len = meta.len();
+    let modified_ns = meta
+        .modified()
+        .ok()
+        .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+        .map_or(0, |elapsed| elapsed.as_nanos());
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    let mut buf = [0u8; 512];
+    let head = file.read(&mut buf).ok()?;
+    buf[..head].hash(&mut hasher);
+    if len > 512 {
+        let tail_start = len.saturating_sub(512);
+        file.seek(SeekFrom::Start(tail_start)).ok()?;
+        let tail = file.read(&mut buf).ok()?;
+        buf[..tail].hash(&mut hasher);
+    }
+    file.seek(SeekFrom::Start(0)).ok()?;
+    Some((
+        file,
+        TranscriptFingerprint {
+            path: path.to_path_buf(),
+            len,
+            modified_ns,
+            edge_hash: hasher.finish(),
+        },
+    ))
+}
+
+fn cache_get(key: &TranscriptFingerprint) -> Option<CachedScan> {
+    let mut cache = scan_cache().lock().ok()?;
+    let pos = cache.iter().position(|entry| entry.key == *key)?;
+    let entry = cache.remove(pos)?;
+    cache.push_back(entry.clone());
+    Some(entry)
+}
+
+fn cache_put(entry: CachedScan) {
+    let Ok(mut cache) = scan_cache().lock() else {
+        return;
+    };
+    cache.retain(|existing| existing.key != entry.key);
+    while cache.len() >= SCAN_CACHE_MAX_ENTRIES {
+        cache.pop_front();
+    }
+    cache.push_back(entry);
+}
 
 /// Commands that make another checkout.
 const MAKES_CHECKOUT: &[&str] = &["worktree add", "git clone", "cp -", "rsync -"];
@@ -68,7 +183,7 @@ pub(super) fn left_work(
             .and_then(|path| std::fs::File::open(path).ok())
             .map(|file| std::io::BufReader::with_capacity(256 * 1024, file))
     };
-    let Some(reader) = open() else {
+    let Some((file, fingerprint)) = transcript.as_deref().and_then(open_and_fingerprint) else {
         // What it did can't be read, so any uncommitted file may be its own.
         return shared_root
             .as_deref()
@@ -85,51 +200,119 @@ pub(super) fn left_work(
         Some(Ok(Some(root))) => Some(root),
         Some(Err(_)) => return Some("its project folder can't be read".into()),
     };
-    let mut made = Made::new(
-        [session["cwd"].as_str(), shared]
-            .into_iter()
-            .flatten()
-            .map(PathBuf::from)
-            .collect(),
-        shared_root.clone(),
-    );
-    made.main_root = main_root.clone();
+    let from: Vec<PathBuf> = [session["cwd"].as_str(), shared]
+        .into_iter()
+        .flatten()
+        .map(PathBuf::from)
+        .collect();
     let unread = || Some("its history can't be read".to_string());
-    if !each_line(reader, |line| {
-        made.read(line);
-        true
-    }) {
-        return unread();
-    }
+    // CDXC:Coordinators 2026-12-26 WHY:
+    // Finished-worker retries ran every 5m/30m and re-scanned unchanged 150-260 MB transcripts
+    // 2 to 3 times from byte 0 to EOF (~78 MB/s disk reads, 0.64 cores during bursts). Cache only
+    // pure transcript-extracted facts, unsure-worktree hits, and uncommitted-file checks by
+    // transcript fingerprint (resolving all live filesystem paths on every call so deleted
+    // worktrees/clones never block close), and fold `shared_root`'s uncommitted-file check into
+    // the initial single pass.
+    let mut cached_dirty = false;
+    let mut cached = match cache_get(&fingerprint) {
+        Some(hit) => {
+            drop(file);
+            hit
+        }
+        None => {
+            let initial_uncommitted = shared_root
+                .as_deref()
+                .and_then(|root| uncommitted_files(root).map(|files| (root.to_path_buf(), files)));
+            let mut initial_edited: Option<String> = None;
+            let mut extractor = TranscriptExtractor::default();
+            let reader = std::io::BufReader::with_capacity(256 * 1024, file);
+            if !each_line(reader, |line| {
+                extractor.read(line);
+                if initial_edited.is_none() {
+                    if let Some((_, files)) = initial_uncommitted.as_ref() {
+                        if !files.is_empty() && !is_output(line) {
+                            initial_edited = edits_one_of(line, files).map(str::to_string);
+                        }
+                    }
+                }
+                true
+            }) {
+                return unread();
+            }
+            let mut edited_by_files = HashMap::new();
+            if let Some((root, files)) = initial_uncommitted {
+                if !files.is_empty() {
+                    edited_by_files.insert((root, hash_file_list(&files)), initial_edited);
+                }
+            }
+            cached_dirty = true;
+            CachedScan {
+                key: fingerprint,
+                raw: extractor.facts,
+                worktrees_named: None,
+                edited_by_files,
+            }
+        }
+    };
+    let made = cached
+        .raw
+        .resolve(&from, shared_root.as_deref(), main_root.as_deref());
+    let mut folders = made.folders;
     if made.unsure {
         // A name kept in a variable or a script: the project's worktrees it names anywhere count.
-        let worktrees = shared_root
+        let Some(worktrees) = shared_root
             .as_deref()
-            .map_or(Some(Vec::new()), worktrees_of);
-        let (Some(worktrees), Some(reader)) = (worktrees, open()) else {
+            .map_or(Some(Vec::new()), worktrees_of)
+        else {
+            if cached_dirty {
+                cache_put(cached);
+            }
             return unread();
         };
-        let mut named = BTreeSet::new();
-        if !each_line(reader, |line| {
-            if !is_output(line) {
-                named.extend(
-                    worktrees
-                        .iter()
-                        .filter(|(_, name)| line.contains(name.as_str()))
-                        .map(|(folder, _)| folder.clone()),
-                );
+        let named = match cached.worktrees_named.as_ref() {
+            Some((cached_wt, cached_named)) if *cached_wt == worktrees => cached_named.clone(),
+            _ => {
+                let Some(reader) = open() else {
+                    if cached_dirty {
+                        cache_put(cached);
+                    }
+                    return unread();
+                };
+                let mut named = BTreeSet::new();
+                if !each_line(reader, |line| {
+                    if !is_output(line) {
+                        named.extend(
+                            worktrees
+                                .iter()
+                                .filter(|(_, name)| line.contains(name.as_str()))
+                                .map(|(folder, _)| folder.clone()),
+                        );
+                    }
+                    true
+                }) {
+                    if cached_dirty {
+                        cache_put(cached);
+                    }
+                    return unread();
+                }
+                cached.worktrees_named = Some((worktrees, named.clone()));
+                cached_dirty = true;
+                named
             }
-            true
-        }) {
-            return unread();
-        }
-        if named.is_empty() && made.folders.is_empty() {
+        };
+        if named.is_empty() && folders.is_empty() {
+            if cached_dirty {
+                cache_put(cached);
+            }
             return Some("it made a folder or a branch whose name can't be read".into());
         }
-        made.folders.extend(named);
+        folders.extend(named);
     }
-    for folder in &made.folders {
+    for folder in &folders {
         if !folder_is_merged(&folder.to_string_lossy(), true) && !was_only_read(folder) {
+            if cached_dirty {
+                cache_put(cached);
+            }
             return Some(format!(
                 "{} has changes that are not merged or not committed",
                 folder.display()
@@ -141,48 +324,79 @@ pub(super) fn left_work(
         .iter()
         .find(|pull| !link_is_finished(session, pull))
     {
-        return Some(open_pull_request(pull));
+        let message = open_pull_request(pull);
+        if cached_dirty {
+            cache_put(cached);
+        }
+        return Some(message);
     }
     let shared_repos: BTreeSet<PathBuf> = shared_root
         .into_iter()
         .chain(made.visited)
-        .filter(|root| !made.folders.contains(root))
+        .filter(|root| !folders.contains(root))
         .collect();
     for branch in &made.branches {
         if shared_repos
             .iter()
             .chain(&main_root)
-            .chain(&made.folders)
+            .chain(&folders)
             .any(|repo| !branch_is_merged(&repo.to_string_lossy(), branch, true))
         {
-            return Some(format!("its branch {branch} is not merged"));
+            let message = format!("its branch {branch} is not merged");
+            if cached_dirty {
+                cache_put(cached);
+            }
+            return Some(message);
         }
     }
     for repo in &shared_repos {
         let Some(files) = uncommitted_files(repo) else {
+            if cached_dirty {
+                cache_put(cached);
+            }
             return Some(format!("git can't read {}", repo.display()));
         };
         if files.is_empty() {
             continue;
         }
-        let mut edited = None;
-        let read = open().is_some_and(|reader| {
-            each_line(reader, |line| {
-                if !is_output(line) {
-                    edited = edits_one_of(line, &files).map(str::to_string);
+        let files_key = (repo.clone(), hash_file_list(&files));
+        let edited = if let Some(hit) = cached.edited_by_files.get(&files_key) {
+            hit.clone()
+        } else {
+            let mut edited = None;
+            let read = open().is_some_and(|reader| {
+                each_line(reader, |line| {
+                    if !is_output(line) {
+                        edited = edits_one_of(line, &files).map(str::to_string);
+                    }
+                    edited.is_none()
+                })
+            });
+            if !read {
+                if cached_dirty {
+                    cache_put(cached);
                 }
-                edited.is_none()
-            })
-        });
+                return unread();
+            }
+            if cached.edited_by_files.len() >= SCAN_CACHE_MAX_EDITED_PER_ENTRY {
+                cached.edited_by_files.clear();
+            }
+            cached.edited_by_files.insert(files_key, edited.clone());
+            cached_dirty = true;
+            edited
+        };
         if let Some(file) = edited {
+            if cached_dirty {
+                cache_put(cached);
+            }
             return Some(format!(
                 "it changed {file} in {}, which is not committed",
                 repo.display()
             ));
         }
-        if !read {
-            return unread();
-        }
+    }
+    if cached_dirty {
+        cache_put(cached);
     }
     None
 }
@@ -287,10 +501,6 @@ fn is_output(line: &str) -> bool {
 
 #[derive(Default)]
 struct Made {
-    /// Folders the session itself runs in.
-    from: Vec<PathBuf>,
-    shared_root: Option<PathBuf>,
-    main_root: Option<PathBuf>,
     /// Worktrees, clones and copies of a checkout it made or worked in, that are still there.
     folders: BTreeSet<PathBuf>,
     /// Other people's checkouts it worked in.
@@ -300,26 +510,23 @@ struct Made {
     pulls: BTreeSet<String>,
     /// It made something whose name can't be read.
     unsure: bool,
+}
+
+#[derive(Default)]
+struct TranscriptExtractor {
+    facts: RawTranscriptFacts,
     seen_cwds: HashSet<String>,
     awaits_pull: u8,
 }
 
-impl Made {
-    fn new(from: Vec<PathBuf>, shared_root: Option<PathBuf>) -> Self {
-        Self {
-            from,
-            shared_root,
-            ..Self::default()
-        }
-    }
-
+impl TranscriptExtractor {
     fn read(&mut self, line: &str) {
         for mark in ["\"cwd\":\"", "\"workdir\":\"", "\\\"workdir\\\":\\\""] {
             for (at, mark) in line.match_indices(mark) {
                 let rest = &line[at + mark.len()..];
                 let folder = &rest[..rest.find(['"', '\\']).unwrap_or(rest.len())];
                 if !folder.is_empty() && self.seen_cwds.insert(folder.to_string()) {
-                    self.worked_in(Path::new(folder));
+                    self.facts.cwds.push(folder.to_string());
                 }
             }
         }
@@ -337,7 +544,7 @@ impl Made {
                     .unwrap_or(url.len());
                 if url[..end].contains("/pull/") {
                     if let Some(link) = crate::session_links::parse_github_url(&url[..end]) {
-                        self.pulls.insert(link.key());
+                        self.facts.pulls.insert(link.key());
                     }
                 }
             }
@@ -357,31 +564,16 @@ impl Made {
         }
     }
 
-    /// A folder it ran a command in.
-    fn worked_in(&mut self, folder: &Path) {
-        let Ok(Some(root)) = git_root(folder) else {
-            return;
-        };
-        if Some(&root) == self.shared_root.as_ref() {
-            return;
-        }
-        if is_linked_worktree(&root) {
-            self.folders.insert(root);
-        } else {
-            self.visited.insert(root);
-        }
-    }
-
     fn add_branch(&mut self, branch: &str) {
         let branch = branch.trim_start_matches("refs/heads/");
         if !branch.is_empty() && !matches!(branch, "HEAD" | "main" | "master") {
-            self.branches.insert(branch.to_string());
+            self.facts.branches.insert(branch.to_string());
         }
     }
 
     fn read_commands(&mut self, text: &str) {
         let mut values: HashMap<&str, String> = HashMap::new();
-        let mut bases = self.from.clone();
+        let mut candidate_bases: Vec<PathBuf> = Vec::new();
         for word in text.split(|c: char| c.is_whitespace() || matches!(c, ';' | '&' | '|' | '(')) {
             let word = trimmed(word);
             // The first word of a command still has `{"command":"` before it.
@@ -403,18 +595,26 @@ impl Made {
                 }
                 _ => resolved(word, &values),
             };
-            // `cd /elsewhere && git worktree add ../x`.
-            if let Some(folder) = value
-                .map(PathBuf::from)
-                .filter(|path| path.is_absolute() && path.is_dir())
-            {
-                bases.push(folder);
+            // `cd /elsewhere && git worktree add ../x`. Defer `is_dir()` to live resolution.
+            if let Some(folder) = value.map(PathBuf::from).filter(|path| path.is_absolute()) {
+                if !candidate_bases.contains(&folder) {
+                    candidate_bases.push(folder);
+                }
             }
         }
+        let mut checkout_segments = Vec::new();
         for command in MAKES_CHECKOUT {
             for words in segments(text, command) {
-                self.read_checkout(command, &words, &values, &bases);
+                if let Some(seg) = self.extract_checkout(command, &words, &values) {
+                    checkout_segments.push(seg);
+                }
             }
+        }
+        if !checkout_segments.is_empty() {
+            self.facts.checkout_commands.push(RawCheckoutCommand {
+                candidate_bases,
+                segments: checkout_segments,
+            });
         }
         for command in TAKES_BRANCH {
             for words in segments(text, command) {
@@ -424,30 +624,30 @@ impl Made {
                 if let Some(name) = new.and_then(|at| words.get(at + 1)) {
                     match resolved(name, &values) {
                         Some(name) => self.add_branch(&name),
-                        None => self.unsure = true,
+                        None => self.facts.branch_unsure = true,
                     }
                 }
             }
         }
     }
 
-    fn read_checkout(
+    fn extract_checkout(
         &mut self,
         command: &str,
         words: &[&str],
         values: &HashMap<&str, String>,
-        bases: &[PathBuf],
-    ) {
+    ) -> Option<RawCheckoutSegment> {
         let mut unread = false;
-        let mut found = false;
         let words: Vec<&str> = words
             .iter()
             .copied()
             .filter(|word| !word.starts_with('-'))
             .collect();
         // A copy's destination; its source is someone else's.
-        let copy = command == "cp -" || command == "rsync -";
-        for word in &words[if copy {
+        let is_copy = command == "cp -" || command == "rsync -";
+        let is_worktree_add = command == "worktree add";
+        let mut candidate_folders = Vec::new();
+        for word in &words[if is_copy {
             words.len().saturating_sub(1)
         } else {
             0
@@ -462,52 +662,106 @@ impl Made {
                 .and_then(|name| name.to_str())
                 .unwrap_or_default()
                 .to_string();
-            let mut folders = vec![word.clone()];
-            match command {
+            if is_worktree_add {
                 // Without -b the branch is called after the folder, or is the word itself.
-                "worktree add" => {
-                    self.add_branch(&word);
-                    self.add_branch(&name);
-                }
+                self.add_branch(&word);
+                self.add_branch(&name);
+            }
+            if !candidate_folders.contains(&word) {
+                candidate_folders.push(word.clone());
+            }
+            if command == "git clone" {
                 // Without a folder a clone takes the repository's name.
-                "git clone" => folders.push(name.trim_end_matches(".git").to_string()),
-                _ => {}
-            }
-            for base in bases {
-                for folder in &folders {
-                    let Ok(folder) = std::fs::canonicalize(base.join(folder)) else {
-                        continue;
-                    };
-                    let own = Some(&folder) == self.shared_root.as_ref()
-                        || self
-                            .from
-                            .iter()
-                            .any(|own| std::fs::canonicalize(own).is_ok_and(|own| own == folder));
-                    let is_one = match command {
-                        "worktree add" => is_linked_worktree(&folder),
-                        _ => folder.join(".git").exists(),
-                    };
-                    if own || !is_one {
-                        continue;
-                    }
-                    found = true;
-                    // The project's checkout and what is inside it were there before.
-                    let was_there = self
-                        .main_root
-                        .as_ref()
-                        .is_some_and(|main| folder.starts_with(main))
-                        && !is_linked_worktree(&folder);
-                    if was_there {
-                        self.visited.insert(folder);
-                    } else {
-                        self.folders.insert(folder);
-                    }
+                let repo_dir = name.trim_end_matches(".git").to_string();
+                if !candidate_folders.contains(&repo_dir) {
+                    candidate_folders.push(repo_dir);
                 }
             }
         }
-        if unread && !found && !copy {
-            self.unsure = true;
+        if candidate_folders.is_empty() && !(unread && !is_copy) {
+            return None;
         }
+        Some(RawCheckoutSegment {
+            is_worktree_add,
+            is_copy,
+            unread,
+            candidate_folders,
+        })
+    }
+}
+
+impl RawTranscriptFacts {
+    fn resolve(
+        &self,
+        from: &[PathBuf],
+        shared_root: Option<&Path>,
+        main_root: Option<&Path>,
+    ) -> Made {
+        let mut made = Made {
+            folders: BTreeSet::new(),
+            visited: BTreeSet::new(),
+            branches: self.branches.clone(),
+            pulls: self.pulls.clone(),
+            unsure: self.branch_unsure,
+        };
+        for cwd in &self.cwds {
+            let Ok(Some(root)) = git_root(Path::new(cwd)) else {
+                continue;
+            };
+            if shared_root.is_some_and(|shared| shared == root.as_path()) {
+                continue;
+            }
+            if is_linked_worktree(&root) {
+                made.folders.insert(root);
+            } else {
+                made.visited.insert(root);
+            }
+        }
+        let own_from: Vec<PathBuf> = from
+            .iter()
+            .filter_map(|own| std::fs::canonicalize(own).ok())
+            .collect();
+        for cmd in &self.checkout_commands {
+            let mut bases: Vec<&Path> = from.iter().map(PathBuf::as_path).collect();
+            for base in &cmd.candidate_bases {
+                if base.is_dir() {
+                    bases.push(base.as_path());
+                }
+            }
+            for seg in &cmd.segments {
+                let mut found = false;
+                for base in &bases {
+                    for folder in &seg.candidate_folders {
+                        let Ok(folder) = std::fs::canonicalize(base.join(folder)) else {
+                            continue;
+                        };
+                        let own = shared_root.is_some_and(|shared| shared == folder.as_path())
+                            || own_from.iter().any(|own| own == &folder);
+                        let is_one = if seg.is_worktree_add {
+                            is_linked_worktree(&folder)
+                        } else {
+                            folder.join(".git").exists()
+                        };
+                        if own || !is_one {
+                            continue;
+                        }
+                        found = true;
+                        // The project's checkout and what is inside it were there before.
+                        let was_there = main_root.is_some_and(|main| folder.starts_with(main))
+                            && !is_linked_worktree(&folder);
+                        if was_there {
+                            made.visited.insert(folder);
+                        } else {
+                            made.folders.insert(folder);
+                        }
+                    }
+                }
+                if seg.unread && !found && !seg.is_copy {
+                    made.unsure = true;
+                }
+            }
+        }
+        made
     }
 }
 
@@ -697,11 +951,13 @@ mod tests {
     }
 
     fn made(folder: &Path, lines: &[&str]) -> Made {
-        let mut made = Made::new(vec![folder.to_path_buf()], Some(folder.to_path_buf()));
+        let mut extractor = TranscriptExtractor::default();
         for line in lines {
-            made.read(line);
+            extractor.read(line);
         }
-        made
+        extractor
+            .facts
+            .resolve(&[folder.to_path_buf()], Some(folder), None)
     }
 
     /// Whether a session in `folder` with this transcript left work.
@@ -879,5 +1135,70 @@ mod tests {
         );
         assert_eq!(made.pulls.len(), 1, "{:?}", made.pulls);
         assert!(made.pulls.iter().next().unwrap().contains("shop/phone#12"));
+    }
+
+    #[test]
+    fn cached_transcript_re_evaluates_deleted_worktree_and_visited_clone() {
+        // Part 1: merged worktree deleted after cache population must not stay stuck in cache.
+        let root = tempfile::tempdir().unwrap();
+        let folder = checkout(root.path());
+        git(
+            &folder,
+            &["worktree", "add", "-q", "-b", "fix/del", "../wt-del"],
+        );
+        let worktree = root.path().join("wt-del");
+        std::fs::write(worktree.join("new.txt"), "n").unwrap();
+        git(&worktree, &["add", "."]);
+        git(&worktree, &["commit", "-qm", "two"]);
+
+        let transcript = root.path().join("cached-wt.jsonl");
+        std::fs::write(
+            &transcript,
+            r#"{"command":"git worktree add ../wt-del -b fix/del"}"#,
+        )
+        .unwrap();
+        let session = json!({
+            "agentId": "claude",
+            "cwd": folder,
+            "runtimeSettings": { "agentName": "claude", "agentSessionPath": transcript }
+        });
+
+        // First call populates `scan_cache` while `wt-del` exists and is unmerged.
+        assert!(left_work(&session, folder.to_str(), folder.to_str()).is_some());
+
+        // Merge `fix/del` and remove `wt-del` WITHOUT modifying the transcript file (cache hit).
+        git(&folder, &["worktree", "remove", "../wt-del"]);
+        git(&folder, &["push", "-q", "origin", "fix/del:landed"]);
+        git(&root.path().join("origin"), &["merge", "-q", "landed"]);
+        git(&folder, &["fetch", "-q"]);
+        assert_eq!(left_work(&session, folder.to_str(), folder.to_str()), None);
+
+        // Part 2: visited checkout deleted after cache population must not fail `uncommitted_files`.
+        let other = root.path().join("visited-clone");
+        git(root.path(), &["clone", "-q", "origin", "visited-clone"]);
+        let other_canon = std::fs::canonicalize(&other).unwrap();
+        let visited_transcript = root.path().join("cached-visited.jsonl");
+        std::fs::write(
+            &visited_transcript,
+            format!(
+                r#"{{"type":"user","cwd":"{}","message":{{}}}}"#,
+                other_canon.display()
+            ),
+        )
+        .unwrap();
+        let visited_session = json!({
+            "agentId": "claude",
+            "cwd": folder,
+            "runtimeSettings": { "agentName": "claude", "agentSessionPath": visited_transcript }
+        });
+        assert_eq!(
+            left_work(&visited_session, folder.to_str(), folder.to_str()),
+            None
+        );
+        std::fs::remove_dir_all(&other_canon).unwrap();
+        assert_eq!(
+            left_work(&visited_session, folder.to_str(), folder.to_str()),
+            None
+        );
     }
 }
