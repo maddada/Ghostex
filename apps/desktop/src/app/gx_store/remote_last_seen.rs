@@ -241,7 +241,7 @@ impl GhostexGpuiApp {
                 .presentation()
                 .machine(&machine)
                 .filter(|entry| entry.loaded().is_some_and(|loaded| !loaded.last_seen))
-                .and_then(|entry| entry.to_snapshot())
+                .and_then(|entry| entry.to_storage_snapshot())
                 .map(|snapshot| (snapshot.revision, Arc::new(snapshot)));
             let writer = &mut self.gx_store.last_seen;
             writer.dirty.remove(&machine_id);

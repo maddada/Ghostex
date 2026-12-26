@@ -259,10 +259,6 @@ pub(crate) fn gpui_remote_request_id_from_command(
         .map(str::to_string)
 }
 
-pub(crate) fn gpui_remote_gxserver_presentation_client_id(remote_machine_id: &str) -> String {
-    format!("{GPUI_SIDEBAR_GXSERVER_CLIENT_ID}:{remote_machine_id}")
-}
-
 pub(crate) fn gpui_remote_path_like_string_from_command(
     command: &serde_json::Map<String, serde_json::Value>,
     key: &str,
