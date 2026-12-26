@@ -773,6 +773,8 @@ impl NativeChatView {
                     "Coordinator",
                 )
                 .aria_description(DRAFT_COORDINATOR_SAYS)
+                // Enter and Space press it while the keyboard is on it (`presses_control`).
+                .key_context(super::unsend::KEY_CONTEXT)
                 .focus_visible(|style| style.border_color(p.ring))
                 .on_click(cx.listener(|this, _, _, cx| {
                     cx.stop_propagation();
