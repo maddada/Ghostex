@@ -17,14 +17,18 @@
 mod menus;
 mod motion;
 mod page;
+mod page_actions;
 mod parts;
 mod render;
 mod rows;
 mod run;
 
-#[cfg(not(ghostex_web))]
+pub(crate) use menus::on_this_client;
 pub(crate) use page::InFlow;
 pub(crate) use page::InboxPage;
+pub(crate) use page_actions::PageAnswerChange;
+#[cfg(not(ghostex_web))]
+pub(crate) use page_actions::import_page_answers;
 pub(crate) use rows::row_icon;
 
 #[cfg(not(ghostex_web))]

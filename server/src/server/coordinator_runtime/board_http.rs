@@ -1054,6 +1054,7 @@ fn note_item_answer(
         super::after_approval::Subject {
             reference: reference.trim(),
             title: &title,
+            again: "",
         },
         coordinators::approval_in(&title, said),
     );

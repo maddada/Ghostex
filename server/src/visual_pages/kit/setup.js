@@ -592,7 +592,7 @@ function setup(root){
     var sendingReply=hasReply();
     button.disabled=true;say(seen&&!sendingReply?"Archiving\u2026":"Sending\u2026");
     /* A send that can't reach Ghostex keeps trying with everything left as typed, and says so (PAGE_API's submit). */
-    ghostex.submit(out,function(message){say("Not sent yet",null,message,true);}).then(function(){if(sent)sent();lock();showDelivery();},function(error){button.disabled=false;syncSeenButton();say("Not sent yet",null,error&&error.message||"Your answers were not sent.",true);});
+    ghostex.submit(out,function(message){say("Not sent yet",null,message,true);}).then(function(j){if(sent)sent();lock();showDelivery();if(j&&j.unchanged)say("Nothing changed",null,"Nothing changed, so nothing was sent.");},function(error){button.disabled=false;syncSeenButton();say("Not sent yet",null,error&&error.message||"Your answers were not sent.",true);});
   }
   /* CDXC:SessionChat 2026-12-13 DECISION: "i dont like needing to hit send twice when i keep the default answers selected ... I wanna hit the send just once pls." One press of Send (or Cmd/Ctrl+Enter) sends, Recommended picks included: the press is the user's own action. Supersedes the 2026-12-12 confirmation tooltip that asked for a second press. Untouched picks still never send on their own (retire.rs, draft_carry.rs). */
   /* A declaration, not a function expression: the pick-rows bar above wires it before this line runs, and a handler name it can't find throws and stops setup with Send left unwired. */

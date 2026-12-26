@@ -483,7 +483,7 @@ fn grouped(
 ) -> Value {
     let choice = super::projects::read(&state.paths);
     let Ok(kept) = kept().lock() else {
-        return json!({ "projects": [], "count": 0, "restores": true, "restoresClosed": true });
+        return json!({ "projects": [], "count": 0, "restores": true, "restoresClosed": true, "takesBack": true });
     };
     let mut marks = marks();
     marks
@@ -587,7 +587,7 @@ fn grouped(
         }));
     }
     // This gxserver marks a seen item unread again (`restore`, server/inbox_http.rs).
-    json!({ "projects": listed, "count": count, "restores": true, "restoresClosed": true })
+    json!({ "projects": listed, "count": count, "restores": true, "restoresClosed": true, "takesBack": true })
 }
 
 /// Secret requests first, the oldest of them first, as the chat's own Pings has them, then what
