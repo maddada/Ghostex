@@ -232,7 +232,7 @@ fn model_menu_context(state: &ChatState, options: &NativeChatOptions) -> Option<
     );
     raw.insert(
         "state".into(),
-        serde_json::to_value(&options.state).unwrap_or(Value::Null),
+        serde_json::to_value(&options.session_options.state).unwrap_or(Value::Null),
     );
     raw.insert(
         "caps".into(),
