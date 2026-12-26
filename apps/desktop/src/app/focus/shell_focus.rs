@@ -11,26 +11,27 @@ use gpui::Window;
 
 use crate::app::consts::*;
 use crate::app::core::*;
-use crate::app::element::cef_surface::*;
 use crate::app::ffi::*;
+#[cfg(target_os = "macos")]
 use crate::app::helpers::os_cli::keyboard_router::*;
+#[cfg(target_os = "macos")]
 use crate::app::helpers::os_cli::main_menus::*;
 use crate::app::model::agents_terminal_startup::runtime_sessions::*;
 use crate::app::model::browser_tabs::types::*;
 use crate::app::model::browser_tree::*;
-use crate::app::model::code_windows::*;
 use crate::app::model::focus_and_keyboard::*;
 use crate::app::model::hotkeys_and_palette::*;
+#[cfg(target_os = "macos")]
 use crate::app::model::runtime_state::*;
 use crate::app::model::shell_focus_state::*;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 use crate::app::model::terminal_mount_slots::*;
 use crate::app::model::terminal_session_state::*;
 use crate::app::model::titlebar_mode::*;
 use crate::app::model::workspace_tree::*;
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 use crate::cef;
-use crate::prelude::*;
 use crate::support_logs;
-use crate::support_logs::*;
 
 impl GhostexGpuiApp {
     pub(crate) fn set_shell_focus(&mut self, focus: ShellFocusTarget) {

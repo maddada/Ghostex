@@ -12,6 +12,7 @@
 
 use std::collections::HashMap;
 
+use ghostex_gx_protocol::approval::SensitiveAction;
 use serde_json::{json, Value};
 
 use crate::owner_asks::{self, Home, OwnerAsk};
@@ -38,6 +39,7 @@ pub(crate) fn row_id(request_id: &str) -> String {
 
 fn row(state: &AppState, ask: &OwnerAsk, home: &Home) -> Value {
     let request = &ask.request;
+    let held = request.action == SensitiveAction::AutopilotHeldStep;
     let chat = crate::switch_requests::lookup_session(state, &home.chat.0, &home.chat.1)
         .map(|session| crate::coordinators::session_title_of(&session))
         .unwrap_or_default();
@@ -52,11 +54,13 @@ fn row(state: &AppState, ask: &OwnerAsk, home: &Home) -> Value {
         "sessionId": home.chat.1,
         "kind": "approval",
         "title": request.summary,
-        "from": format!("Blocked in {}", threads.join(", ")),
+        "from": format!("{} in {}", if held { "Held" } else { "Blocked" }, threads.join(", ")),
         "chat": chat,
         "at": request.created_at_ms,
         "unread": true,
         "urgent": true,
+        // Its agent went on without the step, so no "An agent waits for this" beside it.
+        "nobodyWaits": held,
         "detail": request.detail,
         "ownerAnswers": owner_asks::answers(request),
         "approvalRequest": request,

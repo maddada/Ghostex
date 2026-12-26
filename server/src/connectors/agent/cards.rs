@@ -42,6 +42,10 @@ pub(crate) enum Answer {
     /// Approve, and allow the tool's whole app in this workspace from now on (whole_app.rs).
     AlwaysApp,
     Deny,
+    /// Autopilot held it: the user hasn't said no, and can still allow it (autopilot/held.rs).
+    Held,
+    /// Autopilot couldn't read it and tells the agent how to write it.
+    Unread,
     Expired,
     /// The agent stopped the call (the user pressed Stop or Escape).
     Cancelled,
@@ -58,6 +62,8 @@ struct Card {
     /// The app the card offers to allow as a whole, by name.
     app: Option<String>,
     call_id: Option<String>,
+    /// When its call stops waiting.
+    ends_at: std::time::Instant,
     sender: Option<oneshot::Sender<Answer>>,
 }
 
@@ -162,6 +168,13 @@ pub(crate) fn label_of(labels: &[String], answer: Answer) -> Option<&str> {
         .map(|index| labels[index].as_str())
 }
 
+/// Where Deny stands on a card, for a caller that answers it with a no.
+pub(crate) fn deny_position(card: &SessionChatQuestion) -> usize {
+    (card.options.iter())
+        .position(|option| option.label == DENY_LABEL)
+        .unwrap_or(2)
+}
+
 /// The buttons of a card's stored chat prompt, in order.
 pub(crate) fn card_labels(prompt: &SessionChatInteractivePrompt) -> Vec<String> {
     match prompt {
@@ -193,6 +206,33 @@ pub(crate) fn has_waiting_card(project_id: &str, session_id: &str) -> bool {
         cards
             .iter()
             .any(|card| card.project_id == project_id && card.session_id == session_id)
+    })
+}
+
+/// Whether the button at `position` of the card this session shows allows its call.
+pub(crate) fn button_allows(project_id: &str, session_id: &str, position: u64) -> bool {
+    with_cards(|cards| {
+        cards
+            .iter()
+            .find(|card| card.project_id == project_id && card.session_id == session_id)
+            .is_some_and(|card| {
+                let labels: Vec<String> = (card.look.buttons(card.app.as_deref()).into_iter())
+                    .map(|(label, _)| label.to_string())
+                    .collect();
+                answer_at(&labels, Some(position)) != Answer::Deny
+            })
+    })
+}
+
+/// How long the call behind the card `tool_use_id` (`connectorcard:<id>`) still waits.
+pub(crate) fn time_left(tool_use_id: &str) -> Option<Duration> {
+    let card_id = tool_use_id.strip_prefix(TOOL_USE_PREFIX)?;
+    with_cards(|cards| {
+        let card = cards.iter().find(|card| card.id == card_id)?;
+        Some(
+            card.ends_at
+                .saturating_duration_since(std::time::Instant::now()),
+        )
     })
 }
 
@@ -436,6 +476,7 @@ pub(crate) async fn ask(
             look,
             app,
             call_id: call_id.map(str::to_string),
+            ends_at: std::time::Instant::now() + timeout,
             sender: Some(sender),
         });
         true
@@ -509,6 +550,7 @@ pub(crate) fn hold_waiting_card(project_id: &str, session_id: &str) -> (String, 
             look: CONNECTOR_CARD,
             app: None,
             call_id: None,
+            ends_at: std::time::Instant::now() + CARD_TIMEOUT,
             sender: None,
         })
     });
@@ -605,7 +647,33 @@ pub(crate) fn answer_from_chat(
         .and_then(Value::as_array)
         .and_then(|indices| indices.first())
         .and_then(Value::as_u64);
-    let answer = answer_at(&card_labels(&stored), picked);
+    let answer = match answer_at(&card_labels(&stored), picked) {
+        // Who declined it only words what the agent hears.
+        Answer::Deny => match params.get("declinedBy").and_then(Value::as_str) {
+            Some("autopilot") => Answer::Held,
+            Some("autopilotCouldNotRead") => Answer::Unread,
+            _ => Answer::Deny,
+        },
+        answer => answer,
+    };
     finish(state, &card_id, answer);
     Some(Ok(json!({ "answered": true })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Autopilot's no presses this position, so it must never be a button that allows.
+    #[test]
+    fn the_deny_position_never_allows_with_or_without_an_app_button() {
+        for app in [None, Some("Doop")] {
+            let prompt = chat_prompt("card", "Delete the drawing?", CONNECTOR_CARD, app);
+            let SessionChatInteractivePrompt::Question { questions, .. } = &prompt else {
+                panic!("a card is a question");
+            };
+            let deny = deny_position(&questions[0]) as u64;
+            assert_eq!(answer_at(&card_labels(&prompt), Some(deny)), Answer::Deny);
+        }
+    }
 }

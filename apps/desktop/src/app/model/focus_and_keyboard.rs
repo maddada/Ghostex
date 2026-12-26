@@ -12,6 +12,7 @@ use crate::app::model::command_pane_ids::*;
 use crate::app::model::runtime_state::*;
 use crate::app::model::titlebar_mode::*;
 use crate::app::model::workspace_tree::*;
+#[cfg(target_os = "macos")]
 use crate::ghostty_vt;
 use crate::prelude::*;
 use crate::terminal_element;

@@ -8,8 +8,8 @@
 use ghostex_gx_core::{InboxProject, InboxStepId};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, Context, InteractiveElement as _, IntoElement as _, ParentElement as _, Rgba,
-    SharedString, StatefulInteractiveElement as _, Styled as _, div, px,
+    AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement as _, ParentElement as _,
+    Pixels, Rgba, SharedString, StatefulInteractiveElement as _, Styled as _, div, px,
 };
 use gpui_component::{h_flex, v_flex};
 use serde_json::Value;
@@ -20,17 +20,21 @@ use super::page::{InboxPage, row_key, session_of};
 use super::parts::{
     COMMAND_TEXT, PILL_TEXT, ROW_TEXT, age, at, icon_at, icon_button, small_button,
 };
+use crate::app::native_chat::fonts::label_width;
 use crate::app::native_sidebar::status::{APPROVAL_COLOR, QUESTION_COLOR};
 use crate::app::screenshot_mode::{masked_command, masked_string};
 use crate::app::window::native_modal_kit::{ModalPalette, hsla, ui_hover_wash};
+use crate::ui_fonts::UI_FONT;
 
 /// A command longer than this shows its start and says there is more.
 const SHORT_LINES: usize = 3;
 const SHORT_CHARS: usize = 240;
-/// The width the ages take, so every row's buttons end on one line.
+/// The least width the ages take ([`ages_width`]).
 const AGE_WIDTH: f32 = 40.0;
 /// The least room a title keeps beside the buttons; with less they take a line of their own.
 const TITLE_ROOM: f32 = 180.0;
+/// The least a one-line row's icon and title take; past it the project's name is cut.
+const TITLE_LEAST: f32 = 45.0;
 
 pub(super) fn text<'a>(value: &'a Value, key: &str) -> &'a str {
     let words = value[key].as_str().unwrap_or_default();
@@ -115,6 +119,17 @@ fn short(code: &str) -> (String, bool) {
         out.push('\u{2026}');
     }
     (out, cut)
+}
+
+/// The width the ages of `rows`, the list's rows on screen, take: the widest one's ("yesterday"), so
+/// every row's buttons end on one line and none is under an age.
+pub(super) fn ages_width<'a>(rows: impl Iterator<Item = &'a Value>, cx: &gpui::App) -> Pixels {
+    let size = f32::from(at(ROW_TEXT));
+    rows.map(|row| {
+        let age = age(row["at"].as_i64());
+        px(label_width(&age, UI_FONT, FontWeight::NORMAL, size, cx).ceil())
+    })
+    .fold(at(AGE_WIDTH), Pixels::max)
 }
 
 /// Where a row's title starts, and the middle of its line.
@@ -211,8 +226,9 @@ impl InboxPage {
                             .aria_label(title.clone())
                             .tab_index(0)
                             .flex_1()
-                            .when(extra, |title| title.flex_basis(at(TITLE_ROOM)))
-                            .min_w_0()
+                            .when(extra, |title| title.flex_basis(at(TITLE_ROOM)).min_w_0())
+                            // Its icon and the start of the title, which nothing ever covers.
+                            .when(!extra, |title| title.min_w(at(TITLE_LEAST)))
                             .h(at(36.0))
                             .gap(at(10.0))
                             .cursor_pointer()
@@ -259,9 +275,9 @@ impl InboxPage {
                     )
                     .child(
                         h_flex()
-                            .flex_shrink_0()
                             .max_w_full()
-                            .when(extra, |line| line.flex_wrap())
+                            .when(extra, |line| line.flex_shrink_0().flex_wrap())
+                            .when(!extra, |line| line.min_w_0())
                             .justify_end()
                             .ml_auto()
                             .min_h(at(36.0))
@@ -283,7 +299,7 @@ impl InboxPage {
                             .when(named, |line| {
                                 line.child(
                                     div()
-                                        .flex_shrink_0()
+                                        .min_w_0()
                                         .max_w(at(180.0))
                                         .truncate()
                                         .text_size(at(ROW_TEXT))
@@ -297,13 +313,14 @@ impl InboxPage {
                                 h_flex()
                                     .relative()
                                     .flex_shrink_0()
-                                    .w(at(AGE_WIDTH))
+                                    .w(self.ages_width)
                                     .h(at(26.0))
                                     .justify_end()
                                     .text_size(at(ROW_TEXT))
                                     .text_color(hsla(p.muted))
                                     .child(
                                         div()
+                                            .whitespace_nowrap()
                                             .group_hover(group.clone(), |age| age.invisible())
                                             .child(age(row["at"].as_i64())),
                                     )

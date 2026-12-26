@@ -221,6 +221,12 @@ async fn settle_rule(
             Permission::Run(approved)
         }
         Answer::Deny => Permission::Refused(format!("The user said no, so {named} didn't run.")),
+        Answer::Held => Permission::Refused(format!(
+            "Autopilot held this for the user, so {named} didn't run. The user hasn't said no: it waits in their Inbox, and you'll hear it if they allow it. Go on without it."
+        )),
+        Answer::Unread => Permission::Refused(format!(
+            "Autopilot couldn't read this for certain, so {named} didn't run. Its message says how to write it instead."
+        )),
         Answer::Expired => Permission::Refused(format!(
             "Nobody answered within {} minutes, so {named} didn't run.",
             timeout.as_secs() / 60

@@ -11,6 +11,7 @@ use crate::app::helpers::agents_hub::workspace_agent_actions::*;
 use crate::app::helpers::board_gxserver::projects_and_previous_sessions::*;
 use crate::app::helpers::board_gxserver::typed_operations::*;
 use crate::app::helpers::project::attach_terminal::*;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 use crate::app::helpers::remote::attach_terminal_process::*;
 use crate::app::helpers::remote::cloud_box_attach::*;
 use crate::app::helpers::remote::command_action::*;
@@ -29,7 +30,6 @@ use crate::app::helpers::remote::windows_client::*;
 use crate::app::helpers::remote::windows_terminal::*;
 use crate::app::model::agents_terminal_startup::runtime_sessions::*;
 use crate::app::model::runtime_state::*;
-use crate::app::window::hey_ghostex_setup_modal::*;
 use crate::prelude::*;
 
 pub(crate) fn gpui_remote_scoped_session_id(

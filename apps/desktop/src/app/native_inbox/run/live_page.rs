@@ -496,6 +496,14 @@ impl InboxPage {
         crate::app::page_change_box::take_page_message(self, page, &asks, cx);
     }
 
+    /// Reload in the open item's ⋯ menu, under More.
+    pub(in crate::app::native_inbox) fn reload_live_page(&mut self, cx: &mut Context<Self>) {
+        let live = &self.run_view.live;
+        if let Some(surface) = live.surface.as_ref().filter(|_| !live.hidden) {
+            surface.update(cx, |surface, _| surface.execute_app_owned_script(RELOAD));
+        }
+    }
+
     pub(super) fn live_page_failed(&self) -> bool {
         self.run_view.live.failed
     }

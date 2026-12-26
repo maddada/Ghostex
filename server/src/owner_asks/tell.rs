@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use ghostex_gx_protocol::approval::{ApprovalRequest, ApprovalStatus};
+use ghostex_gx_protocol::approval::{ApprovalRequest, ApprovalStatus, SensitiveAction};
 
 use crate::cloud_boxes::Told;
 use crate::security::Principal;
@@ -40,15 +40,27 @@ pub(crate) fn note_read(caller: &Principal, request: &ApprovalRequest) {
 
 /// Tells every chat that asked and hasn't read the answer by itself soon.
 pub(super) fn later(state: &Arc<AppState>, request: ApprovalRequest, told: Told) {
+    // The agent went on without a step Autopilot held: no command of it waits, and a no changes
+    // nothing for it.
+    let held = request.action == SensitiveAction::AutopilotHeldStep;
+    if held && !matches!(told, Told::Yes) {
+        return;
+    }
     let state = state.clone();
     tokio::spawn(async move {
-        tokio::time::sleep(READS_WITHIN).await;
+        if !held {
+            tokio::time::sleep(READS_WITHIN).await;
+        }
         let _ = tokio::task::spawn_blocking(move || tell(&state, &request, told)).await;
     });
 }
 
 fn tell(state: &AppState, request: &ApprovalRequest, told: Told) {
-    let words = crate::cloud_boxes::ask_words(&state.paths, request, told);
+    let words = if request.action == SensitiveAction::AutopilotHeldStep {
+        crate::autopilot::held::allowed_words(request)
+    } else {
+        crate::cloud_boxes::ask_words(&state.paths, request, told)
+    };
     for asker in request.askers() {
         let Some((project_id, session_id)) = asker.chat() else {
             continue;

@@ -15,10 +15,9 @@ use crate::app::helpers::titlebar::chrome_colors::*;
 use crate::app::helpers::window_glass::*;
 use crate::app::model::app_modal_kind::*;
 use crate::app::model::focus_and_keyboard::*;
-use crate::app::window::native_modal_kit::app_scrollbar::*;
 use crate::app::window::settings_modal::store::SETTINGS_WINDOW_MEMORY_KEYS;
-use crate::prelude::*;
 use crate::shared_settings;
+#[cfg(target_os = "macos")]
 use crate::terminal_ghostty_surface;
 use crate::terminal_gpui_engine;
 

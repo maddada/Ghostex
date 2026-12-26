@@ -5,12 +5,14 @@ use std::path::PathBuf;
 use gpui::Window;
 
 use crate::app::core::*;
+#[cfg(target_os = "macos")]
 use crate::app::helpers::board_gxserver::project_board_images::*;
 use crate::app::helpers::project::add_project_dialog::*;
+#[cfg(target_os = "macos")]
 use crate::app::helpers::project::project_settings::*;
 use crate::app::model::titlebar_mode::*;
 use crate::app::window::toast::*;
-use crate::prelude::*;
+#[cfg(target_os = "windows")]
 use crate::windows_terminal_backend;
 
 impl GhostexGpuiApp {

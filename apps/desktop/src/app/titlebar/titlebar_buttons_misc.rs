@@ -42,7 +42,6 @@ use crate::app::helpers::titlebar::chrome_colors::*;
 use crate::app::helpers::titlebar::progress_indicators::*;
 use crate::app::helpers::titlebar::tooltips_and_popup_geometry::*;
 use crate::app::model::titlebar_mode::*;
-use crate::app::window::hey_ghostex_setup_modal::*;
 use crate::app::window::titlebar_panels::*;
 use crate::prelude::*;
 

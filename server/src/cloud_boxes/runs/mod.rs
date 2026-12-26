@@ -35,6 +35,6 @@ pub(crate) use owner_answer::{ask_approved, ask_denied, ask_is_moot, ask_words, 
 pub(crate) use project::approval_for;
 pub(crate) use project::can_run;
 pub(crate) use raise::{
-    asked as raise_asked, hold as hold_raises, may_ask as may_raise, own_raise,
+    asked as raise_asked, hold as hold_raises, may_ask as may_raise, one_line, own_raise,
     refusal as raise_refusal, request as raise_request,
 };

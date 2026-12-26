@@ -8,7 +8,6 @@ use crate::app::model::focus_and_keyboard::*;
 use crate::app::model::local_workspace_attach::*;
 use crate::app::model::terminal_mount_slots::*;
 use crate::app::model::workspace_tree::*;
-use crate::prelude::*;
 
 impl GhostexGpuiApp {
     pub(crate) fn select_agents_tab_from_action(

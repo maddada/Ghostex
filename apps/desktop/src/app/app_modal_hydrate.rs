@@ -2,7 +2,6 @@
 
 use crate::app::core::*;
 use crate::app::helpers::sidebar::settings_messages_and_width::*;
-use crate::prelude::*;
 use crate::shared_settings;
 
 impl GhostexGpuiApp {

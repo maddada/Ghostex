@@ -5,7 +5,6 @@ use std::{
     time::Duration,
 };
 
-use crate::app::helpers::agents_hub::sync;
 use crate::app::helpers::titlebar::resource_monitor::*;
 use crate::app::model::titlebar_panels::*;
 use crate::prelude::*;

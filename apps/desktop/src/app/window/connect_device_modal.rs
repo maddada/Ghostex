@@ -108,7 +108,7 @@ pub(crate) struct ConnectCode {
     pub(crate) text: String,
 }
 
-/// A phone or computer that used the code and waits for Approve, with its 4-char PIN (or legacy words).
+/// A phone or computer that used the code and waits for Approve, with its PIN (or legacy words).
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct WaitingDevice {
     pub(crate) pending_id: String,

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **What Autopilot holds back comes to your Inbox.** A step it won't allow by itself keeps its card for 30 minutes, then the agent goes on with the rest. The step stands first in your Inbox, under Urgent, whichever chat, project or computer it is from: **Allow it now**, or **Leave it out**. Before, it was refused and you had to find out yourself.
+- **Autopilot no longer trips over words.** A drawing, a post or a note that mentions payments or a login goes through. Real sign-ins, identity checks and payments still wait for you.
 - **Gx Air, a much simpler Ghostex, is here to try (beta).** Your projects and their coordinators on the left, one chat on the right. Turn it on under Settings > Extensions > Beta, then pick **Switch to Gx Air** in the ☰ menu. It is the same window with the same chats, drafts and running work, and **Switch to Gx Max** brings everything back as you left it. More of it follows.
 - **Sections of a Live page have numbers.** Section headings get 1, 2, 3 and the headings under them 1.1, 1.2, so you can write "make 2.4 smaller" in the chat or in Ask for changes and the agent knows what you mean. A new version of a page keeps the numbers.
 - **Your first message stays in view when a chat starts in a new worktree.** It used to vanish for about 8 seconds while the chat moved. Now it stays in place until the agent answers, with its pictures, and comes back to the message box if the worktree can't be made. The "Worktree ready" line sits under your message instead of above it.

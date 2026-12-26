@@ -11,6 +11,9 @@
 //! CDXC:Autopilot 2026-12-05 DECISION:
 //! User, round 2 Autopilot page (Q523 C): the card's line uses the "Looking at this" words: while checking "Autopilot is looking at this.", while the supervisor is asked "Autopilot is asking its supervisor.", and when it won't do it "Autopilot won't run this: <reason>." "Leave it" shows while it checks and while the supervisor is asked, and is gone once Autopilot has decided. A question in its wait says when Autopilot answers it, with "Leave it" too.
 //!
+//! CDXC:Autopilot 2026-12-26 DECISION:
+//! User (Q2991): a step Autopilot won't allow waits for them for up to 30 minutes, then the agent goes on without it (server/src/autopilot/held.rs), so its line says when: "Autopilot held this: <reason>. The agent goes on without it at 1:30 PM."
+//!
 //! SEE-ALSO: apps/desktop/src/app/native_chat/work_cards/ and question_card (desktop), apps/mobile/app/src/chat/native/cards/WorkCards.tsx and the phone's question card.
 
 use serde_json::{json, Value};
@@ -81,7 +84,14 @@ fn worded(card: &Value, context: &ChatContext, command: Value) -> Option<Value> 
         }
         "wontRun" => {
             let reason = card["reason"].as_str().unwrap_or_default().trim();
-            if reason.is_empty() {
+            let goes_on = (card["goesOnAt"].as_str()).and_then(crate::jstime::parse_iso_millis_utc);
+            if let Some(at) = goes_on {
+                format!(
+                    "Autopilot held this: {}. The agent goes on without it at {}.",
+                    reason.trim_end_matches('.'),
+                    crate::menus::context::time::clock_time(at, context)
+                )
+            } else if reason.is_empty() {
                 "Autopilot won't run this.".to_string()
             } else {
                 format!(
@@ -100,7 +110,15 @@ fn worded(card: &Value, context: &ChatContext, command: Value) -> Option<Value> 
     });
     // While it decides, not once it left the card for the user: the short Inbox row says only that.
     let deciding = matches!(card["state"].as_str(), Some("looking" | "supervisor"));
-    Some(json!({ "text": text, "leave": leave, "deciding": deciding }))
+    // For the Inbox list, which may be read in another time zone: the line without its time.
+    let held = (card["goesOnAt"].is_string())
+        .then(|| {
+            text.split(". The agent")
+                .next()
+                .map(|held| format!("{held}."))
+        })
+        .flatten();
+    Some(json!({ "text": text, "leave": leave, "deciding": deciding, "held": held }))
 }
 
 /// "Leave it" on a relayed card: the line goes from that card at once and gxserver is told

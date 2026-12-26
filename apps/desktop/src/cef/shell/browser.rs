@@ -347,6 +347,7 @@ impl CefBrowser {
         let context_menu_handler = GhostexGpuiContextMenuHandler::new(
             new_browser_route.clone(),
             page_metadata_handler.clone(),
+            profile == crate::app::window::visual_page_modal::VISUAL_PAGE_CEF_PROFILE_ID,
         );
         // Browser pages only: other surfaces keep Alloy's cancel-every-download default.
         let download_handler = page_metadata_handler
