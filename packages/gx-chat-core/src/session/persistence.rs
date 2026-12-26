@@ -112,19 +112,19 @@ pub(crate) const KEPT_SEND_MAX_AGE_MS: f64 = 2.0 * 60.0 * 60.0 * 1_000.0;
 /// said it has no record of, nor the message a chat takes along into a worktree: only the move that
 /// runs knows how that one ends.
 pub fn kept_sends(state: &ChatState) -> Vec<KeptSend> {
-    state
-        .pending
-        .sends
-        .iter()
-        .filter(|send| keeps(state, send))
-        .map(KeptSend::of)
-        .collect()
+    sends_to_keep(state).map(KeptSend::of).collect()
+}
+
+/// The sends [`kept_sends`] writes.
+pub(crate) fn sends_to_keep(state: &ChatState) -> impl Iterator<Item = &PendingSend> {
+    let moving = state.menus.draft_worktree.moving_echo();
+    let sends = state.pending.sends.iter();
+    sends.filter(move |send| keeps(send) && moving != Some(send.id.as_str()))
 }
 
 /// Whether [`kept_sends`] keeps `send`.
-pub fn keeps(state: &ChatState, send: &PendingSend) -> bool {
-    state.menus.draft_worktree.moving_echo() != Some(send.id.as_str())
-        && !send.awaiting_attachments
+pub fn keeps(send: &PendingSend) -> bool {
+    !send.awaiting_attachments
         && !send.id.starts_with("startup:")
         && send.startup_delivery.as_ref().is_none_or(|delivery| {
             !matches!(
