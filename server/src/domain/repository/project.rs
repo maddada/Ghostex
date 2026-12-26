@@ -559,7 +559,7 @@ impl<'a> DomainRepository<'a> {
     }
 
     /// `list_recent_projects` from the cached project set: the same rows, order and fields as its
-    /// query, with every session count from one grouped read.
+    /// query, with every session count from one read (a coordinator and its workers count as one).
     ///
     /// CDXC:Projects 2026-11-10 WHY: the query read every parked project whole (357 here, 0.86 MB
     /// of JSON columns parsed) and counted each one's sessions separately, to keep five small
@@ -585,25 +585,20 @@ impl<'a> DomainRepository<'a> {
                 .then_with(|| text(right, "updatedAt").cmp(&text(left, "updatedAt")))
                 .then_with(|| text(left, "projectId").cmp(&text(right, "projectId")))
         });
-        let mut counts: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
-        {
-            let mut statement = self
+        let counts = if recent.is_empty() {
+            Default::default()
+        } else {
+            let sessions = self
                 .db
-                .prepare_cached("SELECT projectId, COUNT(*) FROM sessions GROUP BY projectId")
-                .map_err(sql_error)?;
-            let rows = statement
-                .query_map([], |row| {
-                    Ok((
-                        row.get::<_, String>(0)?,
-                        row.get::<_, i64>(1)?.max(0) as usize,
-                    ))
+                .prepare_cached("SELECT projectId, sessionId FROM sessions")
+                .and_then(|mut statement| {
+                    statement
+                        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+                        .collect::<Result<Vec<_>, _>>()
                 })
                 .map_err(sql_error)?;
-            for row in rows {
-                let (project_id, count) = row.map_err(sql_error)?;
-                counts.insert(project_id, count);
-            }
-        }
+            crate::coordinators::own_session_counts(self.db, &sessions).map_err(sql_error)?
+        };
         recent
             .into_iter()
             .map(|project| {
