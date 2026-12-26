@@ -13,7 +13,7 @@ use gpui::{Action, AnyWindowHandle, App, DismissEvent, Subscription, WeakEntity,
 
 use crate::app::actions::*;
 use crate::app::core::*;
-use crate::app::helpers::menu_letters::types_a_character;
+use crate::app::helpers::menu_letters::{key_comes_again, types_a_character};
 use crate::app::model::titlebar_panels::*;
 use crate::app::window::titlebar_panels::GpuiTitlebarPopupWindow;
 use crate::app::window::titlebar_panels::*;
@@ -133,7 +133,7 @@ pub(crate) fn watch_menu_picks(
         else {
             return;
         };
-        if here != popup_window && picks.source != Some(here) {
+        if key_comes_again() || (here != popup_window && picks.source != Some(here)) {
             return;
         }
         let keystroke = &event.keystroke;

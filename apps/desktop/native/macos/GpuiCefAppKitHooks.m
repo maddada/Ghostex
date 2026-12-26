@@ -2419,3 +2419,14 @@ bool GhostexGpuiCurrentScrollWheelPhases(uint32_t *phase_out,
   }
   return true;
 }
+
+// Seconds the scroll being handled now waited for the main thread, for the speed of a swipe in Flow
+// (app/islands/driver.rs): GPUI's event does not say when it happened. 0 when there is none.
+double GhostexGpuiCurrentScrollAge(void) {
+  NSEvent *event = NSApp.currentEvent;
+  if (event == nil || event.type != NSEventTypeScrollWheel) {
+    return 0.0;
+  }
+  double age = NSProcessInfo.processInfo.systemUptime - event.timestamp;
+  return age > 0.0 && age < 1.0 ? age : 0.0;
+}

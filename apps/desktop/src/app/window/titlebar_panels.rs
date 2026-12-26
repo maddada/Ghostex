@@ -6,6 +6,7 @@ mod resources_tooltips;
 // modules can still reach them). See docs/2026-08-22/repo-restructure/SPLITS.md C1.
 
 use super::resources_style::*;
+use crate::app::helpers::menu_letters::key_comes_again;
 use crate::app::helpers::*;
 use crate::app::titlebar::actions_menu_rows::{StartMenuPick, on_start_menu_picks};
 use crate::app::titlebar::menu_picks::{MenuPicks, watch_menu_picks};
@@ -207,6 +208,7 @@ impl GpuiTitlebarPopupWindow {
                         let target = gpui::Window::window_handle(window);
                         if (target != owner_window && target != popup_window)
                             || super::text_field_menu::takes_keystroke(key)
+                            || key_comes_again()
                         {
                             return;
                         }
@@ -226,6 +228,7 @@ impl GpuiTitlebarPopupWindow {
                         let target = gpui::Window::window_handle(window);
                         if (target != owner_window && target != popup_window)
                             || super::text_field_menu::takes_keystroke(key)
+                            || key_comes_again()
                         {
                             return;
                         }

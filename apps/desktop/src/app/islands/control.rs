@@ -16,7 +16,9 @@
 //! {"ask_docs":"how do I ..."}        opens the Docs window and asks there
 //! {"drag":{"x":1,"y":2,"to_x":3,"to_y":4,"ms":400,"hold":false}}   hold: do not let go
 //! {"release":{"x":3,"y":4}}
-//! {"swipe":{"x":900,"y":500,"dx":-400,"dy":0,"ms":180}}   two fingers, without coasting
+//! {"swipe":{"x":900,"y":500,"dx":-400,"dy":0,"ms":180}}   two fingers. "rest": milliseconds they lie
+//!                                     still before they lift, "hold": they do not lift, "coast": the
+//!                                     system's coasting follows, as after a real throw
 //! {"pinch":{"x":900,"y":500,"by":-0.6,"ms":250}}   less than 0 zooms out
 //! {"wait":500}                        milliseconds
 //! "state"                             where everything is, and how many frames were drawn
@@ -96,6 +98,12 @@ struct Swipe {
     dy: f32,
     #[serde(default)]
     ms: f32,
+    #[serde(default)]
+    rest: f32,
+    #[serde(default)]
+    hold: bool,
+    #[serde(default)]
+    coast: bool,
 }
 
 #[derive(Deserialize)]
@@ -344,18 +352,34 @@ fn events(command: &Command) -> Vec<(f32, PlatformInput)> {
             events
         }
         Command::Release(at) => vec![(0.0, up(at, MouseButton::Left, 1, false))],
-        Command::Swipe(Swipe { x, y, dx, dy, ms }) => {
+        Command::Swipe(Swipe {
+            x,
+            y,
+            dx,
+            dy,
+            ms,
+            rest,
+            hold,
+            coast,
+        }) => {
             let at = At { x, y };
             let n = steps(ms.max(60.0));
             let mut events = vec![
                 (0.0, moved(at, false)),
                 (0.0, scrolled(at, 0.0, 0.0, TouchPhase::Started)),
             ];
+            let (mut dx, mut dy) = (dx / n as f32, dy / n as f32);
             for _ in 0..n {
-                let (dx, dy) = (dx / n as f32, dy / n as f32);
                 events.push((STEP, scrolled(at, dx, dy, TouchPhase::Moved)));
             }
-            events.push((STEP, scrolled(at, 0.0, 0.0, TouchPhase::Ended)));
+            if hold {
+                return events;
+            }
+            events.push((STEP + rest, scrolled(at, 0.0, 0.0, TouchPhase::Ended)));
+            while coast && dx.hypot(dy) > 0.1 {
+                (dx, dy) = (dx * 0.975, dy * 0.975);
+                events.push((STEP, scrolled(at, dx, dy, TouchPhase::Moved)));
+            }
             events
         }
         Command::Pinch(Pinch { x, y, by, ms }) => {

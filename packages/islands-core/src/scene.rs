@@ -7,6 +7,7 @@
 
 mod back;
 mod beside;
+mod coast;
 mod drag;
 mod edit;
 mod follow;
@@ -25,7 +26,8 @@ use crate::geom::*;
 use crate::layout::{LaneLayout, lane_layout};
 use crate::metrics::*;
 use crate::model::*;
-use crate::spring::{FADE, GEOM, Spring, TRAVEL};
+use crate::spring::{FADE, GEOM, Params, Spring, TRAVEL};
+use coast::Coast;
 use std::collections::HashMap;
 
 /// The strip never gets narrower than this.
@@ -243,6 +245,7 @@ pub struct Scene {
     /// The last click on a gap took the focus away.
     pub(crate) gap_blurred: bool,
     pub(crate) swipe: Swipe,
+    pub(crate) coast: Option<Coast>,
     /// What the user took to another lane (`take_moved`).
     pub(crate) moved: Vec<ContentId>,
     /// Where things stood in the lanes they were taken out of (`note_left`).
@@ -289,6 +292,7 @@ impl Scene {
             resized: false,
             gap_blurred: false,
             swipe: Swipe::default(),
+            coast: None,
             moved: Vec::new(),
             left: Vec::new(),
             started: false,
@@ -444,6 +448,12 @@ impl Scene {
                 } else {
                     layout.cam_for(lane.focus.col, cam)
                 };
+                // Coasting stays as soft when one opens or closes on the way.
+                let to_tile = lane.focused().map(|tile| tile.id);
+                let coasts = |c: &Coast| c.lane == lane.id && Some(c.to) == to_tile;
+                if !self.coast.as_ref().is_some_and(coasts) {
+                    strip.cam.params = GEOM;
+                }
                 // A lane out of sight has no reason to be on its way.
                 if sideways == Motion::Follow || (rank != current && self.overview.value == 0.0) {
                     strip.cam.follow(to)
@@ -569,6 +579,9 @@ impl Scene {
                 moving |= strip.cam.step(dt);
             }
         }
+        // Fingers that stop fast ones let what is under them wake, which takes one more frame.
+        moving |= self.fingers_fly();
+        moving |= self.coast_arrives();
         for tile in self.lanes.list().iter().flat_map(|l| l.tiles()) {
             if let Some(anim) = self.tiles.get_mut(&tile.id) {
                 moving |= anim.step(dt);

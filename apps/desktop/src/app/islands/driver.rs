@@ -30,6 +30,11 @@ impl Driver {
         }
     }
 
+    /// When the fingers did what is being handled now.
+    pub(super) fn scrolled_at(&self) -> f64 {
+        self.start.elapsed().as_secs_f64() - crate::cef::current_scroll_age()
+    }
+
     fn advance(&mut self, refresh: f64) {
         let real = self.start.elapsed().as_secs_f64();
         let next = self.clock + refresh;
