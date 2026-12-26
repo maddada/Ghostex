@@ -5361,6 +5361,12 @@ pub fn handle_work_request(
                         {
                             return Err(bad(reason));
                         }
+                        if let Some(reason) = super::done_guard::check_untried_is_told(
+                            line,
+                            incoming_note.as_deref().unwrap_or_default(),
+                        ) {
+                            return Err(bad(reason));
+                        }
                     }
                     item.landed = landed.to_string();
                 } else {
