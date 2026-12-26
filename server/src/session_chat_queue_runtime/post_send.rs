@@ -46,14 +46,14 @@ pub(super) fn unpark_session_after_send(state: &AppState, project_id: &str, sess
     }
 }
 
-/// Notes what a draft is called from the moment this message leaves the chat box. Before it is
+/// Notes what a chat without a name is called from the moment this message leaves the chat box. Before it is
 /// typed, because the agent can report its first turn, which ends the draft, before the send does.
-/// An empty `text` takes the words back, for a send that failed.
+/// No `text` takes a draft's words back, for a send that failed.
 pub(super) fn note_first_message_words(
     state: &AppState,
     project_id: &str,
     session_id: &str,
-    text: &str,
+    text: Option<&str>,
 ) {
     let Ok(db) = open_gxserver_database(&state.paths) else {
         return;

@@ -706,7 +706,7 @@ pub(crate) async fn send_session_chat_message_with_draft(
     let compaction =
         crate::chat_compactions::record_request(&state.paths, project_id, session_id, text);
     if source != SessionChatMessageSource::GhostexNote {
-        note_first_message_words(state, project_id, session_id, text);
+        note_first_message_words(state, project_id, session_id, Some(text));
     }
     let sent = send_session_chat_message_locked(
         state,
@@ -723,7 +723,7 @@ pub(crate) async fn send_session_chat_message_with_draft(
     .await;
     if sent.is_err() {
         crate::chat_compactions::withdraw_request(&state.paths, compaction);
-        note_first_message_words(state, project_id, session_id, "");
+        note_first_message_words(state, project_id, session_id, None);
     }
     if sent.is_ok() {
         // Record real user requests before `settle_work_replies` consumes `sender_mark`

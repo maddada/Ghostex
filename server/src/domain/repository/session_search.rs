@@ -9,6 +9,7 @@ impl DomainRepository<'_> {
     /// Search and Previous Sessions need the whole registry for fork supersession, but hydrating unrelated runtime payloads and rules on every keystroke dominates large histories.
     /// Project only the launch and runtime keys their filters, titles, results and fork families consume, and retain the canonical row normalizer for tags, surface, IDs and provider lifecycle.
     /// Unused objects are still checked for valid JSON object shape so malformed JSON and non-object columns continue to fail canonical hydration.
+    /// A chat without a title of its own is found by the start of its first message (agents/provisional_title.rs).
     /// SEE-ALSO: presentation/search.rs, presentation/session_attributes.rs, presentation/fork_family.rs.
     pub fn list_session_search_rows(&self) -> DomainResult<Vec<Value>> {
         let mut statement = self.db.prepare_cached(
@@ -23,7 +24,9 @@ impl DomainRepository<'_> {
                        END AS launchSettingsJson,
                        CASE WHEN NOT json_valid(runtimeSettingsJson) THEN runtimeSettingsJson
                             WHEN json_type(runtimeSettingsJson) <> 'object' THEN runtimeSettingsJson
-                            ELSE (SELECT json_group_object(key, json(runtimeSettingsJson -> fullkey))
+                            ELSE (SELECT json_group_object(key, CASE
+                                        WHEN key = 'firstUserMessage' AND type = 'text' THEN json(json_quote(substr(value, 1, 600)))
+                                        ELSE json(runtimeSettingsJson -> fullkey) END)
                                 FROM json_each(runtimeSettingsJson)
                                 WHERE key IN (
                                     'agentName', 'agentSessionId', 'agentSessionPath',
@@ -32,7 +35,8 @@ impl DomainRepository<'_> {
                                     'previousAgentSessionIds', 'sessionPersistenceProvider',
                                     'sessionPersistenceName',
                                     'coordinatorThread', 'remoteCoordinatorThreadOf', 'remoteSubworkerOf',
-                                    'openedByAgent', 'flowChat'))
+                                    'openedByAgent', 'flowChat',
+                                    'firstPromptTitle', 'firstUserMessage', 'draftStatus'))
                        END AS runtimeSettingsJson,
                        CASE WHEN NOT json_valid(completionRulesJson) THEN completionRulesJson
                             WHEN json_type(completionRulesJson) = 'object' THEN '{}'
