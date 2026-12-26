@@ -55,7 +55,7 @@ impl ProjectsTab {
                 p,
                 FoldRow {
                     id: "settings-projects-global-fold",
-                    label: "Global settings",
+                    label: "Global settings".into(),
                     open,
                     frame: FoldFrame::PanelHeader,
                     trailing: Some(fold_trailing(p, open, values)),

@@ -19066,8 +19066,8 @@
     },
     {
       "id": "catchUpDetails",
-      "title": "Catch up: Details",
-      "description": "While Catch up is open, show or hide the current item's details.",
+      "title": "Catch up: For agents",
+      "description": "While Catch up is open, show or hide the links and numbers agents use on the current item.",
       "defaultKey": "d",
       "noTerminalBinding": true
     },

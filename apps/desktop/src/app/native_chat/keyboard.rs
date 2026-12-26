@@ -242,6 +242,12 @@ impl NativeChatView {
             window.prevent_default();
             return;
         }
+        // Send's popup takes the arrows, Enter and Escape while it is open (send_popup.rs).
+        if self.send_popup_key_down(event, window, cx) {
+            cx.stop_propagation();
+            window.prevent_default();
+            return;
+        }
         // The Work panel's Topic field owns Escape while it has focus: it cancels the rewrite.
         if self.work_topic_key_down(event, window, cx) {
             cx.stop_propagation();
@@ -614,7 +620,6 @@ impl NativeChatView {
         if secondary
             && card_up
             && (event.is_held
-                || this.close_send_popup(cx)
                 || this.dismiss_compact_prompt(cx)
                 || this.cancel_dictation(cx)
                 || this.unsend_on_escape(cx))
@@ -763,10 +768,6 @@ impl NativeChatView {
             && tab_queues()
         {
             this.send(true, window, cx);
-            cx.stop_propagation();
-            window.prevent_default();
-        } else if key.key == "escape" && !key.modifiers.shift && this.close_send_popup(cx) {
-            // Escape closes Send's popup (send_popup.rs) before it would interrupt the agent.
             cx.stop_propagation();
             window.prevent_default();
         } else if key.key == "escape" && !key.modifiers.shift && this.dismiss_compact_prompt(cx) {

@@ -276,6 +276,8 @@ windows-sys = { version = "0.61", features = [
     "Win32_Security_Cryptography",
     "Win32_Security_Credentials",
     "Win32_Storage_FileSystem",
+    # PrintWindow: the app behind a dialog, for its background (app/ghostex_capture/own_window.rs).
+    "Win32_Storage_Xps",
     # ConnectNamedPipe takes an OVERLAPPED: a running Ghostex's session link pipe (windows_single_instance.rs).
     "Win32_System_IO",
     "Win32_System_LibraryLoader",

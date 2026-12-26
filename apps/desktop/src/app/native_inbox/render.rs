@@ -11,12 +11,12 @@ use gpui::{
 use gpui_component::{ElementExt as _, h_flex, v_flex};
 use serde_json::{Value, json};
 
-use super::menus::{PROJECTS_MENU, all_menu, project_menu, projects_menu};
+use super::menus::{PROJECTS_MENU, all_menu, project_menu, projects_menu, suggestions_menu};
 use super::motion::{Rows, Side, SplitFrame, finished_name, head_name};
 use super::page::{InboxPage, session_of};
 use super::parts::{
-    LOOK_AT_FINISHED, ROW_TEXT, at, finished_to_see, hint_tip, icon_at, icon_button, small_button,
-    suggestions_tile, urgent_tile,
+    LOOK_AT_FINISHED, ROW_TEXT, at, clear_button, finished_to_see, icon_at, icon_button,
+    small_button, suggestions_tile, urgent_tile,
 };
 use super::rows::text;
 use crate::app::element::count_badge;
@@ -375,21 +375,15 @@ impl InboxPage {
                     )
                     .when(can_sweep(project, InboxSweep::ClearFinished), |line| {
                         let id = SharedString::from(format!("inbox-finished-clear-{key}"));
-                        line.child(
-                            small_button(id, None, "Clear all", false, p)
-                                .tooltip(hint_tip(InboxSweep::ClearFinished))
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    cx.stop_propagation();
-                                    let project = Some(clear.clone());
-                                    this.with_app(cx, move |app, cx| {
-                                        app.gx_store_sweep_inbox(
-                                            InboxSweep::ClearFinished,
-                                            project,
-                                            cx,
-                                        )
-                                    });
-                                })),
-                        )
+                        line.child(clear_button(id, p).on_click(cx.listener(
+                            move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                let project = Some(clear.clone());
+                                this.with_app(cx, move |app, cx| {
+                                    app.gx_store_sweep_inbox(InboxSweep::ClearFinished, project, cx)
+                                });
+                            },
+                        )))
                     })
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if !this.finished.remove(&finished_key) {
@@ -421,9 +415,11 @@ impl InboxPage {
         let key = group.key();
         let folded = self.folded.contains(key);
         let wash = ui_hover_wash(p.foreground);
-        let read = InboxSweep::DismissSuggestions;
-        let reads = group == Group::Suggestions
-            && (rows.iter()).any(|(project, _)| can_sweep(project, read));
+        let menu = match group {
+            Group::Urgent => Vec::new(),
+            Group::Suggestions => suggestions_menu(rows.iter().map(|(project, _)| *project)),
+        };
+        let hovered = SharedString::from(format!("inbox-group-hover-{key}"));
         let color = match group {
             Group::Urgent => gpui::rgb(QUESTION_COLOR),
             Group::Suggestions => p.muted,
@@ -440,6 +436,7 @@ impl InboxPage {
                     (54.0, 18.0),
                     h_flex()
                         .id(SharedString::from(format!("inbox-group-{key}")))
+                        .group(hovered.clone())
                         .w_full()
                         .h(at(36.0))
                         .pr(at(8.0))
@@ -484,24 +481,9 @@ impl InboxPage {
                                     cx.notify();
                                 })),
                         )
-                        .when(reads, |head| {
-                            head.child(
-                                small_button(
-                                    "inbox-suggestions-dismiss",
-                                    None,
-                                    read.menu_row().0,
-                                    false,
-                                    p,
-                                )
-                                .tooltip(hint_tip(read))
-                                .on_click(cx.listener(
-                                    move |this, _, _, cx| {
-                                        this.with_app(cx, move |app, cx| {
-                                            app.gx_store_sweep_inbox(read, None, cx)
-                                        });
-                                    },
-                                )),
-                            )
+                        .when(!menu.is_empty(), |head| {
+                            let id = "inbox-suggestions-more".into();
+                            head.child(self.more_button(id, hovered, menu, p, cx))
                         }),
                 ),
             );

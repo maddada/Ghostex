@@ -30,6 +30,8 @@
 - **A commit message you typed stays with its project** when Changes turns to another one.
 - **Dev servers opens the right computer in Ghostex Flow.** A site of another computer could open as this computer's own localhost, and so could a new window of such a page or a visit from History. Opening a site from the panel no longer quits Ghostex; that also happened in Ghostex Classic with Draw web pages in the window on.
 - **Closing a chat in the Resources panel works in Ghostex Flow.** Nothing happened before, also in Ghostex Classic with Draw web pages in the window on.
+- **A new chat says where it starts, in Ghostex Flow too.** The bar above its box shows the project, the folder or worktree and the branch at the left, and the computer at the right. Click one to change it. In Ghostex Flow it showed only the computer. When there is little room, the computer and the folder become icons instead of cut-off words.
+- **A new chat you send to another project in Ghostex Flow** goes to that project's strip and stays open.
 - **Ghostex Flow's pill names the project.** Above the chat box it shows the computer and the project the chat works in, or its worktree.
 - **Hiding a project or a group closes nothing in Ghostex Flow.** What you have open of it keeps its strip.
 - **Project icons look nicer, and you can pick your own.** A project without a logo shows its first letter on clear glass. Ghostex now also finds the icons of Mac, iPhone, Tauri, Electron and Expo apps. **Edit Project** in a project's menu takes the place of Rename Project: change the name, and pick a letter, one of 59 icons or your own picture. It shows on every computer and the phone.
@@ -78,7 +80,7 @@
 - **`ghostex rename` works,** the same as `ghostex rename-session`. When you mistype a setting's name, Ghostex suggests only names that look alike.
 - **Catch up stays where you are.** After Seen, Approve, Later or an answer, the next item is the one below it in the list, in a chat's Catch up and in the full Inbox. It used to go back to the top when you had opened an item further down. At the end of the list it says what still waits above.
 - **What finished has its own Catch up.** The main one goes through what needs you: Urgent first, then each project's pings and reviews, suggestions last. Then it offers what finished, which you can also start from the play button beside **N finished**. The same in the full Inbox, in a chat's Inbox and on the phone.
-- **Clear whole sections of the Inbox at once.** **Clear all** for what finished, **Approve all** for reviews and **Dismiss all** for suggestions, with Undo, for one project or for all of them. Answers that could not be sent can now be removed too.
+- **Clear whole sections of the Inbox at once.** The two check marks beside what finished clear all of it. **Approve all in Review** and **Dismiss all** are in the three dots, so a slip of the finger does nothing. Each has **Undo**, for one project or for all of them. Answers that could not be sent can now be removed too.
 - **New items show up while you catch up.** They stand at the top of their section at once, marked **New**, in a chat's Catch up and in the full Inbox. The item you are at stays where it is, and the new ones come after the last one, before Catch up ends.
 - **A computer that drops off for a moment keeps its items in Catch up.** They used to count as answered somewhere else.
 - **Undo stays while you catch up.** What you did last shows in the app's own notice over the buttons of Catch up and of the full Inbox, with **Undo** (Z). It no longer goes away after a few seconds, and Undo goes back step by step. An answer that already went out has no Undo.
@@ -89,6 +91,7 @@
 - **Easy Connect is back sooner after sleep.** When its link stopped working while your computer slept, Ghostex now notices as the computer wakes and starts a new one. It took up to a minute before.
 - **A tooltip waits until you move the mouse.** When a click changed what is under your mouse, the new button's tooltip opened by itself. In Catch up it covered Undo after a Dismiss.
 - **Dismiss on a suggestion can be taken back** as long as Catch up is open, with Undo or with Restore in the list, as Dismiss in the three dots could.
+- **The other ways to send open on a right-click only.** Pointing at Send no longer opens the list over your text. It shows a tooltip, Right click for more options, while there are any. The list stays open until you pick, press Escape or click elsewhere, and the arrow keys work in it.
 
 ## 14.2.0 - 2026-12-25
 

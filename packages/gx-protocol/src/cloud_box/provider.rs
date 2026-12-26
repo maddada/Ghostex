@@ -140,6 +140,14 @@ pub struct CloudPrices {
     pub url: String,
 }
 
+/// What a person choosing a service wants to know about it, a few short lines.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ServiceAbout {
+    pub provider: CloudProviderId,
+    pub lines: Vec<String>,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CloudPrice {

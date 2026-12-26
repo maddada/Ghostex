@@ -19,7 +19,9 @@ use serde_json::{Value, json};
 use web_time::Instant;
 
 use super::clear_all::{InboxSweep, remove_answers};
-use super::{HeldInboxAnswer, InboxAnswer, InboxHost, InboxItemRef, OUT_OF_REACH, UNDO, gx_rpc};
+use super::{
+    HeldInboxAnswer, InboxAnswer, InboxHost, InboxItemRef, OUT_OF_REACH, UNDO_MANY, gx_rpc,
+};
 use crate::GhostexGpuiApp;
 
 /// A press waiting out its Undo.
@@ -126,7 +128,7 @@ impl GhostexGpuiApp {
             id: id.clone(),
             answers: Vec::new(),
             words,
-            until: Instant::now() + UNDO,
+            until: Instant::now() + UNDO_MANY,
             way_back: None,
         });
         host.taking.push(Waiting {
@@ -137,7 +139,7 @@ impl GhostexGpuiApp {
         });
         self.gx_store_join_inbox(cx);
         cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(UNDO).await;
+            cx.background_executor().timer(UNDO_MANY).await;
             let _ = this.update(cx, |this, cx| {
                 this.gx_store_send_many(&id, cx);
                 cx.notify();
