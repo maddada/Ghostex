@@ -33,7 +33,7 @@
 - **Closing a chat in the Resources panel works in Ghostex Flow.** Nothing happened before, also in Ghostex Classic with Draw web pages in the window on.
 - **A new chat says where it starts, in Ghostex Flow too.** The bar above its box shows the project, the folder or worktree and the branch at the left, and the computer at the right. Click one to change it. In Ghostex Flow it showed only the computer. When there is little room, the computer and the folder become icons instead of cut-off words.
 - **A new chat you send to another project in Ghostex Flow** goes to that project's strip and stays open.
-- **Ghostex Flow's pill names the project.** Above the chat box it shows the computer and the project the chat works in, or its worktree.
+- **A chat looks the same in Ghostex Flow as in Classic.** The pill above the chat box shows the project and the branch, and a click on the branch switches it. A chat that starts in a new worktree says when it is ready.
 - **Hiding a project or a group closes nothing in Ghostex Flow.** What you have open of it keeps its strip.
 - **Project icons look nicer, and you can pick your own.** A project without a logo shows its first letter on clear glass. Ghostex now also finds the icons of Mac, iPhone, Tauri, Electron and Expo apps. **Edit Project** in a project's menu takes the place of Rename Project: change the name, and pick a letter, one of 59 icons or your own picture. It shows on every computer and the phone.
 - **Delayed Send works in Ghostex Flow.** Saving it from a chat there closed the window and set nothing. Close After Done from the same window works there too, and the chat box shows the countdown.
