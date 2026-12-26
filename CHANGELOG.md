@@ -11,7 +11,8 @@
 - **A chat keeps the record of its earlier agents** whenever its settings change.
 - **Chats stay where you put them in the browser too.** Session order is Manual from the first start, as Settings says, also on a computer where the Ghostex app never ran. Drag a chat and it stays there. If you picked another order, it stays.
 - **Ghostex Flow has Classic's sidebar, and every project its own strip.** The lanes are gone. The sidebar is the same in both windows, with your projects, groups, menus and dragging. Click a chat to open it in its project's strip, and click a project to go back to what you had open there. Every chat is still there, with its project. Closing an island never closes its chat.
-- **The three dots on a pane in Ghostex Flow hold only what belongs to the pane.** Move left, Move right, Join as a tab, Popout, and for a web page its History and address. Every pane has them now, and a right-click on its bar opens the same menu. The chat's own menu is still in the chat box.
+- **The three dots on a pane in Ghostex Flow hold only what belongs to the pane.** Popout, and for a web page its History and address. A right-click on its bar opens the same menu. The chat's own menu is still in the chat box.
+- **A pane you drag out of the window in Ghostex Flow goes back to its place** when you let go there. It used to land at the end of the strip or in the pane it was nearest to.
 - **Files, Changes, the Board and Automate in Ghostex Flow stay with the strip's project.** In a worktree's chat they show the worktree, and what you commit in Changes goes there. Commit, Push and Create PR no longer take you out of Flow.
 - **Start, Open and Commit are in the bar of the pane you are in** in Ghostex Flow, with the menus they have in Classic, so the panes keep their full height.
 - **Your Actions run in Ghostex Flow.** One you start opens as a terminal beside your chat, and starting it again restarts it there.

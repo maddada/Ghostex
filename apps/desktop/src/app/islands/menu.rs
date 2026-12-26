@@ -1,6 +1,5 @@
 //! An island's menu, from its three dots, a right-click on its bar and, in the overview, one on
-//! all of it: where it goes in its strip and what its page or session has for it. Drawn by the
-//! sidebar's menu builder.
+//! all of it: what its page or session has for it. Drawn by the sidebar's menu builder.
 
 use ghostex_islands_core::{Action, ContentId, ContentKind, DragSource, TileId, Width};
 use gpui::{Bounds, ClickEvent, Context, Pixels, Point, Window};
@@ -14,29 +13,9 @@ use super::view_menu::ViewAsked;
 use crate::GhostexGpuiApp;
 use crate::app::model::TabSound;
 use crate::app::native_sidebar::menus::{SidebarMenuAlign, SidebarMenuOpener, press_position};
-use crate::hotkey_label::terminal_overlay_hotkey_chord_label;
 
 /// What a picked row says it is for (native_sidebar/actions.rs).
 const TYPE: &str = "islandsMenu";
-
-/// Its keys are keys.rs's.
-const JOIN: (&str, &str, &str, &str) = ("Join as a tab", "folders", "join", "cmd+alt+m");
-const MOVES: [(&str, &str, &str, &str, i32); 2] = [
-    (
-        "Move left",
-        "arrow-left",
-        "moveLeft",
-        "cmd+alt+shift+left",
-        -1,
-    ),
-    (
-        "Move right",
-        "arrow-right",
-        "moveRight",
-        "cmd+alt+shift+right",
-        1,
-    ),
-];
 
 impl IslandsStage {
     pub(super) fn show_menu(
@@ -76,7 +55,10 @@ impl IslandsStage {
     }
 
     /// CDXC:Islands 2026-12-25 DECISION:
-    /// User, page "Flow: what the three dots on a pane show": add Move left, Move right and Join as a tab, and leave out what has a button right beside the three dots (fill and close). The chat's own rows, Terminal View among them, are left out too: "ur shownig me the same stuff that's in the chatbox again". The overview draws no buttons, so fill and close are in its menu, and a tab's keeps Close tab.
+    /// User, page "Flow: what the three dots on a pane show": leave out what has a button right beside the three dots (fill and close). The chat's own rows, Terminal View among them, are left out too: "ur shownig me the same stuff that's in the chatbox again". The overview draws no buttons, so fill and close are in its menu, and a tab's keeps Close tab.
+    ///
+    /// CDXC:Islands 2026-12-26 DECISION:
+    /// User, page "A web page's menu in Ghostex Flow": "i don't like move left/right items and join as tab we can do those by just drag and drop pls remove those from all the different ones (drop right in the middle of another pane should be join as a tab, and dragging a ta out allows u to untab something". Supersedes the day before, when they asked for the three rows. The dragging is islands-core's scene/drag.rs.
     ///
     /// `None` without anything to offer, and then there are no three dots.
     pub(super) fn menu_items(&self, of: DragSource) -> Option<Value> {
@@ -101,21 +83,6 @@ impl IslandsStage {
         let line = || json!({ "separator": true });
 
         let mut items = Vec::new();
-        if tab.is_none() {
-            let mut keyed = |(label, icon, does, keys): (&str, &str, &str, &str)| {
-                let mut row = row(label, icon, json!({ "do": does }));
-                row["keyLabel"] = json!(terminal_overlay_hotkey_chord_label(keys));
-                items.push(row);
-            };
-            for (label, icon, does, keys, dir) in MOVES {
-                if self.scene.can_move_h(tile, dir) {
-                    keyed((label, icon, does, keys));
-                }
-            }
-            if self.scene.can_merge(tile) {
-                keyed(JOIN);
-            }
-        }
         // Without buttons to press for them.
         let bare = self.scene.in_overview();
         if bare && tab.is_none() && lane.columns.len() > 1 {
@@ -188,15 +155,6 @@ impl IslandsStage {
             None => None,
         };
         match command["do"].as_str()? {
-            "moveLeft" => {
-                self.act_on(id, Action::MoveLeft, cx);
-            }
-            "moveRight" => {
-                self.act_on(id, Action::MoveRight, cx);
-            }
-            "join" => {
-                self.act_on(id, Action::Merge, cx);
-            }
             "fill" => {
                 self.act(Action::FocusTile(id), cx);
                 self.act(Action::ToggleFill, cx);

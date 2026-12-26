@@ -309,11 +309,6 @@ impl IslandsStage {
         self.change(|scene| scene.act(action), cx)
     }
 
-    /// The same on an island that may not have the focus yet.
-    pub(super) fn act_on(&mut self, id: TileId, action: Action, cx: &mut Context<Self>) -> bool {
-        self.change(|scene| scene.act_on(id, action), cx)
-    }
-
     fn change(&mut self, change: impl FnOnce(&mut Scene) -> bool, cx: &mut Context<Self>) -> bool {
         self.catch_up();
         let did = change(&mut self.scene);

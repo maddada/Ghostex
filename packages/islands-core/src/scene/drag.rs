@@ -194,7 +194,9 @@ impl Scene {
     }
 
     fn drop_at(&self, pos: Point) -> Option<(LaneId, Drop)> {
-        if pos.x < self.view.x - 4.0 {
+        // Outside the stage it lands nowhere, so letting go there puts it back.
+        let stage = Rect::new(self.view.x, 0.0, self.stage.w - self.view.x, self.stage.h);
+        if !stage.inset(-4.0).contains(pos) {
             return None;
         }
         let over = self.in_overview();

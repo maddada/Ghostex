@@ -12517,13 +12517,14 @@ as it does in Classic: two fingers up or down scroll its history, and sideways t
 the strip. The same terminal can be open in Classic too; the window you use sets its size.
 
 Inside a strip, swipe sideways with two fingers to move along it, one island a swipe; click a
-slice at the edge to bring that island in. Drag an island by its bar to move it, above or below
-another one too, or onto another one to join them as tabs. Drag the gap between two
-islands to make one wider and the other narrower, or double-click it to even them out. The buttons
-on an island's bar fill the window with it, open its menu or close it. The menu, three dots between
-the other two or a right-click on the bar, has what belongs to that island: **Move left**, **Move
-right**, **Join as a tab** (with the island above or before it), and what its chat, terminal or page
-adds. An island with nothing to offer has no three dots. The chat's own menu is the chat box's
+slice at the edge to bring that island in. Drag an island by its bar to move it: let go at the left
+or right edge of another one to put it there, at the top or bottom to put it above or below, or in
+the middle to join it as a tab. Drag a tab out the same way and it becomes an island of its own.
+While you drag, a gap opens or the other island lights up where it will land; Escape, or letting go
+outside the window, puts it back. Drag the gap between two islands to make one wider and the other
+narrower, or double-click it to even them out. The buttons on an island's bar fill the window with
+it, open its menu or close it. The menu, three dots between the other two or a right-click on the
+bar, has what its chat, terminal or page adds. An island with nothing to offer has no three dots. The chat's own menu is the chat box's
 three dots. A terminal without a chat ends with its island, as with a tab in Classic, and
 `confirmSessionClose` decides whether Ghostex asks first. When you close a chat itself and take
 that back with **Undo** (Cmd+Z), its island comes back where it was, as a tab again if it was one.
