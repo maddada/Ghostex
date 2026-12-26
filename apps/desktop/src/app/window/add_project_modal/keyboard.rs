@@ -92,14 +92,11 @@ impl GpuiAddProjectModalWindow {
         self.submit_resolved_path(window, cx);
     }
 
-    /// Escape closes the innermost thing that is open: the new folder's name, the computer menu,
+    /// Escape closes the innermost thing that is open: the new folder's name,
     /// a form's list, the side panel, Suggested; then the dialog.
     pub(super) fn press_escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.new_folder_name.is_some() {
             self.cancel_new_folder(window, cx);
-        } else if self.machine_menu_open {
-            self.machine_menu_open = false;
-            cx.notify();
         } else if self.close_repo_list(cx) {
         } else if self.sheet.is_some() {
             self.close_sheet(window, cx);
