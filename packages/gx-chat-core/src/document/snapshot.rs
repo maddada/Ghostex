@@ -110,6 +110,10 @@ pub struct Document {
     /// `transcript::page_answers::answered_times`).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub page_answered_at: BTreeMap<String, Value>,
+    /// When each page that still waits, or that asks nothing, was sent, by page id, worded the same
+    /// way for its card (`transcript::page_answers::sent_times`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub page_sent_at: BTreeMap<String, Value>,
     /// The forms and pages whose answers card is the next row after the reply asking them, so
     /// their own Answered line is left out (`transcript::page_answers::answers_below`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
