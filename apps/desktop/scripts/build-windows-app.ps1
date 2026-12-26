@@ -68,11 +68,15 @@ function Invoke-CargoReleaseBuild([string[]]$CargoArguments) {
 }
 <#
 CDXC:Build 2026-11-25 DECISION:
-`cargo xtask start` (GHOSTEX_LOCAL_START=1) builds the two leaf crates, ghostex-gpui and gxserver, the way the macOS and Linux starts do: opt-level 0 with incremental codegen, unless `--optimized` (GHOSTEX_START_OPTIMIZED=1). Every dependency keeps release optimization and its profile hash, so kache still serves it. The release workflow runs this script without GHOSTEX_LOCAL_START and keeps the plain release profile.
+`cargo xtask start` (GHOSTEX_LOCAL_START=1) builds the two leaf crates, ghostex-gpui and gxserver, the way the macOS and Linux starts do: opt-level 0 with incremental codegen, unless `--optimized` (GHOSTEX_START_OPTIMIZED=1). Every dependency keeps release optimization and its profile hash, so kache still serves it. The release workflow runs this script without GHOSTEX_LOCAL_START: each of the two then reads its own release-size.toml, when it has one.
 SEE-ALSO: server/local-start/incremental.toml, build-linux-rust.sh, build-macos-rust.sh, tooling/xtask/src/util.rs (KACHE_INCREMENTAL_CRATES, without which kache strips the incremental flag).
 #>
-function Get-LocalStartProfileArguments([string]$CrateDir) {
-    if ($env:GHOSTEX_LOCAL_START -ne "1") { return @() }
+function Get-LeafProfileArguments([string]$CrateDir) {
+    if ($env:GHOSTEX_LOCAL_START -ne "1") {
+        $ReleaseSize = Join-Path $CrateDir "release-size.toml"
+        if (Test-Path -LiteralPath $ReleaseSize) { return @("--config", $ReleaseSize) }
+        return @()
+    }
     $Arguments = @("--config", (Join-Path $CrateDir "local-start/incremental.toml"))
     if ($env:GHOSTEX_START_OPTIMIZED -ne "1") {
         $Arguments += @("--config", (Join-Path $CrateDir "local-start/opt0.toml"))
@@ -148,7 +152,7 @@ if ($BuildApp) {
     # libghostty-vt (GHOSTEX_ZIG override honored by apps/desktop/build.rs).
     Push-Location $GpuiDir
     try {
-        Invoke-CargoReleaseBuild (@("--bin", "ghostex-gpui-cef-bootstrap", "--bin", "ghostex-gpui", "--bin", "ghostex-gpui-cef-helper", "--bin", "ghostex-windows-installer", "--bin", "ghostex-windows-installer-pack") + (Get-LocalStartProfileArguments $GpuiDir))
+        Invoke-CargoReleaseBuild (@("--bin", "ghostex-gpui-cef-bootstrap", "--bin", "ghostex-gpui", "--bin", "ghostex-gpui-cef-helper", "--bin", "ghostex-windows-installer", "--bin", "ghostex-windows-installer-pack") + (Get-LeafProfileArguments $GpuiDir))
         if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
     }
     finally {
@@ -160,7 +164,7 @@ if ($BuildRuntime) {
     Push-Location (Join-Path $RepoRoot "server")
     try {
         # The app ships gxserver.exe alone (ghostex.exe is made on the PC, apps/desktop/src/windows_cli_link.rs); ghostex.exe is still compiled because .github/workflows/release-gpui-windows.yml checks and uploads it.
-        Invoke-CargoReleaseBuild (@("--bin", "gxserver", "--bin", "ghostex") + (Get-LocalStartProfileArguments (Join-Path $RepoRoot "server")))
+        Invoke-CargoReleaseBuild (@("--bin", "gxserver", "--bin", "ghostex") + (Get-LeafProfileArguments (Join-Path $RepoRoot "server")))
         if ($LASTEXITCODE -ne 0) { throw "Native Windows runtime build failed" }
     }
     finally { Pop-Location }

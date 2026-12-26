@@ -73,7 +73,7 @@ rust)
 	mkdir -p "$CEF_PATH/$CEF_BUILD"
 	(
 		cd "$REPO_ROOT/apps/desktop"
-		cargo build --release --bins
+		cargo build --release --bins --config release-size.toml
 	)
 	for binary_path in apps/desktop/target/release/ghostex-gpui apps/desktop/target/release/ghostex-gpui-cef-helper; do
 		[[ -x "$REPO_ROOT/$binary_path" ]] || {

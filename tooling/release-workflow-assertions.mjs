@@ -343,9 +343,12 @@ const WARM_CACHE_JOBS = [
     // linux-stage.sh refuses to start without the gxserver package and the
     // code-server archive, so the warm job runs the cargo command itself.
     duplicatedCargo: {
-      command: 'cargo build --release --bins',
+      command: 'cargo build --release --bins --config release-size.toml',
       contract: [
-        { file: 'apps/desktop/scripts/build-linux-app.sh', literal: 'cd "$GPUI_DIR"\n\tcargo build --release --bins' },
+        {
+          file: 'apps/desktop/scripts/build-linux-app.sh',
+          literal: 'cd "$GPUI_DIR"\n\tcargo build --release --bins --config release-size.toml',
+        },
         { file: 'tooling/release-gpui/linux-stage.sh', literal: 'GHOSTEX_GPUI_MARKETING_VERSION="$VERSION"' },
       ],
       requiredStepEnv: ['GHOSTEX_GPUI_MARKETING_VERSION'],

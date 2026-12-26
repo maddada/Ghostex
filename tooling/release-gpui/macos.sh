@@ -271,7 +271,7 @@ phase_build_desktop() {
 			GHOSTEX_ON_DEMAND_ASSETS=1 \
 			GHOSTEX_GPUI_SIGN_IDENTITY="$SIGNING_IDENTITY" \
 			GHOSTEX_GPUI_SIGN_TIMESTAMP_FLAG=--timestamp \
-			cargo build --release --bin ghostex-gpui --bin ghostex-gpui-cef-helper ${CARGO_TIMINGS_ARGS[@]+"${CARGO_TIMINGS_ARGS[@]}"}
+			cargo build --release --bin ghostex-gpui --bin ghostex-gpui-cef-helper --config release-size.toml ${CARGO_TIMINGS_ARGS[@]+"${CARGO_TIMINGS_ARGS[@]}"}
 	)
 }
 

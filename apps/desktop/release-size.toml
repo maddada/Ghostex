@@ -1,0 +1,8 @@
+# Read with `cargo build --config` by every release build of the desktop app (macOS, Linux and Windows), never by a local start.
+# CDXC:Build 2026-12-26 DECISION: build the desktop app for size "Only if the terminal gets no slower" (user). Only the app's own crate changes: the chat core, sidebar core, GPUI and every other dependency keep full optimization, because "s" for all of our crates made chat refreshes 16 to 41% slower. Code that runs for every terminal cell or every chat change is kept cheap or in one of those crates (`VtRow::read_cells`, `CellLook`, `Frame::to_json`); measure the terminal and the chat before moving such work into this crate.
+# WHY not in [profile.release]: local starts inherit it. WHY not codegen-units = 1: it saves half a megabyte more and takes three times as long to compile.
+# WHY the strip line: cargo drops the repository-wide `strip = "symbols"` (.cargo/config.toml) for a crate that has a section of its own, and the release would ship its symbol table.
+# SEE-ALSO: local-start/ (what local starts read instead), .github/workflows/warm-rust-build-cache.yml (must compile with the same settings or its cache is useless).
+[profile.release.package.ghostex-gpui]
+opt-level = "s"
+strip = "symbols"

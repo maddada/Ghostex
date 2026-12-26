@@ -75,13 +75,13 @@ CEF_RUST_TARGET="$(uname -m)-unknown-linux-gnu"
 # libghostty-vt (GHOSTEX_ZIG override honored by apps/desktop/build.rs).
 # A local start builds them with build-linux-rust.sh (dev settings), usually
 # in the background before this script runs (GHOSTEX_GPUI_USE_PREBUILT_RUST=1);
-# release packaging keeps the plain release build below.
+# release packaging builds them below with release-size.toml.
 build_release_rust() (
 	# The component signing key (release workflows set it on the steps that publish components)
 	# never reaches cargo, build scripts or the compiler wrapper; the component publishing below still has it.
 	unset GHOSTEX_COMPONENT_SIGNING_KEY
 	cd "$GPUI_DIR"
-	cargo build --release --bins
+	cargo build --release --bins --config release-size.toml
 )
 if [[ "${GHOSTEX_GPUI_USE_PREBUILT_RUST:-0}" == "1" ]]; then
 	echo "Using the Rust binaries cargo xtask start built alongside gxserver."
