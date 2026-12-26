@@ -32,6 +32,8 @@ impl NativeChatView {
     ) -> AnyElement {
         const ICON: f32 = 14.0;
         let s = p.scale;
+        // Its button is a line's height or taller, and the first line stands beside its middle.
+        let line_room = super::work_cards::dock_trail_button().max(PROSE_LINE_HEIGHT);
         let mut list = div()
             .id("queued-suggestions")
             .w_full()
@@ -54,9 +56,7 @@ impl NativeChatView {
                 .py(px(2.0 * s))
                 .child(
                     div()
-                        .h(px(super::work_cards::dock_trail_button()
-                            .max(PROSE_LINE_HEIGHT)
-                            * s))
+                        .h(px(line_room * s))
                         .flex_shrink_0()
                         .flex()
                         .items_center()
@@ -71,11 +71,7 @@ impl NativeChatView {
                     div()
                         .flex_1()
                         .min_w_0()
-                        .py(px(((super::work_cards::dock_trail_button()
-                            - PROSE_LINE_HEIGHT)
-                            .max(0.0)
-                            / 2.0)
-                            * s))
+                        .py(px((line_room - PROSE_LINE_HEIGHT) / 2.0 * s))
                         .text_color(p.prose)
                         .child(title.clone()),
                 );

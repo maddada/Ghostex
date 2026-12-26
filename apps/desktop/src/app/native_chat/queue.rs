@@ -297,8 +297,8 @@ impl NativeChatView {
         }
         // A row has a border over and under its line.
         let all = rows * (ROW_LINE + ROW_GAP) - ROW_GAP + QUEUE_FOOT;
-        (all * ChatAppearance::current(&self.snapshot).scale + 2.0 * rows)
-            .min(QUEUE_MOST * ChatAppearance::current(&self.snapshot).scale)
+        let s = ChatAppearance::current(&self.snapshot).scale;
+        (all * s + 2.0 * rows).min(QUEUE_MOST * s)
     }
 
     pub(super) fn render_queue(

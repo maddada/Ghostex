@@ -60,6 +60,11 @@ export interface SessionChatQueuedPrompt {
    * (server session_chat_queue.rs `deliverable_head`). Always written by a gxserver that can pause rows.
    */
   paused?: boolean;
+  /**
+   * What an entry of queued suggestions holds (server session_needs_you/suggestion_queue.rs); absent on a message of
+   * the user's own. `text` is then the message the agent gets for all of them.
+   */
+  suggestions?: { id: string; title: string; suggestionType: string }[];
   /** ISO-8601 millis. */
   createdAt: string;
   /** ISO-8601 millis. */
