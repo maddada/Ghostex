@@ -704,9 +704,15 @@ impl Start {
                         .map(|elapsed| elapsed.as_secs())
                         .unwrap_or_default()
                 ))
-                .arg(format!("--description={}", self.app_name))
-                .arg("--")
-                .arg(&executable);
+                .arg(format!("--description={}", self.app_name));
+            // A new scope leaves the caller's slice: a test copy started through tooling/agent-run.sh stays under its CPU cap.
+            if self.isolated.is_some()
+                && std::fs::read_to_string("/proc/self/cgroup")
+                    .is_ok_and(|group| group.contains("/ghostex-agent-work.slice/"))
+            {
+                scope.arg("--slice=ghostex-agent-work.slice");
+            }
+            scope.arg("--").arg(&executable);
             scope
         } else {
             Command::new(&executable)

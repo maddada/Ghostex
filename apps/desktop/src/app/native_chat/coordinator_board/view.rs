@@ -101,6 +101,13 @@ pub(crate) struct CoordinatorBoardView {
     /// The Catch up ask last opened full size (inbox_catch_up.rs `sync_inbox_catch_up`), so each
     /// ask opens once.
     pub(in crate::app::native_chat) catch_up_seq: Option<String>,
+    /// The list beside the card of Catch up.
+    pub(in crate::app::native_chat) catch_up_list: super::super::steady_list::SteadyList,
+    pub(in crate::app::native_chat) catch_up_list_scroll: gpui::ScrollHandle,
+    /// The done row under the pointer, in that list or in Recent, which shows its Restore.
+    pub(in crate::app::native_chat) done_hovered: Option<String>,
+    /// The open run knows that this chat tells it when a page is sent (`hearsPages`).
+    pub(in crate::app::native_chat) catch_up_told: bool,
     /// Catch up's end card has its close after `closeAfterMs` on the way.
     pub(in crate::app::native_chat) catch_up_closing: bool,
     /// The Catch up ask whose Snooze lengths show in the card's bar (inbox_catch_up.rs).

@@ -1,3 +1,5 @@
+use ghostex_gx_chat_core::extras::inbox_hints;
+
 use super::*;
 
 impl NativeChatView {
@@ -18,6 +20,8 @@ impl NativeChatView {
         let mut left: Vec<AnyElement> = Vec::new();
         let mut right: Vec<AnyElement> = Vec::new();
         let (foot_lead, foot_buttons) = foot.unwrap_or_default();
+        // A done item opened again from the list.
+        let looking = value["looking"] == true;
         match phase {
             "status" => {
                 let card = value["card"].clone();
@@ -25,17 +29,25 @@ impl NativeChatView {
                 if self.catch_up_snoozing(&key) {
                     left = self.catch_up_snooze_lengths(&card["snooze"], fills, p, cx);
                 } else {
-                    left.push(key_button(
-                        "inbox-catch-up-later",
-                        &text(&card, "laterLabel"),
-                        "Keep it in your Inbox for later",
-                        &bound_key("catchUpLater"),
-                        true,
-                        card["later"].clone(),
-                        fills,
-                        p,
-                        cx,
-                    ));
+                    // Seen somewhere else, it is not in the Inbox any more: only Next is left.
+                    let elsewhere = card["gone"]["elsewhere"] == true;
+                    if !elsewhere {
+                        left.push(key_button(
+                            "inbox-catch-up-later",
+                            &text(&card, "laterLabel"),
+                            if looking {
+                                "Go back to where you were"
+                            } else {
+                                "Keep it in your Inbox for later"
+                            },
+                            &bound_key("catchUpLater"),
+                            !looking,
+                            card["later"].clone(),
+                            fills,
+                            p,
+                            cx,
+                        ));
+                    }
                     left.extend(self.catch_up_snooze_button(&key, &card["snooze"], p, cx));
                     // A to-do style status: its link and Details, then Reply and Seen.
                     right.extend(foot_lead);
@@ -44,7 +56,13 @@ impl NativeChatView {
                     right.push(key_button(
                         "inbox-catch-up-read",
                         &text(&card, "readLabel"),
-                        if card["review"].is_object() {
+                        if looking && elsewhere {
+                            "Go back to where you were"
+                        } else if looking {
+                            inbox_hints::RESTORE
+                        } else if elsewhere {
+                            "Go on to the next one"
+                        } else if card["review"].is_object() {
                             "Approve it and go on"
                         } else {
                             "Mark it seen and go on"
@@ -67,13 +85,15 @@ impl NativeChatView {
                     left.push(key_button(
                         "inbox-catch-up-ask-later",
                         &text(&ask["later"], "label"),
-                        if ask["gone"].is_object() {
+                        if looking {
+                            "Go back to where you were"
+                        } else if ask["gone"].is_object() {
                             "Go on to the next one"
                         } else {
                             "Skip it; it stays in your Inbox"
                         },
                         &bound_key("catchUpLater"),
-                        true,
+                        !looking,
                         ask["later"]["command"].clone(),
                         fills,
                         p,
@@ -92,7 +112,19 @@ impl NativeChatView {
                                 .into_any_element(),
                         );
                     }
-                    if ask["gone"].is_object() {
+                    if ask["restore"].is_object() {
+                        right.push(key_button(
+                            "inbox-catch-up-restore",
+                            &text(&ask["restore"], "label"),
+                            inbox_hints::RESTORE,
+                            &bound_key("catchUpRead"),
+                            false,
+                            ask["restore"]["command"].clone(),
+                            next_fills(p),
+                            p,
+                            cx,
+                        ));
+                    } else if ask["gone"].is_object() {
                         // Its page was taken back: Next (the left key) moves on.
                     } else if has_page {
                         // The page has its own Submit, which moves on.

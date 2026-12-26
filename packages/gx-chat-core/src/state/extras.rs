@@ -165,6 +165,10 @@ pub struct PanelsState {
     /// Status note ids (lowercased) optimistically marked unread here (`mark_note_seen(..., false)`),
     /// overriding server `seenAt` until the server clears it or the RPC fails.
     pub status_note_reopening: std::collections::BTreeSet<String>,
+    /// Seen, Approve and Undo of a status whose call before is still on its way, oldest first:
+    /// `(its id lowercased, request id, params)`. Sent side by side over a slow connection, an Undo
+    /// could arrive after the Seen that followed it.
+    pub status_note_calls: Vec<(String, u64, Value)>,
     /// Live page submissions (`Send to agent`, `Submit`, `Seen`, `Archive`) started on
     /// this client, keyed by lowercased `pageId`: hides the page across Inbox, Work panel, Catch
     /// up, Open Questions, and transcript in the same frame and holds until server confirms or
@@ -295,6 +299,7 @@ impl Default for PanelsState {
             board_answers: Default::default(),
             board_answer_versions: Default::default(),
             status_note_reopening: Default::default(),
+            status_note_calls: Vec::new(),
             pending_page_submits: Default::default(),
             pending_page_withdrawals: Default::default(),
             pending_page_updates: Default::default(),
