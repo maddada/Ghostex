@@ -2,6 +2,7 @@
 //! the ⋯ menu's row with its pin. Its own file so the native-modal-demo can draw the app's real
 //! rows and buttons; what pins them and what they do is render/workarea_header/header_pins.rs.
 use crate::app::helpers::menu_letters::{menu_key_cell, menu_row_key};
+use crate::app::native_sidebar::project_status::{commit_lines, compact_count};
 use gpui::{
     InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px,
@@ -231,6 +232,7 @@ pub(crate) struct HeaderMoreRow {
     pub(crate) slot: HeaderSlot,
     pub(crate) status: Option<String>,
     pub(crate) live: bool,
+    pub(crate) lines: Option<(u64, u64)>,
 }
 
 /// One ⋯ row: the control's icon and name, what it is doing now, and the pin, shown while the
@@ -281,6 +283,10 @@ pub(crate) fn header_more_row(
                     .child(status),
             )
         })
+        .children(
+            row.lines
+                .and_then(|(added, removed)| commit_lines(added, removed, 12.0, compact_count)),
+        )
         .children(menu_row_key(letter, None).map(|key| menu_key_cell(key, foreground.into(), 1.0)))
         // Its place stays, so every row's letter is in one column.
         .when(!slot.can_pin(), |this| {

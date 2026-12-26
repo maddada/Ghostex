@@ -310,6 +310,11 @@ pub(super) fn row_has_arrow(item: &Value) -> bool {
         || item["command"]["type"] == "sessionAccounts" && item["command"]["action"] == "load"
 }
 
+/// Whether a row ends in an icon that shows only under the pointer, such as a pin.
+pub(super) fn row_has_hover_pin(item: &Value) -> bool {
+    item["secondary"]["hoverOnly"] == true
+}
+
 impl SidebarMenuPanel {
     pub(crate) fn new(items: Vec<Value>, anchor: Point<Pixels>) -> Self {
         Self {
@@ -698,6 +703,7 @@ impl SidebarMenuPanel {
         let marks = rows
             .iter()
             .any(|item| row_has_arrow(item) || item["checked"] == true);
+        let pins = rows.iter().any(|item| row_has_hover_pin(item));
         // A quick row: its buttons side by side, each wide enough for a short label ("Copy ID") at
         // 11px, 4px apart, inside the panel's padding and border. Tiles a narrow panel moved to
         // rows still count, so the width a fit is worked out from never changes with the fit.
@@ -732,6 +738,16 @@ impl SidebarMenuPanel {
                 };
                 if item.get("secondary").is_some() {
                     extra += 36.0;
+                } else if pins {
+                    extra += 26.0;
+                }
+                // "+1.3k −184", as `commit_lines` writes them.
+                if let Some(lines) = item["lines"].as_array() {
+                    use super::project_status::compact_count;
+                    let counts = lines.iter().filter_map(Value::as_u64);
+                    let chars = |lines| compact_count(lines).chars().count() + 1;
+                    let chars: usize = counts.filter(|lines| *lines > 0).map(chars).sum();
+                    extra += chars as f32 * PX_PER_CHAR;
                 }
                 if item["supportsChat"] == true {
                     extra += 18.0;

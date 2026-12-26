@@ -337,14 +337,6 @@ pub(crate) fn titlebar_popup_git_disabled_icon_color() -> Hsla {
     titlebar_overlay_base().opacity(0.42).into()
 }
 
-pub(crate) fn titlebar_popup_git_additions_color() -> Hsla {
-    rgb(0x4ade80).into()
-}
-
-pub(crate) fn titlebar_popup_git_deletions_color() -> Hsla {
-    rgb(0xf87171).into()
-}
-
 pub(crate) fn titlebar_text_color() -> Hsla {
     rgb(GPUI_TITLEBAR_FOREGROUND_RGB.load(Ordering::Relaxed) as u32)
         .opacity(0.84)
