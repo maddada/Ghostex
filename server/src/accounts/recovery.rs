@@ -1318,7 +1318,7 @@ pub(crate) fn plan_session(
             .and_then(|s| s.model.as_ref())
             .map(|m| m.label.as_str()),
     );
-    // A workspace that pins one or more Claude accounts keeps automatic usage-limit moves inside
+    // A workspace that pins one or more accounts keeps automatic usage-limit moves inside
     // that workspace's pool (never crossing into another workspace's accounts); GBot API chats
     // and Help chats stay outside workspace pools.
     let workspace_pool = super::workspace_pool::session_pool(db, &project, &session, provider);

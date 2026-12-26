@@ -15,9 +15,9 @@ use crate::coordinators::{
     agent_message, list_remote_threads, prompt_summary, record_remote_thread_progress,
     record_remote_thread_report, remote_chat_last_row, remote_chat_reading,
     remote_screen_fingerprint, remote_undelivered_messages, report_body,
-    set_remote_thread_resolved, MessageSender, RemoteStallDue, RemoteStallWatch, RemoteThreadKey,
-    RemoteThreadRecord, RemoteUndelivered, StallNudge, ThreadReport, REMOTE_STALL_CHAT_ROWS,
-    REMOTE_UNDELIVERED_CHECK_EVERY_MS,
+    set_remote_thread_resolved, MessageSender, RemoteAgentChange, RemoteStallDue, RemoteStallWatch,
+    RemoteThreadKey, RemoteThreadRecord, RemoteUndelivered, StallNudge, ThreadReport,
+    REMOTE_STALL_CHAT_ROWS, REMOTE_UNDELIVERED_CHECK_EVERY_MS,
 };
 use crate::session_chat_interactive::SessionChatInteractivePrompt;
 
@@ -28,6 +28,8 @@ const CARD_TICK: Duration = Duration::from_secs(1);
 /// the thread stayed out of work this long.
 const FINISH_STABILITY_MS: i64 = 4_000;
 const REMOTE_READ_TIMEOUT: Duration = Duration::from_secs(15);
+/// The longest message id a report's send id carries as it is; a longer one is hashed.
+const MESSAGE_ID_IN_SEND_ID_MAX: usize = 64;
 /// Force a full peer snapshot re-read after this long while any cached remote session is still
 /// `"working"`, so wall-clock title-spinner expiry on the peer cannot stay cached indefinitely.
 const WORKING_SNAPSHOT_CACHE_MAX_AGE_MS: i64 = 10_000;
@@ -298,6 +300,18 @@ fn native_asks_nothing(session: Option<&Value>, read: Option<&Value>) -> bool {
     })
 }
 
+/// A reply's id as a send id carries it.
+///
+/// CDXC:RemoteMachines 2026-12-26 WHY:
+/// A Codex reply is named by its transcript's whole path, so the report's send id passed the 128 characters a send takes (session_chat_send_requests.rs): it was refused each time, the coordinator never heard that the thread finished, and the wait after each refusal held up its other threads' reports too.
+fn short_message_id(id: &str) -> String {
+    if id.len() <= MESSAGE_ID_IN_SEND_ID_MAX {
+        id.to_string()
+    } else {
+        short_hash(id)
+    }
+}
+
 /// The first 16 hex characters of the text's SHA-256.
 fn short_hash(text: &str) -> String {
     use sha2::{Digest, Sha256};
@@ -527,6 +541,8 @@ pub(super) enum RemoteReport {
     /// One or more messages its coordinator sent that the other computer's queue marked Not sent,
     /// coalesced into a single report per thread.
     Undelivered(Vec<RemoteUndelivered>),
+    /// The user gave it another agent before its last turn was reported.
+    AgentChanged(RemoteAgentChange),
 }
 
 pub(super) struct PendingRemoteReport {
@@ -679,15 +695,19 @@ pub(super) fn recheck_cards(
 /// The thread's wait and card as its own computer reads them.
 fn read_thread_wait(computer: &ConnectedComputer, thread: &RemoteThreadRecord) -> Option<Value> {
     let (coordinator_project, coordinator_session) = thread.coordinator_key();
+    let mut params = json!({
+        "projectId": thread.project_id,
+        "sessionId": thread.session_id,
+        "coordinatorProjectId": coordinator_project,
+        "coordinatorSessionId": coordinator_session,
+    });
+    if let Some(told) = crate::coordinators::told_agent_change(&thread.key()) {
+        params[crate::coordinators::AGENT_CHANGE_ACK_PARAM] = json!(told);
+    }
     remote_rpc(
         computer,
         crate::coordinators::READ_REMOTE_THREAD_WAIT_ENDPOINT,
-        json!({
-            "projectId": thread.project_id,
-            "sessionId": thread.session_id,
-            "coordinatorProjectId": coordinator_project,
-            "coordinatorSessionId": coordinator_session,
-        }),
+        params,
     )
 }
 
@@ -1170,6 +1190,8 @@ fn tick_computer(
         let asks_on_screen = observation == RemoteObservation::Working
             && (crate::session_chat_options::session_chat_questions_only_on_screen(agent)
                 || agent == Some("antigravity"));
+        let mut agent_switching = false;
+        let mut agent_change = None;
         if (asks_on_screen
             || matches!(
                 observation,
@@ -1179,6 +1201,12 @@ fn tick_computer(
             && crate::coordinators::remote_read_due(&key, observation == RemoteObservation::Idle)
         {
             let read = read_thread_wait(&computer, &thread);
+            agent_switching = read
+                .as_ref()
+                .is_some_and(crate::coordinators::agent_is_switching);
+            agent_change = read
+                .as_ref()
+                .and_then(|read| crate::coordinators::read_agent_change(&key, read));
             let known = read
                 .clone()
                 .or_else(|| crate::coordinators::remote_thread_read(&key));
@@ -1228,8 +1256,28 @@ fn tick_computer(
                 .filter(|_| observation == RemoteObservation::Waiting)
                 .and_then(remote_wait_kind),
         );
+        // It is getting another agent: that it stops and starts for it is no turn that ended.
+        if agent_switching {
+            let mut guard = memory.lock().unwrap_or_else(|error| error.into_inner());
+            guard.not_working_since.remove(&key);
+            guard.remote_idles.remove(&key);
+            continue;
+        }
+        // As for a thread here (joined_chat/role.rs `settle_thread`): a change after a turn its
+        // coordinator already heard of is no news.
+        let agent_change = agent_change.filter(|change: &RemoteAgentChange| {
+            let news = change.stopped
+                || thread.observed_working
+                || activity_moved_since_check(&thread, marker);
+            if !news {
+                crate::coordinators::note_agent_change_told(&key, &change.id);
+            }
+            news
+        });
         let mut observed_working = thread.observed_working;
-        let report = {
+        let report = if let Some(change) = agent_change {
+            Some(RemoteReport::AgentChanged(change))
+        } else {
             let mut guard = memory.lock().unwrap_or_else(|error| error.into_inner());
             match observation {
                 RemoteObservation::Working => {
@@ -1654,7 +1702,7 @@ async fn deliver(
             return;
         }
     }
-    let checked_marker = match report.kind {
+    let mut checked_marker = match report.kind {
         RemoteReport::Finished | RemoteReport::TurnEnded { .. } => report.marker,
         _ => None,
     };
@@ -1952,6 +2000,34 @@ async fn deliver(
             }
             (body, Some(prompt_key), summary)
         }
+        RemoteReport::AgentChanged(ref change) => {
+            // While the chat still ends with the old agent's words, which this report carries (or
+            // with a reply already reported), that turn is over and is not reported again as a
+            // finished one. A reply the new agent gave since is.
+            if let Some(chat) = chat.as_ref() {
+                let last = last_assistant_message(chat);
+                let old_words = last.as_ref().is_some_and(|(_, text)| {
+                    change
+                        .last_words
+                        .as_deref()
+                        .is_some_and(|words| words.trim() == text.trim())
+                });
+                let reported = last
+                    .as_ref()
+                    .is_none_or(|(id, _)| id.is_some() && *id == report.thread.reported_message_id);
+                if old_words || reported {
+                    checked_marker = report.marker;
+                }
+                if old_words {
+                    message_id = last.and_then(|(id, _)| id);
+                }
+            }
+            (
+                change.report(&thread_ref),
+                None,
+                change.last_words.clone().unwrap_or_default(),
+            )
+        }
         RemoteReport::Closed => (
             report_body(&ThreadReport::Closed, &thread_ref),
             None,
@@ -2170,9 +2246,10 @@ async fn deliver(
                     format!("stall:{}:{}", due.quiet_since, due.round),
                 (RemoteReport::IdleCue { round, since, .. }, _) => format!("idle:{since}:{round}"),
                 (RemoteReport::Undelivered(rows), _) => format!("undelivered:{}", rows[0].row_id),
+                (RemoteReport::AgentChanged(change), _) => format!("agent:{}", change.id),
                 _ => prompt_key
                     .clone()
-                    .or_else(|| message_id.clone())
+                    .or_else(|| message_id.as_deref().map(short_message_id))
                     .or_else(|| report.thread.reported_at.clone())
                     .unwrap_or_else(|| "first".to_string()),
             }
@@ -2215,6 +2292,9 @@ async fn deliver(
     };
     if sent {
         note_activity_checked(&state, &key, checked_marker).await;
+        if let RemoteReport::AgentChanged(change) = &report.kind {
+            crate::coordinators::note_agent_change_told(&key, &change.id);
+        }
     }
     let closed = matches!(report.kind, RemoteReport::Closed);
     let stalled = matches!(

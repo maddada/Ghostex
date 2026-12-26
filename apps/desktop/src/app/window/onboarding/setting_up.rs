@@ -185,7 +185,7 @@ impl GpuiOnboardingWindow {
         self.setup.phase = Phase::Idle;
         // Nothing to sign in to when every picked agent was left out.
         let next = if self.sign_in_agents().is_empty() {
-            Screen::Integrations
+            self.after_agents()
         } else {
             Screen::SignIn
         };

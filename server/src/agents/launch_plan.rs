@@ -304,7 +304,7 @@ pub(crate) fn create_agent_session_params_for_project(
         runtime_settings.insert("accountId".to_string(), json!(id));
     } else if agentbox_provider.is_none() && !runtime_settings.contains_key("accountId") {
         // New sessions start on a hub (CDXC:AgentProviders 2026-11-19 in accounts/hub/launch.rs),
-        // unless the workspace picks an eligible Claude account or the command chooses its own
+        // unless the workspace picks an eligible account of its own or the command chooses its own
         // login. GBot API chats and Help chats never inherit workspace account pools.
         if let Some(provider) =
             crate::accounts::launch::agent_provider(&agent_id, agent_icon.as_deref())

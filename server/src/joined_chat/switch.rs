@@ -967,6 +967,7 @@ async fn switch(
                 );
                 role.settle_thread(
                     &db,
+                    &plan.session,
                     &plan.from_name,
                     &plan.to_name,
                     stopped,

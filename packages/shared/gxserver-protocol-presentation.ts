@@ -812,6 +812,7 @@ export interface GxserverSidebarSpacesState {
 export interface GxserverSidebarWorkspace {
   claudeAccountId?: string;
   claudeAccountIds?: readonly string[];
+  codexAccountIds?: readonly string[];
   color: string;
   homeMachineId?: string;
   homeMachineName?: string;
