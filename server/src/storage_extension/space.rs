@@ -539,14 +539,6 @@ fn count(count: usize, one: &str, many: &str) -> String {
     format!("{count} {}", if count == 1 { one } else { many })
 }
 
-fn pages_text(group: &crate::visual_pages::space::PageGroup) -> String {
-    let pages = count(group.pages, "page", "pages");
-    match group.recordings {
-        true => format!("{pages} with recordings"),
-        false => pages,
-    }
-}
-
 fn live_page_items(state: &AppState) -> Vec<Candidate> {
     let names = project_names(state);
     let mut items = Vec::new();
@@ -557,12 +549,12 @@ fn live_page_items(state: &AppState) -> Vec<Candidate> {
             .cloned()
             .unwrap_or_else(|| "Projects no longer here".to_string());
         let mut add =
-            |path: &str, detail: String, group: &crate::visual_pages::space::PageGroup| {
+            |path: &str, title: String, detail: String, group: &crate::visual_pages::space::PageGroup| {
                 items.push(Candidate {
                     group: LIVE_PAGES,
                     item: SpaceItem {
                         path: format!("{path}{id}"),
-                        title: title.clone(),
+                        title,
                         detail,
                         kind: SpaceKind::LivePages,
                         bytes: group.bytes,
@@ -581,7 +573,11 @@ fn live_page_items(state: &AppState) -> Vec<Candidate> {
             };
             add(
                 LIVE_PAGES_PATH,
-                format!("{} · {newest}", pages_text(&project.removable)),
+                title.clone(),
+                format!(
+                    "{} · {newest}",
+                    count(project.removable.pages, "page", "pages")
+                ),
                 &project.removable,
             );
         }
@@ -599,7 +595,8 @@ fn live_page_items(state: &AppState) -> Vec<Candidate> {
             .collect();
             add(
                 KEPT_LIVE_PAGES_PATH,
-                format!("{} kept · {}", pages_text(&project.kept), why.join(", ")),
+                format!("{title}, kept"),
+                why.join(", "),
                 &project.kept,
             );
         }

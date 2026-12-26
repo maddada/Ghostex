@@ -38,8 +38,6 @@ pub(crate) enum Keep {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct PageGroup {
     pub(crate) pages: usize,
-    /// Whether recordings are among the bytes.
-    pub(crate) recordings: bool,
     pub(crate) bytes: u64,
     /// When the newest of the pages was published.
     pub(crate) newest_ms: i64,
@@ -334,7 +332,6 @@ pub(crate) fn pages_by_project(state: &AppState) -> Vec<ProjectPages> {
             // A page that may go leaves these behind (`delete_project_pages`).
             let stays = survey.shared_clips.contains(token) || !clip.settled(now);
             if (page.keep.is_some() || !stays) && counted.insert(token) {
-                group.recordings = true;
                 group.bytes += clip.bytes;
             }
         }
