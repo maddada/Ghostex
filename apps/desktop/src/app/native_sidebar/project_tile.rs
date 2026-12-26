@@ -16,7 +16,7 @@ use serde_json::Value;
 use std::sync::Arc;
 
 /// The slot of a project's icon in a row, at the sidebar's own size.
-const ROW_SIZE: f32 = 16.0;
+pub(super) const ROW_SIZE: f32 = 16.0;
 
 /// What a project shows when it does not show the first letter of its name.
 #[derive(Clone, Debug)]
@@ -52,13 +52,26 @@ pub(crate) fn project_icon_element(
 ) -> AnyElement {
     let size = ROW_SIZE * scale;
     match mark {
-        Some(ProjectMark::Picture(image)) => img(image.clone())
-            .size(px(size))
-            .flex_shrink_0()
-            .into_any_element(),
+        Some(ProjectMark::Picture(image)) => project_picture(image.clone(), light, size),
         Some(ProjectMark::Tile(tile)) => glass_tile(Some(tile), name, light, size),
         None => glass_tile(None, name, light, size),
     }
+}
+
+/// A project's picture, `size` wide.
+///
+/// CDXC:Icons 2026-12-25 DECISION:
+/// User: "i want the generated image icons to always be shown with the same rounded square corners look please". A picture, chosen or found, sits in the letters' own rounded square, whose glass shows through a see-through one. gxserver cuts a wide or tall picture square (server/src/project_icon/pictures.rs).
+pub(crate) fn project_picture(image: Arc<gpui::Image>, light: bool, size: f32) -> AnyElement {
+    let inside = size - 2.0 * glass_line(size);
+    glass(light, size)
+        .child(
+            img(image)
+                .size(px(inside))
+                .flex_shrink_0()
+                .rounded(px(glass_radius(size) * inside / size)),
+        )
+        .into_any_element()
 }
 
 /// The glass tile, `size` wide: `tile`'s letter or icon, else the first letter of `name`.
@@ -72,6 +85,32 @@ pub(crate) fn glass_tile(
     let icon = tile
         .and_then(|tile| tile.icon.as_deref())
         .and_then(project_icon_asset);
+    let unit = size / 18.0;
+    let content = match icon {
+        Some(asset) => modal_icon(asset, 12.0 * unit, ink.into()).into_any_element(),
+        None => tile
+            .map_or_else(|| project_letter(name), |tile| tile.letter_for(name))
+            .into_any_element(),
+    };
+    glass(light, size)
+        .text_color(ink)
+        .text_size(px((11.0 * unit).max(size * 0.66)))
+        .line_height(px(size))
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(content)
+        .into_any_element()
+}
+
+fn glass_radius(size: f32) -> f32 {
+    5.0 * size / 18.0
+}
+
+fn glass_line(size: f32) -> f32 {
+    (0.75 * size / 18.0).max(0.5)
+}
+
+/// The rounded square of glass every project's icon stands on.
+fn glass(light: bool, size: f32) -> gpui::Div {
     let (top, bottom, edge) = match light {
         true => (0.9, 0.5, black(0.14)),
         false => (0.17, 0.06, white(0.19)),
@@ -84,20 +123,14 @@ pub(crate) fn glass_tile(
         spread_radius: px(0.0),
         inset,
     };
-    let content = match icon {
-        Some(asset) => modal_icon(asset, 12.0 * unit, ink.into()).into_any_element(),
-        None => tile
-            .map_or_else(|| project_letter(name), |tile| tile.letter_for(name))
-            .into_any_element(),
-    };
     div()
         .size(px(size))
         .flex_shrink_0()
         .flex()
         .items_center()
         .justify_center()
-        .rounded(px(5.0 * unit))
-        .border(px((0.75 * unit).max(0.5)))
+        .rounded(px(glass_radius(size)))
+        .border(px(glass_line(size)))
         .border_color(edge)
         .bg(linear_gradient(
             180.0,
@@ -108,12 +141,6 @@ pub(crate) fn glass_tile(
             true => shine(black(0.08), 1.0, 1.5, false),
             false => shine(white(0.15), 0.75, 0.0, true),
         }])
-        .text_color(ink)
-        .text_size(px((11.0 * unit).max(size * 0.66)))
-        .line_height(px(size))
-        .font_weight(FontWeight::SEMIBOLD)
-        .child(content)
-        .into_any_element()
 }
 
 /// The letter's or icon's colour on the glass: the chosen one, moved a little towards the text so
