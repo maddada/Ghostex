@@ -6,8 +6,8 @@ use ghostex_gx_core::{ProjectKey, SessionKey};
 use ghostex_islands_core::{ContentId, LaneId};
 use ghostex_settings_catalog::built_in_extensions::ISLANDS;
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, IntoElement as _, ParentElement as _,
-    Styled as _, Task, Window, div,
+    AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement as _,
+    ParentElement as _, Styled as _, Task, Window, div,
 };
 use serde_json::Value;
 
@@ -37,6 +37,7 @@ use crate::app::model::{
     TitlebarMode,
 };
 use crate::app::native_inbox::InboxPage;
+use crate::app::native_sidebar::drag::SidebarDrag;
 use crate::app::titlebar::open_targets_and_window_controls::built_in_extension_enabled;
 use crate::cef;
 
@@ -469,6 +470,7 @@ impl GhostexGpuiApp {
         div()
             .relative()
             .size_full()
+            .on_drag_move::<SidebarDrag>(cx.listener(Self::row_moved))
             .child(stage.cached(gpui::StyleRefinement::default().size_full()))
             .child(drawn)
             .children(menu)
