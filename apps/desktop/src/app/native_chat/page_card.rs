@@ -806,7 +806,7 @@ impl NativeChatView {
             .children(compact_picture.map(|picture| {
                 div()
                     .min_w_0()
-                    .flex_shrink()
+                    .flex_shrink(1.0)
                     .overflow_hidden()
                     .child(picture)
             }))
