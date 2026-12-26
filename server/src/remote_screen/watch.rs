@@ -59,7 +59,7 @@ static LAST_MIC_ACTIVE: std::sync::Mutex<Option<u64>> = std::sync::Mutex::new(No
 /// The eight switches, sharing epoch, quality and notification target mode.
 static LAST_SWITCHES: std::sync::Mutex<
     Option<(
-        [bool; 8],
+        [bool; 9],
         u64,
         super::gate::Quality,
         super::windows::NotificationTargetMode,
