@@ -788,8 +788,8 @@ fn answer_suggestion(
     let op = match answer.as_str() {
         "do" => "do",
         "reply" if !words.is_empty() => "reply",
-        // Dismiss, with why: nothing goes to the agent now, the next one reads it.
-        "dismiss" if !words.is_empty() => "seen",
+        // Dismiss, with why when it says so: nothing goes to the agent now, the next one reads it.
+        "dismiss" => "seen",
         _ => return None,
     };
     let note = notes(state).into_iter().find(|note| {

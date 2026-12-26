@@ -21,8 +21,9 @@ pub(super) const QUEUED: &str = suggestion_types::QUEUED;
 /// What this chat did to the queue before gxserver's next frame.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SuggestionQueueState {
-    /// The list is open under its line.
-    pub open: bool,
+    /// What waited when the list was opened under its line. It is open while any of them does, so
+    /// the next ones start as one line again.
+    pub open_with: Vec<String>,
     /// Send now is on its way.
     pub sending: bool,
 }
@@ -121,13 +122,14 @@ pub(super) fn dock_value(state: &ChatState) -> Value {
     if rows.is_empty() || panel.sending {
         return Value::Null;
     }
+    let open = (rows.iter()).any(|row| panel.open_with.iter().any(|id| row["id"] == **id));
     json!({
         "label": QUEUED,
         "count": rows.len(),
         "countLabel": format!("{} queued", rows.len()),
         "hint": suggestion_types::QUEUE_HINT,
-        "open": panel.open,
-        "toggle": command(if panel.open { "closeQueue" } else { "openQueue" }),
+        "open": open,
+        "toggle": command(if open { "closeQueue" } else { "openQueue" }),
         "sendNow": send_now(),
         "rows": rows,
     })
@@ -162,10 +164,13 @@ pub(super) fn handle(
     next_request_id: &mut impl FnMut() -> u64,
 ) -> Option<Vec<Effect>> {
     let op = params.get("op").and_then(Value::as_str).unwrap_or_default();
-    let panel = &mut state.extras.panels.suggestion_queue;
     match op {
-        "openQueue" => panel.open = true,
-        "closeQueue" => panel.open = false,
+        "openQueue" => {
+            state.extras.panels.suggestion_queue.open_with = (rows(state).iter())
+                .map(|row| text(row, "id").to_string())
+                .collect();
+        }
+        "closeQueue" => state.extras.panels.suggestion_queue.open_with.clear(),
         "sendQueued" => {}
         _ => return None,
     }
@@ -173,7 +178,7 @@ pub(super) fn handle(
         state.core.request_publish();
         return Some(Vec::new());
     }
-    if panel.sending || rows(state).is_empty() {
+    if state.extras.panels.suggestion_queue.sending || rows(state).is_empty() {
         return Some(Vec::new());
     }
     state.extras.panels.suggestion_queue.sending = true;

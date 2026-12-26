@@ -256,6 +256,10 @@ pub(super) struct QuestionReply {
     /// Its words can only be sent, not put in the chat box: they go to a command that waits for
     /// them, maybe in another chat (a secret request's, gx-chat-core extras/secret_requests.rs).
     send_only: bool,
+    /// What its button says and its empty box asks when the words are no answer ("Dismiss and say
+    /// why…", gx-chat-core extras/suggestion_reports.rs); such a button also works with no words.
+    send_label: Option<String>,
+    hint: Option<String>,
     /// Said instead of sending or keeping words that hold a key, which a secret request's private
     /// field is for.
     refuse_keys: Option<String>,
@@ -979,7 +983,7 @@ impl NativeChatView {
                     return;
                 }
             }
-            if reply.is_empty() {
+            if reply.is_empty() && question.send_label.is_none() {
                 return;
             }
             // Its own command (a suggestion's Reply): the words as its `text`; Reply in chat box
@@ -1101,6 +1105,8 @@ pub(super) fn question_reply_of(command: &Value) -> Option<QuestionReply> {
                 .filter(|pill| !pill.is_empty())
                 .map(str::to_owned),
             send_only: command["question"]["sendOnly"] == true,
+            send_label: command["question"]["sendLabel"].as_str().map(str::to_owned),
+            hint: command["question"]["hint"].as_str().map(str::to_owned),
             refuse_keys: command["question"]["refuseKeys"]
                 .as_str()
                 .map(str::to_owned),
@@ -1291,6 +1297,9 @@ impl ReplyPopover {
                 )
             }
             Some(_) if is_page_change => "What should change on this page…".to_string(),
+            Some(QuestionReply {
+                hint: Some(hint), ..
+            }) => ghostex_i18n::tr(hint).to_string(),
             Some(question) if !question.name.is_empty() => {
                 format!(
                     "Reply about {}…",
@@ -2102,7 +2111,7 @@ impl ReplyPopover {
     fn action_button(
         &self,
         id: &'static str,
-        label: &'static str,
+        label: &str,
         action: ReplyAction,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -2127,7 +2136,12 @@ impl ReplyPopover {
             .px(px(ACTION_PADDING * s))
             .rounded(px(6.0 * s))
             .hover(move |row| row.bg(hover))
-            .child(div().flex_shrink_0().text_color(p.foreground).child(label))
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .text_color(p.foreground)
+                    .child(ghostex_i18n::tr(label).to_string()),
+            )
             .when_some(
                 crate::app::window::native_modal_kit::button_tooltip(label, label, &shortcut),
                 |button, tip| button.tooltip(tip),
@@ -2146,6 +2160,7 @@ impl Render for ReplyPopover {
         // A refused send adds the error's line.
         self.sync_window_height(window, cx);
         let send_only = self.question.as_ref().is_some_and(|q| q.send_only);
+        let send_label = (self.question.as_ref()).and_then(|q| q.send_label.clone());
         self.sync_references(cx);
         self.sync_mention_menu(window, cx);
         let menu_open = self.mention_menu.is_some();
@@ -2302,7 +2317,9 @@ impl Render for ReplyPopover {
                     .child(self.action_button(
                         "chat-reply-send",
                         // Read message's Mention answers nothing: its words just go.
-                        if self.question.as_ref().is_some_and(|q| q.pill.is_some()) {
+                        if let Some(label) = &send_label {
+                            label
+                        } else if self.question.as_ref().is_some_and(|q| q.pill.is_some()) {
                             "Send"
                         } else if send_only {
                             "Send reply"
