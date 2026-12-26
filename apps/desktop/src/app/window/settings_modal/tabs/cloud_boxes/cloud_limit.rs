@@ -25,14 +25,14 @@ const BUSY: &str = "daily-limit";
 #[serde(rename_all = "camelCase")]
 pub(super) struct DailyLimit {
     /// Today's.
-    limit_usd: f64,
+    pub(super) limit_usd: f64,
     /// The one for every day.
-    kept_usd: f64,
-    today_usd: f64,
+    pub(super) kept_usd: f64,
+    pub(super) today_usd: f64,
 }
 
 /// "20", or "20.50".
-fn amount(usd: f64) -> String {
+pub(super) fn amount(usd: f64) -> String {
     if usd.fract() == 0.0 {
         format!("{usd:.0}")
     } else {
@@ -85,7 +85,7 @@ impl CloudBoxesTab {
 
     /// The number box. It saves on Enter or when it is left, never while a number is half typed:
     /// a lower limit stops what runs.
-    fn limit_input(
+    pub(super) fn limit_input(
         &mut self,
         kept: &str,
         window: &mut Window,

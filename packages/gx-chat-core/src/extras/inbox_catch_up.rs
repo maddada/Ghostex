@@ -76,6 +76,7 @@ mod cards;
 pub(crate) mod held;
 pub mod items;
 mod looking;
+mod seats;
 mod solo;
 mod steps;
 mod why;
@@ -691,8 +692,23 @@ fn elsewhere_notice() -> Value {
 }
 
 /// The open run as the renderers draw it, `null` while closed: `{phase, title, counts, progress,
-/// close, card | pause | ask | end, undo, done}`. `phase` is `status`, `pause`, `ask` or `end`.
+/// close, card | pause | ask | end, seats, undo, done}`. `phase` is `status`, `pause`, `ask` or
+/// `end`, `seats` the bar under any of them.
 pub fn value(
+    state: &ChatState,
+    context: &ChatContext,
+    rows: &[Value],
+    statuses: &[Value],
+    past: &Past,
+) -> Value {
+    let mut out = drawn(state, context, rows, statuses, past);
+    if out.is_object() {
+        out["seats"] = seats::of(&out);
+    }
+    out
+}
+
+fn drawn(
     state: &ChatState,
     context: &ChatContext,
     rows: &[Value],
@@ -886,6 +902,7 @@ pub fn value(
             "label": "Look at them",
             "command": { "type": "inboxCatchUp", "op": "start", "part": "finished" },
         });
+        out["end"]["answers"] = answers::numbered(std::iter::once(out["end"]["next"].clone()));
     }
     out
 }

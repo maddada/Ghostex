@@ -321,13 +321,29 @@ impl GhostexGpuiApp {
         self.show_island_terminals(&terminals, cx);
     }
 
+    /// The strip came to rest where a swipe sent it, so what it stopped at has been seen.
+    pub(super) fn islands_see_at_rest(&mut self, cx: &mut Context<Self>) {
+        let Some(key) = self.islands.seen_at_rest.take() else {
+            return;
+        };
+        let focused = self.islands.focused;
+        if focused.and_then(|id| self.islands.contents.key(id)) == Some(&key) {
+            self.gx_store_acknowledge_attention(key, cx);
+        }
+    }
+
     pub(super) fn islands_focus_moved(&mut self, cx: &mut Context<Self>) {
         let focused = self
             .islands
             .focused
             .and_then(|id| self.islands.contents.key(id).cloned());
         if let Some(key) = focused {
-            self.gx_store_acknowledge_attention(key.clone(), cx);
+            // Seen once the strip is there: fingers can still stop it somewhere else.
+            let stage = self.islands.stage.as_ref();
+            match stage.is_some_and(|stage| stage.read(cx).scene.coasting()) {
+                true => self.islands.seen_at_rest = Some(key.clone()),
+                false => self.gx_store_acknowledge_attention(key.clone(), cx),
+            }
             if self.gx_store.core.focus().focused_session.as_ref() != Some(&key) {
                 self.gx_store_select_opened_session(&key, cx);
                 self.gx_store_persist_remembered_sessions(cx);

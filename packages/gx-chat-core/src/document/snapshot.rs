@@ -272,7 +272,7 @@ pub struct Document {
     /// (`questions/resource_modal.rs`); a form's picks are in `questionForms` under its id.
     #[serde(default)]
     pub resource_modal: Value,
-    /// The Previous question pill and the jumps to a question (`questions/open_questions.rs`).
+    /// The Previous question pill and the jumps to a question (`questions/open_questions/`).
     #[serde(default)]
     pub open_questions: crate::questions::open_questions::OpenQuestions,
     pub notice_visible: bool,

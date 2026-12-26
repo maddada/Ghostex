@@ -86,6 +86,7 @@ mod inbox_blocked;
 mod inbox_catch_up;
 pub(crate) use inbox_catch_up::look as card_deck;
 pub(crate) use inbox_catch_up::low_room;
+pub(crate) use inbox_catch_up::seats;
 mod inbox_hold;
 mod inbox_pings;
 mod inbox_statuses;

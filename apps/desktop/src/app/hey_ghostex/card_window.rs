@@ -6,12 +6,15 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use ghostex_hey_ghostex::words;
 use gpui::prelude::*;
 use gpui::{
     App, Bounds, Context, Entity, FocusHandle, KeyDownEvent, Keystroke, Pixels, ScrollHandle,
     Subscription, Task, WeakEntity, Window, WindowBackgroundAppearance, div, point, px, size,
 };
-use gpui_component::input::{IndentInline, InputEvent, Position, TextareaState};
+use gpui_component::input::{
+    IndentInline, InlineToken, InputContent, InputEvent, Position, TextareaState,
+};
 use image::RgbaImage;
 
 use super::card::{self, Card, Colors, Motion, Next};
@@ -130,9 +133,30 @@ fn glass_of(
     frame: Bounds<Pixels>,
     take: impl FnOnce() -> Option<RgbaImage> + Send + 'static,
 ) -> FrozenGlass {
-    let glass = FrozenGlass::waiting(frame, chrome_uses_light_appearance(), false);
+    let glass = FrozenGlass::clear(frame, chrome_uses_light_appearance());
     glass.take_in_background(frosted_surface_blur(), take);
     glass
+}
+
+/// The number of a drawing in the field: one piece to the cursor and to Backspace, drawn as a red dot
+/// (`Card::words`).
+fn mark(piece: &str) -> InlineToken {
+    let number = piece.trim_matches(['[', ']']).to_string();
+    InlineToken::new(piece.to_string(), piece.to_string()).with_label(number)
+}
+
+fn with_marks(words: String, marks: &[String]) -> InputContent {
+    marks
+        .iter()
+        .fold(InputContent::new(words), |content, piece| {
+            let Some(at) = content.text().find(piece.as_str()) else {
+                return content;
+            };
+            let marked = content
+                .clone()
+                .with_token(at..at + piece.len(), mark(piece));
+            marked.unwrap_or(content)
+        })
 }
 
 impl GhostexGpuiApp {
@@ -556,7 +580,11 @@ impl CardView {
             let front = space(!before.is_empty() && !before.ends_with(char::is_whitespace));
             // On with the next word at once.
             let back = space(!after.starts_with(char::is_whitespace));
-            field.insert(format!("{front}{piece}{back}"), window, cx);
+            field.insert(front, window, cx);
+            if field.replace_with_token(mark(piece), window, cx).is_err() {
+                field.insert(piece.to_string(), window, cx);
+            }
+            field.insert(back, window, cx);
             field.value().to_string()
         });
         let _ = self
@@ -574,13 +602,19 @@ impl CardView {
         let talk = hey.talk.as_ref().filter(|talk| talk.types());
         let draws = talk.is_some_and(|talk| talk.draws);
         let (words, keyboard) = (talk.map(|talk| talk.words.clone()), hey.card.keyboard);
+        let marks: Vec<String> = talk
+            .into_iter()
+            .flat_map(|talk| &talk.drawings)
+            .filter(|drawing| drawing.typed)
+            .map(|drawing| words::mark_piece(drawing.number))
+            .collect();
         let types = words.is_some();
         if let Some(words) = words
             && *self.field.read(cx).value() != *words
         {
             let end = words.split('\n').count().saturating_sub(1) as u32;
             self.field.update(cx, |field, cx| {
-                field.set_value(words, window, cx);
+                field.set_value(with_marks(words, &marks), window, cx);
                 // Ready to go on typing behind what was said.
                 field.set_cursor_position(Position::new(end, u32::MAX), window, cx);
             });

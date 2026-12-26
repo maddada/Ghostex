@@ -5,7 +5,7 @@
 //!
 //! The chat derives the same things from its loaded rows (`transcript/open_questions.rs`,
 //! `questions/content.rs`) and that stays authoritative for what it holds: an index record is
-//! listed only for an id the loaded rows do not have (`questions/open_questions.rs`). gxserver builds
+//! listed only for an id the loaded rows do not have (`questions/open_questions/`). gxserver builds
 //! the records with the functions here, from the same parsers, so the two never read a block
 //! differently.
 //!

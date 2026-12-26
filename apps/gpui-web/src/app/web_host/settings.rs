@@ -349,6 +349,8 @@ impl GhostexGpuiApp {
                 self.close_device_checks(cx);
             }
             SettingsModalCommand::OpenThemeEditor => self.open_web_theme_editor_modal(cx),
+            // The page has no Gx Air.
+            SettingsModalCommand::SwitchToGxMax => {}
             SettingsModalCommand::OpenThemeSettings => {
                 self.open_gpui_settings_modal(
                     GpuiAppModalKind::Settings,

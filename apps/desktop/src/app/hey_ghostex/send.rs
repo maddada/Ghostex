@@ -288,11 +288,18 @@ impl GhostexGpuiApp {
     }
 
     /// Goes on once both the message and the chat are there.
-    fn go_on_with_hey_ghostex(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn go_on_with_hey_ghostex(&mut self, cx: &mut Context<Self>) {
         self.redraw_hey_ghostex(cx);
         let Some(talk) = self.hey_ghostex.talk.as_mut() else {
             return;
         };
+        // No chat is known yet, as when a request is typed fast: the list would ask what the small model
+        // is about to say, so it has until the message is due.
+        let unknown = talk.pick.as_ref().is_some_and(Pick::waits) && talk.likely.is_none();
+        let early = talk.due.is_some_and(|due| Instant::now() < due);
+        if unknown && early && !talk.change {
+            return;
+        }
         let Stage::Finishing { message } = &mut talk.stage else {
             return;
         };
@@ -471,6 +478,8 @@ impl GhostexGpuiApp {
                 self.hey_ghostex.card.keyboard = true;
                 if matches!(talk.stage, Stage::Talking) {
                     self.finish_hey_ghostex_talk(Instant::now(), cx);
+                } else {
+                    self.go_on_with_hey_ghostex(cx);
                 }
             }
             _ => {}

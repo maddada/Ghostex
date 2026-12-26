@@ -5,7 +5,8 @@
 //! These run before the app's own handlers (render/root_actions.rs).
 
 use ghostex_islands_core::{Action, ContentId};
-use gpui::{Context, Div, InteractiveElement as _, KeyDownEvent, Window};
+use gpui::{App, Context, Div, InteractiveElement as _, KeyDownEvent, Keystroke, Window};
+use gpui_component::Root;
 
 use super::page_bar::PageWish;
 use crate::GhostexGpuiApp;
@@ -101,6 +102,44 @@ fn on_page<A: gpui::Action>(root: Div, cx: &mut Context<GhostexGpuiApp>, id: &'s
             cx.stop_propagation();
         }
     }))
+}
+
+/// A key that comes while two fingers hold or move the strip belongs to the island the strip would
+/// stop at if they left now: the one with the keyboard can be out of sight. So does one that comes
+/// right as they leave, before the app has heard where the strip is going. That island gets the
+/// keyboard here, and the key is sent again once it has it. Returns whether that is so. A letter for
+/// an input method (Japanese, Chinese, Korean) never comes by here: macOS hands it over first.
+pub(crate) fn key_goes_where_a_swipe_stops(
+    key: &Keystroke,
+    window: &mut Window,
+    cx: &mut App,
+) -> bool {
+    let only_held = ["shift", "control", "alt", "platform", "function"];
+    if only_held.contains(&key.key.as_str()) {
+        return false;
+    }
+    let root = window.root::<Root>().flatten();
+    let app = root.and_then(|root| root.read(cx).view().clone().downcast().ok());
+    app.is_some_and(|app: gpui::Entity<GhostexGpuiApp>| {
+        app.update(cx, |app, cx| {
+            // A text field, a menu and the like keep their keys.
+            let elsewhere = app.islands_covered()
+                || app.main_window_text_field_owns_focus(window, cx)
+                || app.native_sidebar_stop_focused(window)
+                || app.in_window_popup_has_keyboard(window, cx);
+            let on = app.islands_on() && !elsewhere;
+            let stage = app.islands.stage.clone().filter(|_| on);
+            let stops_at = stage.and_then(|stage| {
+                stage.update(cx, |stage, cx| stage.focus_where_it_stops(window, cx))
+            });
+            let news = stops_at.is_some() && stops_at != app.islands.focused;
+            if news {
+                app.islands_reconcile(cx);
+                app.drain_pending_keyboard_handoff(window, cx);
+            }
+            news
+        })
+    })
 }
 
 impl GhostexGpuiApp {

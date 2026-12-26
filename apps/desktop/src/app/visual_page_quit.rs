@@ -48,6 +48,7 @@ impl GhostexGpuiApp {
             });
         shown
             .into_iter()
+            .chain(self.gx_air_page_view())
             .chain(self.hidden_visual_pages.iter().map(|page| page.view()))
             .collect()
     }

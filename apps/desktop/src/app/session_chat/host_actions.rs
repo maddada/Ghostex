@@ -504,6 +504,19 @@ impl GhostexGpuiApp {
             }
             return;
         }
+        // Gx Air's details panel (native_chat/session_details/air.rs).
+        #[cfg(not(ghostex_web))]
+        if action == "nameAndFace" {
+            if let Some(group_id) = message.get("groupId").and_then(serde_json::Value::as_str) {
+                self.open_name_and_face(group_id, cx);
+            }
+            return;
+        }
+        #[cfg(not(ghostex_web))]
+        if action == "talk" {
+            self.gx_air_talk(session_id, window, cx);
+            return;
+        }
         // The working card's Links pill (native_chat/links_pill.rs) opens the session's links list.
         if action == "sessionLinks" {
             if let (Some(key), Some(anchor)) = (

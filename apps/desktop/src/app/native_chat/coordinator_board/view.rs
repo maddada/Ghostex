@@ -110,8 +110,6 @@ pub(crate) struct CoordinatorBoardView {
     pub(in crate::app::native_chat) done_hovered: Option<String>,
     /// The open run knows that this chat tells it when a page is sent (`hearsPages`).
     pub(in crate::app::native_chat) catch_up_told: bool,
-    /// The notice whose floating card has taken the keyboard (inbox_catch_up/solo.rs).
-    pub(in crate::app::native_chat) notice_with_keys: Option<String>,
     /// Catch up's end card has its close after `closeAfterMs` on the way.
     pub(in crate::app::native_chat) catch_up_closing: Option<gpui::Task<()>>,
     /// The Catch up ask whose Snooze lengths show in the card's bar (inbox_catch_up.rs).
@@ -120,6 +118,8 @@ pub(crate) struct CoordinatorBoardView {
     pub(in crate::app::native_chat) catch_up_page: super::catch_up_page::CatchUpPage,
     /// Its background, and how its cards come, grow and leave (inbox_catch_up/look.rs).
     pub(in crate::app::native_chat) catch_up_look: super::inbox_catch_up::CatchUpLook,
+    /// Who has the keyboard while it is open (inbox_catch_up/keys.rs).
+    pub(in crate::app::native_chat) catch_up_keys: super::inbox_catch_up::CatchUpKeys,
     /// Catch up's Keep open pin is on: a click on the dimmed window around its card leaves it
     /// open (inbox_catch_up.rs `catch_up_controls`). Kept across runs while the chat lives.
     pub(in crate::app::native_chat) catch_up_keep_open: bool,

@@ -625,7 +625,7 @@ fn dock_changes_at(
     if let Some(at) = reset_countdown_changes_at(state, now_ms) {
         note(at);
     }
-    // Next local midnight (for `inbox_statuses::sent_label`: Today -> Yesterday -> Weekday -> Date).
+    // Next local midnight (for `inbox_statuses::sent_label`: Today -> hours -> Weekday -> Date).
     if dock["statuses"].is_object() {
         let offset_ms = i64::from(context.utc_offset_minutes) * 60_000;
         let local_ms = now_ms + offset_ms;
@@ -634,8 +634,10 @@ fn dock_changes_at(
         // Finished notes can be the only ticking rows. They come from needsYou.statuses,
         // outside the asks and pages checked below.
         for row in dock["statuses"]["rows"].as_array().into_iter().flatten() {
-            if row["section"] != "suggestions" {
-                if let Some(at) = row["at"].as_i64() {
+            if let Some(at) = row["at"].as_i64() {
+                // A suggestion says hours only once its day is over (`sent_label`).
+                let today = next_local_day - DAY_MS - offset_ms;
+                if row["section"] != "suggestions" || (now_ms - 2 * DAY_MS..today).contains(&at) {
                     note(next_age(at));
                 }
             }

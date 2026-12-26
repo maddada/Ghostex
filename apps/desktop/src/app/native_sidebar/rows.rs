@@ -37,9 +37,7 @@ impl GhostexGpuiApp {
 
     fn is_dragging_native_group(&self, group: &NativeSidebarGroup) -> bool {
         let group_id = &group.group_id;
-        let own_line = group.lane.as_ref();
-        let own_line = own_line.filter(|lane| lane.plan.among_projects);
-        if let Some(lead) = own_line.and_then(|lane| lane.lead.as_ref()) {
+        if let Some(lead) = group.lane.as_ref().and_then(|lane| lane.lead.as_ref()) {
             let chat = &lead.row.sidebar_session_id;
             return self.native_sidebar.is_dragging("session", chat);
         }

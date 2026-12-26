@@ -296,7 +296,9 @@ impl AccountsTab {
                 format!("No account can be added on {}.", self.helper_place(cx)),
             ));
         }
-        let hub = (!self.sign_ins_denied(cx)).then(|| hub_line(p, cx));
+        // Hubs are a page of Gx Max only.
+        let hub = (!self.sign_ins_denied(cx) && !self.store.read(cx).request().air)
+            .then(|| hub_line(p, cx));
         let data = data.clone();
         let continue_button = settings_sized_button(
             p,

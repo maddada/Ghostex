@@ -92,6 +92,10 @@ impl NativeChatView {
     ) -> AnyElement {
         let has_draft = self.send_has_draft();
         let stop = self.send_is_stop();
+        #[cfg(not(ghostex_web))]
+        if self.in_gx_air && !has_draft && !stop && crate::app::voice_agent::voice_agent_on() {
+            return self.air_talk_button(p, cx);
+        }
         let staged_launch = !self.composer_ready && self.snapshot["status"] == "starting";
         let disabled = if stop {
             self.stop_cooldown_task.is_some()

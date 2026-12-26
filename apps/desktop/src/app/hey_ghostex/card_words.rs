@@ -18,8 +18,8 @@ pub(super) const MOST_LINES: usize = 4;
 const TEXT: f32 = 15.0;
 const SPACE: f32 = 4.5;
 /// The number of something that was drawn.
-const BADGE: f32 = 17.0;
-const BADGE_TEXT: f32 = 11.0;
+pub(super) const BADGE: f32 = 17.0;
+pub(super) const BADGE_TEXT: f32 = 11.0;
 /// A picture without a number: a small frame.
 const FRAME: (f32, f32) = (18.0, 13.0);
 /// The first words wait until "I'm listening" is gone.

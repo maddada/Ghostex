@@ -49,15 +49,9 @@ pub(super) fn section_heading_title(id: &str, is_no_project: bool) -> String {
     if is_no_project && id == "sessions" {
         return "Chats".to_string();
     }
-    // What a lane of Ghostex Flow has beside a project's sections (gx-core
-    // `sidebar_view/lanes.rs`).
-    let of_a_lane = match id {
-        "threads" => Some("Threads"),
-        "pages" => Some("Web pages"),
-        _ => None,
-    };
-    if let Some(title) = of_a_lane {
-        return ghostex_i18n::tr(title).to_string();
+    // What a chat's own line has beside a project's sections (gx-core `sidebar_view/lanes.rs`).
+    if id == "threads" {
+        return ghostex_i18n::tr("Threads").to_string();
     }
     let mut chars = id.chars();
     chars.next().map_or_else(String::new, |first| {

@@ -239,7 +239,7 @@ impl GpuiVisualPageModalWindow {
         if self.send_bar.items.is_empty() {
             return None;
         }
-        let room = f32::from(window.viewport_size().width) - taken - DRAG_ROOM - CONTROL_INSET;
+        let room = f32::from(self.page_area(window).size.width) - taken - DRAG_ROOM - CONTROL_INSET;
         let fold = fold_for(&self.send_bar.items, room, |item, words| {
             item_width(item, words, window)
         });

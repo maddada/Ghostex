@@ -379,11 +379,9 @@ fn question_rows_of(
                 // A page that asks nothing waits to be marked seen (`Asker::seen_only`), unlabelled.
                 let detail = if unpasted {
                     if asker.seen_only {
-                        "Live page \u{b7} added automatically because the card was not pasted in chat".to_string()
+                        "Live page".to_string()
                     } else {
-                        format!(
-                            "Live page \u{b7} {open} {noun} \u{b7} added automatically because the card was not pasted in chat"
-                        )
+                        format!("Live page \u{b7} {open} {noun}")
                     }
                 } else if asker.seen_only {
                     "Page".to_string()

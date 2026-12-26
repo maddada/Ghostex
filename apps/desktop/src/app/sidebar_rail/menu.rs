@@ -265,9 +265,8 @@ impl GhostexGpuiApp {
             });
             // The extension's own icon stands in for the glyph, as an agent's logo does.
             if let Some(image) = &view.image {
-                use base64::Engine as _;
-                let encoded = base64::engine::general_purpose::STANDARD.encode(image.bytes());
-                row["imageDataUrl"] = json!(format!("data:image/svg+xml;base64,{encoded}"));
+                row["imageDataUrl"] =
+                    json!(crate::app::native_sidebar::images::svg_data_url(image));
                 if let Some(row) = row.as_object_mut() {
                     row.remove("icon");
                 }

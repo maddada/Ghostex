@@ -514,7 +514,7 @@ impl SettingsStore {
                 .insert(RailTier::Devices, store.active_tab);
         }
         // The page the app draws for Devices must not change where Settings reopens.
-        if !store.request.drawn_by_app {
+        if !store.request.leaves_no_memory() {
             REMEMBERED_TAB.with(|tab| tab.set(Some(store.active_tab)));
         }
         store
@@ -866,6 +866,10 @@ impl SettingsStore {
     /// Closes the floating Theme Editor and opens Settings > Themes (Q4386).
     pub(crate) fn open_theme_settings(&mut self, cx: &mut Context<Self>) {
         (self.host)(SettingsModalCommand::OpenThemeSettings, cx);
+    }
+
+    pub(crate) fn switch_to_gx_max(&self, cx: &mut App) {
+        (self.host)(SettingsModalCommand::SwitchToGxMax, cx);
     }
 
     // ---- what the app pushes -----------------------------------------------------------------
@@ -1277,6 +1281,10 @@ impl SettingsStore {
     /// A page a whole-feature built-in extension owns (Actions, Open In) leaves the rail and the
     /// search while that extension is off (`built_in_extensions::page_shown_with`).
     pub(crate) fn built_in_extension_allows_page(&self, tab: SettingsTabId) -> bool {
+        // Setting up a cloud box in Gx Air turns its extension on.
+        if self.request.air && tab == SettingsTabId::CloudBoxes {
+            return true;
+        }
         ghostex_settings_catalog::built_in_extensions::page_shown_with(tab.id(), |key| {
             Some(self.bool(key))
         })
@@ -1540,7 +1548,7 @@ impl SettingsStore {
             }
         }
         self.group_last_tab.insert(tab.tier(), tab);
-        if !self.request.drawn_by_app {
+        if !self.request.leaves_no_memory() {
             REMEMBERED_TAB.with(|remembered| remembered.set(Some(tab)));
         }
         self.active_tab = tab;
@@ -1790,7 +1798,7 @@ impl SettingsStore {
         self.pending_patch_task = None;
         let pending = self.pending_patch.take();
         // The page the app draws for Devices saves its edits, never where Settings reopens.
-        let next = if self.request.drawn_by_app {
+        let next = if self.request.leaves_no_memory() {
             self.value("settingsModalNavigation")
         } else {
             self.navigation_state()

@@ -75,6 +75,7 @@ impl HeadlessChat {
             }),
         });
         chat.refusal = None;
+        chat.core.state_mut().questions.press_guard.card_was_read();
         Some(chat)
     }
 

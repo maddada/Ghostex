@@ -3,7 +3,7 @@
 //! chat, under the All / Html / Q&A / Charts filter (a small dropdown on the header's line) and a search field, in
 //! two folding sections (Unanswered, then Earlier for everything else), each row jumping to its card. The sections, their rows and their order are the core's
 //! (`openQuestions.sections`,
-//! packages/gx-chat-core/src/questions/open_questions.rs, where the user's decision lives); this
+//! packages/gx-chat-core/src/questions/open_questions/, where the user's decision lives); this
 //! folds its sections and draws it in the pills' menu window
 //! (`option_menu/pill_menu.rs`), in the Links card's section look (native_sidebar/links_list.rs).
 //!
@@ -1113,7 +1113,7 @@ mod tests {
         assert_eq!(row_age(&row, 1_000_000 + 30_000), "now");
         assert_eq!(row_age(&row, 1_000_000 + 4 * 60_000), "4m");
         assert_eq!(row_age(&row, 1_000_000 + 2 * 3_600_000), "2h");
-        assert_eq!(row_age(&row, 1_000_000 + 30 * 3_600_000), "yesterday");
+        assert_eq!(row_age(&row, 1_000_000 + 30 * 3_600_000), "30h");
         assert_eq!(row_age(&row, 1_000_000 + 3 * 86_400_000), "3d");
         let unstamped = json!({"age": "5m"});
         assert_eq!(row_age(&unstamped, 9_999_999_999), "5m");

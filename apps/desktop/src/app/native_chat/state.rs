@@ -1325,7 +1325,10 @@ impl NativeChatView {
                 .unwrap_or_default(),
             super::keyboard::tab_queues(),
         );
-        let placeholder = self.page_box_placeholder(placeholder);
+        let placeholder = match self.in_gx_air {
+            true => ghostex_i18n::tr("Message").into(),
+            false => self.page_box_placeholder(placeholder),
+        };
         if self.input_placeholder != placeholder {
             self.input_placeholder = placeholder.into_owned();
             self.input.as_ref().unwrap().update(cx, |input, cx| {
@@ -1475,7 +1478,8 @@ impl NativeChatView {
                 self.focus_private_field(field, window, cx);
             }
         }
-        if self.focus_requested {
+        // Catch up covers the chat box, which gets the keyboard once it closes.
+        if self.focus_requested && !self.inbox_catch_up().is_object() {
             self.focus_requested = false;
             if let Some(input) = &self.input {
                 let composer = input.read(cx).focus_handle(cx);
@@ -1720,11 +1724,16 @@ impl NativeChatView {
             self.draft_coordinator_mode = true;
         }
         self.cancel_send_watch(send_request_id);
-        if self.draft.is_empty() && !original_draft.is_empty() {
-            self.draft = original_draft.to_string();
-            self.draft_revision += 1;
-            self.input_needs_sync = true;
-            self.focus_requested = true;
+        // What was typed while it waited stays, behind the message that comes back.
+        self.held_send = None;
+        if !original_draft.is_empty() && self.draft != original_draft {
+            let draft = if self.draft.trim().is_empty() {
+                original_draft.to_string()
+            } else {
+                format!("{original_draft}\n\n{}", self.draft)
+            };
+            // Saved too: the kept draft is what was typed last.
+            self.replace_draft(&draft, false, false, cx);
             cx.emit(NativeChatEvent::DraftState(false));
         }
         cx.notify();

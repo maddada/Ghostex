@@ -424,6 +424,8 @@ impl GhostexGpuiApp {
                 });
                 self.register_native_chat_view(new_shell_id, view, Some(workspace_key), cx);
                 if let Some(pane_id) = self.agents_workspace.pane_id_for_session(new_shell_id) {
+                    // After a late answer the project already has the chat's tab, behind another.
+                    self.agents_workspace.select_tab(pane_id, new_shell_id);
                     self.focus_shell_target(ShellFocusTarget::AgentsPane(pane_id), cx);
                     self.scroll_workspace_pane_active_tab(pane_id);
                 }

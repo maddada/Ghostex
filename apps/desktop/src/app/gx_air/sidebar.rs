@@ -2,9 +2,7 @@
 //! at the bottom. It is drawn in Gx Max's sidebar's place, so docking, dragging it wider, its menus
 //! and the keyboard are the same code.
 
-use ghostex_gx_core::{
-    ADD_PROJECT_ACTION, GX_AIR_MESSAGE_TYPE, MENU_PANEL_HELP, MENU_PANEL_MESSAGE_TYPE,
-};
+use ghostex_gx_core::{GX_AIR_MESSAGE_TYPE, MENU_PANEL_HELP, MENU_PANEL_MESSAGE_TYPE};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Bounds, Context, FocusHandle, InteractiveElement as _, IntoElement as _,
@@ -251,13 +249,6 @@ impl GhostexGpuiApp {
             .on_click(run);
         self.sidebar_focus_stop(button, id, SidebarStopPlace::Fixed, appearance, cx)
             .into_any_element()
-    }
-
-    pub(super) fn gx_air_new_project(&mut self, cx: &mut Context<Self>) {
-        self.dispatch_native_sidebar_ui(
-            json!({ "type": "sidebarAction", "action": ADD_PROJECT_ACTION }),
-            cx,
-        );
     }
 
     fn render_gx_air_inbox_row(

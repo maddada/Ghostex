@@ -1,4 +1,5 @@
-//! The "New pane" row above the Inbox while the window shows Ghostex Flow.
+//! The "New pane" row above the Inbox while the window shows Ghostex Flow, and at its end an arrow
+//! with a menu of the project's views (islands/new_pane_menu.rs).
 //!
 //! CDXC:Islands 2026-12-25 WHY:
 //! The sidebar is Classic's in both windows (mod.rs), but New pane is Flow's only way to Files, Changes, the Board and Automate, also in a project with nothing open. So its row stays where it was until the user has picked where it goes with Start, Open and Commit: "i dont like that we're bringing back the strip at the top", about a row over the panes that held them.
@@ -12,6 +13,10 @@ use crate::app::native_sidebar::focus_order::SidebarStopPlace;
 use crate::app::native_sidebar::top_rows::top_row_in_sidebar;
 
 const NEW_PANE_STOP: &str = "flow-new-pane";
+/// The arrow's focus stop, and what its menu is told apart by.
+const MENU_STOP: &str = "flow-new-pane:menu";
+/// The arrow's name, as the empty pane says it.
+const MENU_LABEL: &str = "Open a view";
 
 impl GhostexGpuiApp {
     pub(in crate::app::native_sidebar) fn render_flow_new_pane_row(
@@ -29,7 +34,7 @@ impl GhostexGpuiApp {
             .button(
                 "native-flow-new-pane",
                 "titlebar/column-insert-right.svg",
-                false,
+                true,
             )
             .role(gpui::Role::Button)
             .aria_label(label)
@@ -41,6 +46,10 @@ impl GhostexGpuiApp {
             .map(|row| {
                 self.sidebar_focus_stop(row, NEW_PANE_STOP, SidebarStopPlace::Fixed, appearance, cx)
             });
-        Some(top_row_in_sidebar(insets, row.line().child(button)).into_any_element())
+        let arrow = self.top_row_menu_arrow(row, MENU_STOP, MENU_LABEL, cx, |app, cx| {
+            app.new_pane_menu(cx)
+        });
+        let line = arrow.on_line(row.line().child(button));
+        Some(top_row_in_sidebar(insets, line).into_any_element())
     }
 }

@@ -313,6 +313,7 @@ fn ping(state: &ChatState, context: &ChatContext, row: &Value) -> Value {
         "why": why::asked(state, row),
         "snooze": row_snooze::choices(row),
         "dismiss": dismiss_of(row),
+        "link": link_of(row),
         // The rows folded into it, which Dismiss all takes away with it.
         "copyIds": row["duplicates"]
             .as_array()
@@ -577,6 +578,16 @@ fn card(
     })
 }
 
+/// A row's link that is no Live page (those open as themselves), for the bar's Open.
+fn link_of(row: &Value) -> Value {
+    let action = &row["statusAction"];
+    let url = text(action, "url");
+    if url.is_empty() || action["page"] == true || row["suggestion"].is_object() {
+        return Value::Null;
+    }
+    json!({ "label": action["label"], "url": url })
+}
+
 fn finished(state: &ChatState, row: &Value) -> Value {
     let id = status_id(row);
     let note = note_status_id(id).is_some();
@@ -591,6 +602,7 @@ fn finished(state: &ChatState, row: &Value) -> Value {
         "unread": true,
         "page": page_of(row),
         "read": row["seen"],
+        "link": link_of(row),
         "body": body_of(row),
         // Links and numbers, which its card shows when the ⋯ menu's For agents is picked.
         "forAgents": cut(text(row, "detailsBody")),

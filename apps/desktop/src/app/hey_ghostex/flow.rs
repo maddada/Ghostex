@@ -600,6 +600,10 @@ impl GhostexGpuiApp {
                     _ => {}
                 }
             }
+            // The time is up, and the small model still hasn't said which chat.
+            Stage::Finishing { message: Some(_) } if talk.due.is_some_and(|due| now >= due) => {
+                return self.go_on_with_hey_ghostex(cx);
+            }
             Stage::Choosing { since, .. }
                 if talk.recording.is_some() && now - *since >= CHOICE_BY_VOICE =>
             {

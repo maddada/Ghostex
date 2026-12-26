@@ -142,7 +142,7 @@ pub(super) fn boost_id(href: &str) -> Option<String> {
 
 /// How many lines `text` takes in a menu row.
 impl NativeChatView {
-    fn boosts(&self) -> Option<&Value> {
+    pub(super) fn boosts(&self) -> Option<&Value> {
         let boosts = &self.snapshot["boosts"];
         boosts.is_object().then_some(boosts)
     }

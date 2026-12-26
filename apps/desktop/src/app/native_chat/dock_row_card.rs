@@ -461,11 +461,11 @@ impl NativeChatView {
             let logo = self.work_thread_logo(chip, &format!("dock-ask:{key}:t{index}"), p, cx);
             self.row_card_closes(look, logo, cx)
         }));
-        if row["suggestion"].is_null() && row["statusAction"].is_object() {
+        // Catch up has the link in its bar's own Open (inbox_catch_up/bar.rs).
+        if row["suggestion"].is_null() && row["statusAction"].is_object() && !look.in_catch_up {
             if let Some(action_btn) = self.status_action_button(
                 &format!("dock-ask:{key}:action"),
                 &row["statusAction"],
-                look.in_catch_up.then_some("catchUpOpenLink"),
                 p,
                 cx,
             ) {

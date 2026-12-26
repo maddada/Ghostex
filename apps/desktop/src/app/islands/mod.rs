@@ -48,6 +48,7 @@ mod inbox;
 mod keys;
 mod lanes;
 mod menu;
+mod new_pane_menu;
 mod open;
 mod overview;
 mod page_bar;
@@ -82,5 +83,6 @@ mod view_pane;
 mod views;
 pub(crate) mod words;
 
+pub(crate) use keys::key_goes_where_a_swipe_stops;
 pub(crate) use page_history::ISLAND_PAGE_PANE;
 pub(crate) use switch::Islands;

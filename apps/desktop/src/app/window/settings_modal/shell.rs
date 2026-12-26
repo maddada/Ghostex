@@ -78,6 +78,7 @@ pub(crate) struct GpuiSettingsModalWindow {
     /// Set once the window's first frame is drawn: GPUI draws that frame inside `open_window`,
     /// while the app that owns the Devices page is still being updated, so the page waits a frame.
     devices_ready: bool,
+    pub(super) air: super::air::AirFrame,
     /// The search words Devices' page last heard (`next_devices_search`).
     devices_query: String,
     _subscriptions: Vec<Subscription>,
@@ -148,12 +149,17 @@ impl GpuiSettingsModalWindow {
                 shell.ensure_tab_view(store.read(cx).active_tab(), window, cx);
                 cx.notify();
             });
-        // Settings opens with the caret in the search field, the query (a deep link's) selected.
-        search_input.update(cx, |input, cx| {
-            input.focus(window, cx);
-            let end = input.value().len();
-            input.set_selected_range(0..end, cx);
-        });
+        let focus_handle = cx.focus_handle();
+        if store.read(cx).request().air {
+            focus_handle.focus(window, cx);
+        } else {
+            // Settings opens with the caret in the search field, the query (a deep link's) selected.
+            search_input.update(cx, |input, cx| {
+                input.focus(window, cx);
+                let end = input.value().len();
+                input.set_selected_range(0..end, cx);
+            });
+        }
         let mut shell = Self {
             store,
             rail: RailState::new(),
@@ -162,13 +168,14 @@ impl GpuiSettingsModalWindow {
             tabs: HashMap::new(),
             search_input,
             search_hint_language: search_hint_language(),
-            focus_handle: cx.focus_handle(),
+            focus_handle,
             open_forms_save: None,
             frame_save: None,
             extension_results: Default::default(),
             collab_install: Default::default(),
             devices_page: config.devices_page,
             devices_ready: false,
+            air: Default::default(),
             devices_query: initial_query.clone(),
             _subscriptions: vec![search_subscription, store_subscription],
         };
@@ -228,7 +235,12 @@ impl GpuiSettingsModalWindow {
         if self.tabs.contains_key(&tab) || self.draws_devices_page(tab, cx) {
             return;
         }
-        let view = settings_tab_view(tab, &self.store, window, cx);
+        let view = if tab == super::air::GENERAL && self.store.read(cx).request().air {
+            let store = self.store.clone();
+            cx.new(|cx| super::air::AirGeneral::new(store, cx)).into()
+        } else {
+            settings_tab_view(tab, &self.store, window, cx)
+        };
         if let Some(subscription) = observe_open_form(&view, cx, Self::schedule_open_forms_save) {
             self._subscriptions.push(subscription);
         }
@@ -306,6 +318,25 @@ impl GpuiSettingsModalWindow {
         tab.is_devices_page()
             && self.devices_page.is_some()
             && self.store.read(cx).request().preview_state.is_none()
+    }
+
+    fn page_element(
+        &self,
+        tab: SettingsTabId,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<AnyElement> {
+        match self.devices_page.clone() {
+            Some(devices) if self.draws_devices_page(tab, cx) => self
+                .devices_ready
+                .then(|| devices(tab, window, cx))
+                .flatten(),
+            _ => self
+                .tabs
+                .get(&tab)
+                .cloned()
+                .map(|view| view.into_any_element()),
+        }
     }
 
     /// The app shows Devices on `page`, or on what the search words match (`route_remote`): open
@@ -437,6 +468,9 @@ impl GpuiSettingsModalWindow {
         }
         // Enter and Space press the focused row or button.
         if matches!(keystroke.key.as_str(), "enter" | "space") {
+            return;
+        }
+        if self.store.read(cx).request().air {
             return;
         }
         // A printable key typed outside every text field goes into the search field.
@@ -583,6 +617,13 @@ impl Render for GpuiSettingsModalWindow {
             (store.palette(), rail_pages(store), store.active_tab())
         };
         self.ensure_tab_view(active_tab, window, cx);
+        let page = self.page_element(active_tab, window, cx);
+        if self.store.read(cx).request().air {
+            return self
+                .render_air(&p, active_tab, page, cx)
+                .track_focus(&self.focus_handle)
+                .on_key_down(cx.listener(Self::on_key_down));
+        }
         let rail = render_rail(self, &p, pages, active_tab, window, cx);
         let search = self.render_search(&p, window, cx);
         // Extensions that are off whose page or rows the search matches (search_hits.rs), laid out
@@ -602,17 +643,6 @@ impl Render for GpuiSettingsModalWindow {
                         .child(hits),
                 )
         });
-        let page = match self.devices_page.clone() {
-            Some(devices) if self.draws_devices_page(active_tab, cx) => self
-                .devices_ready
-                .then(|| devices(active_tab, window, cx))
-                .flatten(),
-            _ => self
-                .tabs
-                .get(&active_tab)
-                .cloned()
-                .map(|view| view.into_any_element()),
-        };
         settings_surface("settings-modal", &p)
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::on_key_down))
@@ -686,6 +716,11 @@ pub(crate) fn settings_layout(rail: AnyElement, content: impl IntoElement) -> gp
 impl ModalCornerClose for GpuiSettingsModalWindow {
     fn close_from_corner(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.close(window, cx);
+    }
+
+    /// The simple settings have their own X beside the title.
+    fn shows_corner_close(&self, cx: &App) -> bool {
+        !self.store.read(cx).request().air
     }
 
     /// A page opened during this visit that holds a form, edit or confirmation not finished yet.

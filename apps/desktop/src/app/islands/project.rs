@@ -114,12 +114,14 @@ impl GhostexGpuiApp {
         {
             let project = session.project_key();
             let counts = self.islands_counts_for(session, lane);
+            // On the way there after a swipe, fingers can still stop the strip somewhere else.
+            let there = !stage.scene.coasting();
             // Notes find a project's chat in whichever strip it is (words.rs).
-            if self.island_agent_icon(shell_id(focused)).is_some() {
+            if there && self.island_agent_icon(shell_id(focused)).is_some() {
                 let agents = &mut self.islands.last_agents;
                 agents.insert(project.clone(), focused);
             }
-            if counts {
+            if counts && there {
                 self.islands.last_chats.insert(lane.id, (focused, project));
             }
         }

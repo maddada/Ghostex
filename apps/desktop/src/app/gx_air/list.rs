@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
-use ghostex_gx_air_core::{AirList, AirSource, build};
+use ghostex_gx_air_core::{ARCHIVE_AFTER_DAYS, AirList, AirSource, build};
 use gpui::{Context, Task};
 use serde_json::{Value, json};
 
@@ -58,6 +58,19 @@ impl AirSidebar {
     }
 }
 
+/// `gxAirArchiveAfter`: a number of days, or `never`.
+fn archive_after_days() -> Option<i64> {
+    let settings = crate::shared_settings::shared_sidebar_settings_snapshot();
+    let saved = settings.object().get("gxAirArchiveAfter");
+    match saved.and_then(Value::as_str) {
+        Some("never") => None,
+        saved => saved
+            .and_then(|days| days.parse().ok())
+            .filter(|days| *days > 0)
+            .or(Some(ARCHIVE_AFTER_DAYS)),
+    }
+}
+
 impl GhostexGpuiApp {
     /// The lists of the computers moved (gx_store/unified_sidebar.rs).
     pub(crate) fn gx_air_list_changed(&mut self, cx: &mut Context<Self>) {
@@ -86,7 +99,7 @@ impl GhostexGpuiApp {
             .iter()
             .find(|project| open.as_deref().is_some_and(|open| project.holds(open)))
             .map(|project| project.group_id.clone());
-        let list = build(&sources, now, reading.as_deref());
+        let list = build(&sources, now, reading.as_deref(), archive_after_days());
         let due = list
             .next_change_ms
             .map(|at| (at - now).max(0) as u64 + 1000);

@@ -1016,6 +1016,9 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     // Ghostex Flow and its two rail buttons (macOS).
     ("islandsEnabled", J::Bool(false)),
     ("gxAirEnabled", J::Bool(false)),
+    ("gxAirShowBig", J::Str("ghost")),
+    ("gxAirOpenPages", J::Str("popup")),
+    ("gxAirArchiveAfter", J::Str("3")),
     // CDXC:PlatformSupport 2026-09-14 DECISION: User: make PowerShell the default Windows environment.
     ("windowsTerminalBackend", J::Str("powershell")),
     ("windowsWslDistribution", J::Str("")),

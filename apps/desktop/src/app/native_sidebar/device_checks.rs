@@ -8,6 +8,8 @@ use gpui_component::{h_flex, v_flex};
 use serde_json::{Value, json};
 
 #[cfg(not(ghostex_web))]
+mod air;
+#[cfg(not(ghostex_web))]
 mod approved_pairs;
 #[cfg(not(ghostex_web))]
 mod computer_use;
@@ -62,6 +64,8 @@ pub(crate) struct Checks {
     removal: Option<removal::Remove>,
     notice: Option<String>,
     pub(crate) open: bool,
+    /// The pages of Gx Air's simple settings show (settings_modal/air/).
+    pub(crate) air: bool,
     generation: u64,
     displayed_generation: u64,
     busy: bool,
@@ -410,6 +414,10 @@ impl GhostexGpuiApp {
         }
         if let Some(panel) = self.remote_panel(window, cx) {
             return panel;
+        }
+        #[cfg(not(ghostex_web))]
+        if self.native_sidebar.checks.air {
+            return self.air_computers(window, cx);
         }
         let checks = &mut self.native_sidebar.checks;
         let show_card = !checks.reports.is_empty() && std::mem::take(&mut checks.show_card);

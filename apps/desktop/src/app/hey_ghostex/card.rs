@@ -9,15 +9,15 @@ use ghostex_islands_core::spring::Spring;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, Bounds, BoxShadow, Div, Entity, FontWeight, Hsla, ImageSource, MouseButton,
-    ObjectFit, PathBuilder, Pixels, Stateful, WeakEntity, Window, canvas, div, hsla, img, point,
-    px, rgb,
+    ObjectFit, PathBuilder, Pixels, Stateful, WeakEntity, Window, canvas, div, hsla, img,
+    linear_color_stop, linear_gradient, point, px, rgb,
 };
 
 use gpui_component::input::{Textarea, TextareaState};
 
 use super::card_motion::{Swap, fades, goes, moves, send};
 use super::card_scene::{Beside, List, Main, Mark, Scene, Small, Title, Tools};
-use super::card_words::{self, LINE, Words};
+use super::card_words::{self, BADGE, BADGE_TEXT, LINE, Words};
 use super::drawing::Tool;
 use super::picture::INK;
 use crate::GhostexGpuiApp;
@@ -122,7 +122,12 @@ impl Colors {
             light: palette.light,
             solid: palette.solid_surface.into(),
             strong: palette.foreground.into(),
-            muted: palette.muted.into(),
+            // More of the glass's light is behind the small text than on a dialog.
+            muted: if window_glass_active() {
+                Hsla::from(palette.foreground).opacity(0.78)
+            } else {
+                palette.muted.into()
+            },
             hairline: palette.hairline.into(),
             raised: palette.raised.into(),
             hover: palette.raised_hover.into(),
@@ -552,7 +557,16 @@ impl Card<'_> {
                 .h_full()
                 .text_size(px(15.0))
                 .line_height(px(LINE))
-                .text_color(self.c.strong);
+                .text_color(self.c.strong)
+                // CDXC:HeyGhostex 2026-12-26 DECISION: User, of the red dots in the spoken words: "i like how in the image the image shows red dot for each one not like in the actual that we merged hope we can do this in the actual code". Typed words showed "[1]".
+                .token(|token, _, _| {
+                    div()
+                        .flex()
+                        .items_center()
+                        .h(token.line_height())
+                        .when(token.is_selected(), |mark| mark.opacity(0.6))
+                        .child(badge(token.token().label(), BADGE, BADGE_TEXT))
+                });
             return div()
                 .absolute()
                 .left(px(TEXT_LEFT))
@@ -613,7 +627,6 @@ impl Card<'_> {
         } else {
             self.c.edge
         };
-        let numbers: Vec<String> = one.marks.iter().map(u32::to_string).collect();
         let remove = one.id.map(|picture| {
             let hover = self.c.solid.opacity(1.0);
             self.pressable_in(hover, ("hey-ghostex-remove", picture), move |app, cx| {
@@ -654,16 +667,21 @@ impl Card<'_> {
                     .border_1()
                     .border_color(edge),
             )
-            .when(!numbers.is_empty(), |preview| {
-                preview.child(
-                    badge(&numbers.join(" "), 17.0, 11.0)
-                        .absolute()
-                        .left(px(4.0))
-                        .top(px(4.0))
-                        .max_w(px(PREVIEW.0 - REMOVE - 12.0))
-                        .overflow_hidden(),
-                )
-            })
+            .child(
+                div()
+                    .absolute()
+                    .left(px(4.0))
+                    .top(px(4.0))
+                    .max_w(px(PREVIEW.0 - REMOVE - 12.0))
+                    .overflow_hidden()
+                    .flex()
+                    .gap(px(2.0))
+                    .children(
+                        one.marks
+                            .iter()
+                            .map(|mark| badge(&mark.to_string(), BADGE, BADGE_TEXT)),
+                    ),
+            )
             .children(remove)
     }
 
@@ -1004,6 +1022,7 @@ impl Card<'_> {
                         .absolute()
                         .inset_0()
                         .opacity(layers)
+                        .child(self.light(px(STRIP_RADIUS)))
                         .child(row)
                         .children(tools.tab.map(|tab| {
                             self.detail(tab)
@@ -1015,15 +1034,7 @@ impl Card<'_> {
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                        }))
-                        .child(
-                            div()
-                                .absolute()
-                                .inset_0()
-                                .rounded(px(STRIP_RADIUS))
-                                .border_1()
-                                .border_color(self.c.edge),
-                        ),
+                        })),
                 ),
         )
     }
@@ -1235,6 +1246,55 @@ impl Card<'_> {
         (back, shown)
     }
 
+    /// The light on the glass: it falls on the upper edge and fades down the card.
+    ///
+    /// CDXC:HeyGhostex 2026-12-26 DECISION: User, of the card in the storyboard's pictures: "pls make the floating thingy look a bit glassy not flat bg colors". It had the dialogs' glass, which nearly covers what is behind it, so it is clearer (`FrozenGlass::clear`) and has this light. Without window transparency it stays solid.
+    fn light(&self, radius: Pixels) -> Div {
+        let edge = div()
+            .absolute()
+            .inset_0()
+            .rounded(radius)
+            .border_1()
+            .border_color(self.c.edge);
+        if !window_glass_active() {
+            return edge;
+        }
+        let white = |most: f32| gpui::white().opacity(most);
+        let (top, rim) = if self.c.light {
+            (0.45, 0.9)
+        } else {
+            (0.09, 0.3)
+        };
+        let falls = |from: f32| {
+            linear_gradient(
+                180.0,
+                linear_color_stop(white(from), 0.0),
+                linear_color_stop(white(0.0), 1.0),
+            )
+        };
+        div()
+            .absolute()
+            .inset_0()
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .bottom(gpui::relative(0.45))
+                    .rounded_t(radius)
+                    .bg(falls(top)),
+            )
+            .child(edge)
+            .child(
+                div()
+                    .absolute()
+                    .top(px(1.0))
+                    .left(radius)
+                    .right(radius)
+                    .h(px(1.0))
+                    .bg(white(rim)),
+            )
+    }
+
     /// The whole card at `frame` in its window, and its strip.
     pub(super) fn draw(
         &self,
@@ -1275,6 +1335,7 @@ impl Card<'_> {
             .absolute()
             .inset_0()
             .opacity(shown)
+            .child(self.light(radius))
             .when(motion.head.value > 0.5, |card| {
                 card.child(
                     part(TOP, motion.head.value)
@@ -1318,15 +1379,7 @@ impl Card<'_> {
                     .bg(self.c.hairline)
                     .opacity(line),
             )
-            .child(self.row(scene))
-            .child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .rounded(radius)
-                    .border_1()
-                    .border_color(self.c.edge),
-            );
+            .child(self.row(scene));
         let pressed = self.owner.clone();
         let card = div()
             .id("hey-ghostex-card")

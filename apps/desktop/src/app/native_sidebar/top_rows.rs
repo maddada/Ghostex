@@ -7,12 +7,18 @@
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    Div, ElementId, FontWeight, InteractiveElement, ParentElement, Stateful,
-    StatefulInteractiveElement, Styled, div, px,
+    AnyElement, Context, Div, ElementId, FontWeight, InteractiveElement, IntoElement,
+    ParentElement, Stateful, StatefulInteractiveElement, Styled, div, px,
 };
+use gpui_component::ElementExt as _;
 use gpui_component::h_flex;
+use gpui_component::tooltip::{ManagedTooltipExt as _, ManagedTooltipPlacement};
 
 use super::appearance::SidebarAppearance;
+use super::focus_order::SidebarStopPlace;
+use super::menus::{
+    MenuOwner, SidebarMenuOpener, label_menu_hotkeys, press_position, record_menu_owner,
+};
 use super::navigation::{
     SIDEBAR_TOP_ROW_BUTTON_HEIGHT, SIDEBAR_TOP_ROW_BUTTON_RADIUS, SIDEBAR_TOP_ROW_BUTTON_WIDTH,
     SidebarSideInsets,
@@ -141,6 +147,19 @@ impl TopRow<'_> {
     }
 }
 
+/// The arrow at a row's end. Its menu hangs under the whole row, which it learns from the line.
+pub(super) struct MenuArrow {
+    button: AnyElement,
+    row: MenuOwner,
+}
+
+impl MenuArrow {
+    pub(super) fn on_line(self, line: Div) -> Div {
+        line.on_prepaint(record_menu_owner(&self.row))
+            .child(self.button)
+    }
+}
+
 /// A row's line between the sidebar's side insets.
 pub(super) fn top_row_in_sidebar(insets: SidebarSideInsets, line: Div) -> Div {
     h_flex()
@@ -166,6 +185,61 @@ impl GhostexGpuiApp {
             appearance,
             filled,
             flow,
+        }
+    }
+
+    /// The arrow at the row's end, with a menu of `rows` as wide as the row. `stop` is its focus
+    /// stop and what its menu is told apart by.
+    pub(super) fn top_row_menu_arrow(
+        &self,
+        row: TopRow,
+        stop: &'static str,
+        label: &'static str,
+        cx: &mut Context<Self>,
+        rows: impl Fn(&mut Self, &mut Context<Self>) -> serde_json::Value + 'static,
+    ) -> MenuArrow {
+        let appearance = row.appearance;
+        let scale = appearance.scale;
+        let menu = self.native_sidebar.menu.as_ref();
+        let open = menu.is_some_and(|menu| menu.opened_by(stop));
+        let label = ghostex_i18n::tr(label);
+        let bounds = MenuOwner::default();
+        let owner = bounds.clone();
+        let arrow = row
+            .end_button(stop, "titlebar/chevron-down.svg", 14.0, open)
+            .role(gpui::Role::Button)
+            .aria_label(label)
+            .when(self.native_sidebar.pointer_inside && !open, |button| {
+                button.managed_discrete_tooltip_with_placement(
+                    ManagedTooltipPlacement::BelowLeft,
+                    appearance.tooltip_delay,
+                    move |window, cx| {
+                        super::tooltips::sidebar_style_tooltip(label.to_string(), window, cx)
+                    },
+                )
+            })
+            .on_click(
+                cx.listener(move |app, event: &gpui::ClickEvent, window, cx| {
+                    cx.stop_propagation();
+                    let Some(row) = owner.get() else {
+                        return;
+                    };
+                    let mut items = rows(app, cx);
+                    let Some(first) = items.get_mut(0) else {
+                        return;
+                    };
+                    first["menuButtonWidth"] = (f32::from(row.size.width) / scale).into();
+                    label_menu_hotkeys(&mut items);
+                    let opener =
+                        SidebarMenuOpener::below(row).toggled_by(stop, press_position(event));
+                    Self::show_native_sidebar_menu_from(&items, opener, scale, window, cx);
+                }),
+            );
+        let place = SidebarStopPlace::Fixed;
+        let arrow = self.sidebar_focus_stop(arrow, stop, place, appearance, cx);
+        MenuArrow {
+            button: arrow.into_any_element(),
+            row: bounds,
         }
     }
 }

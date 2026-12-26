@@ -309,8 +309,6 @@ fn own_plan(
             LanePlan {
                 lead: Some(lead),
                 hidden: own.is.hidden,
-                among_projects: true,
-                ..LanePlan::default()
             },
             open,
         )),

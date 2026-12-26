@@ -371,7 +371,7 @@ impl NativeChatView {
     /// User: "for questions if there's 2 or more questions i want to go between showing ? and showing the number pls (every x seconds)". With two or more unanswered questions the pill shows the ? for 2 s, then the count for 2 s, and so on (`countSwapMs` in packages/gx-chat-core/visual/scroll-bottom.json); with one it stays a ?. The swap is a plain cut, not a crossfade, because a GPUI fade redraws the whole chat for every frame of it. One timer per chat drives it (question_ping.rs), dropped when fewer than two wait, and the pill's fixed width keeps the row still. The phone does the same in ChatPills.tsx.
     ///
     /// CDXC:SessionChat 2026-10-28 DECISION:
-    /// User: "let's not show the ? pill here unless there's an unanswered question (that i didn't set to 'for later')". The pill shows only while a question form or page is unanswered and not put off For later (`openQuestions.count`); answered, withdrawn and For later ones are reached from the Resources pill (questions_list.rs). A click steps only through the waiting ones. The user's words are on gx-chat-core's questions/open_questions.rs. Supersedes the 2026-10-27 pill that stayed while the chat had any question.
+    /// User: "let's not show the ? pill here unless there's an unanswered question (that i didn't set to 'for later')". The pill shows only while a question form or page is unanswered and not put off For later (`openQuestions.count`); answered, withdrawn and For later ones are reached from the Resources pill (questions_list.rs). A click steps only through the waiting ones. The user's words are on gx-chat-core's questions/open_questions/. Supersedes the 2026-10-27 pill that stayed while the chat had any question.
     pub(super) fn previous_question_icon_pill(
         &self,
         p: &ChatAppearance,
@@ -798,9 +798,7 @@ impl NativeChatView {
         match at {
             Some(at) => self.show_chat_menu_at(rows, at, AUTOPILOT_MENU_WIDTH, window, cx),
             None => {
-                let (anchor, side) = self
-                    .pills_strip
-                    .menu_anchor(self.pill_bounds.cell(id).get());
+                let (anchor, side) = self.pill_menu_anchor(self.pill_bounds.cell(id).get());
                 self.menu_side = Some(side);
                 self.show_chat_menu(rows, anchor, AUTOPILOT_MENU_WIDTH, window, cx);
             }
@@ -825,7 +823,7 @@ impl NativeChatView {
         };
         // Upward from the chat box's top edge, lined up with the pill (`PillsStripCells::menu_anchor`
         // has the user's words).
-        let (mut trigger, side) = self.pills_strip.menu_anchor(pill);
+        let (mut trigger, side) = self.pill_menu_anchor(pill);
         // The work items list opens from the dock's header, so it stands above the dock rather
         // than over the button that opened it.
         if id == super::coordinator_board::BOARD_MENU

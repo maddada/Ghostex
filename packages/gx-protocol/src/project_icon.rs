@@ -8,7 +8,8 @@
 
 use serde_json::Value;
 
-/// The icon ids a project may take (the Space editor's, `SPACE_EDITOR_ICONS`).
+/// The icon ids a project may take: the Space editor's (`SPACE_EDITOR_ICONS`), then the ones Gx Air's
+/// Name and face window offers beside them. A client that does not know an id shows the letter.
 pub const PROJECT_ICON_IDS: &[&str] = &[
     "playerPlay",
     "api",
@@ -69,6 +70,15 @@ pub const PROJECT_ICON_IDS: &[&str] = &[
     "upload",
     "wand",
     "world",
+    "buildingStore",
+    "leaf",
+    "map",
+    "receipt",
+    "camera",
+    "shoppingCart",
+    "music",
+    "home",
+    "star",
 ];
 
 /// A letter or an icon chosen for a project, drawn on the default glass tile.
@@ -122,6 +132,12 @@ impl ProjectIconTile {
         };
         serde_json::json!({ "kind": kind, "icon": self.icon, "color": self.color, "letter": self.letter })
     }
+}
+
+/// The colour of a project's ghost in Gx Air, from its stored `identityIcon`; it stays when the icon
+/// changes, and Gx Max's icons never take it.
+pub fn project_ghost_color(identity_icon: &Value) -> Option<String> {
+    project_icon_color(identity_icon.get("ghostColor")?.as_str()?)
 }
 
 /// `id` when it is one of [`PROJECT_ICON_IDS`].

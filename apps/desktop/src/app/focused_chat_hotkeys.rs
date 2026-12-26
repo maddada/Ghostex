@@ -64,7 +64,11 @@ impl GhostexGpuiApp {
                      _,
                      cx| modal.run_question_step(action_id, cx),
                 )
-                .unwrap_or(false)
+                .unwrap_or_else(|| {
+                    self.gx_air_page_shown(cx).is_some_and(|page| {
+                        page.update(cx, |page, cx| page.run_question_step(action_id, cx))
+                    })
+                })
     }
 
     /// The same for the chat of `session_id`, which `window` shows.

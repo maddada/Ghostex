@@ -43,7 +43,7 @@ use web_time::{Duration, Instant};
 
 use super::motion::{Side, SplitFrame, finished_name, row_name};
 use super::page::InboxPage;
-use super::parts::at;
+use super::parts::{LOOK_AT_FINISHED, at};
 use super::rows::text;
 use crate::app::gx_store::InboxWrite;
 use crate::app::native_chat::card_deck::CardDeck as _;
@@ -576,11 +576,9 @@ impl InboxPage {
         }
     }
 
-    /// Approve or Seen: the item's own next step.
+    /// The bar's last seat: Seen, or on to the next with this one left waiting. It never approves or
+    /// answers, so it takes every press, however fast they come.
     fn run_next(&mut self, run: &InboxRun, cx: &mut Context<Self>) {
-        if self.too_soon() {
-            return;
-        }
         if run.answered_elsewhere() {
             self.run_step(cx, InboxRun::advance);
             return;
@@ -588,12 +586,18 @@ impl InboxPage {
         let Some((on, row)) = self.run_item(run) else {
             return;
         };
-        let approve = &row["review"]["approve"]["command"];
-        if approve.is_object() {
-            let approve = approve.clone();
-            self.run_answer(on, InboxMark::Approved, "Approved".into(), approve, cx);
-        } else if row["finished"] == true {
-            self.with_app(cx, move |app, cx| app.inbox_run_read(&on, "Read", cx));
+        if row["busy"] == true {
+            return;
+        }
+        match bar::run_seen(&row) {
+            Some(_) if row["finished"] == true => {
+                self.with_app(cx, move |app, cx| app.inbox_run_read(&on, "Read", cx));
+            }
+            Some(seen) => self.with_app(cx, move |app, cx| {
+                app.inbox_run_answer(&on, InboxMark::NotNeeded, "Seen", seen, cx)
+            }),
+            None if self.run_floats(cx) => {}
+            None => self.run_later(on, cx),
         }
     }
 
@@ -687,7 +691,8 @@ impl InboxPage {
                 false
             }
             InboxRunPhase::End => {
-                if keys.key == "enter" && plain && on_page {
+                let goes_on = number == Some(1) && self.run_goes_on(run, cx).is_some();
+                if goes_on || (keys.key == "enter" && plain && on_page) {
                     self.leave_run_end(run, cx);
                     return true;
                 }
@@ -759,6 +764,11 @@ impl InboxPage {
             self.open_run_reply(&on, window, cx);
             return true;
         }
+        let link = text(&row["link"], "url");
+        if bound("catchUpOpenLink", keys) && !link.is_empty() {
+            cx.open_url(link);
+            return true;
+        }
         if bound("inboxSnooze", keys) && row["snooze"].is_array() {
             self.show_run_snooze(&on, &row, None, window, cx);
             return true;
@@ -792,10 +802,11 @@ impl InboxPage {
             cx.notify();
             return true;
         }
-        let answer = &row["answers"][place];
-        if !answer["command"].is_object() {
+        let answers = bar::run_item_answers(row);
+        let Some(answer) = (answers.get(place)).filter(|answer| answer["command"].is_object())
+        else {
             return false;
-        }
+        };
         let label = text(answer, "label").to_string();
         let command = answer["command"].clone();
         if answer["opensChat"] == true && !self.too_soon() {
@@ -804,15 +815,10 @@ impl InboxPage {
             });
             return true;
         }
-        // A suggestion's Dismiss stands among its answers but sends its agent nothing: it is put
-        // away as the ⋯ menu's Dismiss does, so it keeps Undo and Restore.
-        // SEE-ALSO: the phone's src/screens/inbox/RunFoot.tsx.
-        let (mark, said) =
-            if text(row, "kind") == "suggestion" && command["type"] == "markAllInboxRead" {
-                (InboxMark::NotNeeded, "Dismissed".to_string())
-            } else {
-                (InboxMark::Answered, format!("Sent: {label}"))
-            };
+        let (mark, said) = match answer["approves"] == true {
+            true => (InboxMark::Approved, "Approved".to_string()),
+            false => (InboxMark::Answered, format!("Sent: {label}")),
+        };
         self.run_answer(on, mark, said, command, cx);
         true
     }
@@ -834,6 +840,17 @@ impl InboxPage {
         match run.kind == InboxRunKind::Main && run.rest() == 0 {
             true => self.list(cx).finished(),
             false => 0,
+        }
+    }
+
+    /// What the end offers over its Done: on to what is left, or to what finished.
+    fn run_goes_on(&self, run: &InboxRun, cx: &gpui::App) -> Option<&'static str> {
+        if run.passed_over() {
+            Some("Start from the top")
+        } else if run.rest() > 0 {
+            Some("Go on")
+        } else {
+            (self.finished_after(run, cx) > 0).then_some(LOOK_AT_FINISHED)
         }
     }
 

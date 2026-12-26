@@ -198,6 +198,8 @@ pub(super) fn item_menu(
                 item(label, "x", run("notNeeded", "Dismissed", &row["read"]))
             }
             "seen" => item(label, "check", run("read", "Seen", &row["read"])),
+            // Catch up's bar has it.
+            "dismiss" if on_screen && row["link"].is_null() => None,
             "dismiss" => {
                 let dismiss = &row["dismiss"]["command"];
                 item(label, "x", run("notNeeded", "Dismissed", dismiss))

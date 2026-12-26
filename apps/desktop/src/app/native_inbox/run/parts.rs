@@ -62,6 +62,7 @@ pub(super) struct RunButton {
     pub(super) menu: bool,
     pub(super) look: Look,
     pub(super) tip: SharedString,
+    off: bool,
 }
 
 impl RunButton {
@@ -73,6 +74,7 @@ impl RunButton {
             menu: false,
             look: Look::Plain,
             tip: SharedString::default(),
+            off: false,
         }
     }
 
@@ -101,6 +103,13 @@ impl RunButton {
         self
     }
 
+    /// There is nothing to press: it keeps its place and takes no pointer.
+    pub(super) fn off(mut self) -> Self {
+        self.off = true;
+        self.tip = SharedString::default();
+        self
+    }
+
     pub(super) fn draw(self, id: impl Into<ElementId>, p: &ModalPalette) -> Stateful<Div> {
         let clear = rgba_of(p.foreground, 0.0);
         let wash = ui_hover_wash(p.foreground);
@@ -124,17 +133,20 @@ impl RunButton {
             .id(id)
             .role(gpui::Role::Button)
             .aria_label(self.label.clone())
-            .tab_index(0)
-            .focus_visible(move |button| button.shadow(ui_focus_ring_inset(ring)))
             .flex_shrink_0()
             .h(at(30.0))
             .px(at(11.0))
             .gap(at(7.0))
             .rounded(at(MODAL_RADIUS_CONTROL))
             .bg(hsla(fills.rest))
-            .hover(move |button| button.bg(hsla(fills.hover)))
-            .active(move |button| button.bg(hsla(fills.pressed)))
-            .cursor_pointer()
+            .when(!self.off, |button| {
+                button
+                    .tab_index(0)
+                    .focus_visible(move |button| button.shadow(ui_focus_ring_inset(ring)))
+                    .hover(move |button| button.bg(hsla(fills.hover)))
+                    .active(move |button| button.bg(hsla(fills.pressed)))
+                    .cursor_pointer()
+            })
             .text_size(at(ROW_TEXT))
             .font_weight(FontWeight::MEDIUM)
             .whitespace_nowrap()
@@ -142,7 +154,7 @@ impl RunButton {
             .when_some(self.icon, |button, icon| {
                 button.child(icon_at(icon, 14.0, p.muted))
             })
-            .child(self.label)
+            .child(div().min_w_0().truncate().child(self.label))
             .when(!self.key.is_empty(), |button| {
                 button.child(key_cap(&self.key, p))
             })

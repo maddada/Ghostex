@@ -33,6 +33,7 @@ use std::collections::HashSet;
 use std::time::Duration;
 use web_time::Instant;
 
+mod air;
 mod boxes;
 mod cloud_box_list;
 mod cloud_limit;
@@ -101,6 +102,8 @@ pub(crate) struct CloudBoxesTab {
     busy_boxes: HashSet<String>,
     /// The Cloud Boxes part (`/api/cloudBoxes`).
     cloud: cloud_state::CloudState,
+    /// Gx Air's page shows the services to pick from (air.rs).
+    air_picking: bool,
 }
 
 impl CloudBoxesTab {
@@ -142,6 +145,7 @@ impl CloudBoxesTab {
             confirm_destroy: None,
             busy_boxes: HashSet::new(),
             cloud: cloud_state::CloudState::default(),
+            air_picking: false,
         };
         // The Add Server form the last visit left open (settings_modal/restore.rs).
         if let Some(form) = page.store.update(cx, |store, _| {
@@ -760,6 +764,9 @@ enum CloudSection {
 
 impl Render for CloudBoxesTab {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.store.read(cx).request().air {
+            return self.render_air(window, cx).into_any_element();
+        }
         let (p, search, matching) = {
             let store = self.store.read(cx);
             let matching: Vec<SettingsTabId> = if store.is_searching() {

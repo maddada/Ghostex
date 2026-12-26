@@ -147,27 +147,6 @@ pub fn flow_worktree_parent(store: &PresentationStore, project: &ProjectKey) -> 
     })
 }
 
-/// The groups of Ghostex Classic's sidebar that make up a lane: its projects, their worktrees and
-/// their session groups, on every computer.
-pub fn flow_lane_groups<'a>(
-    store: &PresentationStore,
-    views: impl IntoIterator<Item = (&'a MachineId, &'a SidebarView)>,
-    lane: &FlowLane,
-) -> Vec<String> {
-    let copies = || lane.projects.iter().flat_map(|project| &project.copies);
-    views
-        .into_iter()
-        .filter_map(|(machine, view)| Some((&store.loaded(machine)?.server_id, view)))
-        .flat_map(|(server_id, view)| view.groups.iter().map(move |group| (server_id, group)))
-        .filter(|(server_id, group)| {
-            project_of_group(group).is_some_and(|project| {
-                copies().any(|copy| copy.server_id == **server_id && copy.project_id == project)
-            })
-        })
-        .map(|(_, group)| group.core.group_id.clone())
-        .collect()
-}
-
 /// Today's projects and chats of every computer.
 pub fn flow_input(
     machines: &[FlowMachineInput<'_>],
@@ -249,7 +228,6 @@ pub fn flow_input(
                 ),
                 space: spaces.and_then(|spaces| space_of(spaces, group)),
                 group: group_of(group),
-                out_of_reach: group.core.is_stale,
                 hidden,
             });
             for session in &group.core.sessions {

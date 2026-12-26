@@ -55,6 +55,8 @@ pub(crate) enum NewProjectStart {
     Agent(String),
     Terminal,
     Nothing,
+    /// A project made in Gx Air: its first coordinator, which nothing remembers as a pick.
+    Coordinator,
 }
 
 /// Client storage key of the last Start the form made a project with.
@@ -102,6 +104,7 @@ impl NewProjectStart {
         match value {
             "terminal" => Self::Terminal,
             "none" => Self::Nothing,
+            "coordinator" => Self::Coordinator,
             other => other
                 .strip_prefix("agent:")
                 .map(str::trim)
@@ -113,7 +116,7 @@ impl NewProjectStart {
 
     pub(crate) fn wire(&self) -> Option<String> {
         match self {
-            Self::Default => None,
+            Self::Default | Self::Coordinator => None,
             Self::Agent(agent_id) => Some(format!("agent:{agent_id}")),
             Self::Terminal => Some("terminal".to_string()),
             Self::Nothing => Some("none".to_string()),

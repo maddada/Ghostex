@@ -1367,34 +1367,16 @@ impl NativeChatView {
         &self,
         id: &str,
         action: &Value,
-        hotkey: Option<&'static str>,
         p: &ChatAppearance,
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
         let label = text(action, "label");
-        // Its label already says what it opens; the tooltip adds where, and the key (Catch up's
-        // Open Link) when it has one (gx-chat-core inbox_statuses.rs `status_action`).
-        let tip = if action["page"] == true {
-            "Right-click for more ways to open it"
-        } else {
-            "Opens in Ghostex's Browser. Right-click for your default browser"
-        };
         let command = action.get("command").filter(|c| c.is_object())?.clone();
         if label.is_empty() {
             return None;
         }
         let s = p.scale;
-        // A Live page adds Open in Side Panel before the core's `menu`; a web link has the
-        // core's Open in Default Browser alone.
-        let side_panel = if action["page"] == true {
-            super::page_card::side_panel_row(&text(action, "url"))
-        } else {
-            None
-        };
-        let menu_rows: Vec<Value> = side_panel
-            .into_iter()
-            .chain(action["menu"].as_array().into_iter().flatten().cloned())
-            .collect();
+        let menu_rows = link_menu(action);
         Some(
             div()
                 .id(gpui::SharedString::from(id.to_string()))
@@ -1411,13 +1393,6 @@ impl NativeChatView {
                 .chat_cursor_pointer()
                 .hover(|style| style.bg(p.foreground.opacity(0.06)))
                 .child(label)
-                .when_some(hotkey, |this, hotkey| {
-                    this.tooltip(move |window, cx| {
-                        crate::app::screenshot_mode::tooltip(tip)
-                            .keys(super::composer::hotkey_chord(Some(hotkey)))
-                            .build(window, cx)
-                    })
-                })
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
                     this.invoke(command.clone(), cx);
@@ -1434,6 +1409,20 @@ impl NativeChatView {
                 .into_any_element(),
         )
     }
+}
+
+/// The other ways to open a row's link, on a right-click. A Live page adds Open in Side Panel before
+/// the core's `menu`; a web link has the core's Open in Default Browser alone.
+pub(super) fn link_menu(action: &Value) -> Vec<Value> {
+    let side_panel = if action["page"] == true {
+        super::page_card::side_panel_row(&text(action, "url"))
+    } else {
+        None
+    };
+    side_panel
+        .into_iter()
+        .chain(action["menu"].as_array().into_iter().flatten().cloned())
+        .collect()
 }
 
 /// What the row's link opens (an issue, a pull request, a page: the foot's `statusAction`, which

@@ -20,6 +20,7 @@ mod detail;
 mod download_failure;
 mod filter_bar;
 mod folder_install;
+mod gx_air_card;
 mod on_tab;
 pub(crate) mod page_tabs;
 mod remembered_form;

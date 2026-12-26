@@ -431,6 +431,10 @@ impl GhostexGpuiApp {
             GpuiAppModalKind::Worktree => {
                 self.open_gpui_create_worktree_modal(open_message, cx);
             }
+            // Gx Air's own small search in place of the whole one. Every other kind of it is a
+            // question of its own (a project's history, the files) and stays what it is.
+            #[cfg(not(ghostex_web))]
+            GpuiAppModalKind::QuickAccess if self.gx_air_on() => self.open_gx_air_search(cx),
             GpuiAppModalKind::CommandPalette
             | GpuiAppModalKind::RecentProjects
             | GpuiAppModalKind::PreviousSessions

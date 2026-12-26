@@ -49,12 +49,13 @@ impl NativeChatView {
                 .aria_label(text(&row["notice"], "title"))
                 .shadow_lg()
                 .occlude()
-                .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .track_focus(&self.catch_up_focus(cx))
+                .on_mouse_down(gpui::MouseButton::Left, cx.listener(Self::catch_up_pressed))
                 .overflow_y_scroll()
                 .children(card);
             return Self::notice_over_app(panel.into_any_element(), close, window, p, cx);
         }
-        let (content, foot) = {
+        let (content, beside) = {
             let parts = self.dock_row_card_parts(
                 &row,
                 super::super::dock_row_card::RowCardLook {
@@ -65,7 +66,8 @@ impl NativeChatView {
                 p,
                 cx,
             );
-            let foot = (parts.lead, parts.buttons);
+            let mut beside = parts.lead;
+            beside.extend(parts.buttons);
             let content = div()
                 .w_full()
                 .flex()
@@ -82,7 +84,7 @@ impl NativeChatView {
                     p,
                     cx,
                 ));
-            (content, foot)
+            (content, beside)
         };
         let (icon, color) = super::super::work_cards::dock_row_mark(&row, p);
         let header = div()
@@ -107,14 +109,14 @@ impl NativeChatView {
             ))
             .child(div().flex_shrink_0().child(text(&row, "age")))
             .child(self.notice_close(&close, p, cx));
-        let answers = self.catch_up_answers(ask, gpui::size(width, height), p, cx);
-        // The bar only where it has something: a Reply, a Snooze, or answers with no numbers.
-        let has_bar = !foot.0.is_empty()
-            || !foot.1.is_empty()
+        let answers = self.catch_up_answers(&ask["answers"], gpui::size(width, height), p, cx);
+        // The bar only where it has something: a Reply, a Snooze, a link, or answers with no
+        // numbers.
+        let has_bar = !beside.is_empty()
             || row["reply"].is_object()
             || ask["snooze"].is_array()
-            || ask["dismiss"].is_object();
-        let bar = has_bar.then(|| self.catch_up_bar(value, "ask", false, Some(foot), p, cx));
+            || value["seats"]["fourth"]["command"].is_object();
+        let bar = has_bar.then(|| self.catch_up_bar(value, f32::from(width), beside, p, cx));
         let panel = self
             .catch_up_backed(div().relative().w(width).max_h(height), 14.0 * s, p, 1.0)
             .id("inbox-notice")
@@ -130,7 +132,8 @@ impl NativeChatView {
             .line_height(px(PROSE_LINE_HEIGHT * s))
             .text_color(p.primary)
             .occlude()
-            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .track_focus(&self.catch_up_focus(cx))
+            .on_mouse_down(gpui::MouseButton::Left, cx.listener(Self::catch_up_pressed))
             .child(header)
             .child(
                 div()

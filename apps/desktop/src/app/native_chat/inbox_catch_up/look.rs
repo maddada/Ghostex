@@ -91,6 +91,8 @@ const PAGE_NOTICE: f32 = 48.0;
 const PAGE_SIDE: f32 = 2.0;
 const PAGE_FOOT: f32 = 7.0;
 
+/// How long a card is on screen before it can be answered.
+const SETTLE: Duration = Duration::from_millis(400);
 const ARRIVE: Duration = Duration::from_millis(280);
 const LEAVE: Duration = Duration::from_millis(220);
 const GROW: Duration = Duration::from_millis(520);
@@ -143,9 +145,10 @@ pub(crate) struct CatchUpLook {
     /// The web build's softened picture and the artwork it was made from.
     #[cfg(ghostex_web)]
     softened: Option<(Arc<RenderImage>, Arc<RenderImage>, Arc<Vec<u8>>)>,
-    /// The card on screen, and when it came.
+    /// The card on screen, and when it came. `came_at` is none where nothing moves for it.
     card: String,
     came_at: Option<Instant>,
+    card_since: Option<Instant>,
     /// Where the card was last drawn, and the one that is on its way out.
     card_at: Rc<Cell<Option<Bounds<Pixels>>>>,
     leaving: Option<(Bounds<Pixels>, Instant)>,
@@ -277,6 +280,17 @@ impl CatchUpLook {
     /// The card on screen. A picture that took a moment asks again: it may be another one by then.
     fn card(&self) -> &str {
         &self.card
+    }
+
+    /// Whether this is the card on screen, as `note_catch_up_card` names it.
+    pub(crate) fn shows(&self, card: &str) -> bool {
+        self.card == card
+    }
+
+    /// Whether the card has been on screen long enough to be answered: an answer that comes up right
+    /// under the pointer never takes the second click of a press meant for the card before it.
+    pub(crate) fn settled(&self) -> bool {
+        (self.card_since).is_none_or(|since| since.elapsed() >= SETTLE)
     }
 
     /// How long the card has been on screen.
@@ -682,6 +696,7 @@ pub(crate) trait CardDeck: Sized + 'static {
         look.came_with_room = first && look.aside > px(0.0);
         let still = cx.reduce_motion();
         let now = Instant::now();
+        look.card_since = Some(now);
         let after_page = std::mem::replace(&mut look.page, page);
         look.at_once = page && (picked || first || after_page || still);
         look.leaving = look

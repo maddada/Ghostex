@@ -73,8 +73,8 @@ pub(crate) struct NativeSidebarSnapshot {
 }
 
 impl NativeSidebarGroup {
-    /// Whether the computer `session` runs on is out of reach. The chats of a lane can be on more
-    /// than one (flow_lanes in gx-core), and so can those of a project the user put a chat with.
+    /// Whether the computer `session` runs on is out of reach. The chats of a project the user put
+    /// a chat with can be on more than one (flow_lanes in gx-core).
     pub(crate) fn is_out_of_reach(&self, session: &NativeSidebarSession) -> bool {
         let own = session.details.get("stale").and_then(Value::as_bool);
         own.unwrap_or(self.is_stale)
@@ -84,8 +84,8 @@ impl NativeSidebarGroup {
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct NativeSidebarGroup {
-    /// A lane of Ghostex Flow, or its chats without one, instead of a project: what its header
-    /// draws in place of a project's icon and folder facts.
+    /// A chat's own line instead of a project: what its header draws in place of a project's icon
+    /// and folder facts.
     #[serde(skip)]
     pub(crate) lane: Option<Arc<ghostex_gx_core::LaneView>>,
     #[serde(skip)]

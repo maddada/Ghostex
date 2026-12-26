@@ -384,11 +384,7 @@ impl GhostexGpuiApp {
         let home = snapshot
             .home_headers
             .iter()
-            // In Ghostex Flow it is a group of its own (gx-core flow_lanes/groups.rs).
-            .find(|home| {
-                home.group_id == group.group_id
-                    || group.group_id == ghostex_gx_core::flow_lanes::FLOW_GHOSTEX_AI_GROUP
-            })?;
+            .find(|home| home.group_id == group.group_id)?;
         if home.chief.is_some() || !chief_row_shown(snapshot.bots_mode || snapshot.gbots_mode) {
             return None;
         }
