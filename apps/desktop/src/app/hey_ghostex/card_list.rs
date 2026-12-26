@@ -121,8 +121,13 @@ impl Card<'_> {
         .w_full()
         .px(px(8.0))
         .gap(px(10.0))
-        // The one "send it" sends to.
-        .when(picked, |row| row.bg(self.c.hairline))
+        // The one "send it" sends to. The outline tells it from the row under the mouse.
+        .border_1()
+        .border_color(gpui::transparent_black())
+        .when(picked, |row| {
+            row.bg(self.c.hairline)
+                .border_color(self.c.muted.opacity(0.45))
+        })
         .child(number)
         .child(self.mark(look.map(|look| &look.mark)))
         .child(
@@ -155,6 +160,10 @@ impl Card<'_> {
             row.child(
                 div()
                     .flex_none()
+                    .px(px(10.0))
+                    .py(px(4.0))
+                    .rounded(px(7.0))
+                    .bg(self.c.control)
                     .text_size(px(12.0))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(self.c.strong)
