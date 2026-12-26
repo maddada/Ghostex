@@ -20,6 +20,7 @@ button.gx-face:focus-visible{outline:2px solid var(--gx-who-color);outline-offse
 .gx-from-one b{color:var(--gx-fg);font-weight:500;overflow-wrap:anywhere}
 .gx-from-one .gx-face,.gx-outside-chip .gx-face,.gx-outside-viewing .gx-face{width:18px;height:18px;border-width:1.25px}
 .gx-outside-chip:has(>.gx-face){padding-left:7px}
+.gx-outside-banner>.gx-face{flex:none}
 .gx-from-back{padding:0;border:0;background:none;color:var(--gx-fg);font:inherit;font-size:12.5px;line-height:18px;text-decoration:underline dotted;text-underline-offset:3px;cursor:pointer}
 .gx-from-back:hover{text-decoration-style:solid}
 .gx-from-back:focus-visible{outline:2px solid var(--gx-muted);outline-offset:3px;border-radius:3px}
