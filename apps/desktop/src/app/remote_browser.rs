@@ -567,6 +567,9 @@ impl GhostexGpuiApp {
             self.copy_path_for_disabled_project_workarea(&site.url, "Browser", cx);
             return;
         }
+        if self.islands_open_site(None, &site, cx) {
+            return;
+        }
         let profile = self.browser_profiles.active_profile_id();
         if let Some(tab_id) = self.browser_tabs.open_loaded_popup_tab(
             site.url.clone(),
@@ -611,6 +614,9 @@ impl GhostexGpuiApp {
                 "Reconnect the machine and recheck its sites before opening.",
                 cx,
             );
+            return;
+        }
+        if self.islands_open_site(Some(machine_id.clone()), &site, cx) {
             return;
         }
         let profile = self.browser_profiles.active_profile_id();

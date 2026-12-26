@@ -151,6 +151,7 @@ pub const HELP_GATE_EXCLUDED: &[&str] = &[
     "resources",
     "quick-actions",
     "previous-sessions",
+    "project-icon",
     "restore-previous-session",
     "import-chats",
     "saved-prompts",

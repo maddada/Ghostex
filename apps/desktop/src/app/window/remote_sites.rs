@@ -353,11 +353,14 @@ impl RemoteSitesPanel {
 
     /// "…and close the dropdown", for the rows that open a site.
     fn close(&self, window: &mut Window, cx: &mut gpui::Context<Self>) {
+        // Drawn inside the main window it has no window of its own (titlebar/in_window_popup.rs).
+        // Asked before its place there is cleared: asked after, `window` was taken for its own, and
+        // removing the main window quit Ghostex.
+        let in_main_window = crate::app::titlebar::in_window_popup::drawn_in_main_window(window);
         let _ = self.main_app.update(cx, |app, cx| {
             app.clear_gpui_titlebar_popup_from_window(GpuiTitlebarPopupKind::RemoteSites, cx)
         });
-        // Drawn inside the main window it has no window of its own (titlebar/in_window_popup.rs).
-        if !crate::app::titlebar::in_window_popup::drawn_in_main_window(window) {
+        if !in_main_window {
             window.remove_window();
         }
     }
@@ -579,18 +582,19 @@ impl RemoteSitesPanel {
             )
             .on_click(cx.listener(move |panel, _, window, cx| {
                 if open_site.can_open {
-                    let _ = panel.main_app.update_in(cx, |app, main_window, cx| {
-                        if let Some(machine_id) = &machine_id {
-                            app.open_remote_browser_site(
-                                machine_id.clone(),
-                                open_site.clone(),
-                                main_window,
-                                cx,
-                            );
-                        } else {
-                            app.open_local_dev_server(open_site.clone(), main_window, cx);
-                        }
-                    });
+                    let (machine_id, site) = (machine_id.clone(), open_site.clone());
+                    // Once this click is over: drawn inside the main window, the panel holds it.
+                    super::titlebar_panels::defer_to_main_app(
+                        &panel.main_app,
+                        cx,
+                        move |app, main_window, cx| {
+                            if let Some(machine_id) = machine_id {
+                                app.open_remote_browser_site(machine_id, site, main_window, cx);
+                            } else {
+                                app.open_local_dev_server(site, main_window, cx);
+                            }
+                        },
+                    );
                     panel.close(window, cx);
                 } else {
                     if !panel.expanded.remove(&action_key) {

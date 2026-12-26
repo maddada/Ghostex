@@ -110,7 +110,9 @@ pub(crate) fn quick_access_icon(icon: &QuickAccessIcon, size: f32, color: Rgba) 
                 None => div().size(px(size)).flex_shrink_0().into_any_element(),
             }
         }
-        QuickAccessIcon::None => div().size(px(size)).flex_shrink_0().into_any_element(),
+        QuickAccessIcon::Tile { .. } | QuickAccessIcon::None => {
+            div().size(px(size)).flex_shrink_0().into_any_element()
+        }
     }
 }
 

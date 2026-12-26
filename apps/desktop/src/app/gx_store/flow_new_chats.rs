@@ -57,6 +57,14 @@ impl GhostexGpuiApp {
         row.is_some_and(|row| !row.is_help_home && !row.is_home && !row.is_no_project)
     }
 
+    /// The strip's own projects, each on every computer that has it.
+    pub(crate) fn gx_store_flow_projects_of(&self, strip: &str) -> Vec<ProjectKey> {
+        let list = self.gx_store_flow_list();
+        let lane = list.as_ref().and_then(|list| list.lane(strip));
+        let presentation = self.gx_store.core.presentation();
+        lane.map_or_else(Vec::new, |lane| flow_lane_projects(presentation, lane))
+    }
+
     /// The project a strip works in.
     pub(crate) fn gx_store_flow_lane_project(&self, lane: &FlowLane) -> Option<ProjectKey> {
         let projects = flow_lane_projects(self.gx_store.core.presentation(), lane);

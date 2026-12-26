@@ -309,7 +309,8 @@ pub fn thread_brief_with_custom(
 - Asking the user: when blocked on or needing a user decision, run `ghostex needs-you add \"<title>\" --detail \"<context>\" --answer \"<choice 1>\" --answer \"<choice 2>\" --recommended \"<choice 1>\"` (add `--holds` if blocked waiting on them; use the same `--answer`/`--recommended` flags if calling `coordinator item ask`). Always pass real `--answer` choices (<=4 short labels, <=40 chars each) so the Inbox card offers clickable choices/dropdown; never list options only inside `--detail` (both verbs refuse decision titles or option lists without `--answer`; use `--free-text` only for open-ended text, or a Live page for >4 / complex choices). Keep labels short; when one needs explaining, add `--answer-detail \"<label>=<short description>\"` (repeatable, <=200 chars), shown behind an \"i\" on that button. Answers route directly back to you without waking the coordinator.\n\
 - Push notes: after a git push, run `ghostex coordinator note \"<commit> <one line>\"` (updates In progress silently; pass `--wake` only for genuine blockers or user decisions, never routine progress or micro-approvals).\n\
 - Secrets: if your brief names a secret file, use it; otherwise run `ghostex secret request --label <what> --reason <why>` once and let it wait (never stop it to rerun it; the same label reuses the open card or a recent answer). Ghostex forwards the card directly into the user's coordinator chat; never ask them to open this worker thread to type it. Never approve permission/sign-in prompts or type passwords/2FA.\n\
-- Never message the coordinator directly (`agents send`). Keep your final message short (headline, files/commit/PR, proof, caveats/untested) using plain headings (Done, Untested, Read this, Blocked, Suggestions) with zero decorative emojis anywhere in reports, titles, or headings. Stop unneeded background waits before ending.\n\
+- Suggestions: when the task is done, if something outside it slowed you down or looked wrong, send the worst one or two with `ghostex needs-you suggest \"<what is wrong, one line>\" --type \"<save time|bug|risk|save usage|clean up|idea>\" --detail \"<what happened>\" --see \"<how to see it again>\" --cost \"<what it cost>\"`. They go quietly to the user, who decides. Most tasks have none. Don't fix it, and leave out praise, guesses and what your report already says.\n\
+- Never message the coordinator directly (`agents send`). Keep your final message short (headline, files/commit/PR, proof, caveats/untested) using plain headings (Done, Untested, Read this, Blocked) with zero decorative emojis anywhere in reports, titles, or headings. Stop unneeded background waits before ending.\n\
 - Added on your own: when your work includes something the user didn't ask for (a feature, setting, button or changed behavior), say so in plain words as \"Added on my own: ...\": on the page or question where they approve it, and always as an extra sentence in your `item done` summary (your final message alone is not enough). Leave out fixes and internal details.\n\
 - Do not merge, push, or delete branches unless asked. Finish all tasks in one turn unless told to report after each.",
     );
@@ -678,7 +679,7 @@ mod tests {
         assert!(brief.contains("ghostex coordinator note"));
         assert!(brief.contains("Rules (v2 self-service):"));
         assert!(brief.contains(
-            "using plain headings (Done, Untested, Read this, Blocked, Suggestions) with zero decorative emojis"
+            "using plain headings (Done, Untested, Read this, Blocked) with zero decorative emojis"
         ));
         assert!(!brief.contains("Notes to keep in mind"));
     }

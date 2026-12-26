@@ -66,11 +66,14 @@ pub(super) fn discover_app_icon(root: &Path) -> Option<ProjectIcon> {
                 false => format!("{folder}/{name}"),
             };
             if kind.is_dir() {
+                if has_own_git(&entry.path()) {
+                    continue;
+                }
                 if name.ends_with(".appiconset") {
                     icons.push((name != "AppIcon.appiconset", path));
                 } else if name == "src-tauri" {
                     icons.push((false, path));
-                } else if depth < DEEPEST && !passed_over(&name) && !has_own_git(&entry.path()) {
+                } else if depth < DEEPEST && !passed_over(&name) {
                     deeper.push(path);
                 }
             } else if kind.is_file() && is_app_icns(&name, &project) {
@@ -119,7 +122,7 @@ fn app_icon_at(root: &Path, path: &str) -> Option<ProjectIcon> {
     if path.ends_with(".appiconset") {
         return appiconset_icon(root, path);
     }
-    if path.ends_with(".icns") {
+    if path.to_ascii_lowercase().ends_with(".icns") {
         return load_project_icon_candidate(root, path);
     }
     TAURI
