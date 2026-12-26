@@ -222,7 +222,12 @@ pub fn plain_ask(request: &ApprovalRequest, computer: &str) -> Option<PlainAsk> 
                 words,
             })
         }
-        SensitiveAction::MeshChange => mesh_ask(request.mesh_change.as_ref()?),
+        SensitiveAction::MeshChange => match request.mesh_change.as_ref()? {
+            asked if asked.change == MeshChangeKind::Phone => {
+                phone_ask(asked, request_pin(request)?)
+            }
+            asked => mesh_ask(asked),
+        },
         _ => None,
     }
 }
@@ -234,7 +239,7 @@ fn mesh_ask(asked: &MeshChange) -> Option<PlainAsk> {
     if name.is_empty() || phone.is_empty() {
         return None;
     }
-    let reach = "Agents there and on your other computers can then read, message and start chats on each other.";
+    let reach = "Agents there and on your other computers can then read, message and start chats on each other. Phones that use all your computers can then use that one, too.";
     let (question, then) = match (&asked.change, asked.on) {
         (MeshChangeKind::Access, Some(true)) => (
             format!("Turn on Agent access for {name}?"),
@@ -285,9 +290,36 @@ fn mesh_ask(asked: &MeshChange) -> Option<PlainAsk> {
     })
 }
 
+/// A phone that is paired with one of the computers asks to use all of them.
+fn phone_ask(asked: &MeshChange, pin: String) -> Option<PlainAsk> {
+    let phone = one_line(&asked.phone);
+    (!phone.is_empty() && asked.on.is_none()).then(|| PlainAsk {
+        question: format!("Let {phone} use all your computers?"),
+        body: Some(PHONE_USES_ALL.to_string()),
+        pin: Some(pin),
+        words: Vec::new(),
+        check: Some("Approve only if your phone shows the same PIN.".to_string()),
+    })
+}
+
+const PHONE_USES_ALL: &str = "It can then open your chats and terminals and approve new phones and computers on all of them, and on computers you add later, without pairing with each one.";
+
 enum ManageKind {
     Door,
     Everything,
+}
+
+/// Whether a phone asks to pair here, not a computer.
+pub fn pairs_a_phone(request: &ApprovalRequest) -> bool {
+    request.action == SensitiveAction::PairingApproveDevice
+        && request.summary.trim_start().starts_with("Pair ")
+}
+
+/// What the phone that asks to pair calls itself, as its card shows it.
+pub fn pairing_phone(request: &ApprovalRequest) -> Option<String> {
+    pairs_a_phone(request)
+        .then(|| quoted_name(request.summary.trim()))
+        .flatten()
 }
 
 /// The name in `… calls itself "m7-arch" …`.
@@ -308,7 +340,7 @@ const NAME_MAX_CHARS: usize = 80;
 /// A name the asker chose, as one short line: line breaks and other control characters become
 /// spaces and it stops at [`NAME_MAX_CHARS`], so it can't push the question's own words off the
 /// card or the Touch ID prompt (review of 8abb0a8db; an app's key label has no limit).
-fn one_line(name: &str) -> String {
+pub fn one_line(name: &str) -> String {
     let flat = name
         .chars()
         .map(|c| if c.is_control() { ' ' } else { c })

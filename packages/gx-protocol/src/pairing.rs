@@ -36,6 +36,9 @@ pub const DEVICE_TOKEN_RENEW_DOMAIN: &str = "ghostex-device-token-v1";
 /// First line of [`easy_connect_client_keys_payload`].
 pub const EASY_CONNECT_CLIENT_KEYS_DOMAIN: &str = "ghostex-easy-connect-client-keys-v1";
 
+/// First line of [`phone_card_pin_input`].
+pub const PHONE_CARD_PIN_DOMAIN: &str = "ghostex-phone-card-pin-v1";
+
 /// How many words legacy screens show.
 pub const PAIRING_WORD_COUNT: usize = 3;
 /// How many characters both screens show for a pairing or owner-key PIN.
@@ -54,6 +57,13 @@ pub const PAIRING_PIN_ALPHABET: &[u8; 31] = b"23456789ABCDEFGHJKMNPQRSTUVWXYZ";
 /// ```
 pub fn pairing_pin_input(nonce: &str, device_public_key: &str) -> Vec<u8> {
     format!("{PAIRING_PIN_DOMAIN}\n{nonce}\n{device_public_key}").into_bytes()
+}
+
+/// The bytes whose SHA-256 picks the PIN for a phone that asks to use all of the user's computers:
+/// the domain, a line break and the text of the card it signed. The phone and the app each work it
+/// out from the card.
+pub fn phone_card_pin_input(card: &str) -> Vec<u8> {
+    format!("{PHONE_CARD_PIN_DOMAIN}\n{card}").into_bytes()
 }
 
 /// The 4-character PIN for `digest` (SHA-256 of [`pairing_pin_input`] or
