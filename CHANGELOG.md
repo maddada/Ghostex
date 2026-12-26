@@ -23,6 +23,8 @@
 - **Nothing in Ghostex Flow sends you to Classic any more.** Agents Hub, All Automations, Usage, Storage and Media Gen open in its window, and Claude, Grok, Codex, Hermes, your pinned links and Claude cloud chats open beside your chats.
 - **A chat you move to another project stays open in Ghostex Flow** and goes to that project's strip.
 - **A commit message you typed stays with its project** when Changes turns to another one.
+- **Dev servers opens the right computer in Ghostex Flow.** A site of another computer could open as this computer's own localhost, and so could a new window of such a page or a visit from History. Opening a site from the panel no longer quits Ghostex; that also happened in Ghostex Classic with Draw web pages in the window on.
+- **Closing a chat in the Resources panel works in Ghostex Flow.** Nothing happened before, also in Ghostex Classic with Draw web pages in the window on.
 - **Ghostex Flow's pill names the project.** Above the chat box it shows the computer and the project the chat works in, or its worktree.
 - **Hiding a project or a group closes nothing in Ghostex Flow.** What you have open of it keeps its strip.
 - **Project icons look nicer, and you can pick your own.** A project without a logo shows its first letter on clear glass. Ghostex now also finds the icons of Mac, iPhone, Tauri, Electron and Expo apps. **Edit Project** in a project's menu takes the place of Rename Project: change the name, and pick a letter, one of 59 icons or your own picture. It shows on every computer and the phone.
