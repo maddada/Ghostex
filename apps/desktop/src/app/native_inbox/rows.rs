@@ -127,8 +127,8 @@ fn short(code: &str) -> (String, bool) {
     (out, cut)
 }
 
-/// The width the ages of `rows`, the list's rows on screen, take: the widest one's, so
-/// every row's buttons end on one line and none is under an age.
+/// The width the ages of `rows`, the list's rows on screen, take: the widest one's, so what stands
+/// before them lines up from row to row.
 pub(super) fn ages_width<'a>(rows: impl Iterator<Item = &'a Value>, cx: &gpui::App) -> Pixels {
     let size = f32::from(at(ROW_TEXT));
     rows.map(|row| {
@@ -334,17 +334,20 @@ impl InboxPage {
                                         .child(masked_string(project.name.clone())),
                                 )
                             })
+                            // Before the buttons, so nothing stands between them and the ⋯.
+                            .when_some(row["at"].as_i64(), |line, since| {
+                                line.child(
+                                    h_flex()
+                                        .flex_shrink_0()
+                                        .w(self.ages_width)
+                                        .justify_end()
+                                        .whitespace_nowrap()
+                                        .text_size(at(ROW_TEXT))
+                                        .text_color(hsla(p.muted))
+                                        .child(age(Some(since))),
+                                )
+                            })
                             .children(self.row_buttons(project, row, &key, p, cx))
-                            .child(
-                                h_flex()
-                                    .flex_shrink_0()
-                                    .w(self.ages_width)
-                                    .justify_end()
-                                    .whitespace_nowrap()
-                                    .text_size(at(ROW_TEXT))
-                                    .text_color(hsla(p.muted))
-                                    .child(age(row["at"].as_i64())),
-                            )
                             .child(
                                 // Last on every row, and always seen on one that waits for you
                                 // (CDXC:Inbox 2026-12-26 in gx-chat-core extras/notice_rows.rs).

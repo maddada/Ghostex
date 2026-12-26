@@ -142,6 +142,19 @@ pub(super) fn item_menu(
             "command": write("forAgents"),
         })
     });
+    // What its row has no button for: Always allow.
+    let mut more_answers: Vec<Value> = (row["answers"].as_array().into_iter().flatten())
+        .filter(|answer| !on_screen && !answered && answer["role"] == "more")
+        .filter_map(|answer| {
+            let label = text(answer, "label");
+            let mut entry = item(label, "check", run("answered", label, &answer["command"]))?;
+            entry["tooltip"] = answer["description"].clone();
+            Some(entry)
+        })
+        .collect();
+    if !more_answers.is_empty() {
+        more_answers.push(json!({ "separator": true }));
+    }
     let menu = (row["pageRows"].as_array())
         .or_else(|| row["menu"].as_array())
         .filter(|_| !answered);
@@ -155,7 +168,8 @@ pub(super) fn item_menu(
         let (_, page) = page_menu::row_entries(row);
         let elsewhere = json!({ "label": page_menu::ELSEWHERE, "heading": true });
         return done(
-            (dismiss.into_iter())
+            (more_answers.into_iter())
+                .chain(dismiss)
                 .chain([elsewhere])
                 .chain(item("Show in chat", "message-share", chat))
                 .chain(page_rows(&page))
@@ -223,19 +237,8 @@ pub(super) fn item_menu(
         remove["item"] = row["id"].clone();
         json!({ "label": "Remove", "icon": "trash", "command": remove })
     });
-    // What its row has no button for: Always allow.
-    let more_answers: Vec<Value> = (row["answers"].as_array().into_iter().flatten())
-        .filter(|answer| !on_screen && answer["role"] == "more")
-        .filter_map(|answer| {
-            let label = text(answer, "label");
-            let mut entry = item(label, "check", run("answered", label, &answer["command"]))?;
-            entry["tooltip"] = answer["description"].clone();
-            Some(entry)
-        })
-        .collect();
-    let line = (!more_answers.is_empty()).then(|| json!({ "separator": true }));
     done(
-        (more_answers.into_iter().chain(line))
+        (more_answers.into_iter())
             .chain(rows)
             .chain(own_page)
             .chain(for_agents)
