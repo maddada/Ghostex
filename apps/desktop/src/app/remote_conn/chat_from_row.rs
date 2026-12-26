@@ -42,7 +42,7 @@ impl GhostexGpuiApp {
     }
 
     /// What the attach would say of a listed session whose agent has a chat.
-    fn remote_chat_metadata(&self, key: &GpuiRemoteAttachSessionKey) -> Option<Value> {
+    pub(super) fn remote_chat_metadata(&self, key: &GpuiRemoteAttachSessionKey) -> Option<Value> {
         let session = SessionKey::remote(
             key.remote_machine_id.as_str(),
             key.project_id.as_str(),
@@ -79,12 +79,16 @@ impl GhostexGpuiApp {
             return false;
         }
         let key = self.arm_remote_session_open(reference, message, cx);
+        let beside = self.remote_opens_beside(&key);
         self.set_sidebar_gxserver_remote_attach_focus_state(&key, cx);
         if self.remote_attach_sessions.contains_key(&key) {
             self.show_rearming_gpui_remote_attach_tab(&key, cx);
         } else {
             let pane_id = self.agents_workspace.focused_pane;
             self.show_remote_chat_from_row(&key, pane_id, cx);
+        }
+        if let Some(front) = beside {
+            self.split_remote_beside(&key, front, cx);
         }
         self.pending_keep_view_remote_focus.remove(&key);
         self.remote_chat_is_open(&key)

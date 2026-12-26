@@ -385,6 +385,10 @@ impl CefBrowser {
 
     pub fn blur(&self) {}
 
+    pub fn typed_in_frame(&self) -> bool {
+        false
+    }
+
     pub fn page_keep_awake(&self) -> PageKeepAwake {
         PageKeepAwake::Release
     }

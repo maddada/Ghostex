@@ -752,6 +752,13 @@ const RETIRED_KEY: &str = "sessionChatPagesRetired";
 const RETIRED_LIMIT: usize = 500;
 
 /// The pages this session's agent retired, for the chat's frames (`retiredPageIds`).
+/// The same from a chat's settings.
+pub(crate) fn retired_page_ids(runtime: &Value) -> Vec<String> {
+    crate::domain::repository::kept_session::json_setting(runtime, RETIRED_KEY)
+        .and_then(|ids| serde_json::from_value(ids).ok())
+        .unwrap_or_default()
+}
+
 pub(crate) fn read_retired_page_ids(
     db: &rusqlite::Connection,
     project_id: &str,

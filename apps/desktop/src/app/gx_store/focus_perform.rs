@@ -183,8 +183,14 @@ impl GhostexGpuiApp {
             }
             ProjectWindowRoute::Other(app) => {
                 let row_id = row_id.to_string();
+                #[cfg(not(ghostex_web))]
+                let clicked = self.row_open.take();
                 cx.defer(move |cx| {
                     let _ = app.update(cx, |app, cx| {
+                        #[cfg(not(ghostex_web))]
+                        {
+                            app.row_open = clicked;
+                        }
                         if app.gx_store_focus_session_row(&row_id, options, cx) {
                             app.close_device_checks(cx);
                         }

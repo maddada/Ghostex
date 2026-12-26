@@ -1,6 +1,5 @@
 //! Sessions in popups: windows of their own. Popout (the session's right-click menu, the
-//! work area header's button, the split-pane grip's menu, the Popout hotkey, or
-//! Option-click on the sidebar row) moves a chat or terminal session out of its pane into a plain
+//! work area header's button, the split-pane grip's menu or the Popout hotkey) moves a chat or terminal session out of its pane into a plain
 //! top-level window drawn on the same app state; the pane shows a card with Show Window and Bring
 //! Back, and closing the window puts its sessions back. A popup holds several sessions as tabs
 //! (tabs.rs).
@@ -8,8 +7,9 @@
 //! CDXC:SessionPopup 2026-11-16 DECISION:
 //! User (GitHub #641, then the Ghostex page Q3570-Q3577): a session opens in a window of its own.
 //! Entry points: the session menu's Open in New Window (desktop only, never the phone's menu), the
-//! work area header button, the split-pane grip's menu, the existing Pop Out Pane hotkey and
-//! Option-click on a sidebar row; dragging a tab out comes later. The window opens small and
+//! work area header button, the split-pane grip's menu and the existing Pop Out Pane hotkey;
+//! dragging a tab out comes later. (Option-click on a sidebar row was one until 2026-12-26, when the
+//! user made it open the session beside the one in front, app/row_open.rs.) The window opens small and
 //! grows to a full window with no sidebar with Expand, and back with Shrink. It is not on top by
 //! default; its Pin keeps it above other apps (hidden on Wayland, which has no such state). The
 //! pane keeps a placeholder with Show Window and Bring Back. Closing the window (its close button
@@ -452,19 +452,6 @@ impl GhostexGpuiApp {
             );
         }
         self.open_session_popup(key, cx);
-    }
-
-    /// Option-click on a row in Flow: the session goes to a popup and the view stays in its lane.
-    /// `false` in Classic, where the row opens first.
-    pub(crate) fn open_session_popup_beside_lanes(
-        &mut self,
-        row_id: &str,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        if self.islands_on() {
-            self.open_session_popup_for_row(row_id, cx);
-        }
-        self.islands_on()
     }
 
     /// What opening `key` does beside showing it (it wakes, and counts as seen), once it is in its

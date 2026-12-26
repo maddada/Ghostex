@@ -31,7 +31,28 @@ const PAGE_INPUT_TRACKER_SOURCE: &str = r#"(() => {
     const editable = field.isContentEditable
       || field.tagName === 'TEXTAREA'
       || (field.tagName === 'INPUT' && !skipped.has(String(field.type).toLowerCase()));
-    if (editable) window[key] = new WeakRef(field);
+    if (editable) {
+      window[key] = new WeakRef(field);
+      note(field);
+    }
+  }, true);
+  // Every field edited since the page loaded, for what closes the page
+  // (UNSENT_INPUT_QUESTION in app/open_outside.rs). A choice counts until its form is sent.
+  const edited = Symbol.for('ghostex.editedFields');
+  const isChoice = (field) => field.tagName === 'SELECT' || ['checkbox', 'radio', 'file'].includes(field.type);
+  function note(field) {
+    const fields = window[edited] || (window[edited] = []);
+    if (!fields.some((known) => known.deref() === field)) fields.push(new WeakRef(field));
+  }
+  addEventListener('change', (event) => {
+    const field = event.composedPath ? event.composedPath()[0] : event.target;
+    if (field instanceof Element && isChoice(field) && field.form) note(field);
+  }, true);
+  addEventListener('submit', (event) => {
+    window[edited] = (window[edited] || []).filter((known) => {
+      const field = known.deref();
+      return field && !(isChoice(field) && field.form === event.target);
+    });
   }, true);
 })();"#;
 
@@ -80,6 +101,8 @@ struct PageKeepAwakeProbe {
 }
 
 thread_local! {
+    /// Pages with a key typed into a field of a frame inside them since they loaded.
+    static TYPED_IN_FRAME: RefCell<std::collections::HashSet<c_int>> = RefCell::default();
     static PAGE_KEEP_AWAKE_PROBES: RefCell<HashMap<c_int, PageKeepAwakeProbe>> = RefCell::new(HashMap::new());
 }
 
@@ -149,13 +172,41 @@ pub(crate) fn install_page_input_tracker(browser: &cef::Browser) {
     );
 }
 
+/// A key on its way to `browser`. A frame of another site is out of reach for the page's own
+/// listener, so typing in one is remembered here.
+pub(crate) fn note_typed_in_frame(browser: &cef::Browser, event: &KeyEvent) {
+    let shortcut = cef::sys::cef_event_flags_t::EVENTFLAG_CONTROL_DOWN.0 as u32
+        | cef::sys::cef_event_flags_t::EVENTFLAG_COMMAND_DOWN.0 as u32;
+    // Space, digits, letters and signs; the keys below move about.
+    let types = event.windows_key_code == 0x20 || event.windows_key_code >= 0x30;
+    if event.focus_on_editable_field == 0 || !types || event.modifiers & shortcut != 0 {
+        return;
+    }
+    if browser
+        .focused_frame()
+        .is_some_and(|frame| frame.is_main() == 0)
+    {
+        TYPED_IN_FRAME.with(|typed| typed.borrow_mut().insert(browser.identifier()));
+    }
+}
+
+pub(crate) fn forget_typed_in_frame(browser_id: c_int) {
+    TYPED_IN_FRAME.with(|typed| typed.borrow_mut().remove(&browser_id));
+}
+
 pub(crate) fn forget_page_keep_awake_probe(browser_id: c_int) {
+    forget_typed_in_frame(browser_id);
     PAGE_KEEP_AWAKE_PROBES.with(|probes| {
         probes.borrow_mut().remove(&browser_id);
     });
 }
 
 impl CefBrowser {
+    /// Something was typed in a frame inside the page since it loaded.
+    pub fn typed_in_frame(&self) -> bool {
+        TYPED_IN_FRAME.with(|typed| typed.borrow().contains(&self.identifier()))
+    }
+
     /// The page's latest answer while it is fresh.
     pub fn page_keep_awake(&self) -> PageKeepAwake {
         let browser_id = self.identifier();
