@@ -175,6 +175,7 @@ impl NativeChatView {
             "stashPrompt" => self.stash_prompt_or_open_saved(cx),
             "sessionNote" => self.invoke(json!({"type":"toggleNote"}), cx),
             "filesLinks" => self.invoke(json!({"type":"filesLinks"}), cx),
+            "controlPanel" => self.open_control_panel(cx),
             _ => self.host(action, json!({}), cx),
         }
     }
