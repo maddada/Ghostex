@@ -304,6 +304,10 @@ impl GhostexGpuiApp {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
+        if let Some(view) = key.strip_prefix(ghostex_gx_core::sidebar_rail::SIDE_PANEL_VIEW_PLACE) {
+            self.open_built_in_view_place(view, cx);
+            return;
+        }
         let page = match key {
             "storage" => TakeoverPage::Storage,
             "mediaGen" => TakeoverPage::MediaGen,
@@ -318,6 +322,33 @@ impl GhostexGpuiApp {
             }
         };
         self.show_takeover_page(page, cx);
+    }
+
+    /// Opens the side panel view of the built-in extension `id` for the project on screen.
+    fn open_built_in_view_place(&mut self, id: &str, cx: &mut gpui::Context<Self>) {
+        let scope_key = crate::app::view_scopes::official_view_scope_key(id);
+        let opened = self.in_strip_project(|app| {
+            let mode = app
+                .view_picker_modes()
+                .into_iter()
+                .map(|item| item.mode)
+                .find(|mode| match mode {
+                    // The one built-in view without a scope: it is the same in every project.
+                    crate::TitlebarMode::BotFeed => id == "botAutomations",
+                    mode => app.titlebar_mode_view_scope_key(*mode).as_ref() == Some(&scope_key),
+                });
+            mode.is_some_and(|mode| app.activate_mode(mode, cx))
+        });
+        if opened {
+            cx.notify();
+            return;
+        }
+        self.dispatch_gpui_app_modal_toast(
+            "info",
+            "Open a project first",
+            "This view shows one project. Open a project it is on for, then press Open again.",
+            cx,
+        );
     }
 
     /// A click on item `key`, on the rail or its ⋯ menu.

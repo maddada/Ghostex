@@ -304,13 +304,12 @@ impl StorageTab {
                     state.phase_detail.clone().unwrap_or_default()
                 ),
                 _ if state.installed => format!(
-                    "Installed{}. Open shows what fills each of your computers' disks. {} Uninstall removes the scanner and its cache; the switches below keep working.",
+                    "Installed{}. Open shows what fills each of your computers' disks. Uninstall removes the scanner and its cache; the switches below keep working.",
                     state
                         .version
                         .as_deref()
                         .map(|version| format!(" ({version})"))
-                        .unwrap_or_default(),
-                    place.as_ref().map(|(_, line)| *line).unwrap_or_default()
+                        .unwrap_or_default()
                 ),
                 _ if !state.installable => {
                     "This build of Ghostex has no Storage scanner to install.".to_string()
@@ -318,6 +317,10 @@ impl StorageTab {
                 _ => "Not installed. Install downloads Storage's disk scanner for this computer (a few MB) and adds the Storage button to the left rail: a map of what fills each of your computers' disks.".to_string(),
             }
         };
+        let place_line = place
+            .as_ref()
+            .filter(|_| state.installed)
+            .map(|(_, line)| *line);
         let control = if state.installed {
             let uninstall = settings_button(
                 p,
@@ -339,7 +342,9 @@ impl StorageTab {
                     ButtonVariant::Primary,
                     false,
                     None,
-                    move |page: &mut Self, _window, cx| open_place(page, message.clone(), cx),
+                    move |page: &mut Self, window, cx| {
+                        open_place(page, message.clone(), window, cx)
+                    },
                     cx,
                 )
             });
@@ -366,14 +371,11 @@ impl StorageTab {
                 cx,
             )
         };
-        let mut rows = vec![setting_row(
-            p,
-            "storageInstall",
-            RowSpec::new("Storage").description(description),
-            None,
-            control,
-            cx,
-        )];
+        let mut spec = RowSpec::new("Storage").description(description);
+        if let Some(line) = place_line {
+            spec = spec.hint(line);
+        }
+        let mut rows = vec![setting_row(p, "storageInstall", spec, None, control, cx)];
         let clean_up_now = settings_button(
             p,
             "storage-clean-up-now",

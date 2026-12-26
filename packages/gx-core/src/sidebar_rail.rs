@@ -183,6 +183,12 @@ pub const EXTENSION_PLACES: &[ExtensionPlace] = &[
     place("resources", crate::MENU_PANEL_RESOURCES, ""),
 ];
 
+/// What the key of a built-in side panel view's place starts with; its extension id follows.
+pub const SIDE_PANEL_VIEW_PLACE: &str = "view:";
+
+/// Where every built-in side panel view is, for the line beside its Open button.
+pub const SIDE_PANEL_VIEW_LINE: &str = "Also under + in the side panel.";
+
 /// The place of the extension or Settings page `owner`.
 pub fn extension_place(owner: &str) -> Option<&'static ExtensionPlace> {
     EXTENSION_PLACES.iter().find(|place| place.owner == owner)

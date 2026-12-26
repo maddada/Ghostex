@@ -25,7 +25,7 @@ use super::data::{
     view_order_items, view_scope, view_scope_description,
 };
 use super::gx_air_card::gx_air_choices;
-use super::place::{INSTALLED_PLACE_LINE, extension_place, open_button, place_row};
+use super::place::{INSTALLED_PLACE_LINE, extension_place, open_button, place_row, view_place};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, ClickEvent, Context, FontWeight, InteractiveElement as _, IntoElement,
@@ -461,7 +461,12 @@ impl ExtensionsTab {
         } else {
             extension.description.clone()
         };
-        let place = enabled.then(|| extension_place(&extension.id)).flatten();
+        let place = enabled
+            .then(|| {
+                extension_place(&extension.id)
+                    .or_else(|| (extension.placement == "view").then(|| view_place(&extension.id)))
+            })
+            .flatten();
         let extra = place.as_ref().map(|(_, line)| place_row(p, line));
         let open = place.map(|(message, _)| {
             open_button(p, format!("official-{}-open", extension.id), message, cx)
