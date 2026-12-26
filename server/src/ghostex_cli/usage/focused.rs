@@ -1073,8 +1073,8 @@ did it.
 pub fn needs_you_usage() -> String {
     r#"Usage:
   ghostex needs-you add "<what to do>" [--detail <text>] [--command <command>] [--window <id|app>] [--answer <label>]... [--recommended <label>] [--answer-detail "<label>=<text>"]... [--free-text] [--session <alias|id|title>]
-  ghostex needs-you status "<what happened>" [--detail <markdown>] [--link <url|label=url>] [--details <markdown>] [--availability <text>] [--review "<what to check>"] [--checkpoint] [--session <alias|id|title>]
-  ghostex needs-you answer "<subject>: <short answer>" --detail <markdown> [--link <url|label=url>] [--details <markdown>] [--review "<what to check>"] [--session <alias|id|title>]
+  ghostex needs-you status "<what happened>" [--detail <markdown>] [--link <url|label=url>] [--availability <text>] [--review "<what to check>"] [--checkpoint] [--session <alias|id|title>]
+  ghostex needs-you answer "<subject>: <short answer>" --detail <markdown> [--link <url|label=url>] [--review "<what to check>"] [--session <alias|id|title>]
   ghostex needs-you list [--all] [--session <alias|id|title>]
   ghostex needs-you done Q<n> [--session <alias|id|title>]
   ghostex needs-you drop Q<n>|S<n> [--session <alias|id|title>]
@@ -1096,7 +1096,7 @@ then opens only that window (and offers the chat if it closed); approvals and qu
 Ghostex keep opening the chat.
 --detail says what it is about and why, always, and holds everything the user needs to do it: the
 text to paste or post somewhere else (in a ``` block, which gets a Copy button), the link, the
-code, the steps. The row above the chat shows the title only; the detail is in Details.
+code, the steps. The row above the chat shows the title only; the detail is on the card it opens.
 For a local file in a to-do or status, write [Report](</absolute/path with spaces/report.html>).
 Bare paths such as /absolute/path/report.html also link, as in chat. A to-do
 whose title starts with paste, post, copy, send, reply, run, type, enter, sign in or open is

@@ -147,7 +147,7 @@ impl InboxPage {
         };
         let wash = ui_hover_wash(p.foreground);
         let open_key = key.clone();
-        let menu = item_menu(&session, row, &key, false, false);
+        let menu = item_menu(&session, row, &key, false, false, false);
         let more = menu.clone();
         let menu_name = format!("inbox-row-menu-{key}");
         let refused = text(row, "refused").to_string();

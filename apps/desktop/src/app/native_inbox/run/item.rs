@@ -124,10 +124,10 @@ impl InboxPage {
         } else {
             "An agent waits for this"
         };
-        let menu = single
-            .then(|| run.session(first))
-            .flatten()
-            .map(|session| item_menu(&session, &first.row, &first.key, true, gone));
+        let menu = single.then(|| run.session(first)).flatten().map(|session| {
+            let agents_shown = self.run_shows_for_agents(&first.key, cx);
+            item_menu(&session, &first.row, &first.key, true, gone, agents_shown)
+        });
         let more = self.run_view.more_button.clone();
         let muted = |words: String| {
             div()
@@ -280,6 +280,12 @@ impl InboxPage {
         })
     }
 
+    fn run_shows_for_agents(&self, key: &str, cx: &gpui::App) -> bool {
+        self.app
+            .upgrade()
+            .is_some_and(|app| app.read(cx).inbox_run_for_agents(key))
+    }
+
     /// The item's title and words, which its card scrolls when they are long.
     fn run_words(
         &self,
@@ -301,6 +307,9 @@ impl InboxPage {
         let command = text(row, "command").to_string();
         let from = text(row, "from");
         let why = &row["why"];
+        // Its links and numbers, once picked in its ⋯ menu.
+        let for_agents = Some(text(row, "forAgents"))
+            .filter(|words| !words.is_empty() && self.run_shows_for_agents(&entry.key, cx));
         v_flex()
             .w_full()
             .px(at(22.0))
@@ -358,6 +367,27 @@ impl InboxPage {
             })
             .when(!command.is_empty(), |column| {
                 column.child(run_command(command, p, cx))
+            })
+            .when_some(for_agents, |column, words| {
+                column.child(
+                    v_flex()
+                        .w_full()
+                        .px(at(12.0))
+                        .py(at(9.0))
+                        .gap(at(2.0))
+                        .rounded(at(8.0))
+                        .border_1()
+                        .border_color(hsla(p.hairline))
+                        .child(small("For agents".to_string()))
+                        .child(
+                            MarkdownBox::new(
+                                SharedString::from(format!("inbox-run-agents-{}", entry.key)),
+                                words.to_string(),
+                                p,
+                            )
+                            .text_size(ROW_TEXT * chat_scale()),
+                        ),
+                )
             })
             .when(why.is_object(), |column| {
                 column.child(

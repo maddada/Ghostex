@@ -18,7 +18,7 @@ USAGE
   ghostex coordinator status [--coordinator <ref> | --project-id <id> [--computer <name>]] [--full] [--json]
   ghostex coordinator status threads [--sleeping | --all] | thread <ref> | memory | usage
   ghostex coordinator answer "<subject>: <short answer>" --detail "<markdown>" [--link <url|label=url>]
-                              [--details "<markdown>"] [--availability "<pill>"] [--review "<what to check>"]
+                              [--availability "<pill>"] [--review "<what to check>"]
                               [--coordinator <ref>] [--json]
   ghostex coordinator suggest "<short idea>" [--detail "<why>"] [--coordinator <ref>] [--json]
   ghostex coordinator thread <ref>      Brief state and latest report headline
@@ -599,9 +599,10 @@ WORK ITEMS
   coordinators, done refuses task-instruction titles (pass `--headline "<2 to 6
   plain words>"` to override) and bare internal refs (`Q#`, `W#`, `R#`, thread
   IDs, 7+ char commit hashes) in user text; move internal bookkeeping into
-  `--note "<bookkeeping>"` so it stays collapsed inside Details alongside links
-  and `--landed` turns into a plain availability label with one footer action
-  link. It refuses while an attached thread is still working/waiting or a linked
+  `--note "<bookkeeping>"`, which the user does not read (it is under For agents
+  in the card's three dots, with the links). Say what was not tested in the
+  summary: done refuses when only the note says it. `--landed` turns into a plain
+  availability label with one footer action link. It refuses while an attached thread is still working/waiting or a linked
   PR is open/draft (pass --force to override), and `item edit --status finished`
   directs to `item done`.
   From a v2 coordinator's thread, done finishes silently (without waking the

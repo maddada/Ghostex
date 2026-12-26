@@ -233,7 +233,7 @@ impl NativeChatView {
     }
 
     /// Catch up's keys while its centered card shows, each as Settings > Hotkeys binds it (Catch
-    /// up: Later ←, Seen →, Open Link O, Reply R, Details D, Undo Z; an ask's Snooze is the Inbox's
+    /// up: Later ←, Seen →, Open Link O, Reply R, For agents D, Undo Z; an ask's Snooze is the Inbox's
     /// S), then Enter pops the page out and Escape closes. Answers whether it took the key.
     pub(super) fn inbox_catch_up_key_down(
         &mut self,
@@ -250,7 +250,7 @@ impl NativeChatView {
         let keys = &event.keystroke;
         let card = &value["card"];
         let ask = &value["ask"];
-        // The row whose link, Reply and Details the bar shows.
+        // The row whose link and Reply the bar shows, and whose text for agents the ⋯ menu does.
         let row = match phase.as_str() {
             "status" => Some(&card["row"]),
             "ask" => Some(&ask["row"]),
@@ -327,15 +327,7 @@ impl NativeChatView {
                 if text(&row, "detailsBody").is_empty() {
                     return false;
                 }
-                self.toggle_row_card_details(
-                    super::dock_row_card::RowCardLook {
-                        in_catch_up: true,
-                        answers: false,
-                        reply: false,
-                    },
-                    &text(&row, "key"),
-                );
-                cx.notify();
+                self.toggle_for_agents(&text(&row, "key"), cx);
                 return true;
             }
             _ => Value::Null,
@@ -408,12 +400,27 @@ impl NativeChatView {
             if this.chat_menu_toggled_shut(MORE_TRIGGER, cx) {
                 return;
             }
-            let rows = vec![json!({
+            let mut rows = vec![json!({
                 "label": "Pop out",
                 "icon": "titlebar/external-link.svg",
                 "description": "In its own window (\u{21b5})",
                 "command": { "type": POP_OUT },
             })];
+            // A finished item's links and numbers, which its card leaves out.
+            let row = &this.inbox_catch_up()["card"]["row"];
+            if !text(row, "detailsBody").is_empty() {
+                let key = text(row, "key");
+                rows.push(json!({
+                    "label": "For agents",
+                    "icon": "titlebar/robot.svg",
+                    "description": match bound_key("catchUpDetails").as_str() {
+                        "" => "Links and numbers".to_string(),
+                        bound => format!("Links and numbers ({})", crate::hotkey_label::key_cap_label(bound)),
+                    },
+                    "checked": this.board.catch_up_for_agents.as_deref() == Some(key.as_str()),
+                    "command": { "type": super::work_cards::FOR_AGENTS, "key": key },
+                }));
+            }
             this.menu_side = Some(super::option_menu::MenuSide::Right);
             this.show_chat_menu(rows, more_bounds.get(), 240.0, window, cx);
         }))
@@ -1313,22 +1320,12 @@ fn quiet_button(id: &'static str, label: &str, p: &ChatAppearance) -> gpui::Stat
         .child(label.to_string())
 }
 
-/// The fills of a quiet bar button (Snooze, Dismiss, Details): none until it is pointed at.
+/// The fills of a quiet bar button (Snooze, Dismiss): none until it is pointed at.
 fn quiet_fills(p: &ChatAppearance) -> super::appearance::ChatButtonFills {
     super::appearance::ChatButtonFills {
         rest: gpui::transparent_black(),
         ..p.neutral_button_fills()
     }
-}
-
-/// The bar's Details, which unfolds what a finished item left out (dock_row_card.rs).
-pub(super) fn details_button(
-    id: gpui::SharedString,
-    label: &str,
-    p: &ChatAppearance,
-) -> gpui::Stateful<gpui::Div> {
-    plain_button(id, label, quiet_fills(p), p)
-        .with_tip_key("Show or hide more about it", "catchUpDetails")
 }
 
 /// The bar's next step (Seen): the neutral fill one step stronger, so it stands out.

@@ -620,30 +620,29 @@ pub(crate) fn handle_needs_you_request_with_window(
             {
                 title = format!("Suggestion: {title}");
             }
+            // Everything an agent sends here is for the user and shows on the card at once
+            // (gx-chat-core extras/inbox_statuses.rs `words_of` has the user's decision): `--details`
+            // joins the detail, so an app or phone that still folds it shows it too.
+            let detail = [text(params, "detail"), text(params, "details")]
+                .into_iter()
+                .filter(|words| !words.trim().is_empty())
+                .collect::<Vec<_>>()
+                .join("\n\n");
             let mut note = record.add_status_with_kind(
                 &title,
-                &text(params, "detail"),
+                &detail,
                 &from_thread,
                 &crate::coordinators::now_iso(),
                 &kind,
             )?;
             let availability = text(params, "availability");
-            let details = text(params, "details");
             let link_raw = text(params, "link");
             let action = parse_status_action_link(&link_raw);
-            if !availability.is_empty()
-                || !details.is_empty()
-                || action.is_some()
-                || review.is_some()
-            {
+            if !availability.is_empty() || action.is_some() || review.is_some() {
                 if let Some(stored) = record.statuses.iter_mut().find(|s| s.id == note.id) {
                     if !availability.is_empty() {
                         stored.availability = availability.clone();
                         note.availability = availability;
-                    }
-                    if !details.is_empty() {
-                        stored.details = details.clone();
-                        note.details = details;
                     }
                     if let Some(act) = action {
                         stored.action = Some(act.clone());
@@ -1159,7 +1158,7 @@ fn parse_status_action_link(raw: &str) -> Option<store::StatusAction> {
 }
 
 /// Optional additive fields for auto-posted status cards (Q1088 availability badge, Q1089
-/// collapsed Details Markdown and single footer action link, Q1091-Q1092 pre-seen Recent logging).
+/// text for agents and single footer action link, Q1091-Q1092 pre-seen Recent logging).
 #[derive(Clone, Debug, Default)]
 pub(crate) struct StatusNoteExtras {
     pub(crate) availability: String,

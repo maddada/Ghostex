@@ -48,5 +48,6 @@ pub(super) use dock::dock_limit;
 pub(super) use header::*;
 pub(super) use look::*;
 pub(super) use recent::*;
+pub(super) use row_parts::FOR_AGENTS;
 pub(super) use sizes::*;
 use words::*;

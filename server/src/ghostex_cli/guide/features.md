@@ -6522,9 +6522,10 @@ version of the Projects features in Cursor and Claude Code.
   your words go to the coordinator with the status named, and the card is
   marked seen. Completed work cards show a plain outcome headline, a plain
   availability badge (such as "Ready after next rebuild" or "Live in your app
-  now"), an optional **Details** fold holding PR links, commit hashes, work IDs
-  and internal notes, and one footer action link (such as **Open PR #1532**)
-  when relevant. A Live page link names the page when the agent said what it
+  now") and one footer action link (such as **Open PR #1532**) when relevant.
+  A card shows everything written for you as soon as it opens, and scrolls when
+  it is long. Links, work numbers and notes between agents are not on it: **For
+  agents** in the card's **⋯** menu shows them, and hides them again. A Live page link names the page when the agent said what it
   is: **View original request** (where you asked for the work), **View
   approved design** (the mockup you chose), **Preview changes** (screenshots
   of the finished work) or **View report** (findings or results); otherwise it
@@ -6608,11 +6609,11 @@ version of the Projects features in Cursor and Claude Code.
   left) keeps it in the Inbox, **Snooze** (S) works on every item, finished ones
   and approvals included, **Undo** (Z) takes back the last one, O opens
   the status's link (an issue, a pull request or a page), R replies, D shows or
-  hides its details, and Enter (or **Pop out** in the card's **⋯** menu, top
+  hides its text for agents, and Enter (or **Pop out** in the card's **⋯** menu, top
   right) opens the page in its own window. Hovering a button shows its key.
   The double check beside **Review** approves everything there at once, and the one
   beside **Finished** (**Mark seen** on the phone) marks every finished item seen, both with Undo.
-  Opening Catch up, Later, Seen, Open Link, Reply, Details, Undo and the number keys
+  Opening Catch up, Later, Seen, Open Link, Reply, For agents, Undo and the number keys
   can be changed in Settings > Hotkeys (the Catch up rows), and Snooze with the
   Inbox's Snooze row; Enter and Escape stay fixed.
   With the Inbox focused (Cmd+Shift+I, Ctrl+Shift+I on Windows and Linux), R
@@ -6831,8 +6832,9 @@ version of the Projects features in Cursor and Claude Code.
   (`--landed main|app|release|phone|posted|none`, or stated plainly in the line); on v2
   coordinators it also checks that the headline names an outcome (`--headline`
   overrides a task-style item title) and keeps raw `Q#`/`W#`/`R#` tags and
-  commit hashes out of user text (put bookkeeping in `--note` so it stays behind
-  **Details**). It refuses while an attached thread is still active or a linked
+  commit hashes out of user text (put bookkeeping in `--note`, which shows only
+  under **For agents**), and it is refused when only the note says something was
+  not tested. It refuses while an attached thread is still active or a linked
   PR is open or draft (`--force` overrides), and is safe to repeat; items finished on `main` show as "in your
   app after the next rebuild" until Ghostex is rebuilt, and a follow-up thread
   working on a finished item resurfaces it as In progress in `item list --check`.

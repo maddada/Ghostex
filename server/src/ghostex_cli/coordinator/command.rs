@@ -1170,7 +1170,7 @@ fn answer(parsed: &ParsedArgs) -> CliResult<()> {
     let title = if raw_title.is_empty() {
         flag_text(&parsed.flags, "title").ok_or_else(|| {
             CliError::Other(
-                "Usage: ghostex coordinator answer \"<subject>: <short answer>\" --detail \"<markdown>\" [--link <url|label=url>] [--details \"<more>\"] [--json]\nStart the title with the subject you are replying to (e.g. \"Fewer rail icons: keep fixed icons still\"), cover one topic, and make it stand on its own without chat."
+                "Usage: ghostex coordinator answer \"<subject>: <short answer>\" --detail \"<markdown>\" [--link <url|label=url>] [--json]\nStart the title with the subject you are replying to (e.g. \"Fewer rail icons: keep fixed icons still\"), cover one topic, and make it stand on its own without chat."
                     .into(),
             )
         })?

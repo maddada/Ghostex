@@ -68,11 +68,13 @@ const PAGE_TOP_DARK: u32 = 0x131313;
 #[cfg(ghostex_web)]
 const PAGE_TOP_LIGHT: u32 = 0xf0f0f0;
 
-/// A menu's rows with each command wrapped in `THEN_CLOSE`, a submenu's (Snooze's lengths) too.
+/// A menu's rows with each command wrapped in `THEN_CLOSE`, a submenu's (Snooze's lengths) too. For
+/// agents shows its text on the panel, which stays.
 pub(super) fn wrap_menu_rows(rows: Vec<Value>) -> Vec<Value> {
     rows.into_iter()
         .map(|mut row| {
-            if row["command"].is_object() {
+            if row["command"].is_object() && row["command"]["type"] != super::work_cards::FOR_AGENTS
+            {
                 row["command"] = json!({ "type": THEN_CLOSE, "command": row["command"].take() });
             }
             if let Some(children) = row["children"].as_array().cloned() {
@@ -563,7 +565,7 @@ impl NativeChatView {
             return;
         }
         if self.board.dock_modal.as_deref() != Some(key) {
-            self.board.dock_modal_details_open = false;
+            self.board.dock_modal_for_agents = false;
         }
         self.board.dock_modal = Some(key.to_owned());
         self.board.dock_modal_replied = self
@@ -776,7 +778,7 @@ impl NativeChatView {
         let shown = shown.is_some();
         self.board.recent_search = None;
         self.board.recent_back = false;
-        self.board.dock_modal_details_open = false;
+        self.board.dock_modal_for_agents = false;
         self.board.dock_modal_closed = None;
         let Some(handle) = self.board.dock_modal_window.take() else {
             if shown {
@@ -813,6 +815,17 @@ impl NativeChatView {
             }
         });
         cx.notify();
+    }
+
+    /// The panel's own ⋯ menu: its row's, with For agents ticked while that text shows.
+    pub(super) fn opened_row_menu(&self, row: &Value) -> Vec<Value> {
+        let mut rows = wrap_menu_rows(Self::row_menu(row));
+        for row in &mut rows {
+            if row["command"]["type"] == super::work_cards::FOR_AGENTS {
+                row["checked"] = json!(self.board.dock_modal_for_agents);
+            }
+        }
+        rows
     }
 
     /// A command from the panel's ⋯ menu closes the panel and goes on as the command it wraps; any
@@ -1053,7 +1066,7 @@ impl NativeChatView {
         .on_click(
             cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
                 cx.stop_propagation();
-                let rows = wrap_menu_rows(Self::row_menu(&menu_row));
+                let rows = this.opened_row_menu(&menu_row);
                 this.show_dock_row_menu(rows, event.position(), window, cx);
             }),
         );
@@ -1217,8 +1230,9 @@ impl NativeChatView {
             .into_any_element()
     }
 
-    /// The opened Details of a Done status card (its foot's Details icon opens it).
-    pub(super) fn status_details_box(
+    /// A finished item's links and numbers under a small label, shown by its ⋯ menu's For agents
+    /// (gx-chat-core `extras/inbox_statuses.rs` `words_of` has the user's decision).
+    pub(super) fn for_agents_box(
         &self,
         key: &str,
         details: &str,
@@ -1236,6 +1250,16 @@ impl NativeChatView {
             .bg(p.foreground.opacity(0.04))
             .border_1()
             .border_color(p.foreground.opacity(0.08))
+            .flex()
+            .flex_col()
+            .gap(px(2.0 * s))
+            .child(
+                div()
+                    .text_size(px(12.0 * s))
+                    .line_height(px(17.0 * s))
+                    .text_color(p.muted)
+                    .child("For agents"),
+            )
             .child(self.ask_markdown(
                 &format!("status-details:{key}"),
                 details,
@@ -1247,92 +1271,6 @@ impl NativeChatView {
                 cx,
             ))
             .into_any_element()
-    }
-
-    /// Collapsed Details disclosure holding PR links, commit hashes, work IDs, and internal
-    /// `--note` bookkeeping on a Done status card (Q1089 `action-plus-details`).
-    pub(super) fn status_details_fold(
-        &self,
-        key: &str,
-        details: &str,
-        real_details: Option<&str>,
-        p: &ChatAppearance,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let s = p.scale;
-        let open = self.board.dock_modal_details_open;
-        let chevron = if open {
-            "titlebar/chevron-down.svg"
-        } else {
-            "titlebar/chevron-right.svg"
-        };
-        let mut wrap = div()
-            .w_full()
-            .min_w_0()
-            .flex()
-            .flex_col()
-            .items_start()
-            .gap(px(6.0 * s))
-            .child(
-                div()
-                    .id(gpui::SharedString::from(format!(
-                        "status-details-toggle:{key}"
-                    )))
-                    .role(gpui::Role::Button)
-                    .aria_expanded(open)
-                    .flex()
-                    .items_center()
-                    .gap(px(5.0 * s))
-                    .px(px(4.0 * s))
-                    .py(px(2.0 * s))
-                    .rounded(px(6.0 * s))
-                    .text_size(px(12.5 * s))
-                    .line_height(px(17.0 * s))
-                    .text_color(p.muted)
-                    .chat_cursor_pointer()
-                    .hover(|style| {
-                        style
-                            .bg(p.foreground.opacity(0.05))
-                            .text_color(p.foreground)
-                    })
-                    .child(
-                        svg()
-                            .path(chevron)
-                            .flex_shrink_0()
-                            .size(px(12.0 * s))
-                            .text_color(p.muted),
-                    )
-                    .child("Details")
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        cx.stop_propagation();
-                        this.board.dock_modal_details_open = !this.board.dock_modal_details_open;
-                        cx.notify();
-                    })),
-            );
-        if open {
-            wrap = wrap.child(
-                div()
-                    .w_full()
-                    .min_w_0()
-                    .px(px(10.0 * s))
-                    .py(px(8.0 * s))
-                    .rounded(px(8.0 * s))
-                    .bg(p.foreground.opacity(0.04))
-                    .border_1()
-                    .border_color(p.foreground.opacity(0.08))
-                    .child(self.ask_markdown(
-                        &format!("status-details:{key}"),
-                        details,
-                        real_details,
-                        p.muted,
-                        12.5,
-                        18.0,
-                        p,
-                        cx,
-                    )),
-            );
-        }
-        wrap.into_any_element()
     }
 
     /// Quiet single primary action link at the left of a Done status card's footer (Q1089). A
