@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs a command so that it never slows down the computer's own apps: at low priority and, on a Linux computer that has
-# set up ghostex-agent-work.slice for its systemd user manager, inside the CPU cap all agent work there shares.
+# set up ghostex-agent-work.slice for its systemd user manager, inside the CPU and memory limits all agent work there shares.
 # Same pid, output and exit code as the bare command. On macOS and Windows it only runs the command.
 # Usage: agent-run.sh <command> [args...]
 #
@@ -16,6 +16,8 @@ low=()
 add=$((15 - $(nice)))
 [ "$add" -le 0 ] || low=(nice -n "$add")
 command -v ionice >/dev/null && low+=(ionice -c 3)
+# If the computer runs out of memory, the kernel ends this work before the user's Ghostex, whose score is 0.
+{ [ "$(cat /proc/self/oom_score_adj)" -ge 500 ] || echo 500 >/proc/self/oom_score_adj; } 2>/dev/null
 slice=ghostex-agent-work.slice
 grep -q "/$slice/" /proc/self/cgroup 2>/dev/null && exec "${low[@]}" "$@"
 # systemd-run would otherwise expand $VAR and $$ in the command itself (the option needs systemd 254).
