@@ -8,6 +8,8 @@ import type { App } from './app';
 export interface RemoteClipboardSnapshot {
 	text: string | null;
 	hasImage: boolean;
+	/** The PNG, when an image was just copied there. */
+	image?: Uint8Array;
 }
 
 export interface ClipboardHostBridge {
@@ -63,6 +65,11 @@ export function createClipboard(app: App) {
 			if (suppressBrowserWrite) pending = null;
 			onRemoteChange = bridge.onRemoteChange;
 		},
+		/** Ghostex: the app around the page writes and reads this computer's clipboard itself. */
+		leaveToHost(on: boolean) {
+			suppressBrowserWrite = on;
+			if (on) pending = null;
+		},
 		onRemoteText(text: string) {
 			if (!app.clipboardEnabled) return;
 			if (text === last && !remoteHasImage) return;
@@ -81,7 +88,7 @@ export function createClipboard(app: App) {
 			last = null;
 			remoteText = null;
 			remoteHasImage = true;
-			onRemoteChange?.(snapshot());
+			onRemoteChange?.({ ...snapshot(), image: new Uint8Array(buf, 1) });
 			if (!suppressBrowserWrite) {
 				pending = new Blob([new Uint8Array(buf, 1)], { type: 'image/png' });
 				flush();
@@ -92,6 +99,12 @@ export function createClipboard(app: App) {
 			last = text;
 			remoteText = text.length > 0 ? text : null;
 			remoteHasImage = false;
+		},
+		/** The same for an image. */
+		noteLocalImage() {
+			last = null;
+			remoteText = null;
+			remoteHasImage = true;
 		},
 		/** Clear cached remote state on disconnect so stale clipboard text never lingers. */
 		reset() {

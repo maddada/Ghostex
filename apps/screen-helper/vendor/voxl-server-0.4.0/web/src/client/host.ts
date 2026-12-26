@@ -2,7 +2,7 @@
 // top bar, so the page shows no toolbar over the screen and takes its commands from there
 // instead. The window calls `window.voxlHost(command)`; the page answers through the web view's
 // message channel (WKWebView's `webkit.messageHandlers.voxlHost`, WebView2's `ipc`).
-import { cmd } from '../protocol';
+import { Bin, cmd } from '../protocol';
 import type {
 	HealthMessage,
 	Hello,
@@ -54,6 +54,10 @@ type HostCommand =
 	| { t: 'armedModifiers'; keysyms: number[]; oneShot?: number[] }
 	/** Write plain text to the remote computer's clipboard and acknowledge with `clipboardResult`. */
 	| { t: 'clipboardSet'; id: string; text: string }
+	/** Ghostex: write a PNG (base64) to the remote computer's clipboard; answered like `clipboardSet`. */
+	| { t: 'clipboardPicture'; id: string; png: string }
+	/** Ghostex: the desktop app keeps this computer's clipboard itself, so the page only reports copies. */
+	| { t: 'clipboardHost'; on: boolean }
 	/** Read the remote computer's latest clipboard text/image state via a `clipboard` reply. */
 	| { t: 'clipboardGet'; id: string }
 	/** Configure trackpad pointer speed (0.5..2.0) and zoomed-view cursor follow. */
@@ -149,7 +153,9 @@ type HostMessage =
 	| { t: 'clipRefused' }
 	/** Latest remote computer clipboard text/image state (pushed reactively or answering `clipboardGet`). */
 	| { t: 'clipboard'; text: string | null; hasImage?: boolean; id?: string }
-	/** Acknowledgement for a `clipboardSet` request. */
+	/** Ghostex: an image (PNG, base64) was copied on the remote computer; only after `clipboardHost`. */
+	| { t: 'clipboardCopied'; png: string }
+	/** Acknowledgement for a `clipboardSet` or `clipboardPicture` request. */
 	| {
 			t: 'clipboardResult';
 			id: string;
@@ -206,6 +212,24 @@ declare global {
 	}
 }
 
+function toBase64(bytes: Uint8Array): string {
+	let binary = '';
+	// In parts: one call takes only so many arguments.
+	for (let at = 0; at < bytes.length; at += 0x8000)
+		binary += String.fromCharCode(...bytes.subarray(at, at + 0x8000));
+	return btoa(binary);
+}
+function fromBase64(text: string): Uint8Array<ArrayBuffer> | null {
+	try {
+		const binary = atob(text);
+		const bytes = new Uint8Array(binary.length);
+		for (let at = 0; at < binary.length; at++) bytes[at] = binary.charCodeAt(at);
+		return bytes;
+	} catch {
+		return null;
+	}
+}
+
 /** How far from the top edge the mouse has to go before the bar may leave again. */
 const EDGE_LEAVE = 8;
 
@@ -236,6 +260,7 @@ const HOST_CAPABILITIES = [
 	'mobileHostV2',
 	'keyboardBridgeV1',
 	'clipboardBridgeV1',
+	'clipboardHostV1',
 	'pointerSpeedV1',
 ] as const;
 
@@ -352,6 +377,8 @@ export function createHost(app: App, deps: HostDeps) {
 	let lastZoomSent = 1;
 	/** The server ended this viewer's session (`closed(true)`); a new hello clears it. */
 	let sessionEnded = false;
+	/** The desktop app keeps this computer's clipboard (`clipboardHost`). */
+	let clipboardWithHost = false;
 	/** An older desktop app's "View only" button is on (`viewOnly`). */
 	let ownInputOff = false;
 	document.documentElement.classList.add('host-bar');
@@ -401,8 +428,11 @@ export function createHost(app: App, deps: HostDeps) {
 	// forward updates to the native ClipboardSheet so the user explicitly taps Copy.
 	clipboard.setHostBridge({
 		suppressBrowserWrite: Boolean(window.ReactNativeWebView),
-		onRemoteChange: (snap) =>
-			post!({ t: 'clipboard', text: snap.text, hasImage: snap.hasImage }),
+		onRemoteChange: (snap) => {
+			post!({ t: 'clipboard', text: snap.text, hasImage: snap.hasImage });
+			if (snap.image && clipboardWithHost)
+				post!({ t: 'clipboardCopied', png: toBase64(snap.image) });
+		},
 	});
 
 	keyboard.onSoftChange((open) => post!({ t: 'keyboardState', open }));
@@ -559,6 +589,11 @@ export function createHost(app: App, deps: HostDeps) {
 			case 'armedModifiers':
 				keyboard.setArmedModifiers(c.keysyms, c.oneShot);
 				break;
+			case 'clipboardHost':
+				clipboardWithHost = c.on;
+				clipboard.leaveToHost(c.on || Boolean(window.ReactNativeWebView));
+				break;
+			case 'clipboardPicture':
 			case 'clipboardSet': {
 				const id = typeof c.id === 'string' ? c.id : '';
 				if (!app.desk.w) return replyClip(id, false, 'disconnected');
@@ -568,6 +603,14 @@ export function createHost(app: App, deps: HostDeps) {
 					return replyClip(id, false, 'clipboardOff');
 				}
 				if (app.inputPaused) return replyClip(id, false, 'inputPaused');
+				if (c.t === 'clipboardPicture') {
+					const png = fromBase64(c.png);
+					if (!png) return replyClip(id, false, 'failed');
+					clipboard.noteLocalImage();
+					app.sendBin(Bin.ClipImageUp, png);
+					replyClip(id, true);
+					break;
+				}
 				if (typeof c.text !== 'string') return replyClip(id, false, 'failed');
 				clipboard.noteLocal(c.text);
 				app.send(cmd.clipboard(c.text));

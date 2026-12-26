@@ -115,6 +115,20 @@ pub fn cursor_readable() -> bool {
     NSCursor::currentSystemCursor().is_some()
 }
 
+/// Ghostex: a password manager asked other programs to leave its copy alone (nspasteboard.org).
+fn hidden(pb: &NSPasteboard) -> bool {
+    pb.types().is_some_and(|types| {
+        types.iter().any(|kind| {
+            matches!(
+                kind.to_string().as_str(),
+                "org.nspasteboard.ConcealedType"
+                    | "org.nspasteboard.TransientType"
+                    | "com.agilebits.onepassword"
+            )
+        })
+    })
+}
+
 fn clipboard_loop(hub: Arc<Hub>, state: Arc<Mutex<ClipState>>) {
     let pb = NSPasteboard::generalPasteboard();
     let mut seen = pb.changeCount();
@@ -129,6 +143,9 @@ fn clipboard_loop(hub: Arc<Hub>, state: Arc<Mutex<ClipState>>) {
             continue;
         }
         objc2::rc::autoreleasepool(|_| unsafe {
+            if hidden(&pb) {
+                return;
+            }
             if let Some(s) = pb.stringForType(NSPasteboardTypeString) {
                 let text = s.to_string();
                 if text.is_empty() {

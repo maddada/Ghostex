@@ -280,6 +280,16 @@ pub fn spawn(
 fn clipboard_loop(hub: Arc<Hub>, state: Arc<Mutex<ClipState>>) {
     let mut seen = unsafe { GetClipboardSequenceNumber() };
     let png = png_format();
+    // Ghostex: a password manager marks its copy with one of these: "no other program", or 0 for
+    // "not to my other devices".
+    let (hidden, cloud) = unsafe {
+        (
+            RegisterClipboardFormatW(windows::core::w!(
+                "ExcludeClipboardContentFromMonitorProcessing"
+            )),
+            RegisterClipboardFormatW(windows::core::w!("CanUploadToCloudClipboard")),
+        )
+    };
     loop {
         std::thread::sleep(Duration::from_millis(250));
         let n = unsafe { GetClipboardSequenceNumber() };
@@ -294,6 +304,12 @@ fn clipboard_loop(hub: Arc<Hub>, state: Arc<Mutex<ClipState>>) {
             continue;
         };
         let has = |f: u32| unsafe { IsClipboardFormatAvailable(f) }.is_ok();
+        if has(hidden)
+            || (has(cloud)
+                && unsafe { get(cloud) }.is_some_and(|v| v.len() >= 4 && v[..4] == [0; 4]))
+        {
+            continue;
+        }
         if has(CF_UNICODETEXT.0 as u32) {
             let Some(raw) = (unsafe { get(CF_UNICODETEXT.0 as u32) }) else {
                 continue;

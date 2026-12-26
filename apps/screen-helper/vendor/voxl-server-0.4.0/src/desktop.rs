@@ -45,6 +45,7 @@ impl ClipboardHandle {
     }
 }
 
+#[derive(Clone, Copy)]
 pub struct ClipboardMode {
     pub to_server: bool,
     pub to_client: bool,
@@ -59,6 +60,8 @@ struct Atoms {
     incr: u32,
     prop: u32,
     png: u32,
+    /// Ghostex: on a password manager's copy, which other programs are to leave alone.
+    hidden: u32,
 }
 
 fn atom(c: &RustConnection, name: &str) -> Result<u32, String> {
@@ -104,6 +107,7 @@ pub fn spawn(
         incr: atom(&conn, "INCR")?,
         prop: atom(&conn, "VOXL_CLIP")?,
         png: atom(&conn, "image/png")?,
+        hidden: atom(&conn, "x-kde-passwordManagerHint")?,
     };
     conn.xfixes_select_cursor_input(root, xfixes::CursorNotifyMask::DISPLAY_CURSOR)
         .map_err(|e| e.to_string())?;
@@ -190,7 +194,9 @@ pub fn spawn(
                                 let offered: Vec<u32> =
                                     r.value32().map(|v| v.collect()).unwrap_or_default();
                                 // Text wins when both are offered (rich text copies carry both).
-                                let want = if offered.contains(&atoms.utf8) {
+                                let want = if offered.contains(&atoms.hidden) {
+                                    None
+                                } else if offered.contains(&atoms.utf8) {
                                     Some(atoms.utf8)
                                 } else if offered.contains(&atoms.png) {
                                     Some(atoms.png)

@@ -58,6 +58,8 @@ pub(super) struct ScreenInfo {
     pub(super) os: String,
     /// That computer can only be watched: a Mac without the permission for control.
     pub(super) read_only: bool,
+    /// The clipboard may be shared with it.
+    pub(super) clipboard: bool,
     pub(super) displays: Vec<(u64, String)>,
     pub(super) display: u64,
     pub(super) download: bool,
@@ -74,6 +76,7 @@ impl ScreenInfo {
     pub(super) fn with_shared(mut self, hello: &Value) -> Self {
         self.os = hello["os"].as_str().unwrap_or_default().to_string();
         self.read_only = hello["readOnly"].as_bool() == Some(true);
+        self.clipboard = hello["clipboard"].as_bool() != Some(false);
         self.display = hello["displays"]["selected"].as_u64().unwrap_or(0);
         self.displays = hello["displays"]["available"]
             .as_array()
@@ -471,7 +474,7 @@ impl ScreenBar {
         }
     }
 
-    fn show_notice(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
+    pub(super) fn show_notice(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
         self.notice = Some(text.into());
         self._notice = Some(cx.spawn(async move |bar, cx| {
             cx.background_executor().timer(NOTICE_FOR).await;

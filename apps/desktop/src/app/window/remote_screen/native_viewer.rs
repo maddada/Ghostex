@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 
 use futures::{FutureExt as _, StreamExt as _, channel::mpsc as wake};
 use gpui::{
-    Bounds, ClipboardItem, Context, EventEmitter, FocusHandle, Focusable, InteractiveElement as _,
+    Bounds, Context, EventEmitter, FocusHandle, Focusable, InteractiveElement as _,
     IntoElement, KeyDownEvent, KeyUpEvent, Keystroke, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, ParentElement as _, Pixels, Point, Render, ScrollDelta, ScrollWheelEvent,
     StatefulInteractiveElement as _, Styled as _, Window, canvas, div, px, rgb,
@@ -23,7 +23,9 @@ use gpui::{
 use serde_json::Value;
 use tungstenite::Message;
 
+use super::clipboard_sync::ClipboardSync;
 use super::decoder::{Decoder, Unpacked};
+use super::local_clipboard::Copied;
 use super::native_sound::{SoundPlayer, SoundSwitch};
 use super::picture::{Decoded, Picture};
 use super::scroll_direction;
@@ -38,6 +40,8 @@ pub(super) enum ViewerEvent {
     /// The screen connected, closed, or changed what it offers.
     Info(ScreenInfo),
     SoundFailed,
+    /// A copy made here is too large for the shared clipboard.
+    CopyTooLarge,
 }
 
 /// The connection's status and what arrived, shared between the WebSocket/decoder thread and GPUI.
@@ -48,7 +52,7 @@ struct ViewerShared {
     /// The last hello, without its sound.
     info: ScreenInfo,
     status: ViewerStatus,
-    incoming_clipboard: VecDeque<String>,
+    incoming_clipboard: VecDeque<Copied>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -61,13 +65,17 @@ enum ViewerStatus {
 pub(crate) struct NativeRemoteScreenViewer {
     focus_handle: FocusHandle,
     shared: Arc<Mutex<ViewerShared>>,
-    cmd_tx: mpsc::Sender<String>,
+    cmd_tx: mpsc::Sender<Message>,
     stop: Arc<AtomicBool>,
     decoded: Arc<Decoded>,
     picture: Rc<RefCell<Picture>>,
     remote_size: (u32, u32),
     last_viewport: Bounds<Pixels>,
     sound: Arc<SoundSwitch>,
+    /// The shared clipboard, while the screen is connected and may be controlled. Not for this
+    /// computer's own screen, which has the same clipboard.
+    clipboard: Option<ClipboardSync>,
+    own_screen: bool,
     /// What the bar was last told.
     info: ScreenInfo,
     /// What the window last showed.
@@ -105,7 +113,7 @@ impl NativeRemoteScreenViewer {
             status: ViewerStatus::Connecting,
             incoming_clipboard: VecDeque::new(),
         }));
-        let (cmd_tx, cmd_rx) = mpsc::channel::<String>();
+        let (cmd_tx, cmd_rx) = mpsc::channel::<Message>();
         let stop = Arc::new(AtomicBool::new(false));
 
         let sound = Arc::new(SoundSwitch::remembered());
@@ -153,9 +161,7 @@ impl NativeRemoteScreenViewer {
                     .update_in(cx, |view, window, cx| {
                         let mut sh = view.shared.lock().unwrap_or_else(|e| e.into_inner());
                         let mut changed = false;
-                        while let Some(text) = sh.incoming_clipboard.pop_front() {
-                            cx.write_to_clipboard(ClipboardItem::new_string(text));
-                        }
+                        let arrived: Vec<Copied> = sh.incoming_clipboard.drain(..).collect();
                         if let Some(size) = sh.new_picture.take() {
                             view.remote_size = size;
                             changed = true;
@@ -169,6 +175,7 @@ impl NativeRemoteScreenViewer {
                         if view.sound.failed.swap(false, Ordering::Relaxed) {
                             cx.emit(ViewerEvent::SoundFailed);
                         }
+                        view.share_clipboard(&info, arrived, cx);
                         info.sound = view.sound.offered.load(Ordering::Relaxed);
                         if view.info.sound || info.sound {
                             info.sound_on = view.sound.on.load(Ordering::Relaxed);
@@ -201,6 +208,8 @@ impl NativeRemoteScreenViewer {
             remote_size: (0, 0),
             last_viewport: Bounds::default(),
             sound,
+            clipboard: None,
+            own_screen,
             info: ScreenInfo::default(),
             status: ViewerStatus::Connecting,
             scroll_device: Default::default(),
@@ -216,7 +225,43 @@ impl NativeRemoteScreenViewer {
     /// Something the person did, unless that computer can only be watched.
     fn send(&self, cmd: String) {
         if !self.info.read_only {
-            let _ = self.cmd_tx.send(cmd);
+            let _ = self.cmd_tx.send(Message::Text(cmd.into()));
+        }
+    }
+
+    /// Sends what was copied here, and takes what was copied there (clipboard_sync.rs).
+    fn share_clipboard(
+        &mut self,
+        info: &ScreenInfo,
+        arrived: Vec<Copied>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.own_screen || !info.connected || info.read_only || !info.clipboard {
+            self.clipboard = None;
+            return;
+        }
+        let clipboard = self.clipboard.get_or_insert_with(ClipboardSync::start);
+        if clipboard.look() {
+            cx.emit(ViewerEvent::CopyTooLarge);
+        }
+        for copy in arrived {
+            if clipboard.arrived(&copy) {
+                cx.write_to_clipboard(copy.into_item());
+            }
+        }
+        if let Some(copy) = clipboard.waiting() {
+            let message = match copy {
+                Copied::Text(text) => Message::Text(format!("c,{text}").into()),
+                // 0x11: a PNG for the clipboard there.
+                Copied::Picture(png) => {
+                    let mut picture = Vec::with_capacity(png.len() + 1);
+                    picture.push(0x11);
+                    picture.extend_from_slice(png);
+                    Message::Binary(picture.into())
+                }
+            };
+            clipboard.sent();
+            let _ = self.cmd_tx.send(message);
         }
     }
 
@@ -244,7 +289,7 @@ impl NativeRemoteScreenViewer {
             ScreenCommand::Display(id) => {
                 self.send("r".into());
                 // Watching only does not stop the person from choosing what they watch.
-                let _ = self.cmd_tx.send(format!("ds,{id}"));
+                let _ = self.cmd_tx.send(Message::Text(format!("ds,{id}").into()));
             }
             ScreenCommand::Keys(keys) => {
                 for key in keys {
@@ -443,7 +488,7 @@ impl NativeRemoteScreenViewer {
 impl Drop for NativeRemoteScreenViewer {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
-        let _ = self.cmd_tx.send("r".into());
+        let _ = self.cmd_tx.send(Message::Text("r".into()));
     }
 }
 
@@ -646,7 +691,7 @@ fn run_viewer_loop(
     shared: Arc<Mutex<ViewerShared>>,
     decoded: Arc<Decoded>,
     mut ring: wake::Sender<()>,
-    cmd_rx: mpsc::Receiver<String>,
+    cmd_rx: mpsc::Receiver<Message>,
     stop: Arc<AtomicBool>,
     sound: Option<Arc<SoundSwitch>>,
 ) {
@@ -703,7 +748,7 @@ fn run_viewer_loop(
     while !stop.load(Ordering::Relaxed) {
         // Flush outgoing input commands first.
         while let Ok(cmd) = cmd_rx.try_recv() {
-            if socket.send(Message::Text(cmd.into())).is_err() {
+            if socket.send(cmd).is_err() {
                 set_closed(&shared, "Connection closed.".into());
                 return;
             }
@@ -789,7 +834,7 @@ fn run_viewer_loop(
                         Some("clip") => {
                             if let Some(d) = val.get("d").and_then(Value::as_str) {
                                 let mut sh = shared.lock().unwrap_or_else(|e| e.into_inner());
-                                sh.incoming_clipboard.push_back(d.to_string());
+                                sh.incoming_clipboard.push_back(Copied::Text(d.to_string()));
                             }
                         }
                         Some("close") => {
@@ -801,6 +846,12 @@ fn run_viewer_loop(
                 }
             }
             Ok(Message::Binary(data)) => {
+                // 0x04: a PNG that was copied there.
+                if data.len() > 1 && data[0] == 0x04 {
+                    let mut sh = shared.lock().unwrap_or_else(|e| e.into_inner());
+                    sh.incoming_clipboard
+                        .push_back(Copied::Picture(data[1..].to_vec()));
+                }
                 // 0x02: an Opus packet.
                 if data.len() > 1
                     && data[0] == 0x02

@@ -40,6 +40,8 @@ use serde_json::{Value, json};
 
 #[cfg(not(target_os = "linux"))]
 use super::files_panel::FILES_PANEL_WIDTH;
+#[cfg(not(target_os = "linux"))]
+use super::page_clipboard::PageClipboard;
 use super::files_panel::{FilesEvent, FilesPanel};
 #[cfg(target_os = "linux")]
 use super::native_viewer::{NativeRemoteScreenViewer, ViewerEvent};
@@ -366,6 +368,9 @@ struct RemoteScreenWindowRoot {
     status_key: Option<String>,
     #[cfg(not(target_os = "linux"))]
     web_view: Option<RemoteScreenWebView>,
+    /// The clipboard shared with the viewed computer, through its page.
+    #[cfg(not(target_os = "linux"))]
+    clipboard: PageClipboard,
     #[cfg(target_os = "linux")]
     native_viewer: Option<Entity<NativeRemoteScreenViewer>>,
     /// This computer viewing itself: sound played here would be captured and played again, so its
@@ -801,7 +806,10 @@ impl RemoteScreenWindowRoot {
                 let heard = self.hear_page(window, cx);
                 #[cfg(not(target_os = "linux"))]
                 match RemoteScreenWebView::new(window, &url, heard) {
-                    Ok(web_view) => self.web_view = Some(web_view),
+                    Ok(web_view) => {
+                        self.web_view = Some(web_view);
+                        self.share_clipboard(cx);
+                    }
                     Err(error) => {
                         self.error = Some(ScreenProblem::plain(format!(
                             "The screen could not be shown: {error}"
@@ -820,6 +828,7 @@ impl RemoteScreenWindowRoot {
                             root.bar.update(cx, |bar, cx| match event {
                                 ViewerEvent::Info(info) => bar.set_info(info.clone(), window, cx),
                                 ViewerEvent::SoundFailed => bar.sound_failed(window, cx),
+                                ViewerEvent::CopyTooLarge => bar.show_notice(copy_too_large(), cx),
                             })
                         },
                     ));
@@ -998,6 +1007,31 @@ impl RemoteScreenWindowRoot {
         cx.notify();
     }
 
+    /// Looks for new copies while the window is open. Dropped with the window.
+    #[cfg(not(target_os = "linux"))]
+    fn share_clipboard(&self, cx: &mut Context<Self>) {
+        const EVERY: Duration = Duration::from_millis(100);
+        cx.spawn(async move |root, cx| {
+            loop {
+                cx.background_executor().timer(EVERY).await;
+                let open = root.update(cx, |root, cx| {
+                    let (command, too_large) = root.clipboard.look();
+                    if let (Some(command), Some(web_view)) = (command, &root.web_view) {
+                        web_view.tell(&command);
+                    }
+                    if too_large {
+                        root.bar
+                            .update(cx, |bar, cx| bar.show_notice(copy_too_large(), cx));
+                    }
+                });
+                if open.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
     /// Where the viewer page's messages go (the vendored page's web/src/client/host.ts).
     #[cfg(not(target_os = "linux"))]
     fn hear_page(&self, window: &mut Window, cx: &mut Context<Self>) -> Box<dyn Fn(String)> {
@@ -1030,9 +1064,18 @@ impl RemoteScreenWindowRoot {
                     web_view.tell(&scroll_direction::for_page());
                 }
             }
-            "state" => self.bar.update(cx, |bar, cx| {
-                bar.set_info(ScreenInfo::from_page(message), window, cx)
-            }),
+            "state" => {
+                let info = ScreenInfo::from_page(message);
+                let share = info.connected && info.clipboard && !info.read_only && !self.own_screen;
+                self.clipboard.page_state(share, message);
+                self.bar
+                    .update(cx, |bar, cx| bar.set_info(info, window, cx));
+            }
+            "clipboard" | "clipboardCopied" | "clipboardResult" => {
+                if let Some(copy) = self.clipboard.page_said(message) {
+                    cx.write_to_clipboard(copy.into_item());
+                }
+            }
             "pick" => {
                 let row = message["id"].as_u64().unwrap_or(u64::MAX) as usize;
                 self.bar.update(cx, |bar, cx| bar.pick(row, cx));
@@ -1048,6 +1091,10 @@ impl RemoteScreenWindowRoot {
             _ => {}
         }
     }
+}
+
+fn copy_too_large() -> gpui::SharedString {
+    ghostex_i18n::tr("That copy is too large to share").into()
 }
 
 /// How a window ends the lease it started without disconnecting other viewers.
@@ -1153,6 +1200,8 @@ fn open_window(
                 status_key,
                 #[cfg(not(target_os = "linux"))]
                 web_view: None,
+                #[cfg(not(target_os = "linux"))]
+                clipboard: PageClipboard::default(),
                 #[cfg(target_os = "linux")]
                 native_viewer: None,
                 own_screen,
