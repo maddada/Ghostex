@@ -963,7 +963,9 @@ impl InboxRun {
     /// A Live page was sent, or a change to it was asked for: it goes at once and has no Undo.
     pub fn page_sent(&mut self, page_id: &str) {
         let on = self.current.clone();
-        let before = self.before(&[]);
+        // With the item itself, so its notice goes when the answer is taken back ([`Self::restore`]).
+        let keys: Vec<String> = on.iter().map(|on| on.0.clone()).collect();
+        let before = self.before(&keys);
         let mut here = None;
         for entry in &mut self.entries {
             if entry.row["page"]["pageId"] != page_id || !Self::can_open(entry) {

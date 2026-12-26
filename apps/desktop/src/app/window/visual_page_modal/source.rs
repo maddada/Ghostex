@@ -210,8 +210,8 @@ impl GpuiVisualPageModalWindow {
         }
         self.refresh_more_menu(cx);
         match (was, answer) {
-            (PageAnswer::Sent, PageAnswer::TakenBack) => self.reload_page(cx),
-            (PageAnswer::TakenBack, PageAnswer::Sent) => self.reload_page_if_open(cx),
+            (PageAnswer::Sent, PageAnswer::TakenBack) => self.reload_page_showing(true, cx),
+            (PageAnswer::TakenBack, PageAnswer::Sent) => self.reload_page_showing(false, cx),
             _ => {}
         }
     }
@@ -251,13 +251,14 @@ impl GpuiVisualPageModalWindow {
         .detach();
     }
 
-    /// Reloads the page unless it shows itself answered: one sent again from here says what came of
+    /// Reloads the page while it still shows itself `answered` or not. One that has followed by
+    /// itself (server/src/visual_pages/theme.rs) stays: sent again from here it says what came of
     /// it ("Nothing changed"), which a reload would lose.
-    fn reload_page_if_open(&mut self, cx: &mut Context<Self>) {
+    fn reload_page_showing(&mut self, answered: bool, cx: &mut Context<Self>) {
         if let Some(surface) = &self.surface {
             surface.update(cx, |surface, _| {
                 surface.execute_app_owned_script(&format!(
-                    "if(!document.getElementById(\"gx-answered\")){{{RELOAD_AFTER_FLUSH}}}"
+                    "if(!!(window.ghostex&&ghostex.answered)==={answered}){{{RELOAD_AFTER_FLUSH}}}"
                 ))
             });
         }

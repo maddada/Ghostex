@@ -2328,10 +2328,15 @@ pub(crate) fn list_unpasted_pages(
         .filter(|entry| entry.kind == "page" && entry.linked_from.is_none())
         .map(|entry| entry.id)
         .collect();
+    // The user took its answer back: the agent hears about the page when it is sent again.
+    let taken_back = crate::visual_pages::taken_back_pages(root_dir);
     let now = now_ms();
     let mut out = Vec::new();
     for id in ids {
-        if pasted.contains(&id) || removed.iter().any(|r| r == &id) {
+        if pasted.contains(&id)
+            || removed.iter().any(|r| r == &id)
+            || taken_back.contains(&id.to_ascii_lowercase())
+        {
             continue;
         }
         let Some(summary) =
