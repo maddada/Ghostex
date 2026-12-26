@@ -150,6 +150,14 @@ impl InboxPage {
 
     /// Notes the rows this draw shows; whether they moved since the last one.
     pub(super) fn note_rows(&mut self, list: &InboxList) {
+        let print = |project: &InboxProject, row: &Value| {
+            format!(
+                "{}:{}",
+                row_key(project, row),
+                row["offer"].as_str().unwrap_or_default()
+            )
+        };
+        let suggestions = list.suggestions();
         let rows: Vec<String> = list
             .shown()
             .flat_map(|project| {
@@ -159,14 +167,9 @@ impl InboxPage {
                     .iter()
                     .chain(&project.review)
                     .chain(project.finished.iter().filter(move |_| finished))
-                    .map(move |row| {
-                        format!(
-                            "{}:{}",
-                            row_key(project, row),
-                            row["offer"].as_str().unwrap_or_default()
-                        )
-                    })
+                    .map(move |row| print(project, row))
             })
+            .chain((suggestions.iter()).map(|(project, row)| print(project, row)))
             .collect();
         if rows != self.drawn {
             self.drawn = rows;

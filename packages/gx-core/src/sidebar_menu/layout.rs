@@ -31,6 +31,7 @@
 //! (the sidebar's project menu fills `project_menu_layout`), apps/mobile/app/src/screens/
 //! sessions-screen/sidebar-menus.ts `buildProjectMenu` (the phone's).
 
+use ghostex_gx_protocol::coordinator_icon::COORDINATOR_ICON;
 use serde_json::{json, Map, Value};
 
 use super::item::MenuItem;
@@ -158,7 +159,7 @@ const fn host(id: &'static str) -> SessionMenuEntry {
 pub const ENTRIES: &[SessionMenuEntry] = &[
     // Shared by every spot.
     keyed(row("rename", "Rename", "pencil"), "renameActiveSession"),
-    row("coordinator", "Coordinator", "coordinator-crown-points"),
+    row("coordinator", "Coordinator", COORDINATOR_ICON),
     toggle(
         "markThreadDone",
         "Mark Thread Done",
@@ -185,7 +186,7 @@ pub const ENTRIES: &[SessionMenuEntry] = &[
     row("export", "Export", "file-export"),
     row("linkTo", "Link to", "link"),
     row("branches", "Branches", "git-branch"),
-    row("makeCoordinator", "Make Coordinator", "users-group"),
+    row("makeCoordinator", "Make Coordinator", COORDINATOR_ICON),
     row("postponeBy", "Postpone By", "clock"),
     keyed(confirmed(row("close", "Close", "x")), "closeFocusedSession"),
     // A spot's own.

@@ -102,9 +102,14 @@ enum Growth {
 #[derive(Default)]
 pub(crate) struct CatchUpLook {
     glass: Option<LivePageGlass>,
+    /// Whether `glass` was looked at for the light appearance.
+    glass_light: bool,
     /// When the picture was last looked at, and the window's size then.
     checked: Option<(Instant, gpui::Size<Pixels>)>,
     watch: Option<gpui::Task<()>>,
+    /// Looks again soon, while a new picture is being made.
+    #[cfg(not(ghostex_web))]
+    again: Option<gpui::Task<()>>,
     /// The web build's softened picture and the artwork it was made from.
     #[cfg(ghostex_web)]
     softened: Option<(Arc<RenderImage>, Arc<RenderImage>, Arc<Vec<u8>>)>,
@@ -121,6 +126,8 @@ pub(crate) struct CatchUpLook {
     growth: Growth,
     /// The page can be shown: its picture was taken, or on the web it has loaded.
     page_ready: bool,
+    /// The card says that the page's computer is not connected.
+    away: bool,
     /// A card came whose page was not asked for its picture yet.
     wants_picture: bool,
     still: Option<Arc<RenderImage>>,
@@ -221,6 +228,7 @@ impl CatchUpLook {
 
     fn forget_still(&mut self) {
         self.page_ready = false;
+        self.away = false;
         self.carried = false;
         self.shows_since = None;
         self.wants_picture = true;
@@ -374,6 +382,7 @@ pub(crate) trait CardDeck: Sized + 'static {
                 *self.look_mut() = CatchUpLook {
                     // The next run opens on its background at once.
                     glass: look.glass,
+                    glass_light: look.glass_light,
                     #[cfg(ghostex_web)]
                     softened: look.softened,
                     retired: look.still.into_iter().collect(),
@@ -383,7 +392,13 @@ pub(crate) trait CardDeck: Sized + 'static {
             return;
         }
         let size = window.viewport_size();
-        if self
+        // A theme that went light or dark is looked at at once, and its own colour stands in until
+        // its picture is there: its text can't be read on the other one's.
+        let light = crate::app::helpers::chrome_uses_light_appearance();
+        if self.look().glass_light != light {
+            self.look_mut().glass_light = light;
+            self.set_catch_up_glass(None, cx);
+        } else if self
             .look()
             .checked
             .is_some_and(|(at, then)| then == size && at.elapsed() < GLASS_CHECK_EVERY)
@@ -436,18 +451,22 @@ pub(crate) trait CardDeck: Sized + 'static {
 
     #[cfg(not(ghostex_web))]
     fn look_at_catch_up_glass(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        use crate::app::window::visual_page_modal::{InWindowGlass, in_window_glass};
+        use crate::app::window::visual_page_modal::{
+            GLASS_LOOK_AGAIN, InWindowGlass, in_window_glass,
+        };
         match in_window_glass(self.look().glass.as_ref(), window, cx) {
             InWindowGlass::Ready(glass) => self.set_catch_up_glass(Some(glass), cx),
             InWindowGlass::None => self.set_catch_up_glass(None, cx),
-            InWindowGlass::Softening(soft) => cx
-                .spawn_in(window, async move |this, cx| {
-                    soft.await;
+            // The picture shown stays until the next one can take its place.
+            InWindowGlass::Later { soon: false } => {}
+            InWindowGlass::Later { soon: true } => {
+                self.look_mut().again = Some(cx.spawn_in(window, async move |this, cx| {
+                    cx.background_executor().timer(GLASS_LOOK_AGAIN).await;
                     let _ = this.update_in(cx, |this, window, cx| {
                         this.look_at_catch_up_glass(window, cx);
                     });
-                })
-                .detach(),
+                }));
+            }
         }
         self.keep_catch_up_backdrop(cx);
     }
@@ -459,7 +478,11 @@ pub(crate) trait CardDeck: Sized + 'static {
         const WIDTH: u32 = 320;
         const BLUR: f32 = 6.4;
         let Some((frost, _)) = crate::app::helpers::window_art_floating_frost() else {
-            return self.set_catch_up_glass(None, cx);
+            // An artwork still being made keeps the picture shown until it can take its place.
+            if !crate::app::helpers::window_art_active() {
+                self.set_catch_up_glass(None, cx);
+            }
+            return;
         };
         let look = self.look_mut();
         if look
@@ -514,9 +537,23 @@ pub(crate) trait CardDeck: Sized + 'static {
     /// The page can't be reached now and its card says why: those words are there at once, with no
     /// browser to wait for.
     fn catch_up_page_away(&mut self, cx: &mut Context<Self>) {
+        self.look_mut().away = true;
         if !std::mem::replace(&mut self.look_mut().page_ready, true) {
             self.redraw_deck(cx);
         }
+    }
+
+    /// The page can be reached: where the card said it could not, it stands under its title again
+    /// until the page is there.
+    fn catch_up_page_back(&mut self, cx: &mut Context<Self>) {
+        if !self.look().away {
+            return;
+        }
+        let look = self.look_mut();
+        look.forget_still();
+        look.growth = Growth::Grown;
+        look.at_once = true;
+        self.redraw_deck(cx);
     }
 
     /// Notes the card this frame shows. A new one comes from the deck while the last one leaves; a

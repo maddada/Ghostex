@@ -25,3 +25,7 @@ pub const FINISHED_CLEAR: &str =
 /// Dismiss all on Suggestions (server/src/session_needs_you/suggestions.rs keeps them away).
 pub const SUGGESTIONS_DISMISS: &str =
     "They leave this list, and agents don't send them again. You can undo it.";
+
+/// Remove all answers not sent: each belongs to a chat that was deleted, so no agent waits for it.
+pub const ANSWERS_REMOVE: &str =
+    "They leave your Inbox for good. Their chats are deleted, so no agent waits for them. You can undo it.";
