@@ -545,8 +545,21 @@ pub(super) fn retire(state: &AppState, given: &[String]) -> Value {
         // from `waiting` to `withdrawn` on the first pass instead of leaving stale `waiting` rows.
         note_retired(dir, &id);
         remember_retired(&id);
+        // The page that replaces this one (`carry_to_replacement`), unless the reader asked for
+        // changes: that new version is one they wait for.
+        let newest = record
+            .pointer("/replacedBy/id")
+            .and_then(Value::as_str)
+            .filter(|_| record.get("changeRequest").is_none_or(Value::is_null));
         let mut taken_back = 0;
         for (project_id, session_id) in &noted_chats {
+            if let Some(newest) = newest {
+                if let Err(error) = crate::session_chat_open_questions::carry_later(
+                    state, &db, project_id, session_id, &id, newest,
+                ) {
+                    log_failure(state, Some(&id), &error);
+                }
+            }
             crate::coordinators::forget_unlinked_coordinator_pages(
                 &db,
                 &(project_id.clone(), session_id.clone()),
