@@ -41,6 +41,8 @@ pub(crate) enum TailcatLane {
     Door,
     /// The door of the user's own computers (`group.rs`), whether or not phones use Easy Connect.
     Group,
+    /// The same door on Tailscale's public relays, only while the picked relay doesn't answer.
+    GroupBackup,
 }
 
 impl TailcatLane {
@@ -50,6 +52,7 @@ impl TailcatLane {
             Self::Relay => "relay",
             Self::Door => "door",
             Self::Group => "group",
+            Self::GroupBackup => "groupBackup",
         }
     }
 }
@@ -96,6 +99,7 @@ pub(super) struct TailcatRuntimeInner {
     relay: TailcatLaneState,
     door: TailcatLaneState,
     group: TailcatLaneState,
+    group_backup: TailcatLaneState,
     binary_version: Option<(PathBuf, Option<String>)>,
     /// While set and in the future, a pairing code is shown or a device waits as Pending: the door
     /// runs open and a key turned away at a helper is let in (`door.rs`).
@@ -123,6 +127,7 @@ impl TailcatRuntimeInner {
             TailcatLane::Relay => &mut self.relay,
             TailcatLane::Door => &mut self.door,
             TailcatLane::Group => &mut self.group,
+            TailcatLane::GroupBackup => &mut self.group_backup,
         }
     }
 }
@@ -204,10 +209,12 @@ impl TailcatRuntime {
     pub(crate) fn restart_helpers(&self, paths: &GxserverPaths, reason: &'static str) {
         {
             let _one_at_a_time = self.one_at_a_time();
-            let group = self.inner.lock().ok();
-            if let Some(spec) = group.and_then(|mut i| i.lane(TailcatLane::Group).spec.clone()) {
-                self.stop_lane(TailcatLane::Group, reason);
-                self.start(spec, reason);
+            for lane in [TailcatLane::Group, TailcatLane::GroupBackup] {
+                let group = self.inner.lock().ok();
+                if let Some(spec) = group.and_then(|mut i| i.lane(lane).spec.clone()) {
+                    self.stop_lane(lane, reason);
+                    self.start(spec, reason);
+                }
             }
         }
         let Ok(db) = crate::storage::open_gxserver_database(paths) else {
@@ -570,6 +577,7 @@ impl TailcatRuntime {
             inner.stopped = true;
         }
         self.stop_lane(TailcatLane::Group, "gxserverStopping");
+        self.stop_lane(TailcatLane::GroupBackup, "gxserverStopping");
         self.stop_because("gxserverStopping");
     }
 
@@ -821,7 +829,11 @@ fn supervise(
         let runtime = runtime.clone();
         let last_restart = runtime.relay_restart_clock(lane);
         super::relay_check::RelayCheck::new(
-            spec.key_file.with_file_name("relay-check.private.json"),
+            // Beside the door's own helper, so with a key of its own.
+            spec.key_file.with_file_name(match lane {
+                TailcatLane::GroupBackup => "relay-check-backup.private.json",
+                _ => "relay-check.private.json",
+            }),
             Box::new(move || runtime.lane_token(lane, generation)),
             last_restart,
             link_context.clone(),

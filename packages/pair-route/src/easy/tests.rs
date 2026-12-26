@@ -82,6 +82,7 @@ fn a_door_counts_only_from_its_own_computer_and_never_goes_back() {
     a.add(&mut mesh, &b, true);
     let door = |n| Door {
         address: format!("tc{}", "A".repeat(40)),
+        backup: None,
         port: 40_000,
         keys: vec![format!("nodekey:{}", "0a".repeat(32))],
         tailscale: None,
@@ -96,10 +97,15 @@ fn a_door_counts_only_from_its_own_computer_and_never_goes_back() {
     let forged = Doors::one(b.id(), SignedDoor::new(&other, &door(9)).unwrap());
     assert!(!doors.merge(&forged, &mesh));
     for bad in ["--allow=x", "tc.example.com", "tcAAAAAAAAAAAAAAAAAA --x"] {
-        let door = Door {
+        let first = Door {
             address: bad.into(),
             ..door(9)
         };
-        assert!(SignedDoor::new(&me, &door).is_err());
+        assert!(SignedDoor::new(&me, &first).is_err());
+        let second = Door {
+            backup: Some(bad.into()),
+            ..door(9)
+        };
+        assert!(SignedDoor::new(&me, &second).is_err());
     }
 }
