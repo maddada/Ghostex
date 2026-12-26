@@ -180,3 +180,18 @@ pub(crate) fn has_others() -> bool {
     let mesh = guard.as_ref().and_then(State::mesh);
     mesh.is_some_and(|mesh| mesh.members().len() > 1)
 }
+
+/// Whether the phone with this device key signs in to another of the computers with an SSH login of
+/// its own, as that computer says.
+pub(crate) fn has_own_login_elsewhere(key: &str) -> bool {
+    let guard = mesh();
+    let Some((state, mesh)) = guard.as_ref().and_then(|s| Some((s, s.mesh()?))) else {
+        return false;
+    };
+    let (me, key) = (state.view.as_ref().map(|view| &view.me), short_key(key));
+    let mut others = mesh.members().iter().filter(|m| Some(&m.id) != me);
+    others.any(|m| {
+        let note = state.phones.notes().get(&m.id);
+        note.is_some_and(|note| note.own_login.contains(&key))
+    })
+}
