@@ -266,16 +266,16 @@ impl NativeChatView {
             let limit = dock_limit(dock);
             let hidden = rows.len().saturating_sub(limit);
             let all = hidden > 0 && self.expanded.contains(DOCK_ALL_ROWS);
+            let most = (DOCK_MAX_HEIGHT * s).min(window_height * DOCK_WINDOW_SHARE);
+            let list_height = most - self.queued_room(&queued, most);
             let mut list = div()
                 .id("work-dock-rows")
                 .w_full()
                 .min_w_0()
                 .when_some(self.kept_inbox_height(), |list, height| {
-                    list.min_h(px(height))
+                    list.min_h(px(height.min(list_height)))
                 })
-                .max_h(px(
-                    (DOCK_MAX_HEIGHT * s).min(window_height * DOCK_WINDOW_SHARE)
-                ))
+                .max_h(px(list_height))
                 .overflow_y_scroll()
                 .track_scroll(&self.board.dock_scroll)
                 .flex()
@@ -442,11 +442,6 @@ impl NativeChatView {
                 }
             }
             let rows_above = rows_above || statuses.is_object();
-            if queued.is_object() {
-                let parts = self.work_dock_queued(&queued, rows_above, &mut open_above, p, cx);
-                list = list.child(self.dock_sticky(parts, p));
-            }
-            let rows_above = rows_above || queued.is_object();
             if being_built.is_object() {
                 let parts =
                     self.work_dock_being_built(&being_built, rows_above, &mut open_above, p, cx);
@@ -481,11 +476,22 @@ impl NativeChatView {
                     .inset_0(),
                 )
                 .children(self.inbox_new_pill(waiting_rows + waiting_statuses, p, cx));
+            // What is queued stands over the list, not in it (suggestion_queue.rs).
+            let queued = queued
+                .is_object()
+                .then(|| self.work_dock_queued(&queued, p, cx));
+            let body = div()
+                .w_full()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .children(queued)
+                .child(held);
             surface = surface.child(self.disclosure_body_motion(
                 DOCK_MOTION_KEY,
                 motion,
                 0.0,
-                held.into_any_element(),
+                body.into_any_element(),
             ));
         }
         // Catch up's card or its ask strip, over the chat above the card, open or folded

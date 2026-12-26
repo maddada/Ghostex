@@ -989,7 +989,7 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
         // The Being built row and the list it opens, `null` when nothing is coming
         // (`being_built::dock_value`); a renderer from before it draws nothing for it.
         "beingBuilt": being_built,
-        // "4 queued" under the sections, `null` with nothing queued; a renderer from before it
+        // "4 queued" over the list, `null` with nothing queued; a renderer from before it
         // draws nothing for it.
         "queued": queued,
         // Every renderer reads `recent` (the answered rows were its copy, read only when `recent`

@@ -248,10 +248,13 @@ pub(super) fn print_suggestion(answer: &Value) -> CliResult<()> {
         "working" => println!(
             "{id} \"{title}\" is being worked on. Yours is a step of it now, and the thread on it was told if it is running."
         ),
-        "repeated" => println!(
-            "Joined {id} \"{title}\": it came up {} times now, and the card keeps your words.",
-            answer["times"].as_u64().unwrap_or(1).max(1)
-        ),
+        "repeated" => match answer["times"].as_u64().unwrap_or(1) {
+            // The same agent sent its own one again.
+            0 | 1 => println!("{id} \"{title}\" is in the Inbox already, from you."),
+            times => println!(
+                "Joined {id} \"{title}\": it came up {times} times now, and the card keeps your words."
+            ),
+        },
         "related" => println!("Joined {id} \"{title}\": yours is inside that card, under \"Belongs with it\"."),
         _ => {
             println!(

@@ -95,6 +95,7 @@ fn initializes_sqlite_with_current_migrations_and_schema_layout() {
             "idx_stashed_prompts_updated".to_string(),
             "idx_subworker_links_opener".to_string(),
             "session_chat_draft_handoffs_session".to_string(),
+            "suggestion_lines_by_project".to_string(),
         ]
     );
     assert_eq!(

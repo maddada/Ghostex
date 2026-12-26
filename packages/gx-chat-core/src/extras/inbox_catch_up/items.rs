@@ -140,13 +140,15 @@ fn dismiss_of(row: &Value) -> Value {
 /// The row's own ⋯ (`menu`) for a list outside the chat, where there is always a way into it: a row
 /// without Show in chat gets it here, at its place. For agents stays out: a client that knows it adds
 /// the row itself from the item's `forAgents`, and a phone from before it would draw a row that does
-/// nothing.
+/// nothing, as it would "Dismiss and say why…", which the chat's own Inbox has.
 fn menu_of(row: &Value) -> Value {
     let Some(rows) = row["menu"].as_array() else {
         return Value::Null;
     };
     let mut rows = rows.clone();
-    rows.retain(|entry| entry["action"] != inbox_menu::FOR_AGENTS);
+    rows.retain(|entry| {
+        entry["action"] != inbox_menu::FOR_AGENTS && entry["action"] != inbox_menu::DISMISS_WHY
+    });
     if !rows.iter().any(|entry| entry["action"] == "showInChat") {
         let elsewhere = "Use elsewhere";
         let headed = rows.iter().any(|entry| entry["heading"] == true);

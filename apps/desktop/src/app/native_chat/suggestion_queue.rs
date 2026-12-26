@@ -9,8 +9,8 @@
 //! (apps/mobile/app/src/chat/native/cards/SuggestionQueue.tsx).
 
 use super::work_cards::{
-    DOCK_GAP, DOCK_HEADER_PAD_R, DOCK_ROW_PAD_X, dock_group_label, dock_group_line,
-    dock_header_end, dock_rows_width, dock_text_cut, dock_text_width,
+    DOCK_GAP, DOCK_HEADER_PAD_R, DOCK_LIST_PAD, DOCK_ROW_PAD_X, dock_group_label, dock_header_end,
+    dock_rows_width, dock_text_cut, dock_text_width,
 };
 use super::{
     appearance::ChatAppearance, state::NativeChatView, tone_card::ToneButton, transcript::text,
@@ -30,6 +30,13 @@ const QUEUED_SECTION: &str = "queued";
 /// A quiet button's padding, and the least room its title keeps beside Queue it on a row.
 const QUIET_PAD: f32 = 6.0;
 const LEAST_TITLE: f32 = 160.0;
+/// The most a card keeps free for longer suggestions after it: about four lines.
+const MOST_QUEUE_ROOM: f32 = 96.0;
+/// What the open group shows before it scrolls: five of its rows and a half.
+const MAX_ROWS_HEIGHT: f32 = 165.0;
+/// The group's line with its padding, and one of its rows.
+const LINE_HEIGHT: f32 = 38.0;
+const ROW_HEIGHT: f32 = 30.0;
 
 /// A button of words alone, for what the line and its rows offer.
 fn quiet_button(
@@ -65,21 +72,40 @@ fn quiet_button(
 }
 
 impl NativeChatView {
-    /// The group's line and, open, what waits in it.
+    /// What the group takes of the Inbox's height, `most`. Its line's room is free before the first
+    /// suggestion is queued, so at the full height the rows stay in place too.
+    pub(super) fn queued_room(&self, queued: &Value, most: f32) -> f32 {
+        let s = ChatAppearance::current(&self.snapshot).scale;
+        let rows = self.snapshot["workDock"]["statuses"]["rows"].as_array();
+        let mut waiting = rows.into_iter().flatten();
+        if !queued.is_object() && !waiting.any(|row| row["suggestion"]["doIt"]["queues"] == true) {
+            return 0.0;
+        }
+        let open = self.effective_dock_section_open(QUEUED_SECTION, queued["open"] == true);
+        let rows = queued["rows"].as_array().map_or(0, Vec::len) as f32;
+        let list = if open {
+            (rows * ROW_HEIGHT).min(MAX_ROWS_HEIGHT)
+        } else {
+            0.0
+        };
+        ((LINE_HEIGHT + list) * s).min(most / 2.0)
+    }
+
+    /// The group's line and, open, what waits in it, over the Inbox's list.
+    ///
+    /// CDXC:Coordinators 2026-12-26 WHY: the Inbox stands on the chat box, so this line under or
+    /// between its rows moved them when the first suggestion was queued, and the next press landed
+    /// on "2 more" instead of the next suggestion. Over the list it only makes the Inbox taller.
     pub(super) fn work_dock_queued(
         &self,
         value: &Value,
-        above: bool,
-        open_above: &mut bool,
         p: &ChatAppearance,
         cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
+    ) -> AnyElement {
         let s = p.scale;
         let core_open = value["open"] == true;
         let open = self.effective_dock_section_open(QUEUED_SECTION, core_open);
         let (motion, turn) = self.dock_fold(QUEUED_MOTION, open, cx);
-        let line_above = above && (open || motion.is_some() || *open_above);
-        *open_above = open || motion.is_some();
         let hint = text(value, "hint");
         let send = value["sendNow"]["command"].clone();
         let send_now = quiet_button(
@@ -134,22 +160,35 @@ impl NativeChatView {
                     }),
             )
             .child(dock_header_end(vec![send_now.into_any_element()], turn, p))
-            .when(line_above, |header| header.child(dock_group_line(p)))
             .on_click(cx.listener(move |this, _, _, cx| {
                 let next = this.toggle_optimistic_dock_section(QUEUED_SECTION, core_open, cx);
                 let op = if next { "openQueue" } else { "closeQueue" };
                 this.invoke(json!({ "type": "inboxStatuses", "op": op }), cx);
             }));
-        let mut out = vec![header.into_any_element()];
+        let mut out = div()
+            .w_full()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .px(px(DOCK_LIST_PAD * s))
+            .pt(px(DOCK_LIST_PAD * s))
+            .child(header);
         if open || motion.is_some() {
-            let mut body = div().w_full().min_w_0().flex().flex_col();
+            let mut body = div()
+                .id("work-dock-queued-rows")
+                .w_full()
+                .min_w_0()
+                .max_h(px(MAX_ROWS_HEIGHT * s))
+                .overflow_y_scroll()
+                .flex()
+                .flex_col();
             for row in value["rows"].as_array().into_iter().flatten() {
                 body = body.child(self.queued_row(row, p, cx));
             }
             let body = body.into_any_element();
-            out.push(self.disclosure_body_motion(QUEUED_MOTION, motion, 0.0, body));
+            out = out.child(self.disclosure_body_motion(QUEUED_MOTION, motion, 0.0, body));
         }
-        out
+        out.into_any_element()
     }
 
     /// One queued suggestion: its type's mark, its title and Take back.
@@ -242,6 +281,28 @@ impl NativeChatView {
                 this.invoke(command.clone(), cx);
             }));
         Some((room, button))
+    }
+
+    /// The room the open suggestion's card keeps for the longer ones Queue it moves on to, so the
+    /// card stays one size. Nothing for another row's card, or with no longer suggestion waiting.
+    ///
+    /// CDXC:Coordinators 2026-12-26 WHY: a card that grew with the next suggestion moved Queue it
+    /// away from the pointer, and only macOS lets a window keep its bottom edge while it grows.
+    pub(super) fn queue_room(&self, width: f32, main_height: f32) -> f32 {
+        let scale = ChatAppearance::current(&self.snapshot).scale;
+        let queues = |row: &Value| row["suggestion"]["doIt"]["queues"] == true;
+        let needs = |row: &Value| {
+            super::dock_ask_modal::estimated_panel_height(row, width, scale, main_height)
+        };
+        let Some(open) = self.dock_ask_row().filter(queues) else {
+            return 0.0;
+        };
+        let rows = self.snapshot["workDock"]["statuses"]["rows"].as_array();
+        let tallest = (rows.into_iter().flatten())
+            .filter(|row| queues(row))
+            .map(needs)
+            .fold(0.0, f32::max);
+        (tallest - needs(&open)).clamp(0.0, MOST_QUEUE_ROOM * scale)
     }
 
     /// Shows the suggestion after `key` in the open card, or closes the card with none left.

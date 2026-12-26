@@ -72,7 +72,7 @@ pub(super) fn of(note: &Value, context: &ChatContext) -> Value {
         .map(|own| {
             json!({
                 "title": text(own, "title"),
-                "text": "It is a suggestion of its own again.",
+                "text": "a suggestion of its own again.",
                 "label": "Undo",
                 "command": command("together", text(own, "id"), ""),
             })
