@@ -144,7 +144,8 @@ void GhostexGpuiCaptureRaiseWindow(void *native_view) {
 /// that began keeps the window it began in.
 @interface GhostexGpuiCaptureClickArea : NSObject
 @property(nonatomic, weak) NSWindow *window;
-@property(nonatomic) NSRect area;
+/// `NSRect`s, from the window's bottom-left corner.
+@property(nonatomic, copy) NSArray<NSValue *> *areas;
 @property(nonatomic, strong) NSTimer *timer;
 @end
 
@@ -159,17 +160,22 @@ void GhostexGpuiCaptureRaiseWindow(void *native_view) {
   if (NSEvent.pressedMouseButtons != 0) {
     return;
   }
-  NSRect area = NSOffsetRect(self.area, NSMinX(window.frame), NSMinY(window.frame));
-  BOOL ignores = !NSMouseInRect(NSEvent.mouseLocation, area, NO);
+  BOOL ignores = YES;
+  for (NSValue *area in self.areas) {
+    NSRect here = NSOffsetRect(area.rectValue, NSMinX(window.frame), NSMinY(window.frame));
+    if (NSMouseInRect(NSEvent.mouseLocation, here, NO)) {
+      ignores = NO;
+    }
+  }
   if (window.ignoresMouseEvents != ignores) {
     window.ignoresMouseEvents = ignores;
   }
 }
 @end
 
-/// The part of the window that takes clicks, in points from its top-left corner; an empty one takes none.
-void GhostexGpuiCaptureSetClickArea(void *native_view, double x, double y, double width,
-                                    double height) {
+/// The parts of the window that take clicks, each as x, y, width and height in points from its
+/// top-left corner; without any it takes none.
+void GhostexGpuiCaptureSetClickAreas(void *native_view, const double *areas, size_t count) {
   static const void *key = &key;
   NSWindow *window = GhostexGpuiCaptureWindowOfView(native_view);
   if (window == nil) {
@@ -181,7 +187,13 @@ void GhostexGpuiCaptureSetClickArea(void *native_view, double x, double y, doubl
     clicks.window = window;
     objc_setAssociatedObject(window, key, clicks, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
   }
-  clicks.area = NSMakeRect(x, NSHeight(window.frame) - y - height, width, height);
+  NSMutableArray<NSValue *> *rects = [NSMutableArray arrayWithCapacity:count];
+  for (size_t index = 0; index < count; index++) {
+    const double *area = areas + index * 4;
+    double y = NSHeight(window.frame) - area[1] - area[3];
+    [rects addObject:[NSValue valueWithRect:NSMakeRect(area[0], y, area[2], area[3])]];
+  }
+  clicks.areas = rects;
   if (clicks.timer == nil) {
     __weak GhostexGpuiCaptureClickArea *weakClicks = clicks;
     clicks.timer = [NSTimer timerWithTimeInterval:1.0 / 60.0

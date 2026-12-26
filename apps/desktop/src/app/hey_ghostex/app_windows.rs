@@ -1,5 +1,5 @@
 //! The windows of the apps on the screens, front to back, and which part of the screen a picture of
-//! something the user circled shows.
+//! something the user drew shows.
 //!
 //! CDXC:HeyGhostex 2026-12-26 DECISION: User (Q3005, "The whole window, with your circle on it"): the picture was cut close around the circle, which "just shows me what's in the circle not some thing outside of it a bit or maybe the window". And, afraid that a window on top gets lost (Q3009, "Around all windows of that app"): the part goes around every window of that app that overlaps, such as Settings over Ghostex. It is always cut out of the picture of the whole screen, so what lies over a window is in it. A picture of one window, asked for from the system, would leave that out.
 
@@ -7,10 +7,10 @@ use gpui::{Bounds, Pixels, Point, point, px, size};
 
 use crate::app::ghostex_capture::placement::Screen;
 
-/// Where the windows can't be read, this much around a circle, and at least this much.
+/// Where the windows can't be read, this much around a drawing, and at least this much.
 const AROUND: f32 = 160.0;
 const LEAST: (f32, f32) = (900.0, 600.0);
-/// Around a circle that reaches out of its window.
+/// Around a drawing that reaches out of its window.
 const BESIDE: f32 = 16.0;
 /// A window that shows this little isn't worth a bigger picture.
 const SHOWS: f32 = 0.06;
@@ -75,34 +75,35 @@ fn whole_app(windows: &[AppWindow], window: &AppWindow, screen: Bounds<Pixels>) 
     taken.into_iter().fold(first, |all, one| all.union(&one))
 }
 
-/// The part of `screen` a picture of `circle` shows. `circle` is in GPUI's global space, and so is
-/// the answer.
+/// The part of `screen` a picture of something `drawn` shows, which is about the window at `place`.
+/// All in GPUI's global space.
 pub(super) fn part(
     windows: &[AppWindow],
-    circle: Bounds<Pixels>,
+    drawn: Bounds<Pixels>,
+    place: Point<Pixels>,
     screen: Bounds<Pixels>,
 ) -> Bounds<Pixels> {
     if windows.is_empty() {
-        return roomy(circle, screen);
+        return roomy(drawn, screen);
     }
     // The desktop itself: what is meant can be anywhere on it.
-    let Some(window) = at(windows, circle.center()) else {
+    let Some(window) = at(windows, place) else {
         return screen;
     };
     let app = whole_app(windows, window, screen);
-    let beside = circle.dilate(px(BESIDE));
-    let reaches_out = !app.contains(&circle.origin) || !app.contains(&circle.bottom_right());
+    let beside = drawn.dilate(px(BESIDE));
+    let reaches_out = !app.contains(&drawn.origin) || !app.contains(&drawn.bottom_right());
     let part = if reaches_out { app.union(&beside) } else { app };
     part.intersect(&screen)
 }
 
-fn roomy(circle: Bounds<Pixels>, screen: Bounds<Pixels>) -> Bounds<Pixels> {
-    let extent = |circle: Pixels, least: f32, most: Pixels| {
-        (circle + px(2.0 * AROUND)).max(px(least)).min(most)
+fn roomy(drawn: Bounds<Pixels>, screen: Bounds<Pixels>) -> Bounds<Pixels> {
+    let extent = |drawn: Pixels, least: f32, most: Pixels| {
+        (drawn + px(2.0 * AROUND)).max(px(least)).min(most)
     };
-    let wide = extent(circle.size.width, LEAST.0, screen.size.width);
-    let high = extent(circle.size.height, LEAST.1, screen.size.height);
-    let center = circle.center();
+    let wide = extent(drawn.size.width, LEAST.0, screen.size.width);
+    let high = extent(drawn.size.height, LEAST.1, screen.size.height);
+    let center = drawn.center();
     let left = (center.x - wide / 2.0).clamp(screen.left(), screen.right() - wide);
     let top = (center.y - high / 2.0).clamp(screen.top(), screen.bottom() - high);
     Bounds::new(point(left, top), size(wide, high))

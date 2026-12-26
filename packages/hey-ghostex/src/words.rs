@@ -1,5 +1,5 @@
 //! What the transcript says: whether it starts with the name, whether it ended with "over" or
-//! "cancel", and where the circles go in it. The app (live words) and gxserver (the check of the
+//! "cancel", and where the drawings go in it. The app (live words) and gxserver (the check of the
 //! name) use the same rules.
 
 /// A word of `text`: its letters in lower case, and where it lies.
@@ -323,7 +323,7 @@ pub fn over_and_send(text: &str) -> bool {
     after_over(&words(text)) > 0
 }
 
-/// How many words `text` has: a circle remembers this many words had been said when it was drawn.
+/// How many words `text` has: a drawing remembers this many words had been said when it was drawn.
 pub fn count(text: &str) -> usize {
     words(text).len()
 }
@@ -373,9 +373,9 @@ pub fn sentence(text: &str) -> String {
     }
 }
 
-/// `text` with each circle's `[Image #n]` after the word it was drawn at. `circles` are
-/// `(number, words said before it)`.
-pub fn with_circles(text: &str, circles: &[(u32, usize)]) -> String {
+/// `text` with each of `pieces` after the word it belongs to: `(piece, words said before it)`, in the
+/// order they were drawn.
+pub fn with_pieces(text: &str, pieces: &[(String, usize)]) -> String {
     // After the full stop or comma behind the word.
     let ends: Vec<usize> = words(text)
         .iter()
@@ -384,20 +384,22 @@ pub fn with_circles(text: &str, circles: &[(u32, usize)]) -> String {
             word.end + rest.find(char::is_whitespace).unwrap_or(rest.len())
         })
         .collect();
-    let mut out = String::with_capacity(text.len() + circles.len() * 12);
+    let mut out = String::with_capacity(text.len() + pieces.len() * 12);
     let mut from = 0;
-    let mut circles = circles.to_vec();
-    circles.sort_by_key(|(number, after)| (*after, *number));
-    for (number, after) in circles {
+    let mut pieces: Vec<&(String, usize)> = pieces.iter().collect();
+    pieces.sort_by_key(|(_, after)| *after);
+    for (piece, after) in pieces {
         let at = match after {
             0 => 0,
             after => ends.get(after - 1).copied().unwrap_or(text.len()),
         };
+        // One can end inside what was said last.
+        let at = at.max(from);
         out.push_str(&text[from..at]);
         if !out.is_empty() {
             out.push(' ');
         }
-        out.push_str(&format!("[Image #{number}]"));
+        out.push_str(piece);
         if at == 0 && !text.is_empty() {
             out.push(' ');
         }
@@ -405,6 +407,127 @@ pub fn with_circles(text: &str, circles: &[(u32, usize)]) -> String {
     }
     out.push_str(&text[from..]);
     out.trim().to_string()
+}
+
+/// `text` without `piece`, and without the space before it.
+pub fn without_piece(text: &str, piece: &str) -> String {
+    match text.find(piece) {
+        Some(at) => {
+            let before = text[..at].trim_end_matches(' ');
+            let after = &text[at + piece.len()..];
+            let after = if before.is_empty() {
+                after.trim_start_matches(' ')
+            } else {
+                after
+            };
+            format!("{before}{after}")
+        }
+        None => text.to_string(),
+    }
+}
+
+/// Where something with this number was drawn, in the words while the user still talks or types.
+pub fn mark_piece(number: u32) -> String {
+    format!("[{number}]")
+}
+
+/// The same for the area the picture at `index` shows.
+pub fn area_piece(index: usize) -> String {
+    format!("[area{index}]")
+}
+
+/// `text`, with the pieces above, as an agent reads it. `pictures` has the numbers drawn on each
+/// picture. The first thing said about a picture names it, `[Image #1]`, and every number is
+/// `(mark 2)`, as it is on the picture. A picture nothing was said about comes last.
+pub fn name_pictures(text: &str, pictures: &[Vec<u32>]) -> String {
+    let mut text = text.to_string();
+    for (index, marks) in pictures.iter().enumerate() {
+        let image = format!("[Image #{}]", index + 1);
+        let area = area_piece(index);
+        let marks = marks
+            .iter()
+            .map(|number| (mark_piece(*number), format!("(mark {number})")));
+        let mut pieces: Vec<(usize, String, String)> = std::iter::once((area, String::new()))
+            .chain(marks)
+            .filter_map(|(piece, name)| Some((text.find(&piece)?, piece, name)))
+            .collect();
+        pieces.sort();
+        if pieces.is_empty() {
+            text = format!("{text} {image}").trim().to_string();
+        }
+        for (order, (_, piece, name)) in pieces.into_iter().enumerate() {
+            text = match (order, name.as_str()) {
+                (0, "") => text.replacen(&piece, &image, 1),
+                (0, name) => text.replacen(&piece, &format!("{image} {name}"), 1),
+                (_, "") => without_piece(&text, &piece),
+                (_, name) => text.replacen(&piece, name, 1),
+            };
+        }
+    }
+    text
+}
+
+/// A part of the words as the card shows them, from either form.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Part {
+    Word(String),
+    Mark(u32),
+    /// A picture of an area without a number.
+    Picture,
+}
+
+/// The parts of one line, and which marks are on which picture (`[Image #n]`).
+pub fn parts(line: &str) -> Vec<Part> {
+    read_parts(line).0
+}
+
+pub fn marks_on_pictures(text: &str) -> Vec<(u32, Vec<u32>)> {
+    read_parts(text).1
+}
+
+fn read_parts(line: &str) -> (Vec<Part>, Vec<(u32, Vec<u32>)>) {
+    fn number<'a>(word: &'a str, open: &str, close: char) -> Option<(u32, &'a str)> {
+        let (number, rest) = word.strip_prefix(open)?.split_once(close)?;
+        Some((number.parse().ok()?, rest))
+    }
+    let words: Vec<&str> = line.split_whitespace().collect();
+    let (mut parts, mut pictures) = (Vec::new(), Vec::<(u32, Vec<u32>)>::new());
+    let mut at = 0;
+    while let Some(word) = words.get(at) {
+        let next = words.get(at + 1).copied().unwrap_or_default();
+        let mut rest = "";
+        let image = number(next, "#", ']').filter(|_| *word == "[Image");
+        let mark = number(next, "", ')').filter(|_| *word == "(mark");
+        if let Some((image, more)) = image {
+            at += 1;
+            rest = more;
+            pictures.push((image, Vec::new()));
+            // Its first mark stands for both.
+            if words.get(at + 1) != Some(&"(mark") {
+                parts.push(Part::Picture);
+            }
+        } else if let Some((mark, more)) = mark {
+            at += 1;
+            rest = more;
+            parts.push(Part::Mark(mark));
+            if let Some((_, marks)) = pictures.last_mut() {
+                marks.push(mark);
+            }
+        } else if let Some((mark, more)) = number(word, "[", ']') {
+            rest = more;
+            parts.push(Part::Mark(mark));
+        } else if let Some((_, more)) = number(word, "[area", ']') {
+            rest = more;
+            parts.push(Part::Picture);
+        } else {
+            parts.push(Part::Word(word.to_string()));
+        }
+        if !rest.is_empty() {
+            parts.push(Part::Word(rest.to_string()));
+        }
+        at += 1;
+    }
+    (parts, pictures)
 }
 
 /// A chat the words can go to.

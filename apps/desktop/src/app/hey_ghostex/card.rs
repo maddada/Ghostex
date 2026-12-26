@@ -1,32 +1,33 @@
-//! Draws the card. From the top: the words, the circled parts, the chats to pick from, and the row
-//! with where it goes and the buttons.
+//! Draws the card. From the top: the strip with the tools over it, the words, the pictures, the chats
+//! to pick from, and the row with where it goes and the buttons.
 //!
 //! CDXC:HeyGhostex 2026-12-26 WHY: the bottom row stays where it is on the screen, with every button in one place, and the card only grows upward from it. When the buttons moved with each state, a click could land on another one.
 
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use ghostex_islands_core::spring::Spring;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, Bounds, BoxShadow, Div, Entity, FontWeight, Hsla, ImageSource, MouseButton,
-    PathBuilder, Pixels, RenderImage, Stateful, WeakEntity, Window, canvas, div, hsla, img, point,
+    ObjectFit, PathBuilder, Pixels, Stateful, WeakEntity, Window, canvas, div, hsla, img, point,
     px, rgb,
 };
 
 use gpui_component::input::{Textarea, TextareaState};
 
 use super::card_motion::{Swap, fades, goes, moves, send};
-use super::card_scene::{Beside, List, Main, Mark, Scene, Title};
+use super::card_scene::{Beside, List, Main, Mark, Scene, Small, Title, Tools};
 use super::card_words::{self, LINE, Words};
+use super::drawing::Tool;
 use super::picture::INK;
 use crate::GhostexGpuiApp;
 use crate::app::ghostex_capture::app_icon_image;
 use crate::app::helpers::{CardPlace, FrozenGlass, card_glass, window_glass_active};
 use crate::app::window::native_modal_kit::{ButtonFills, ModalPalette};
 
-/// A circled part on the card, in points.
-pub(super) const PREVIEW: (f32, f32) = (70.0, 44.0);
+/// The most a picture takes on the card, in points.
+pub(super) const PREVIEW: (f32, f32) = (112.0, 70.0);
+const REMOVE: f32 = 20.0;
 pub(super) const WIDE: f32 = 600.0;
 pub(super) const RADIUS: f32 = 16.0;
 const SIDE: f32 = 16.0;
@@ -43,10 +44,17 @@ const ICON: f32 = 28.0;
 const DIVIDER: f32 = 23.0;
 const MAIN: f32 = 92.0;
 const BETWEEN: f32 = 6.0;
-const TOOLS: f32 = 68.0;
+/// The strip with the tools: its buttons, what is around them, and its gap to the card.
+const TOOL: f32 = 50.0;
+const STRIP_PAD: f32 = 3.0;
+const STRIP_HIGH: f32 = BUTTON + 2.0 * STRIP_PAD;
+const STRIP_GAP: f32 = 8.0;
+pub(super) const STRIP_RADIUS: f32 = 12.0;
+/// The buttons, and what Tab does beside them.
+const TAB: f32 = 82.0;
 const CAPTION_LINE: f32 = 17.0;
 const CAPTION_TEXT: f32 = 12.0;
-const PREVIEWS_SHOWN: usize = 6;
+const PREVIEWS_SHOWN: usize = 4;
 /// The number can change its digits without moving.
 const COUNT_TEXT: f32 = 13.0;
 /// The countdown is over for this long and the message isn't out: the ring turns.
@@ -60,7 +68,6 @@ const SINK: f32 = 8.0;
 /// Seen by nobody any more.
 const GONE: f32 = 0.02;
 
-const PEN_ICON: &str = "titlebar/pencil.svg";
 const MOUSE_ICON: &str = "titlebar/pointer.svg";
 const MICROPHONE_ICON: &str = "titlebar/microphone.svg";
 const CLOSE_ICON: &str = "titlebar/x.svg";
@@ -69,8 +76,8 @@ const FAILED_ICON: &str = "titlebar/alert-triangle.svg";
 
 type Act = fn(&mut GhostexGpuiApp, &mut gpui::Context<GhostexGpuiApp>);
 
-/// A circle's number, where it was drawn.
-pub(super) fn badge(number: u32, extent: f32, text: f32) -> Div {
+/// A number, where something was drawn.
+pub(super) fn badge(number: &str, extent: f32, text: f32) -> Div {
     div()
         .flex()
         .flex_none()
@@ -155,7 +162,10 @@ pub(super) struct Motion {
     /// would dim the ones that are there.
     parts: [Spring; 3],
     main_here: Spring,
-    pen: Spring,
+    /// How much of the strip is there, and which of its buttons is on.
+    strip: Spring,
+    tool: Spring,
+    tools: Option<Tools>,
     captions: Swap<(String, bool)>,
     /// The seconds the ring shows. It runs to the true ones when those change.
     left: Option<f32>,
@@ -190,7 +200,9 @@ impl Default for Motion {
             main: Swap::default(),
             parts: std::array::from_fn(|_| Spring::unit(0.0, fades())),
             main_here: Spring::unit(0.0, fades()),
-            pen: Spring::unit(0.0, moves()),
+            strip: Spring::unit(0.0, fades()),
+            tool: length(),
+            tools: None,
             captions: Swap::default(),
             left: None,
             late: false,
@@ -292,7 +304,19 @@ impl Motion {
         }
         let here = f32::from(scene.main.is_some());
         send(&mut self.main_here, here, fades(), still);
-        send(&mut self.pen, f32::from(scene.pen), moves(), still);
+        let here = scene.tools.is_some();
+        if let Some(tools) = scene.tools {
+            let opens = self.strip.value < GONE;
+            send(
+                &mut self.tool,
+                place_of(tools.tool),
+                moves(),
+                still || opens,
+            );
+            self.tools = Some(tools);
+        }
+        let how = if here { fades() } else { goes() };
+        send(&mut self.strip, f32::from(here), how, still);
     }
 
     /// The card comes, or goes.
@@ -343,7 +367,8 @@ impl Motion {
             &mut self.divider,
             &mut self.picked,
             &mut self.main_here,
-            &mut self.pen,
+            &mut self.strip,
+            &mut self.tool,
             &mut self.waiting,
         ] {
             moving |= spring.step(dt);
@@ -394,6 +419,10 @@ impl Motion {
         }
     }
 
+    pub(super) fn tools_here(&self) -> bool {
+        self.strip.target > 0.0
+    }
+
     /// Where the card is in a window `wide` and `high`, on whole pixels.
     pub(super) fn frame(
         &self,
@@ -417,6 +446,24 @@ impl Motion {
             gpui::size(px(wide), px(snap(high))),
         )
     }
+}
+
+/// Which of the strip's buttons it is.
+fn place_of(tool: Option<Tool>) -> f32 {
+    let place = tool.and_then(|tool| Tool::ALL.iter().position(|one| *one == tool));
+    place.map_or(0.0, |place| place as f32 + 1.0)
+}
+
+/// Where the strip can be, over a card at `card`.
+pub(super) fn strip_over(card: Bounds<Pixels>) -> Bounds<Pixels> {
+    let wide = px((Tool::ALL.len() + 1) as f32 * TOOL + TAB + 2.0 * STRIP_PAD);
+    Bounds::new(
+        point(
+            card.center().x - wide / 2.0,
+            card.top() - px(STRIP_GAP + STRIP_HIGH),
+        ),
+        gpui::size(wide, px(STRIP_HIGH)),
+    )
 }
 
 /// In a window that wide, with room for the shadow.
@@ -545,7 +592,7 @@ impl Card<'_> {
             )
     }
 
-    fn previews(&self, pictures: &[(u32, Arc<RenderImage>)]) -> Div {
+    fn previews(&self, pictures: &[Small]) -> Div {
         let skipped = pictures.len().saturating_sub(PREVIEWS_SHOWN);
         div()
             .absolute()
@@ -554,38 +601,69 @@ impl Card<'_> {
             .flex()
             .items_center()
             .gap(px(8.0))
-            .children(pictures[skipped..].iter().map(|(number, picture)| {
-                div()
-                    .relative()
-                    .flex_none()
-                    .w(px(PREVIEW.0))
-                    .h(px(PREVIEW.1))
-                    .rounded(px(8.0))
-                    .overflow_hidden()
-                    .child(
-                        img(ImageSource::Render(picture.clone()))
-                            .w(px(PREVIEW.0))
-                            .h(px(PREVIEW.1))
-                            .rounded(px(8.0)),
-                    )
-                    .child(
-                        div()
-                            .absolute()
-                            .inset_0()
-                            .rounded(px(8.0))
-                            .border_1()
-                            .border_color(self.c.edge),
-                    )
-                    .child(
-                        badge(*number, 16.0, 11.0)
-                            .absolute()
-                            .left(px(4.0))
-                            .top(px(4.0)),
-                    )
-            }))
+            .children(pictures[skipped..].iter().map(|one| self.preview(one)))
             .when(skipped > 0, |row| {
                 row.child(self.detail(&format!("+{skipped}")))
             })
+    }
+
+    fn preview(&self, one: &Small) -> Div {
+        let edge = if one.open {
+            self.c.strong.opacity(0.6)
+        } else {
+            self.c.edge
+        };
+        let numbers: Vec<String> = one.marks.iter().map(u32::to_string).collect();
+        let remove = one.id.map(|picture| {
+            self.pressable(("hey-ghostex-remove", picture), move |app, cx| {
+                app.remove_hey_ghostex_picture(picture, cx)
+            })
+            .absolute()
+            .right(px(3.0))
+            .top(px(3.0))
+            .size(px(REMOVE))
+            .rounded_full()
+            .bg(self.c.solid.opacity(0.92))
+            .aria_label("Remove this picture")
+            .child(self.icon(CLOSE_ICON, 12.0, self.c.strong))
+        });
+        div()
+            .relative()
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .w(px(PREVIEW.0))
+            .h(px(PREVIEW.1))
+            .rounded(px(8.0))
+            .overflow_hidden()
+            .bg(self.c.raised)
+            .child(
+                // In its own shape: a tall window isn't cut.
+                img(ImageSource::Render(one.picture.clone()))
+                    .max_w(px(PREVIEW.0))
+                    .max_h(px(PREVIEW.1))
+                    .object_fit(ObjectFit::Contain),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .rounded(px(8.0))
+                    .border_1()
+                    .border_color(edge),
+            )
+            .when(!numbers.is_empty(), |preview| {
+                preview.child(
+                    badge(&numbers.join(" "), 17.0, 11.0)
+                        .absolute()
+                        .left(px(4.0))
+                        .top(px(4.0))
+                        .max_w(px(PREVIEW.0 - REMOVE - 12.0))
+                        .overflow_hidden(),
+                )
+            })
+            .children(remove)
     }
 
     pub(super) fn detail(&self, text: &str) -> Div {
@@ -810,45 +888,154 @@ impl Card<'_> {
             .children(titles)
     }
 
-    fn tools(&self, pen: bool) -> Div {
-        let tool = |id: &'static str, icon, tip: &'static str, on: bool, act: Act| {
-            let color = if on { self.c.strong } else { self.c.muted };
-            self.pressable_in(gpui::transparent_black(), id, act)
-                .w(px(TOOLS / 2.0 - 2.0))
-                .h(px(BUTTON - 4.0))
-                .rounded(px(6.0))
-                .aria_label(tip)
-                .child(self.icon(icon, 16.0, color))
+    /// The tools, on a strip of their own above the card.
+    fn strip(
+        &self,
+        card: Bounds<Pixels>,
+        glass: Option<&FrozenGlass>,
+        see_through: bool,
+    ) -> Option<Stateful<Div>> {
+        let motion = self.motion;
+        let tools = motion.tools?;
+        let shown = motion.strip.value.clamp(0.0, 1.0);
+        let shown = if see_through {
+            shown * motion.shown.value.clamp(0.0, 1.0)
+        } else {
+            shown
         };
-        let half = TOOLS / 2.0 - 2.0;
-        div()
-            .relative()
-            .w(px(TOOLS))
-            .h(px(BUTTON))
-            .p(px(2.0))
+        if shown < GONE {
+            return None;
+        }
+        let works = self.works && motion.tools_here();
+        let strip = Card { works, ..*self };
+        let button = |id: &'static str, icon, label: &'static str, key: &'static str, on: bool| {
+            let color = if on { self.c.strong } else { self.c.muted };
+            let act: Act = match Tool::of_key(key) {
+                Some(Tool::Arrow) => |app, cx| app.use_hey_ghostex_tool(Tool::Arrow, cx),
+                Some(Tool::Line) => |app, cx| app.use_hey_ghostex_tool(Tool::Line, cx),
+                Some(Tool::Box) => |app, cx| app.use_hey_ghostex_tool(Tool::Box, cx),
+                Some(Tool::Area) => |app, cx| app.use_hey_ghostex_tool(Tool::Area, cx),
+                None => |app, cx| app.hey_ghostex_mouse(cx),
+            };
+            strip
+                .pressable_in(gpui::transparent_black(), id, act)
+                .w(px(TOOL))
+                .gap(px(5.0))
+                .aria_label(label)
+                .child(self.icon(icon, 17.0, color))
+                .child(self.key(&key.to_uppercase(), color))
+        };
+        let is = |tool| tools.tool == Some(tool);
+        let row = div()
+            .absolute()
+            .left(px(STRIP_PAD))
+            .top(px(STRIP_PAD))
             .flex()
-            .rounded(px(8.0))
-            .bg(self.c.raised)
             .child(
                 div()
                     .absolute()
-                    .top(px(2.0))
-                    .left(px(2.0 + half * (1.0 - self.motion.pen.value)))
-                    .w(px(half))
-                    .h(px(BUTTON - 4.0))
-                    .rounded(px(6.0))
+                    .top_0()
+                    .left(px(TOOL * motion.tool.value))
+                    .w(px(TOOL))
+                    .h(px(BUTTON))
+                    .rounded(px(9.0))
                     .bg(self.c.hover),
             )
-            .child(tool("hey-ghostex-pen", PEN_ICON, "Pen", pen, |app, cx| {
-                app.hey_ghostex_pen(cx)
-            }))
-            .child(tool(
+            .child(button(
                 "hey-ghostex-mouse",
                 MOUSE_ICON,
                 "Use the mouse",
-                !pen,
-                |app, cx| app.hey_ghostex_mouse(cx),
+                "v",
+                tools.tool.is_none(),
             ))
+            .child(button(
+                "hey-ghostex-arrow",
+                "capture/arrow.svg",
+                "Arrow",
+                "a",
+                is(Tool::Arrow),
+            ))
+            .child(button(
+                "hey-ghostex-line",
+                "capture/line.svg",
+                "Line",
+                "l",
+                is(Tool::Line),
+            ))
+            .child(button(
+                "hey-ghostex-box",
+                "capture/rectangle.svg",
+                "Box",
+                "r",
+                is(Tool::Box),
+            ))
+            .child(button(
+                "hey-ghostex-area",
+                "capture/crop.svg",
+                "Area: drag it, or click a window",
+                "c",
+                is(Tool::Area),
+            ));
+        let whole = strip_over(card);
+        // Without a word about Tab it is as wide as its buttons.
+        let frame = match tools.tab {
+            Some(_) => whole,
+            None => Bounds::new(
+                whole.origin + point(px(TAB / 2.0), px(0.0)),
+                gpui::size(whole.size.width - px(TAB), whole.size.height),
+            ),
+        };
+        let (back, layers) = self.surface(px(STRIP_RADIUS), glass, see_through, shown);
+        Some(
+            div()
+                .id("hey-ghostex-strip")
+                .absolute()
+                .left(frame.left())
+                .top(frame.top())
+                .w(frame.size.width)
+                .h(frame.size.height)
+                .occlude()
+                .cursor_default()
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .child(back)
+                .child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .opacity(layers)
+                        .child(row)
+                        .children(tools.tab.map(|tab| {
+                            self.detail(tab)
+                                .absolute()
+                                .right_0()
+                                .top_0()
+                                .bottom_0()
+                                .w(px(TAB))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                        }))
+                        .child(
+                            div()
+                                .absolute()
+                                .inset_0()
+                                .rounded(px(STRIP_RADIUS))
+                                .border_1()
+                                .border_color(self.c.edge),
+                        ),
+                ),
+        )
+    }
+
+    /// The letter that does what is beside it.
+    fn key(&self, key: &str, color: Hsla) -> Div {
+        div()
+            .flex_none()
+            .text_size(px(11.0))
+            .line_height(px(14.0))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(color)
+            .child(key.to_string())
     }
 
     fn quiet_button(
@@ -866,14 +1053,20 @@ impl Card<'_> {
             .child(label)
     }
 
-    fn beside(&self, pen: bool) -> impl Iterator<Item = Div> {
-        self.motion.beside.layers().map(move |(beside, shown, on)| {
+    fn beside(&self) -> impl Iterator<Item = Div> {
+        self.motion.beside.layers().map(|(beside, shown, on)| {
             let card = Card {
                 works: self.works && on,
                 ..*self
             };
             let button = match beside {
-                Beside::Tools => card.tools(pen).into_any_element(),
+                Beside::NextPicture => card
+                    .quiet_button("hey-ghostex-next", "Next picture", |app, cx| {
+                        app.next_hey_ghostex_picture(cx)
+                    })
+                    .gap(px(7.0))
+                    .child(self.key("X", self.c.muted))
+                    .into_any_element(),
                 Beside::Change => card
                     .quiet_button("hey-ghostex-change", "Change", |app, cx| {
                         app.change_hey_ghostex(cx)
@@ -955,6 +1148,7 @@ impl Card<'_> {
             .map_or(Duration::from_secs(1), |(_, whole)| whole);
         let beside = match scene.beside {
             Some(Beside::AnotherChat) => 108.0,
+            Some(Beside::NextPicture) => 126.0,
             Some(_) => 72.0,
             None => 0.0,
         };
@@ -967,7 +1161,7 @@ impl Card<'_> {
             .h(px(ROW))
             .child(self.marks(whole))
             .child(self.titles(SIDE + BUTTON + main + beside + 14.0))
-            .children(self.beside(scene.pen))
+            .children(self.beside())
             .children(self.main_button())
             .child(
                 self.pressable("hey-ghostex-cancel", |app, cx| app.cancel_hey_ghostex(cx))
@@ -998,23 +1192,14 @@ impl Card<'_> {
             })
     }
 
-    /// The whole card at `frame` in its window.
-    pub(super) fn draw(
+    /// What a card or the strip lies on, and how much of what is on it shows.
+    fn surface(
         &self,
-        scene: &Scene,
-        frame: Bounds<Pixels>,
+        radius: Pixels,
         glass: Option<&FrozenGlass>,
-        list: Option<&List>,
-        rows: &gpui::ScrollHandle,
         see_through: bool,
-    ) -> Stateful<Div> {
-        let motion = self.motion;
-        let shown = if see_through {
-            motion.shown.value.clamp(0.0, 1.0)
-        } else {
-            1.0
-        };
-        let radius = px(RADIUS);
+        shown: f32,
+    ) -> (Div, f32) {
         let back = window_glass_active().then(|| {
             card_glass(
                 glass,
@@ -1027,23 +1212,6 @@ impl Card<'_> {
         let (fill, backdrop) = back.map_or((self.c.solid.opacity(1.0), None), |glass| {
             (glass.fill, glass.backdrop)
         });
-        let part = |top: f32, high: f32| {
-            div()
-                .absolute()
-                .left_0()
-                .right_0()
-                .top(px(top))
-                .h(px(high.max(0.0)))
-                .overflow_hidden()
-        };
-        let parts = motion
-            .parts
-            .each_ref()
-            .map(|part| part.value.clamp(0.0, 1.0));
-        let pictures = TOP + motion.head.value;
-        let caption = pictures + motion.pictures.value;
-        let below = caption + motion.caption.value;
-        let line = (motion.divider.value / DIVIDER).clamp(0.0, 1.0);
         // Each layer covers a part of what is left, so together they fade as one.
         let layers = if backdrop.is_some() { 3.0 } else { 1.0 };
         let under = 1.0 - (1.0 - shown).powf(1.0 / layers);
@@ -1063,6 +1231,45 @@ impl Card<'_> {
             })
             .bg(fill)
             .children(backdrop);
+        (back, shown)
+    }
+
+    /// The whole card at `frame` in its window, and its strip.
+    pub(super) fn draw(
+        &self,
+        scene: &Scene,
+        frame: Bounds<Pixels>,
+        glass: Option<&FrozenGlass>,
+        list: Option<&List>,
+        rows: &gpui::ScrollHandle,
+        see_through: bool,
+    ) -> Div {
+        let motion = self.motion;
+        let strip = self.strip(frame, glass, see_through);
+        let shown = if see_through {
+            motion.shown.value.clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+        let part = |top: f32, high: f32| {
+            div()
+                .absolute()
+                .left_0()
+                .right_0()
+                .top(px(top))
+                .h(px(high.max(0.0)))
+                .overflow_hidden()
+        };
+        let parts = motion
+            .parts
+            .each_ref()
+            .map(|part| part.value.clamp(0.0, 1.0));
+        let pictures = TOP + motion.head.value;
+        let caption = pictures + motion.pictures.value;
+        let below = caption + motion.caption.value;
+        let line = (motion.divider.value / DIVIDER).clamp(0.0, 1.0);
+        let radius = px(RADIUS);
+        let (back, shown) = self.surface(radius, glass, see_through, shown);
         let front = div()
             .absolute()
             .inset_0()
@@ -1120,7 +1327,7 @@ impl Card<'_> {
                     .border_color(self.c.edge),
             );
         let pressed = self.owner.clone();
-        div()
+        let card = div()
             .id("hey-ghostex-card")
             .absolute()
             .left(frame.left())
@@ -1136,7 +1343,8 @@ impl Card<'_> {
                 let _ = pressed.update(cx, |app, cx| app.hey_ghostex_card_pressed(cx));
             })
             .child(back)
-            .child(front)
+            .child(front);
+        div().absolute().inset_0().child(card).children(strip)
     }
 }
 

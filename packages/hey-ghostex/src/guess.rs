@@ -40,7 +40,7 @@ pub struct Guess {
 }
 
 /// The chat `text` is for. `targets` are in the order of the list, `used` belongs to them, and
-/// `on_screen` is the id of the chat the user looked at or circled.
+/// `on_screen` is the id of the chat the user looked at or drew on.
 pub fn guess(
     text: &str,
     targets: &[Target],

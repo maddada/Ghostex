@@ -26,9 +26,9 @@ use crate::domain::{read_domain_rpc_params, DomainStateError};
 use crate::protocol::rpc_success;
 use crate::server::{domain_error_response, routed_json, AppState, RoutedResponse};
 
-/// Ten seconds: the listener hands over three, a circle the last eight before it.
+/// Ten seconds: the listener hands over three, a drawing the last eight before it.
 const MAX_SOUND_BYTES: usize = 10 * 32_000;
-/// A circle's words are of use only soon.
+/// A drawing's words are of use only soon.
 const WORDS_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(8);
 /// After a rest and on a busy computer Hex takes this long, and without its answer the whole request
 /// is lost. The app holds twenty seconds of sound meanwhile.
@@ -109,7 +109,7 @@ struct More {
 /// What else speaks for a chat.
 struct Seen {
     screen: String,
-    /// The windows the user circled something in.
+    /// The windows the user drew something in.
     pointed: Vec<String>,
     /// What was said when the user had to pick another chat, and that chat's place in the list.
     learned: Vec<(String, usize)>,

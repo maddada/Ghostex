@@ -2,7 +2,6 @@
 
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use ghostex_gx_chat_core::composer::unsend;
@@ -10,10 +9,10 @@ use ghostex_gx_core::{MachineId, SessionKey};
 use ghostex_hey_ghostex::guess;
 use ghostex_hey_ghostex::words::{self, Target};
 use gpui::{Context, Task, WeakEntity};
-use image::RgbaImage;
 use serde_json::json;
 
 use super::back::{self, Shown};
+use super::drawing::Unmade;
 use super::state::{Outgoing, Pick, Picked, Stage, Talk, Why};
 use super::typing;
 use crate::GhostexGpuiApp;
@@ -53,23 +52,21 @@ pub(super) fn wait() -> Duration {
 
 type Remote = Option<GpuiRemoteGxserverRequestTarget>;
 
-/// What the user said and circled, ready to become a message once its pictures are files.
+/// What the user said and drew, ready to become a message once its pictures are files.
 pub(super) struct Request {
     text: String,
     note: String,
-    pictures: Vec<(u32, Arc<RgbaImage>)>,
+    pictures: Vec<Unmade>,
 }
 
 impl Request {
     /// `said` is without the name and the "over".
     pub(super) fn new(said: &str, talk: &Talk) -> Self {
-        let places: Vec<(u32, usize)> = talk
-            .circles
+        let pieces = talk.pieces(|drawing| drawing.said.count_in(said).unwrap_or(drawing.after));
+        let marks: Vec<Vec<u32>> = talk
+            .pictures
             .iter()
-            .map(|circle| {
-                let after = circle.said.count_in(said).unwrap_or(circle.after);
-                (circle.number, after)
-            })
+            .map(|picture| talk.mark_numbers(picture.id))
             .collect();
         let front = if talk.front.is_empty() {
             String::new()
@@ -77,17 +74,13 @@ impl Request {
             format!(" On screen: {}.", talk.front)
         };
         Self {
-            text: words::with_circles(said, &places),
+            text: words::name_pictures(&words::with_pieces(said, &pieces), &marks),
             note: if talk.words_were_typed {
                 format!("(Typed with Hey Ghostex.{front})")
             } else {
                 format!("(Spoken with Hey Ghostex, so a word may be misheard.{front})")
             },
-            pictures: talk
-                .circles
-                .iter()
-                .map(|circle| (circle.number, circle.picture.clone()))
-                .collect(),
+            pictures: talk.unmade_pictures(),
         }
     }
 
@@ -96,7 +89,8 @@ impl Request {
         let pictures = self
             .pictures
             .into_iter()
-            .map(|(number, picture)| Ok((number, save::save_png(&picture, true)?)))
+            .zip(1..)
+            .map(|(picture, number)| Ok((number, save::save_png(&picture.make(), true)?)))
             .collect::<Result<Vec<(u32, PathBuf)>, String>>()?;
         let message = Outgoing {
             text: self.text,
@@ -117,9 +111,9 @@ impl GhostexGpuiApp {
         let Some(talk) = self.hey_ghostex.talk.as_mut() else {
             return;
         };
-        let circles = talk.circles.len();
+        let drawings = talk.drawings.len();
         let asked = talk.pick.as_ref();
-        if asked.is_some_and(|pick| pick.words == words && pick.circles == circles) {
+        if asked.is_some_and(|pick| pick.words == words && pick.drawings == drawings) {
             return;
         }
         let sure = guess::guess(words, &talk.targets, &talk.used, talk.on_screen.as_deref())
@@ -128,7 +122,7 @@ impl GhostexGpuiApp {
         let answer = match (sure, talk.targets.as_slice()) {
             (Some(target), _) => Some(Picked::One(target.clone())),
             (None, [only]) => Some(Picked::One(only.clone())),
-            // Only circles: there is nothing to pick by.
+            // Only pictures: there is nothing to pick by.
             (None, _) if words.trim().is_empty() => Some(Picked::Ask(None)),
             _ => None,
         };
@@ -145,9 +139,9 @@ impl GhostexGpuiApp {
             asked.sort_by_key(|target| !target.coordinator);
             let asked = asked.into_iter().take(MOST_ASKED);
             let mut pointed: Vec<&str> = Vec::new();
-            for circle in &talk.circles {
-                if !circle.window.is_empty() && !pointed.contains(&circle.window.as_str()) {
-                    pointed.push(&circle.window);
+            for drawing in &talk.drawings {
+                if !drawing.window.is_empty() && !pointed.contains(&drawing.window.as_str()) {
+                    pointed.push(&drawing.window);
                 }
             }
             let learned = self.hey_ghostex.saved.learned.iter();
@@ -196,14 +190,14 @@ impl GhostexGpuiApp {
         };
         talk.pick = Some(Pick {
             words: words.to_string(),
-            circles,
+            drawings,
             answer,
             _asking: asking,
         });
         self.redraw_hey_ghostex(cx);
     }
 
-    /// The final words are there: makes them a message, with the circles where they were drawn.
+    /// The final words are there: makes them a message, with the pictures where they were drawn.
     pub(super) fn compose_hey_ghostex(
         &mut self,
         text: String,
@@ -218,7 +212,7 @@ impl GhostexGpuiApp {
             Some(_) => said.to_string(),
             None => words::sentence(said),
         };
-        if said.is_empty() && talk.circles.is_empty() {
+        if said.is_empty() && talk.pictures.is_empty() {
             return self.hey_ghostex_note(
                 "I didn't catch that",
                 "Say \u{201c}Hey Ghostex\u{201d} to try again.",
@@ -238,7 +232,7 @@ impl GhostexGpuiApp {
             .and_then(|guess| talk.targets.get(guess.index).cloned());
         let asked = talk.pick.is_some();
         let words = match &named {
-            Some(target) => words::without_address(&said, target, talk.circles.is_empty()),
+            Some(target) => words::without_address(&said, target, talk.pictures.is_empty()),
             None => &said,
         };
         let request = Request::new(words, talk);
@@ -249,7 +243,7 @@ impl GhostexGpuiApp {
                     // A new one, so a late answer about the words as they were spoken is dropped.
                     talk.pick = Some(Pick {
                         words: said.clone(),
-                        circles: talk.circles.len(),
+                        drawings: talk.drawings.len(),
                         answer: Some(Picked::One(target)),
                         _asking: Task::ready(()),
                     });
@@ -400,12 +394,10 @@ impl GhostexGpuiApp {
             None => now + talk.wait,
         };
         if talk.shown.is_none() {
-            let previews = talk.circles.iter();
+            let previews = talk.pictures.iter().map(|picture| picture.preview.clone());
             talk.shown = Some(Shown {
                 text: message.text.clone(),
-                pictures: previews
-                    .map(|circle| (circle.number, circle.preview.clone()))
-                    .collect(),
+                pictures: (1..).zip(previews).collect(),
             });
         }
         talk.stage = Stage::Going { message, at };

@@ -43,7 +43,7 @@ pub(crate) fn hey_ghostex() -> Section {
         "heyGhostex",
         "Hey Ghostex",
         vec![
-            row("heyGhostexEnabled", "Listen for \u{201c}Hey Ghostex\u{201d}", "Say the name in any app, talk, circle things on the screen and end with \u{201c}over\u{201d}. It goes to the right coordinator, with a picture of each circle. Your microphone stays on, and only this computer listens."),
+            row("heyGhostexEnabled", "Listen for \u{201c}Hey Ghostex\u{201d}", "Say the name in any app, talk, point at things on the screen with arrows and boxes, and end with \u{201c}over\u{201d}. It goes to the right coordinator, with your pictures. Your microphone stays on, and only this computer listens."),
             row("heyGhostexShortcutOn", "Open with a shortcut", "Press it in any app and type what you want. Enter sends it, and the microphone stays off until you press its button. Works without listening for the name."),
             row("heyGhostexShortcut", "Shortcut", "Click it and press the keys you want."),
             row("heyGhostexSetup", "Your voice", "Say the name three times again, for example when it often misses you."),

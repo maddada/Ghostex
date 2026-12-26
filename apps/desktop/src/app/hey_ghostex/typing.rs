@@ -9,6 +9,7 @@ use futures::StreamExt as _;
 use ghostex_hey_ghostex::words;
 use gpui::Context;
 
+use super::drawing::Drawing;
 use super::front_window;
 use super::shortcut;
 use super::state::{Stage, Talk};
@@ -29,6 +30,22 @@ pub(super) fn joined(before: &str, said: &str) -> String {
 }
 
 impl Talk {
+    /// What was drawn while the microphone was on has its number in the text from now on.
+    fn type_drawings(&mut self) {
+        let words = &self.words;
+        let after = |drawing: &Drawing| drawing.said.count_in(words).unwrap_or(drawing.after);
+        let pieces: Vec<(String, usize)> = self
+            .drawings
+            .iter()
+            .filter(|drawing| !drawing.typed && drawing.number > 0)
+            .map(|drawing| (words::mark_piece(drawing.number), after(drawing)))
+            .collect();
+        self.words = words::with_pieces(words, &pieces);
+        for drawing in &mut self.drawings {
+            drawing.typed = drawing.number > 0;
+        }
+    }
+
     /// The field takes keys: the card is for typing, and the microphone is off.
     pub(super) fn types(&self) -> bool {
         self.typed.is_some() && self.recording.is_none() && matches!(self.stage, Stage::Talking)
@@ -150,13 +167,15 @@ impl GhostexGpuiApp {
                         talk.deaf = Some(problem.to_string());
                         return app.redraw_hey_ghostex(cx);
                     }
+                    let Some(talk) = talk else {
+                        return;
+                    };
                     // The final words are better, unless the user changed the others by now.
-                    if let (Some(talk), Some(text)) = (talk, written.text)
-                        && talk.words == live
-                    {
+                    if let Some(text) = written.text.filter(|_| talk.words == live) {
                         talk.words = joined(&before, &text);
-                        app.redraw_hey_ghostex(cx);
                     }
+                    talk.type_drawings();
+                    app.redraw_hey_ghostex(cx);
                 });
             })
             .detach();
@@ -222,7 +241,7 @@ impl GhostexGpuiApp {
             return;
         };
         let text = talk.words.trim().to_string();
-        if text.is_empty() && talk.circles.is_empty() {
+        if text.is_empty() && talk.pictures.is_empty() {
             return;
         }
         talk.words_were_typed = true;

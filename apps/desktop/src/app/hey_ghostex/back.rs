@@ -1,8 +1,8 @@
 //! Nothing said is lost: Undo, "bring back the last one", and moving a message that already arrived.
 //!
-//! CDXC:HeyGhostex 2026-12-24 DECISION: User (Q2766, "Back to the list, all there"): Undo used to throw the message away. It opens the list again, with the words and the circled parts, to send it somewhere else.
+//! CDXC:HeyGhostex 2026-12-24 DECISION: User (Q2766, "Back to the list, all there"): Undo used to throw the message away. It opens the list again, with the words and the pictures, to send it somewhere else.
 //!
-//! CDXC:HeyGhostex 2026-12-24 DECISION: User (Q2767): the last one comes back by voice ("Hey Ghostex, bring back the last one", or "undo"), and Settings › Dictation › Past recordings shows the circled parts and has a Send to button.
+//! CDXC:HeyGhostex 2026-12-24 DECISION: User (Q2767): the last one comes back by voice ("Hey Ghostex, bring back the last one", or "undo"), and Settings › Dictation › Past recordings shows the pictures and has a Send to button.
 //!
 //! CDXC:HeyGhostex 2026-12-24 DECISION: User (Q2768, "Move it"): when the wrong chat has read it, one button moves it: the other chat gets it all, and the wrong one is told to drop it. Since 2026-12-26 the card is gone once a message is sent (`fade_hey_ghostex_card`), so it is said ("Hey Ghostex, move it to …"), and a message sent early has the button on Ghostex's own toast.
 
@@ -22,9 +22,9 @@ use crate::GhostexGpuiApp;
 use crate::app::ghostex_capture::platform;
 use crate::app::voice_agent::recorder;
 
-/// The words of a message and its circled parts, small, for the card.
+/// The words of a message and its pictures, small, for the card.
 pub(super) struct Shown {
-    /// With `[Image #n]` where a circle was drawn.
+    /// As in `Outgoing`.
     pub(super) text: String,
     pub(super) pictures: Vec<(u32, Arc<RenderImage>)>,
 }
@@ -326,7 +326,7 @@ impl GhostexGpuiApp {
                 .into_iter()
                 .filter_map(|(number, path)| {
                     let picture = image::open(path).ok()?.to_rgba8();
-                    let small = picture::small(&picture, card::PREVIEW, PREVIEW_SCALE);
+                    let small = picture::shrink(&picture, card::PREVIEW, PREVIEW_SCALE);
                     Some((number, flow::render_image(&small)))
                 })
                 .collect::<Vec<_>>()

@@ -163,20 +163,27 @@ pub(crate) fn marks_svg(width: u32, height: u32, marks: &[Mark], metrics: Metric
 /// The picture with every mark drawn into it.
 pub(crate) fn flatten(doc: &EditorDoc) -> RgbaImage {
     let mut base = doc.image.as_ref().clone();
-    if doc.marks.is_empty() {
-        return base;
+    if !doc.marks.is_empty() {
+        let (width, height) = (base.width(), base.height());
+        draw_svg(
+            &mut base,
+            &marks_svg(width, height, &doc.marks, doc.metrics),
+        );
     }
-    let (width, height) = (base.width(), base.height());
-    let svg = marks_svg(width, height, &doc.marks, doc.metrics);
+    base
+}
+
+/// Draws `svg`, as big as `base`, over it.
+pub(crate) fn draw_svg(base: &mut RgbaImage, svg: &str) {
     let options = resvg::usvg::Options {
         fontdb: fontdb(),
         ..Default::default()
     };
-    let Ok(tree) = resvg::usvg::Tree::from_str(&svg, &options) else {
-        return base;
+    let Ok(tree) = resvg::usvg::Tree::from_str(svg, &options) else {
+        return;
     };
-    let Some(mut pixmap) = resvg::tiny_skia::Pixmap::new(width, height) else {
-        return base;
+    let Some(mut pixmap) = resvg::tiny_skia::Pixmap::new(base.width(), base.height()) else {
+        return;
     };
     resvg::render(
         &tree,
@@ -195,5 +202,4 @@ pub(crate) fn flatten(doc: &EditorDoc) -> RgbaImage {
         pixel.0[2] = (overlay.blue() as u32 + pixel.0[2] as u32 * inverse / 255).min(255) as u8;
         pixel.0[3] = 255;
     }
-    base
 }

@@ -13,6 +13,7 @@ use gpui::{AppContext as _, Context, Task};
 use serde_json::json;
 
 use super::chats::Chats;
+use super::drawing::Tool;
 use super::floating::Redraw;
 use super::front_window;
 use super::listening::{Event, Listening};
@@ -43,7 +44,7 @@ const BACK_PAUSE: Duration = Duration::from_millis(1500);
 const NOTHING_SAID: Duration = Duration::from_secs(6);
 /// A noise, but no words, for this long.
 const NO_WORDS: Duration = Duration::from_secs(25);
-/// Neither a word nor a circle for this long: the user went away without saying "over". Nothing is
+/// Neither a word nor a drawing for this long: the user went away without saying "over". Nothing is
 /// sent without it, or the Send button.
 const FORGOTTEN: Duration = Duration::from_secs(120);
 /// Longer than anything said in one go.
@@ -187,7 +188,7 @@ impl GhostexGpuiApp {
     /// Hex says whether it was really the name. Meanwhile the tab lights up.
     ///
     /// CDXC:HeyGhostex 2026-12-24 WHY: while Hex loads its model after a start, this took seconds in
-    /// which nothing showed and circles were lost. So when Hex is slow and the listener has no doubt,
+    /// which nothing showed and drawings were lost. So when Hex is slow and the listener has no doubt,
     /// the pen is there before Hex answers, and goes again if it wasn't the name. Not otherwise: the
     /// listener alone is wrong about four times in an hour of talk near it, and once when it has no
     /// doubt.
@@ -307,6 +308,7 @@ impl GhostexGpuiApp {
             talk.unchecked = false;
             (talk.began, talk.changed, talk.written, talk.loud) = (now, now, now, now);
         }
+        self.hey_ghostex_tools_take_keys(cx);
         self.redraw_hey_ghostex(cx);
     }
 
@@ -398,7 +400,11 @@ impl GhostexGpuiApp {
             heard_to: Duration::ZERO,
             loud: now,
             spoke_up: None,
-            circles: Vec::new(),
+            drawings: Vec::new(),
+            pictures: Vec::new(),
+            next_id: 1,
+            tool: Tool::Arrow,
+            draws: false,
             placed: Default::default(),
             asking: Vec::new(),
             front,
@@ -491,13 +497,13 @@ impl GhostexGpuiApp {
             }
             talk.heard_to = heard.until;
             if matches!(talk.stage, Stage::Talking) {
-                talk.guess_circles(heard.until);
+                talk.guess_places(heard.until);
                 if news {
-                    talk.place_circles();
+                    talk.place_drawings();
                 }
             }
         }
-        self.ask_for_hey_ghostex_circles(cx);
+        self.ask_for_hey_ghostex_drawings(cx);
         let Some(talk) = self.hey_ghostex.talk.as_mut() else {
             return;
         };
@@ -505,7 +511,7 @@ impl GhostexGpuiApp {
         if matches!(talk.stage, Stage::Talking)
             && quiet >= BACK_PAUSE
             && now - talk.loud >= STILL_TALKING
-            && talk.circles.is_empty()
+            && talk.drawings.is_empty()
             && talk.stroke.is_none()
         {
             let said = match words::ending(&talk.words) {
@@ -523,7 +529,7 @@ impl GhostexGpuiApp {
         match &talk.stage {
             Stage::Talking => {
                 let nothing =
-                    talk.words.is_empty() && talk.circles.is_empty() && talk.stroke.is_none();
+                    talk.words.is_empty() && talk.drawings.is_empty() && talk.stroke.is_none();
                 match talk.ending() {
                     Ending::Over(_)
                         if words::over_and_send(&talk.words)
@@ -534,7 +540,7 @@ impl GhostexGpuiApp {
                     {
                         self.skip_hey_ghostex_wait(cx)
                     }
-                    // Drawing the last circle takes longer than saying it.
+                    // Drawing the last arrow takes longer than saying it.
                     Ending::Over(_) if talk.stroke.is_some() => talk.changed = now,
                     // A voice that goes on is heard before its words are written.
                     Ending::Over(before)
@@ -542,7 +548,7 @@ impl GhostexGpuiApp {
                             && (now - talk.loud >= STILL_TALKING
                                 || now - talk.written >= 2 * OVER_PAUSE) =>
                     {
-                        if before.is_empty() && talk.circles.is_empty() {
+                        if before.is_empty() && talk.drawings.is_empty() {
                             self.end_hey_ghostex_talk(cx);
                         } else {
                             self.finish_hey_ghostex_talk(now - quiet, cx);
@@ -566,7 +572,7 @@ impl GhostexGpuiApp {
                         || (quiet >= FORGOTTEN
                             && talk.stroke.is_none()
                             && talk
-                                .circles
+                                .drawings
                                 .last()
                                 .is_none_or(|last| now - last.drawn >= FORGOTTEN)) =>
                     {
@@ -646,8 +652,8 @@ impl GhostexGpuiApp {
         self.redraw_hey_ghostex(cx);
     }
 
-    /// Has Hex write down what was said before each new circle.
-    fn ask_for_hey_ghostex_circles(&mut self, cx: &mut Context<Self>) {
+    /// Has Hex write down what was said before each new drawing.
+    fn ask_for_hey_ghostex_drawings(&mut self, cx: &mut Context<Self>) {
         let like = &self.hey_ghostex.saved.like;
         let Some(talk) = self.hey_ghostex.talk.as_mut() else {
             return;
@@ -657,14 +663,14 @@ impl GhostexGpuiApp {
         };
         let began = talk.began;
         let sound = recording.sound();
-        for circle in &mut talk.circles {
-            if !matches!(circle.said, Said::Waiting) || circle.at > sound {
+        for drawing in &mut talk.drawings {
+            if !matches!(drawing.said, Said::Waiting) || drawing.at > sound {
                 continue;
             }
-            circle.said = Said::Asked;
-            let (number, like) = (circle.number, like.clone());
+            drawing.said = Said::Asked;
+            let (id, like) = (drawing.id, like.clone());
             // Read now: the file is gone soon after the last word.
-            let before = Before::read(recording.path(), circle.at);
+            let before = Before::read(recording.path(), drawing.at);
             let said = cx
                 .background_executor()
                 .spawn(async move { before.map_or(Said::Unknown, |before| before.said(&like)) });
@@ -675,13 +681,10 @@ impl GhostexGpuiApp {
                     let Some(talk) = talk.filter(|talk| talk.began == began) else {
                         return;
                     };
-                    let circle = talk
-                        .circles
-                        .iter_mut()
-                        .find(|circle| circle.number == number);
-                    if let Some(circle) = circle {
-                        circle.said = said;
-                        talk.place_circles();
+                    let drawing = talk.drawings.iter_mut().find(|drawing| drawing.id == id);
+                    if let Some(drawing) = drawing {
+                        drawing.said = said;
+                        talk.place_drawings();
                         app.redraw_hey_ghostex(cx);
                     }
                 });
@@ -716,6 +719,7 @@ impl GhostexGpuiApp {
     pub(super) fn close_hey_ghostex_talk(&mut self, cx: &mut Context<Self>) {
         self.keep_typed_hey_ghostex();
         self.close_hey_ghostex_screens(cx);
+        self.take_hey_ghostex_keyboard(cx);
         let Some(mut talk) = self.hey_ghostex.talk.take() else {
             return;
         };
@@ -745,8 +749,8 @@ impl GhostexGpuiApp {
     /// "Over", or the Send button: the words are written down and go to a chat. The time to undo it
     /// counts from `done`, the last word or the press.
     pub(super) fn finish_hey_ghostex_talk(&mut self, done: Instant, cx: &mut Context<Self>) {
-        // A circle drawn just now.
-        self.ask_for_hey_ghostex_circles(cx);
+        // An arrow drawn just now.
+        self.ask_for_hey_ghostex_drawings(cx);
         self.hey_ghostex.early = None;
         let Some(talk) = self.hey_ghostex.talk.as_mut() else {
             return;
