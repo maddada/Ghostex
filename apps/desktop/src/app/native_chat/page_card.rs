@@ -17,6 +17,7 @@
 use super::{appearance::ChatAppearance, state::NativeChatView};
 use crate::app::native_chat::cursor::ChatCursor as _;
 use base64::Engine as _;
+use ghostex_gx_chat_core::extras::page_menu::{self, PageAction};
 use ghostex_gx_chat_core::visual as gxv;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -1311,7 +1312,7 @@ const PAGE_MENU_TRIGGER: &str = "chat-page-card-more";
 
 impl NativeChatView {
     /// A Live page card's ⋯ and right-click menu, in the page window's groups
-    /// (window/visual_page_modal/more_menu_panel.rs): Off my list (Snooze and Dismiss while it
+    /// (window/visual_page_modal/more_menu_panel.rs): Your answer (Take back answer), Off my list (Snooze and Dismiss while it
     /// waits, Mark as unread once dismissed), Use elsewhere, then More with Star, Export page and
     /// Import answers. `reference_title` names the page in a copied reference; `title` is the one
     /// drawn. The page's theme stays in its window, which it acts on.
@@ -1329,6 +1330,19 @@ impl NativeChatView {
             return other_browser_row(page_url).into_iter().collect();
         };
         let mut rows = Vec::new();
+        let answer = match self.snapshot["pageAnswer"][page_id].as_str() {
+            Some("sent") => Some((PageAction::TakeBack, "takeBackAnswer")),
+            Some("takenBack") => Some((PageAction::PutBack, "putAnswerBack")),
+            _ => None,
+        };
+        if let Some((action, command)) = answer {
+            rows.push(json!({"heading": true, "label": page_menu::ANSWER}));
+            rows.push(json!({
+                "label": action.label(),
+                "iconPath": action.icon(),
+                "command": {"type": command, "id": page_id},
+            }));
+        }
         if waiting {
             rows.push(json!({"heading": true, "label": "Off my list"}));
             rows.push(json!({

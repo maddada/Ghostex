@@ -162,6 +162,8 @@ pub enum PageLine {
     Row(PageAction),
 }
 
+/// The heading over Take back answer and Put answer back.
+pub const ANSWER: &str = "Your answer";
 /// The heading of the rows that take the page somewhere, which the lists' own rows stand under too.
 pub const ELSEWHERE: &str = "Use elsewhere";
 
@@ -171,7 +173,7 @@ fn answer_lines(answer: PageAnswer) -> Vec<PageLine> {
         PageAnswer::Sent => PageAction::TakeBack,
         PageAnswer::TakenBack => PageAction::PutBack,
     };
-    vec![PageLine::Heading("Your answer"), PageLine::Row(action)]
+    vec![PageLine::Heading(ANSWER), PageLine::Row(action)]
 }
 
 /// The rows under [`ELSEWHERE`], and More after them.
@@ -264,6 +266,21 @@ pub(super) fn answer_of(state: &ChatState, id: &str) -> PageAnswer {
     } else {
         PageAnswer::None
     }
+}
+
+/// Where the reader's answers are, by page id, for the menu of a page's card in the chat (the
+/// document's `pageAnswer`): `sent` or `takenBack`. `answered` holds the answered pages drawn.
+pub(crate) fn answers_of(
+    state: &ChatState,
+    answered: &[String],
+) -> std::collections::BTreeMap<String, String> {
+    let sent = (answered.iter()).filter(|id| answer_of(state, id) == PageAnswer::Sent);
+    (sent.map(|id| (id.clone(), "sent".to_string())))
+        .chain(
+            (state.session.resource_index.view().taken_back_ids())
+                .map(|id| (id.clone(), "takenBack".to_string())),
+        )
+        .collect()
 }
 
 /// Puts `pageMenu` on each of `rows` that is about a page: `{id, url, title, reference, starred,

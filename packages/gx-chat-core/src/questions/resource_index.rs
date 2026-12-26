@@ -854,6 +854,11 @@ impl IndexView {
         !self.taken_back.is_empty() && self.taken_back.contains_key(&id.to_ascii_lowercase())
     }
 
+    /// The pages whose answers the reader took back, by lowercase id.
+    pub fn taken_back_ids(&self) -> impl Iterator<Item = &String> {
+        self.taken_back.keys()
+    }
+
     /// The pages ([`Self::is_taken_back`]) that `before` did not hold yet, or held for an earlier
     /// time.
     pub fn newly_taken_back<'a>(&'a self, before: &'a Self) -> impl Iterator<Item = &'a String> {
