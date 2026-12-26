@@ -416,6 +416,10 @@ impl CefBrowser {
 
     pub fn set_waiting(&self, _waiting: bool) {}
 
+    pub fn is_waiting(&self) -> bool {
+        false
+    }
+
     pub fn set_muted(&self, _muted: bool) {}
 
     pub fn reload(&self) {}

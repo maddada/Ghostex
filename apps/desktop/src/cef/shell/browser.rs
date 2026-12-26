@@ -1242,6 +1242,10 @@ impl CefBrowser {
         }
     }
 
+    pub fn is_waiting(&self) -> bool {
+        page_is_waiting(self.identifier())
+    }
+
     pub fn set_muted(&self, muted: bool) {
         let browser = self.browser.borrow();
         if let Some(sound) = &self.page_sound {
