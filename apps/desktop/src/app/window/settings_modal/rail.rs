@@ -19,7 +19,8 @@ use crate::fold_motion::{FoldMotion, fold_duration, render_fold};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, ClickEvent, Context, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, div, px,
+    ParentElement as _, Pixels, SharedString, StatefulInteractiveElement as _, Styled as _, div,
+    px,
 };
 use gpui_component::{h_flex, v_flex};
 use std::cell::{Cell, RefCell};
@@ -238,8 +239,10 @@ pub(crate) struct RailState {
     pub(crate) expanded_pages: HashMap<SettingsTabId, bool>,
     pub(crate) expanded_sections: HashMap<String, bool>,
     folds: RefCell<HashMap<String, FoldMotion>>,
-    /// The group the icon rail last showed open, to notice when another one opens.
-    shown_tier: Cell<Option<RailTier>>,
+    /// The open group and the icon rail's height when the group was last brought into view.
+    shown_group: Cell<(Option<RailTier>, Pixels)>,
+    /// The window's height in the last frame.
+    window_height: Cell<Pixels>,
 }
 
 impl RailState {
@@ -791,23 +794,24 @@ pub(crate) fn render_rail(
         icon_buttons.extend(bottom_buttons);
     }
 
-    // In a window too short for the whole rail, another group opened by a search or a link is
-    // brought into view: only the rail names it. GPUI drops a scroll asked for before the rail was
-    // measured, so a window that opens on such a group scrolls in its second frame.
-    if shell.rail.shown_tier.get() != selected_tier {
-        if shell.icon_rail_scroll.bounds().size.height > px(0.0) {
-            shell.rail.shown_tier.set(selected_tier);
-            if let Some(open) = selected_tier
-                && let Some(ix) = grouped.iter().position(|(tier, _)| *tier == open)
-            {
-                // The spacer over About is one of the rail's items.
-                let spacer = usize::from(open == RailTier::About);
-                shell.icon_rail_scroll.scroll_to_item(ix + spacer);
-            }
-        } else {
-            let shell = cx.entity();
-            cx.defer(move |cx| shell.update(cx, |_, cx| cx.notify()));
-        }
+    // In a window too short for the whole rail, the open group is brought into view when another
+    // one opens (by a search or a link) and when the window's height changes: only the rail names
+    // it. GPUI scrolls by the height the rail had in the frame before, so a window that just
+    // opened or changed its height draws once more.
+    let height = window.viewport_size().height;
+    if shell.rail.window_height.replace(height) != height {
+        let shell = cx.entity();
+        cx.defer(move |cx| shell.update(cx, |_, cx| cx.notify()));
+    }
+    let shown = (selected_tier, shell.icon_rail_scroll.bounds().size.height);
+    if shown.1 > px(0.0)
+        && shell.rail.shown_group.replace(shown) != shown
+        && let Some(open) = selected_tier
+        && let Some(ix) = grouped.iter().position(|(tier, _)| *tier == open)
+    {
+        // The spacer over About is one of the rail's items.
+        let spacer = usize::from(open == RailTier::About);
+        shell.icon_rail_scroll.scroll_to_item(ix + spacer);
     }
 
     // A page that stands on the rail alone has no page list beside it.
