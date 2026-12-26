@@ -959,7 +959,7 @@ pub(crate) fn send_presentation_snapshot_for_subscription(
         let Ok(_event_sequence) = lock_presentation_event_sequence(state) else {
             return true;
         };
-        let Ok(cached) = read_or_build_cached_full_presentation_snapshot_locked(
+        let Ok(cached) = read_cached_full_presentation_snapshot_in_sequence(
             state,
             &db,
             &state.metadata.server_id,

@@ -286,7 +286,7 @@ fn shown_session(
         .collect();
     let mut lookup = domain
         .prepare_cached(
-            "SELECT title, lifecycleState, agentId, updatedAt FROM sessions
+            "SELECT title, lifecycleState, agentId, updatedAt, runtimeSettingsJson FROM sessions
              WHERE projectId = ?1 AND sessionId = ?2
                AND (?3 OR json_type(runtimeSettingsJson, '$.externalSession') IS NOT 'true')",
         )
@@ -313,13 +313,23 @@ fn shown_session(
                         row.get::<_, String>(1)?,
                         row.get::<_, Option<String>>(2)?,
                         row.get::<_, String>(3)?,
+                        row.get::<_, String>(4)?,
                     ))
                 },
             )
             .optional()
             .ok()
             .flatten();
-        if let Some((title, lifecycle, agent_id, updated_at)) = found {
+        if let Some((title, lifecycle, agent_id, updated_at, runtime)) = found {
+            // A chat still without a name goes by the words it started on, as in the sidebar.
+            let runtime: Value = serde_json::from_str(&runtime).unwrap_or_default();
+            let shown = crate::presentation::project_session_title(
+                &json!({ "title": title, "agentId": agent_id, "runtimeSettings": runtime }),
+            );
+            let title = match shown.get("titleSource").and_then(Value::as_str) {
+                Some("draft") => shown["displayTitle"].clone(),
+                _ => json!(title),
+            };
             return Some(json!({
                 "projectId": project_id,
                 "sessionId": session_id,

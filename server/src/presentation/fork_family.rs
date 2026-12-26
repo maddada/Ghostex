@@ -1,5 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
+use rusqlite::OptionalExtension;
 use serde_json::{Map, Value};
 
 use super::*;
@@ -39,11 +40,22 @@ pub(crate) struct SessionForkFamilies {
     /// Family index per session id, and the members of each family.
     family_of: HashMap<String, usize>,
     families: Vec<Vec<String>>,
+    /// Every closed row that was forked, with what its last use decided.
+    fork_uses: Vec<ClosedForkUse>,
+}
+
+/// A closed fork parent whose place in `hidden` came from comparing its last use with the fork.
+struct ClosedForkUse {
+    project_id: String,
+    session_id: String,
+    forked_at: String,
+    superseded: bool,
 }
 
 /// What the family derivation reads of one session row, taken from it once by the same readers
 /// the derivation always used, so a registry's rows need not all stay hydrated while it runs.
 pub(crate) struct SessionForkFacts {
+    project_id: Option<String>,
     session_id: Option<String>,
     agent_session_id: Option<String>,
     claims: ParentClaims,
@@ -63,6 +75,7 @@ impl SessionForkFacts {
         .flatten()
         .collect();
         Self {
+            project_id: string_field(session, "projectId"),
             session_id: string_field(session, "sessionId"),
             agent_session_id: read_runtime_text(session, "agentSessionId"),
             claims: parent_claims(session),
@@ -79,10 +92,14 @@ fn supersedes_parent(child: &SessionForkFacts, parent_id: &str, parent: &Session
     if !child.forked_from.iter().any(|id| id == parent_id) {
         return true;
     }
-    match (&parent.last_active_at, &child.created_at) {
-        (Some(parent_last_active), Some(forked_at)) => parent_last_active <= forked_at,
-        _ => true,
+    match &child.created_at {
+        Some(forked_at) => unused_since(parent.last_active_at.as_deref(), forked_at),
+        None => true,
     }
+}
+
+fn unused_since(last_active_at: Option<&str>, forked_at: &str) -> bool {
+    last_active_at.is_none_or(|last_active_at| last_active_at <= forked_at)
 }
 
 impl SessionForkFamilies {
@@ -176,13 +193,59 @@ impl SessionForkFamilies {
             })
             .collect();
 
+        let fork_uses = parents
+            .iter()
+            .filter_map(|(child_id, parent_id)| {
+                let parent = by_id.get(parent_id)?;
+                let child = by_id.get(child_id)?;
+                if parent.active || !child.forked_from.contains(parent_id) {
+                    return None;
+                }
+                let forked_at = child.created_at.clone()?;
+                Some(ClosedForkUse {
+                    project_id: parent.project_id.clone()?,
+                    session_id: parent_id.clone(),
+                    superseded: unused_since(parent.last_active_at.as_deref(), &forked_at),
+                    forked_at,
+                })
+            })
+            .collect();
+
         let (family_of, families) = group_families(&order, &parents);
         Self {
             parents,
             hidden,
             family_of,
             families,
+            fork_uses,
         }
+    }
+
+    /// Whether every closed fork parent's last use still decides what it did when this was built.
+    ///
+    /// CDXC:SessionFork 2026-12-26 WHY: The lineage token does not move when only `lastActiveAt` changes, yet a closed parent used after its fork must come back to Previous Sessions. The token can't cover it without a new trigger that would move it on every activity write, so a cached graph rereads just these few rows by key.
+    pub(crate) fn closed_fork_uses_hold(
+        &self,
+        db: &rusqlite::Connection,
+    ) -> rusqlite::Result<bool> {
+        if self.fork_uses.is_empty() {
+            return Ok(true);
+        }
+        let mut statement = db.prepare_cached(
+            "SELECT lastActiveAt FROM sessions WHERE projectId = ?1 AND sessionId = ?2",
+        )?;
+        for fork in &self.fork_uses {
+            let last_active_at = statement
+                .query_row([&fork.project_id, &fork.session_id], |row| {
+                    row.get::<_, Option<String>>(0)
+                })
+                .optional()?
+                .flatten();
+            if unused_since(last_active_at.as_deref(), &fork.forked_at) != fork.superseded {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     pub(crate) fn parent_of(&self, session_id: &str) -> Option<&str> {
