@@ -164,10 +164,41 @@ fn while_no_search_reads<T>(state: &AppState, swap: impl FnOnce() -> T) -> T {
 /// Set by `ghostex sessions search`: a coordinator's workers are searched too.
 pub(crate) const WITH_WORKERS_PARAM: &str = "withWorkers";
 
+/// How long the sessions a search leaves out are kept. A search runs at every key press, and reading
+/// them again for each took longer than most searches; a client also drops the workers it knows.
+const LEFT_OUT_KEPT_FOR: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// The sessions a search leaves out (`ThreadSessions::left_out_of_search`). Everyone who does not ask
 /// for the workers gets none, so phones and desktops from before this stop showing them as well.
-fn left_out(domain: &Connection) -> std::collections::HashSet<(String, String)> {
-    crate::coordinators::ThreadSessions::all_left_out_of_search(domain).unwrap_or_default()
+fn left_out(
+    paths: &GxserverPaths,
+    domain: &Connection,
+) -> std::sync::Arc<std::collections::HashSet<(String, String)>> {
+    type Kept = (
+        std::time::Instant,
+        std::path::PathBuf,
+        std::sync::Arc<std::collections::HashSet<(String, String)>>,
+    );
+    static KEPT: std::sync::Mutex<Option<Kept>> = std::sync::Mutex::new(None);
+    // Held while reading, so key presses that come meanwhile wait for the one read.
+    let mut kept = KEPT
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some((at, file, sessions)) = kept.as_ref() {
+        if at.elapsed() < LEFT_OUT_KEPT_FOR && *file == paths.state_db_file {
+            return sessions.clone();
+        }
+    }
+    let Ok(sessions) = crate::coordinators::ThreadSessions::all_left_out_of_search(domain) else {
+        return Default::default();
+    };
+    let sessions = std::sync::Arc::new(sessions);
+    *kept = Some((
+        std::time::Instant::now(),
+        paths.state_db_file.clone(),
+        sessions.clone(),
+    ));
+    sessions
 }
 
 /// Answers `/api/searchChats`: `{ query, projectId?, limit?, withWorkers? }` to `{ results, terms, index,
@@ -209,7 +240,7 @@ pub(crate) fn search(
         left_out: if params.get(WITH_WORKERS_PARAM).and_then(Value::as_bool) == Some(true) {
             Default::default()
         } else {
-            left_out(domain)
+            left_out(&state.paths, domain)
         },
     };
     let results = match reader(state).lock() {
@@ -282,7 +313,7 @@ pub(crate) fn matches_for_sessions_list(
             .map(str::to_string),
         limit: query::MAX_LIMIT,
         outside_chats: crate::agent_data_access::outside_chats_allowed(&state.paths),
-        left_out: left_out(domain),
+        left_out: left_out(&state.paths, domain),
     };
     let Ok(slot) = reader(state).lock() else {
         return Vec::new();

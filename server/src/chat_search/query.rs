@@ -3,6 +3,7 @@
 //! match.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use rusqlite::{params_from_iter, types::Value as SqlValue, Connection, OptionalExtension};
 use serde_json::{json, Value};
@@ -36,7 +37,7 @@ pub(super) struct Query {
     /// The sessions left out, so their messages are never read: a coordinator's workers hold most
     /// of the words of whoever works with one, and used up `HIT_LIMIT` before the user's own chats
     /// were reached. Empty for `ghostex sessions search`.
-    pub left_out: HashSet<(String, String)>,
+    pub left_out: Arc<HashSet<(String, String)>>,
 }
 
 struct Group {
