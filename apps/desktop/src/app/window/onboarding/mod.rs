@@ -623,7 +623,10 @@ impl GpuiOnboardingWindow {
             self.checkpoint();
         }
         self.advance_setup(complete, cx);
-        cx.notify();
+        // The scan answers once per agent; the first two screens draw nothing of it.
+        if !matches!(self.screen, Screen::Welcome | Screen::Look) {
+            cx.notify();
+        }
     }
 
     /// A `readSidebarHud { includeAgentRoster }` answer (`None` when it failed). A default agent
