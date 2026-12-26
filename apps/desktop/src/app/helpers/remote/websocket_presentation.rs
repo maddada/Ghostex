@@ -66,26 +66,18 @@ pub(crate) fn gpui_remote_gxserver_presentation_stream_loop(
     target: GpuiRemoteGxserverRequestTarget,
     cancel: Arc<AtomicBool>,
     tx: mpsc::UnboundedSender<GpuiRemoteGxserverPresentationStreamMessage>,
-    client_id: String,
-    last_revision: Option<u64>,
 ) {
     /*
     CDXC:RemoteMachines 2026-11-10 WHY:
     A user reported "a lot of reconnects" between app and remote. This stream is only a sign of life (its frames are dropped; the store's own client reads the machine's rows), yet a connection was allowed four stream ends for its whole life: the fourth ordinary end, hours apart (the far gxserver restarting for an update, a closed socket), reported the tunnel failed and tore down a link that worked. Now only ends in a row count, a stream that ran for a while starts the count over, and when the count is reached the tunnel is asked directly: one that answers a health check is kept and the stream simply tries again later.
     */
-    let mut last_revision = last_revision;
     let mut ends_in_a_row = 0;
     loop {
         if cancel.load(Ordering::SeqCst) {
             return;
         }
         let started = Instant::now();
-        let ended = gpui_remote_gxserver_presentation_stream_once(
-            &target,
-            cancel.as_ref(),
-            client_id.as_str(),
-            &mut last_revision,
-        );
+        let ended = gpui_remote_gxserver_presentation_stream_once(&target, cancel.as_ref());
         if cancel.load(Ordering::SeqCst) {
             return;
         }
@@ -130,19 +122,19 @@ pub(crate) fn gpui_remote_gxserver_presentation_stream_loop(
 pub(crate) fn gpui_remote_gxserver_presentation_stream_once(
     target: &GpuiRemoteGxserverRequestTarget,
     cancel: &AtomicBool,
-    client_id: &str,
-    last_revision: &mut Option<u64>,
 ) -> Result<(), String> {
     /*
-    CDXC:RemoteMachines 2026-06-24-19:54:
-    The remote presentation stream uses gxserver's existing WebSocket protocol through the authenticated localhost tunnel. The only renderer-bound products of this helper are presentation snapshots/deltas and the bounded workspace-order metadata already consumed by SidebarApp; eventStreamReady, server ids, auth details, raw response bodies, and transport failures stay native-only.
+    CDXC:RemoteMachines 2026-12-26 WHY:
+    This stream is only a sign of life: the rows come over the store's own socket (`gx_store/remote_clients.rs`). It used to subscribe to the presentation anyway and drop it, so every connect sent the whole list twice, and a list over this reader's 4 MiB bound ended the stream every half minute for as long as the app ran (over 3,600 times in nine days on one computer). It now asks for the quiet notification stream and no list. A gxserver from before that stream ignores the choice and sends its small live events, which are dropped as before.
     */
-    let mut stream = gpui_remote_gxserver_open_presentation_websocket(target, cancel)?;
+    let mut stream = gpui_remote_gxserver_open_presentation_websocket(
+        target,
+        cancel,
+        Some(ghostex_gx_core::protocol::GXSERVER_EVENTS_STREAM_NOTIFICATIONS),
+    )?;
     stream
         .set_read_timeout(Some(GPUI_REMOTE_GXSERVER_PRESENTATION_STREAM_READ_TIMEOUT))
         .map_err(|_| "Could not configure remote gxserver event read timeout.".to_string())?;
-    let subscribe = gpui_remote_gxserver_presentation_subscribe_message(client_id, *last_revision);
-    gpui_websocket_write_text_frame(&mut stream, subscribe.as_bytes())?;
     let mut liveness = GpuiRemoteGxserverPresentationLiveness::new();
     loop {
         if cancel.load(Ordering::SeqCst) {
@@ -153,33 +145,24 @@ pub(crate) fn gpui_remote_gxserver_presentation_stream_once(
             return Ok(());
         };
         match frame {
-            GpuiWebSocketFrame::Text(text) => {
-                let Ok(event) = serde_json::from_str::<serde_json::Value>(text.trim()) else {
-                    continue;
-                };
-                let Some((_, revision)) = gpui_remote_gxserver_presentation_event_payload(&event)
-                else {
-                    continue;
-                };
-                if let Some(revision) = revision {
-                    *last_revision = Some(revision);
-                }
-            }
             GpuiWebSocketFrame::Ping(payload) => {
                 gpui_websocket_write_control_frame(&mut stream, 0xA, &payload)?;
             }
             GpuiWebSocketFrame::Close => {
                 return Err("Remote gxserver event stream closed.".to_string());
             }
-            GpuiWebSocketFrame::Pong | GpuiWebSocketFrame::Other => {}
+            GpuiWebSocketFrame::Text(_) | GpuiWebSocketFrame::Pong | GpuiWebSocketFrame::Other => {}
         }
     }
 }
 
+/// `stream` narrows what the socket carries; `None` is the whole hub.
 pub(crate) fn gpui_remote_gxserver_open_presentation_websocket(
     target: &GpuiRemoteGxserverRequestTarget,
     cancel: &AtomicBool,
+    stream: Option<&str>,
 ) -> Result<TcpStream, String> {
+    let narrowed = stream.map_or_else(String::new, |stream| format!("&stream={stream}"));
     let address = format!("127.0.0.1:{}", target.local_port);
     // The token goes only to a listener of this account (ghostex_paths::loopback_owner).
     ghostex_paths::loopback_owner::check_host_port("127.0.0.1", target.local_port)
@@ -195,7 +178,7 @@ pub(crate) fn gpui_remote_gxserver_open_presentation_websocket(
         ))
         .map_err(|_| "Could not configure remote gxserver event write timeout.".to_string())?;
     let request = format!(
-        "GET /api/events?protocolVersion={GPUI_GXSERVER_PROTOCOL_VERSION}&authToken={} HTTP/1.1\r\nHost: {address}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n",
+        "GET /api/events?protocolVersion={GPUI_GXSERVER_PROTOCOL_VERSION}&authToken={}{narrowed} HTTP/1.1\r\nHost: {address}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n",
         target.token.as_str(),
     );
     stream
@@ -249,22 +232,6 @@ pub(crate) fn gpui_read_websocket_handshake_headers(
         }
     }
     Err("Remote gxserver event handshake timed out.".to_string())
-}
-
-pub(crate) fn gpui_remote_gxserver_presentation_subscribe_message(
-    client_id: &str,
-    last_revision: Option<u64>,
-) -> String {
-    let mut payload = serde_json::Map::new();
-    payload.insert("clientId".to_string(), serde_json::json!(client_id));
-    if let Some(last_revision) = last_revision {
-        payload.insert("lastRevision".to_string(), serde_json::json!(last_revision));
-    }
-    payload.insert(
-        "type".to_string(),
-        serde_json::json!("subscribePresentation"),
-    );
-    serde_json::Value::Object(payload).to_string()
 }
 
 pub(crate) enum GpuiWebSocketFrame {
@@ -408,13 +375,6 @@ pub(crate) fn gpui_websocket_read_exact(
     Ok(true)
 }
 
-pub(crate) fn gpui_websocket_write_text_frame(
-    stream: &mut TcpStream,
-    payload: &[u8],
-) -> Result<(), String> {
-    gpui_websocket_write_frame(stream, 0x1, payload)
-}
-
 pub(crate) fn gpui_websocket_write_control_frame(
     stream: &mut TcpStream,
     opcode: u8,
@@ -459,143 +419,4 @@ pub(crate) fn gpui_websocket_mask() -> [u8; 4] {
         .as_nanos() as u32)
         .wrapping_add(std::process::id())
         .to_be_bytes()
-}
-
-pub(crate) fn gpui_remote_gxserver_presentation_event_payload(
-    event: &serde_json::Value,
-) -> Option<(serde_json::Value, Option<u64>)> {
-    let object = event.as_object()?;
-    match object.get("type").and_then(serde_json::Value::as_str)? {
-        "presentationSnapshot" => {
-            let snapshot = object.get("snapshot")?;
-            if !gpui_remote_gxserver_presentation_snapshot_allowed(snapshot) {
-                return None;
-            }
-            let revision = gpui_json_revision(snapshot).or_else(|| gpui_json_revision(event));
-            Some((
-                serde_json::json!({
-                    "snapshot": (*snapshot).clone(),
-                    "type": "presentationSnapshot",
-                }),
-                revision,
-            ))
-        }
-        "presentationDelta" => {
-            let delta = object.get("delta")?;
-            if !gpui_remote_gxserver_presentation_delta_allowed(delta) {
-                return None;
-            }
-            let revision = gpui_json_revision(event)?;
-            Some((
-                serde_json::json!({
-                    "delta": (*delta).clone(),
-                    "revision": revision,
-                    "type": "presentationDelta",
-                }),
-                Some(revision),
-            ))
-        }
-        "sidebarProjectCollectionsChanged" => {
-            let collections = object.get("sidebarProjectCollections")?;
-            if !gpui_remote_sidebar_project_collections_allowed(collections) {
-                return None;
-            }
-            let revision = gpui_json_revision(event)?;
-            Some((
-                serde_json::json!({
-                    "revision": revision,
-                    "sidebarProjectCollections": (*collections).clone(),
-                    "type": "sidebarProjectCollectionsChanged",
-                }),
-                Some(revision),
-            ))
-        }
-        "workspaceGroupsChanged" => {
-            let groups = object.get("groups")?;
-            if !gpui_remote_workspace_groups_allowed(groups) {
-                return None;
-            }
-            let revision = gpui_json_revision(event)?;
-            Some((
-                serde_json::json!({
-                    "groups": (*groups).clone(),
-                    "revision": revision,
-                    "type": "workspaceGroupsChanged",
-                }),
-                Some(revision),
-            ))
-        }
-        _ => None,
-    }
-}
-
-fn gpui_remote_sidebar_project_collections_allowed(value: &serde_json::Value) -> bool {
-    let Some(object) = value.as_object() else {
-        return false;
-    };
-    object
-        .get("collections")
-        .and_then(serde_json::Value::as_object)
-        .is_some()
-        && object
-            .get("order")
-            .and_then(serde_json::Value::as_array)
-            .is_some()
-        && object
-            .get("nextCollectionNumber")
-            .and_then(serde_json::Value::as_u64)
-            .is_some()
-}
-
-fn gpui_remote_workspace_groups_allowed(value: &serde_json::Value) -> bool {
-    let Some(object) = value.as_object() else {
-        return false;
-    };
-    object
-        .get("projectOrder")
-        .and_then(serde_json::Value::as_array)
-        .is_some()
-        && object
-            .get("projects")
-            .and_then(serde_json::Value::as_object)
-            .is_some()
-}
-
-pub(crate) fn gpui_remote_gxserver_presentation_snapshot_allowed(
-    value: &serde_json::Value,
-) -> bool {
-    let Some(object) = value.as_object() else {
-        return false;
-    };
-    object
-        .get("groups")
-        .and_then(serde_json::Value::as_array)
-        .is_some()
-        && object
-            .get("projects")
-            .and_then(serde_json::Value::as_array)
-            .is_some()
-        && object
-            .get("sessions")
-            .and_then(serde_json::Value::as_array)
-            .is_some()
-        && gpui_json_revision(value).is_some()
-}
-
-pub(crate) fn gpui_remote_gxserver_presentation_delta_allowed(value: &serde_json::Value) -> bool {
-    value
-        .as_object()
-        .and_then(|object| object.get("type"))
-        .and_then(serde_json::Value::as_str)
-        .is_some()
-}
-
-pub(crate) fn gpui_json_revision(value: &serde_json::Value) -> Option<u64> {
-    value.get("revision").and_then(|revision| {
-        revision.as_u64().or_else(|| {
-            revision
-                .as_i64()
-                .and_then(|value| u64::try_from(value).ok())
-        })
-    })
 }

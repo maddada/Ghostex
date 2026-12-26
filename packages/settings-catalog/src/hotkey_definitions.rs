@@ -210,8 +210,8 @@ pub const HOTKEY_DEFINITIONS: &[HotkeyDefinition] = &[
     },
     HotkeyDefinition {
         id: "catchUpDetails",
-        title: "Catch up: Details",
-        description: "While Catch up is open, show or hide the current item's details.",
+        title: "Catch up: For agents",
+        description: "While Catch up is open, show or hide the links and numbers agents use on the current item.",
         default_key: "d",
         windows_linux_default_key: None,
         alternate_default_keys: &[],

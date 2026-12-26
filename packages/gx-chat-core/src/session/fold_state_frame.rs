@@ -57,6 +57,7 @@ pub fn fold_state_frame(mut folded: FoldedSnapshot, frame: &ChatStateFrame) -> F
         opened_chat: _,
         side_chats: _,
         secret_requests: _,
+        owner_asks: _,
         can_attach_secret: _,
         needs_you: _,
         branch_change: _,
@@ -158,6 +159,7 @@ pub fn fold_state_frame(mut folded: FoldedSnapshot, frame: &ChatStateFrame) -> F
             reminded_question_ids,
             later_question_until,
             secret_requests,
+            owner_asks,
             needs_you,
             session_work,
         );

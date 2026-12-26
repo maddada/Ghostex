@@ -8,6 +8,8 @@
 //! User, after a new Linux computer's ask to link its agents with an existing one showed no Approve on the phone: "Yes, add the push". A request that lets a new device or computer in (a phone or a computer pairing through `/api/pairDevice`, a server link: the `pairing.request` entry while it waits) now reaches the bell and pushes the paired phones, as an exception to "a request still waiting for your approval" above; every other waiting request still doesn't, the SSH pairing's ask (`/api/pairOverSsh`) included. Tapping it only opens that computer's Approvals page on the phone (`data.url` `ghostex://approvals`, apps/mobile/app/src/app/deepLinkHandler.ts); it never approves and has no approve action, so approving stays the person's own tap there.
 //! CDXC:Security 2026-12-06 FIX:
 //! Security review of #1253: the push named the asker by the name it chose itself, and its title was the log entry's summary, which on the SSH pairing path carries a diagnostic reason; an agent may start an SSH pairing (`/api/pairOverSsh` takes the token file), so it could have sent a made-up prompt or diagnostic text to the push relay. The push and its bell row now say only fixed words with this computer's own name ("A device asks to pair with M7-Desktop", "A computer asks to link with M7-Desktop"), never the asker's text and never the three words, and only the entries `/api/pairDevice` writes with its fixed summaries (`DEVICE_PAIRING_SUMMARIES`, `SERVER_LINK_SUMMARY`) count; the SSH path's entry is no door request here.
+//! CDXC:Security 2026-12-26 DECISION: User, of the "Raise the cloud box limit?" card: "it has to be a blocker so I can notice it, and it gets a notification on my phone". What agents ask gxserver itself for and only the user may allow alerts as a blocked question of its chat (owner_asks/), not from here; every other waiting approval stays as decided above.
+//!
 //! CDXC:Security 2026-11-08 WHY: the shared token is used by this computer's own app as much as by agents, so on its own it does not make an action "someone else's"; the sensitive ones it can reach go through a signed approval, which the rule above already covers by action.
 
 use std::sync::{Arc, OnceLock};
@@ -462,6 +464,7 @@ fn notify_feed_and_phones(
                 occurred_at_ms,
                 worker: false,
                 open_session_id: None,
+                inbox_item: None,
                 url: shape.url,
                 screen_target: None,
             });

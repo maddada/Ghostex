@@ -74,7 +74,7 @@ pub(in crate::connected_computers) fn send(
     path: &str,
     body: &[u8],
 ) -> Result<pairs::Reply> {
-    let (pair, me, backup) = {
+    let (pair, me, backup, ways) = {
         let guard = mesh();
         let state = guard
             .as_ref()
@@ -91,6 +91,7 @@ pub(in crate::connected_computers) fn send(
             pair,
             me.context("This computer isn't connected to the others.")?,
             backup,
+            state.ways(&member.id, false),
         )
     };
     pairs::exchange_call(
@@ -101,6 +102,7 @@ pub(in crate::connected_computers) fn send(
         backup,
         "Agent access is off on the other computer, or it just woke up and is checking your other computers. Try again in a minute, or open Settings › Devices.",
         "That computer did not answer. Check that it is on and online in Settings › Devices.",
+        &ways,
     )
 }
 
@@ -136,6 +138,10 @@ pub(in crate::connected_computers) fn accepts_source(source: IpAddr) -> bool {
         .map(|m| &m.member)
         .chain(mesh.removed().map(|(_, gone)| gone));
     known.any(|m| m.end.address.ip() == source)
+        || guard.as_ref().is_some_and(|state| {
+            let mut doors = state.easy.doors().iter();
+            doors.any(|(_, door)| door.tailscale.is_some_and(|at| at.ip() == source))
+        })
 }
 
 pub(in crate::connected_computers) fn is_mesh_link(id: &Id) -> bool {

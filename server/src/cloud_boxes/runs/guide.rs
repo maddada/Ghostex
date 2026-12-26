@@ -63,7 +63,7 @@ pub(super) fn text(paths: &GxserverPaths, cwd: &str) -> String {
                 }
             ),
             _ => format!(
-                "{} hasn't used a box yet. Your first run asks the user once, on a card in Ghostex; the command waits for the answer.",
+                "{} hasn't used a box yet. Your first run asks the user once: the question waits in the Inbox and on their phone, and the command goes on by itself after a yes. If your command ends first, Ghostex tells you the answer.",
                 project.name
             ),
         },

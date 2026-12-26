@@ -13,8 +13,8 @@ use ghostex_gx_protocol::cloud_box::{CloudBoxState, CloudProviderId};
 
 use super::remote::{checksum, JobState, Remote};
 use super::source::{self, Repo};
-use super::store::{self, now_ms, AllowedProject, Answer, Image, Run, RunBox, RunState};
-use super::{boxes, hold::Hold, limits, project, returned};
+use super::store::{self, now_ms, Answer, Image, Run, RunBox, RunState};
+use super::{boxes, hold::Hold, limits, project, project_ask, returned};
 use crate::paths::GxserverPaths;
 use crate::server::AppState;
 
@@ -98,9 +98,9 @@ pub(super) fn read(paths: &GxserverPaths, run_id: &str) -> Answer<Run> {
     })
 }
 
-/// Checks everything that can refuse a run, records the project as allowed (its card was answered
-/// before the call came here, `project::approval_for`) and starts it.
-pub(super) fn begin(state: &AppState, cwd: &str, mut run: Run, yes: &project::Yes) -> Answer<Run> {
+/// Checks everything that can refuse a run, records the project as allowed when the user runs it
+/// themselves (`by_user`; an agent's needs the yes that was saved, `project_ask.rs`) and starts it.
+pub(super) fn begin(state: &AppState, cwd: &str, mut run: Run, by_user: bool) -> Answer<Run> {
     let paths = &state.paths;
     let with_agentbox = run.provider.as_ref().is_some_and(agentbox::is);
     if with_agentbox {
@@ -169,12 +169,10 @@ pub(super) fn begin(state: &AppState, cwd: &str, mut run: Run, yes: &project::Ye
         super::super::spend::check_cap(state).map_err(|error| error.message)?;
         limits::check(paths, false)?;
     }
-    if store::project(paths, &project.key)?.is_none() && !yes.covers(&project) {
-        return Err(
-            "The user wasn't asked about this project yet. Run the command again: Ghostex asks them once.".to_string(),
-        );
+    if store::project(paths, &project.key)?.is_none() && !by_user {
+        return Err(project_ask::no_yes(paths, &project.key));
     }
-    allow(paths, &project)?;
+    store::allow_project(paths, &project.key, &project.name)?;
     run.id = format!("r{}", &uuid::Uuid::new_v4().simple().to_string()[..6]);
     run.project_key = project.key;
     run.project_name = project.name;
@@ -188,21 +186,6 @@ pub(super) fn begin(state: &AppState, cwd: &str, mut run: Run, yes: &project::Ye
     store::save_run(paths, &run)?;
     spawn(paths, run.clone());
     Ok(run)
-}
-
-fn allow(paths: &GxserverPaths, project: &project::Project) -> Answer<()> {
-    if store::project(paths, &project.key)?.is_some() {
-        return Ok(());
-    }
-    store::save_project(
-        paths,
-        &AllowedProject {
-            key: project.key.clone(),
-            name: project.name.clone(),
-            allowed_at_ms: now_ms(),
-            ..Default::default()
-        },
-    )
 }
 
 /// Makes the folder's box ready, with the project's files on it, before anyone asks for a command:
@@ -224,7 +207,7 @@ pub(crate) fn begin_early(
     if provider.as_ref().is_some_and(agentbox::is) {
         return Err("Sending the chat is no yes for AgentBox: it asks with a card.".to_string());
     }
-    allow(paths, &project)?;
+    store::allow_project(paths, &project.key, &project.name)?;
     super::super::spend::check_cap(state).map_err(|error| error.message)?;
     limits::check(paths, false)?;
     let mut run = Run {

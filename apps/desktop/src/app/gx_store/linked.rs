@@ -43,6 +43,13 @@ pub(crate) fn target(id: &str) -> Option<GpuiRemoteGxserverRequestTarget> {
     })
 }
 
+/// What a linked computer answered when asked for its rows.
+enum LinkRead {
+    Rows(Box<PresentationSnapshot>),
+    /// It is still on the revision this app shows.
+    Unchanged,
+}
+
 #[derive(Clone, Default)]
 pub(super) struct Link {
     pub name: String,
@@ -369,13 +376,29 @@ impl GhostexGpuiApp {
             .links
             .get(&id)
             .and_then(|row| row.recovery_epoch);
-        let params = if probe {
-            json!({ "probe": true })
-        } else {
-            json!({})
-        };
+        // Only what changed since the rows shown here, and each project icon once: a computer with
+        // many worktrees sent 7 MB of the same rows and pictures every three seconds. A Ghostex
+        // from before these options answers with the whole list, which is read the same way.
+        let mut params = json!({ "iconsByRef": true });
+        if probe {
+            params["probe"] = json!(true);
+        }
+        let shown = self
+            .gx_store
+            .remote
+            .links
+            .get(&id)
+            .and_then(|row| row.revision)
+            .filter(|_| {
+                self.remote_machine_connect_states
+                    .get(&id)
+                    .is_some_and(|state| state == "connected")
+            });
+        if let Some(revision) = shown {
+            params["unlessRevision"] = json!(revision);
+        }
         cx.spawn(async move |this, cx| {
-            let snapshot = gx_rpc_with_timeout(
+            let read = gx_rpc_with_timeout(
                 Some(remote),
                 "/api/readPresentationSnapshot",
                 params,
@@ -384,11 +407,16 @@ impl GhostexGpuiApp {
             .await
             .ok()
             .and_then(|mut v| {
-                serde_json::from_value::<PresentationSnapshot>(v["snapshot"].take()).ok()
+                if v["unchanged"] == true {
+                    return Some(LinkRead::Unchanged);
+                }
+                serde_json::from_value::<PresentationSnapshot>(v["snapshot"].take())
+                    .ok()
+                    .map(|snapshot| LinkRead::Rows(Box::new(snapshot)))
             });
             let _ = this.update(cx, |app, cx| {
                 app.gx_store.remote.reading_links.remove(&id);
-                let recovered_in_flight = snapshot.is_none()
+                let recovered_in_flight = read.is_none()
                     && app.gx_store.remote.links.get(&id).is_some_and(|row| {
                         row.allowed
                             && row.registered
@@ -396,7 +424,7 @@ impl GhostexGpuiApp {
                                 || (row.recovery_epoch.is_some()
                                     && row.recovery_epoch != started_epoch))
                     });
-                app.apply_link(&id, snapshot, recovered_in_flight, cx);
+                app.apply_link(&id, read, recovered_in_flight, cx);
                 if recovered_in_flight {
                     if let Some(row) = app.gx_store.remote.links.get_mut(&id) {
                         row.probe_now = false;
@@ -462,11 +490,11 @@ impl GhostexGpuiApp {
     fn apply_link(
         &mut self,
         id: &str,
-        snapshot: Option<PresentationSnapshot>,
+        read: Option<LinkRead>,
         recovered_in_flight: bool,
         cx: &mut gpui::Context<Self>,
     ) {
-        if snapshot.is_some() {
+        if read.is_some() {
             self.note_remote_contact(id, cx);
         }
         let Some(row) = self
@@ -477,6 +505,19 @@ impl GhostexGpuiApp {
             .filter(|r| r.allowed && r.registered)
         else {
             return;
+        };
+        let snapshot = match read {
+            Some(LinkRead::Unchanged) => {
+                // The rows shown are still right. One that went away while this was read stays
+                // away until the next read, which asks for the whole list.
+                row.last_snapshot = Some(std::time::Instant::now());
+                row.consecutive_failures = 0;
+                row.next_poll_at = None;
+                row.probe_now = false;
+                return;
+            }
+            Some(LinkRead::Rows(snapshot)) => Some(snapshot),
+            None => None,
         };
         let online = snapshot.is_some();
         let state = if online { "connected" } else { "disconnected" };
@@ -498,7 +539,7 @@ impl GhostexGpuiApp {
             events.push(Event::SnapshotRead {
                 machine: machine.clone(),
                 server_id: server(id).unwrap_or_default().to_owned(),
-                snapshot: Box::new(snapshot),
+                snapshot,
             });
         } else if recovered_in_flight {
             row.consecutive_failures = 0;

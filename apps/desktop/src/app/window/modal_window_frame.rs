@@ -63,6 +63,10 @@ pub(crate) struct ModalWindowFrame {
     reveal_on_left: bool,
     /// The button's window, once open, so a change of side can close it.
     button_window: Rc<Cell<Option<AnyWindowHandle>>>,
+    /// The frame draws the modal's background, and its content is clear (`ModalPalette::on_card`).
+    on_card: bool,
+    /// The app behind the modal, blurred; none where the system blurs behind it.
+    frozen: Option<crate::app::helpers::FrozenGlass>,
 }
 
 impl ModalWindowFrame {
@@ -85,7 +89,17 @@ impl ModalWindowFrame {
             reveal: None,
             reveal_on_left: false,
             button_window: Rc::new(Cell::new(None)),
+            on_card: false,
+            frozen: None,
         }
+    }
+
+    /// Draws the shared card background (helpers/frozen_glass.rs) under the modal, whose palette is
+    /// `ModalPalette::on_card`.
+    pub(crate) fn on_card(mut self, frozen: Option<crate::app::helpers::FrozenGlass>) -> Self {
+        self.on_card = true;
+        self.frozen = frozen;
+        self
     }
 
     /// Keeps the corner close button on the modal's corner while the modal is moved (the Settings
@@ -227,7 +241,11 @@ impl Render for ModalWindowFrame {
         // An open modal follows the Menu blur slider (CDXC:Theming 2026-10-15 on
         // `apply_frosted_menu_blur`).
         #[cfg(all(target_os = "macos", not(ghostex_web)))]
-        crate::app::helpers::apply_frosted_menu_blur(window);
+        if self.on_card {
+            crate::app::helpers::apply_card_blur(window, self.palette.light);
+        } else {
+            crate::app::helpers::apply_frosted_menu_blur(window);
+        }
         let show_close = (self.shows_corner_close)(cx);
         // CDXC:AppModal 2026-11-26 WHY:
         // The X's window opens only once the modal shows the X. A Live page never does (it draws its own close), yet on Windows its frame still opened an invisible 42px X window owned by the page window: it sat over the main window's Minimize button and ate clicks there, stayed at the old corner when the page was moved or resized (Windows moves no owned window with its owner), and stayed on screen when the page was put aside (Windows hides no owned window with its owner).
@@ -244,6 +262,16 @@ impl Render for ModalWindowFrame {
         */
         let linux_edge = cfg!(all(target_os = "linux", not(ghostex_web)))
             .then(|| hsla(self.palette.window_border()));
+        let glass = (self.on_card && crate::app::helpers::window_glass_active()).then(|| {
+            crate::app::helpers::card_glass(
+                self.frozen.as_ref(),
+                hsla(self.palette.solid_surface),
+                px(0.0),
+                self.palette.light,
+                crate::app::helpers::CardPlace::OwnWindow,
+            )
+        });
+        let radius = glass.as_ref().map_or(px(0.0), |glass| glass.radius);
         let frame = div().id("app-modal-window-frame");
         // CDXC:AppModal 2026-12-13 DECISION:
         // Cmd+W closes the focused app window, including Settings and Live pages.
@@ -264,9 +292,21 @@ impl Render for ModalWindowFrame {
         frame
             .relative()
             .size_full()
+            .when_some(glass, |this, glass| {
+                this.rounded(glass.radius)
+                    .bg(glass.fill)
+                    .children(glass.backdrop)
+            })
             .child(self.content.clone())
             .when_some(linux_edge, |this, edge| {
-                this.child(div().absolute().inset_0().border_1().border_color(edge))
+                this.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .rounded(radius)
+                        .border_1()
+                        .border_color(edge),
+                )
             })
             .when_some(reveal.filter(|_| show_close), |this, reveal| {
                 this.child(Self::top_band_tracker(reveal))

@@ -494,7 +494,7 @@ pub(crate) async fn handle_event_socket_scoped(
                 crate::session_chat_agent_sign_in::frame_without_link(event)
             };
             let event = if guest {
-                crate::secret_requests::frame_for_guest(event)
+                crate::owner_asks::frame_for_guest(crate::secret_requests::frame_for_guest(event))
             } else {
                 event
             };
