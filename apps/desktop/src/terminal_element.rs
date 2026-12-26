@@ -232,6 +232,8 @@ pub enum TerminalCursorShape {
     Underline,
 }
 
+/// Ghostty's `TerminalColor`: a colour, or the word `cell-foreground` or `cell-background` for a
+/// colour of the cell the cursor or the selection is on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TerminalConfiguredColor {
     Rgb(Rgb),
@@ -240,11 +242,22 @@ pub enum TerminalConfiguredColor {
 }
 
 impl TerminalConfiguredColor {
-    fn resolve(self, frame: &TerminalSnapshot) -> Rgb {
+    /// The cell's colours are the ones it shows, so an inverse cell gives them swapped, and `faint`
+    /// does not dim them, as in Ghostty (`rebuildCells` in
+    /// `.dependencies/ghostty/src/renderer/generic.zig`).
+    fn resolve(
+        self,
+        cell: Option<&SnapshotCell>,
+        frame: &TerminalSnapshot,
+        bold_color: Option<TerminalBoldColor>,
+    ) -> Rgb {
+        let (foreground, background) = cell.map_or((frame.foreground, None), |cell| {
+            undimmed_cell_colors(cell, frame, bold_color)
+        });
         match self {
             Self::Rgb(color) => color,
-            Self::CellForeground => frame.foreground,
-            Self::CellBackground => frame.background,
+            Self::CellForeground => foreground,
+            Self::CellBackground => background.unwrap_or(frame.background),
         }
     }
 }
@@ -288,7 +301,13 @@ pub struct TerminalViewSettings {
     pub background_alpha: f32,
     pub cursor_blink: bool,
     pub cursor_opacity: f32,
+    /// `cursor-color` when it names a cell colour. A plain colour is the terminal's own cursor
+    /// colour instead (`GpuiTerminalColorDefaults::cursor`), which programs can ask for and change;
+    /// one a program sets wins over this.
+    pub cursor_color: Option<TerminalConfiguredColor>,
     pub cursor_text: Option<TerminalConfiguredColor>,
+    /// Only drawn when `selection_uses_cell_colors`; otherwise selected text keeps its own colours.
+    pub selection_foreground: Option<TerminalConfiguredColor>,
     pub selection_background: Option<TerminalConfiguredColor>,
     pub selection_clear_on_copy: bool,
     pub selection_clear_on_typing: bool,
@@ -313,7 +332,9 @@ impl Default for TerminalViewSettings {
             background_alpha: 1.0,
             cursor_blink: false,
             cursor_opacity: 1.0,
+            cursor_color: None,
             cursor_text: None,
+            selection_foreground: None,
             selection_background: None,
             selection_clear_on_copy: false,
             selection_clear_on_typing: true,
@@ -328,6 +349,17 @@ impl Default for TerminalViewSettings {
             scrollbar_visible: true,
             scroll_to_bottom_when_typing: true,
         }
+    }
+}
+
+impl TerminalViewSettings {
+    /// Whether a selection colour names a cell colour, so every selected cell has colours of its
+    /// own (`selected_cell_colors`) and one tint over the row can't show them.
+    fn selection_uses_cell_colors(&self) -> bool {
+        [self.selection_foreground, self.selection_background]
+            .into_iter()
+            .flatten()
+            .any(|color| !matches!(color, TerminalConfiguredColor::Rgb(_)))
     }
 }
 
@@ -3133,6 +3165,18 @@ impl TerminalView {
             self.row_mask_key = mask_key;
             self.row_cache.fill(None);
         }
+        let mut selection_spans =
+            layout_selection(self.selection, frame, self.settings.selection_background);
+        let mut selected_cols: HashMap<usize, Range<u16>> = HashMap::new();
+        if self.settings.selection_uses_cell_colors() {
+            // These rows draw the selection themselves. They leave the cache before the masks are
+            // worked out, which skips cached rows, and again below, as the selection can change
+            // without the row changing.
+            for (row, span) in selection_spans.drain(..) {
+                self.row_cache[usize::from(row)] = None;
+                selected_cols.insert(usize::from(row), span.col..span.col + span.len);
+            }
+        }
         let row_masks = mask_key
             .map(|_| broadcast_row_masks(frame, &mut self.row_cache, &mut self.row_key_block));
         for (index, row) in frame.rows.iter().enumerate() {
@@ -3141,10 +3185,21 @@ impl TerminalView {
                     .as_ref()
                     .map(|masks| masks[index].as_slice())
                     .filter(|masked| !masked.is_empty());
+                let selected = selected_cols
+                    .get(&index)
+                    .map(|cols| (cols.clone(), &self.settings));
                 self.row_cache[index] = Some(Arc::new(build_row_layout(
-                    row, frame, &self.font, metrics, masked, window,
+                    row, frame, &self.font, metrics, masked, selected, window,
                 )));
             }
+        }
+        let rows = self
+            .row_cache
+            .iter()
+            .map(|row| row.clone().expect("row layout built above"))
+            .collect();
+        for row in selected_cols.keys() {
+            self.row_cache[*row] = None;
         }
 
         let images = layout_images(&mut self.image_textures, frame, metrics, window);
@@ -3169,16 +3224,8 @@ impl TerminalView {
         TerminalLayout {
             metrics,
             background: rgb_to_hsla(frame.background),
-            rows: self
-                .row_cache
-                .iter()
-                .map(|row| row.clone().expect("row layout built above"))
-                .collect(),
-            selection_spans: layout_selection(
-                self.selection,
-                frame,
-                self.settings.selection_background,
-            ),
+            rows,
+            selection_spans,
             search_spans: layout_search(self.search.as_ref(), frame),
             link_underline: self.hovered_link.as_ref().map(|link| {
                 (
@@ -3195,8 +3242,7 @@ impl TerminalView {
             } else {
                 layout_cursor(
                     self.cursor_shape,
-                    self.settings.cursor_opacity,
-                    self.settings.cursor_text,
+                    &self.settings,
                     self.focused,
                     frame,
                     &self.font,
@@ -4519,6 +4565,38 @@ fn resolve_cell_colors(
     frame: &TerminalSnapshot,
     bold_color: Option<TerminalBoldColor>,
 ) -> (Rgb, Option<Rgb>) {
+    let (mut fg, bg) = undimmed_cell_colors(cell, frame, bold_color);
+    if cell.faint {
+        fg = blend_rgb(fg, bg.unwrap_or(frame.background), 0.5);
+    }
+    (fg, bg)
+}
+
+/// `resolve_cell_colors` for a selected cell when a selection colour names a cell colour. Ghostty's
+/// rule: a selection key that is not set is the other default colour of the terminal.
+fn selected_cell_colors(
+    cell: &SnapshotCell,
+    frame: &TerminalSnapshot,
+    settings: &TerminalViewSettings,
+    bold_color: Option<TerminalBoldColor>,
+) -> (Rgb, Rgb) {
+    let resolve = |color: Option<TerminalConfiguredColor>, unset: Rgb| {
+        color.map_or(unset, |color| color.resolve(Some(cell), frame, bold_color))
+    };
+    let mut fg = resolve(settings.selection_foreground, frame.background);
+    let bg = resolve(settings.selection_background, frame.foreground);
+    if cell.faint {
+        fg = blend_rgb(fg, bg, 0.5);
+    }
+    (fg, bg)
+}
+
+/// `resolve_cell_colors` before `faint`.
+fn undimmed_cell_colors(
+    cell: &SnapshotCell,
+    frame: &TerminalSnapshot,
+    bold_color: Option<TerminalBoldColor>,
+) -> (Rgb, Option<Rgb>) {
     let mut fg = match bold_color {
         Some(bold_color) if cell.bold => match (cell.fg_palette, cell.fg, bold_color) {
             (Some(index), _, _) if index < 8 => frame.palette[usize::from(index) + 8],
@@ -4533,9 +4611,6 @@ fn resolve_cell_colors(
         let inverted_bg = fg;
         fg = bg.unwrap_or(frame.background);
         bg = Some(inverted_bg);
-    }
-    if cell.faint {
-        fg = blend_rgb(fg, bg.unwrap_or(frame.background), 0.5);
     }
     (fg, bg)
 }
@@ -4838,6 +4913,7 @@ fn build_row_layout(
     config: &TerminalFontConfig,
     metrics: CellMetrics,
     masked: Option<&[std::ops::Range<u16>]>,
+    selected: Option<(Range<u16>, &TerminalViewSettings)>,
     window: &mut Window,
 ) -> RowLayout {
     let mut bg_spans: Vec<CellSpan> = Vec::new();
@@ -4874,7 +4950,13 @@ fn build_row_layout(
 
     for (col, cell) in row.cells.iter().enumerate() {
         let col = col as u16;
-        let (fg, bg) = resolve_cell_colors(cell, frame, config.bold_color);
+        let (fg, bg) = match &selected {
+            Some((cols, settings)) if cols.contains(&col) => {
+                let (fg, bg) = selected_cell_colors(cell, frame, settings, config.bold_color);
+                (fg, Some(bg))
+            }
+            _ => resolve_cell_colors(cell, frame, config.bold_color),
+        };
 
         // Spacer cells carry the wide char's style: include their background
         // so wide-cell backgrounds cover both columns, but never their text.
@@ -5657,15 +5739,15 @@ fn layout_selection(
             (end, start)
         }
     };
-    // Selection tint: default foreground at low alpha adapts to any theme.
-    let mut color = rgb_to_hsla(
-        configured_background
-            .map(|color| color.resolve(frame))
-            .unwrap_or(frame.foreground),
-    );
-    if configured_background.is_none() {
-        color.a = 0.25;
-    }
+    // Selection tint: default foreground at low alpha adapts to any theme. A cell colour is not one
+    // tint, so the caller colours those cells and only takes the columns from here.
+    let color = match configured_background {
+        Some(TerminalConfiguredColor::Rgb(color)) => rgb_to_hsla(color),
+        _ => Hsla {
+            a: 0.25,
+            ..rgb_to_hsla(frame.foreground)
+        },
+    };
 
     let mut spans = Vec::new();
     for viewport_row in 0..viewport_rows {
@@ -5842,10 +5924,27 @@ fn selection_row_cols(
     col_start..col_end
 }
 
+/// The cursor's colour and the colour of the glyph a block cursor covers. A program's own cursor
+/// colour (OSC 12) and a plain `cursor-color` both arrive as `frame.cursor_color`.
+fn cursor_colors(
+    cell: Option<&SnapshotCell>,
+    frame: &TerminalSnapshot,
+    settings: &TerminalViewSettings,
+    bold_color: Option<TerminalBoldColor>,
+) -> (Rgb, Rgb) {
+    let resolve = |color: TerminalConfiguredColor| color.resolve(cell, frame, bold_color);
+    (
+        frame
+            .cursor_color
+            .or_else(|| settings.cursor_color.map(resolve))
+            .unwrap_or(frame.foreground),
+        settings.cursor_text.map_or(frame.background, resolve),
+    )
+}
+
 fn layout_cursor(
     shape: TerminalCursorShape,
-    opacity: f32,
-    configured_text: Option<TerminalConfiguredColor>,
+    settings: &TerminalViewSettings,
     focused: bool,
     frame: &TerminalSnapshot,
     config: &TerminalFontConfig,
@@ -5864,8 +5963,9 @@ fn layout_cursor(
         Some(VtCellWide::Wide) => 2,
         _ => 1,
     };
-    let mut color = rgb_to_hsla(frame.cursor_color.unwrap_or(frame.foreground));
-    color.a = opacity.clamp(0.0, 1.0);
+    let (cursor_color, text_color) = cursor_colors(cell, frame, settings, config.bold_color);
+    let mut color = rgb_to_hsla(cursor_color);
+    color.a = settings.cursor_opacity.clamp(0.0, 1.0);
 
     // Unfocused terminals draw a hollow block regardless of the configured
     // shape (ghostty/Zed convention) and keep the covered glyph as-is.
@@ -5892,11 +5992,7 @@ fn layout_cursor(
             let run = TextRun {
                 len: text.len(),
                 font: base_font(config, cell.bold, cell.italic),
-                color: rgb_to_hsla(
-                    configured_text
-                        .map(|color| color.resolve(frame))
-                        .unwrap_or(frame.background),
-                ),
+                color: rgb_to_hsla(text_color),
                 background_color: None,
                 underline: None,
                 strikethrough: None,
@@ -6143,5 +6239,182 @@ mod caps_lock_key_tests {
             vt_key_mods(&control(), true),
             ffi::GHOSTTY_MODS_CTRL | ffi::GHOSTTY_MODS_CAPS_LOCK
         );
+    }
+}
+
+#[cfg(test)]
+mod configured_color_tests {
+    use super::*;
+
+    const WHITE: Rgb = rgb(0xff, 0xff, 0xff);
+    const BLACK: Rgb = rgb(0, 0, 0);
+    const RED: Rgb = rgb(0xff, 0, 0);
+    const BLUE: Rgb = rgb(0, 0, 0xff);
+    const GREEN: Rgb = rgb(0, 0xff, 0);
+    const FOREGROUND: Option<TerminalConfiguredColor> =
+        Some(TerminalConfiguredColor::CellForeground);
+    const BACKGROUND: Option<TerminalConfiguredColor> =
+        Some(TerminalConfiguredColor::CellBackground);
+    const PLAIN: Option<TerminalConfiguredColor> = Some(TerminalConfiguredColor::Rgb(GREEN));
+
+    const fn rgb(r: u8, g: u8, b: u8) -> Rgb {
+        Rgb { r, g, b }
+    }
+
+    fn cell(base: char, fg: Option<Rgb>, bg: Option<Rgb>) -> SnapshotCell {
+        SnapshotCell {
+            base,
+            combining: None,
+            width: VtCellWide::Narrow,
+            fg,
+            fg_palette: None,
+            bg,
+            bold: false,
+            italic: false,
+            faint: false,
+            blink: false,
+            inverse: false,
+            invisible: false,
+            strikethrough: false,
+            overline: false,
+            underline: CellUnderline::None,
+            underline_color: None,
+            has_hyperlink: false,
+        }
+    }
+
+    /// White on black.
+    fn frame(cells: Vec<SnapshotCell>) -> TerminalSnapshot {
+        TerminalSnapshot {
+            cols: cells.len() as u16,
+            rows: vec![SnapshotRow {
+                dirty: true,
+                wraps: false,
+                wrap_continuation: false,
+                cells,
+            }],
+            dirty: VtDirty::Full,
+            cursor: Some((0, 0)),
+            cursor_visible: true,
+            background: BLACK,
+            foreground: WHITE,
+            cursor_color: None,
+            scrollbar: VtScrollbar {
+                total: 1,
+                offset: 0,
+                len: 1,
+            },
+            alternate_screen: false,
+            images: Vec::new(),
+            cell_size_px: (8, 17),
+            palette: crate::ghostty_vt::default_color_palette(),
+        }
+    }
+
+    fn cursor(
+        cell: &SnapshotCell,
+        color: Option<TerminalConfiguredColor>,
+        text: Option<TerminalConfiguredColor>,
+    ) -> (Rgb, Rgb) {
+        let settings = TerminalViewSettings {
+            cursor_color: color,
+            cursor_text: text,
+            ..TerminalViewSettings::default()
+        };
+        cursor_colors(Some(cell), &frame(vec![cell.clone()]), &settings, None)
+    }
+
+    fn selected(
+        cell: &SnapshotCell,
+        foreground: Option<TerminalConfiguredColor>,
+        background: Option<TerminalConfiguredColor>,
+    ) -> (Rgb, Rgb) {
+        let settings = TerminalViewSettings {
+            selection_foreground: foreground,
+            selection_background: background,
+            ..TerminalViewSettings::default()
+        };
+        assert!(settings.selection_uses_cell_colors());
+        selected_cell_colors(cell, &frame(vec![cell.clone()]), &settings, None)
+    }
+
+    #[test]
+    fn the_cursor_takes_the_colours_of_the_cell_it_is_on() {
+        let plain = cell('a', None, None);
+        let colored = cell('a', Some(RED), Some(BLUE));
+        let mut inverse = colored.clone();
+        inverse.inverse = true;
+        let mut faint = colored.clone();
+        faint.faint = true;
+
+        assert_eq!(cursor(&colored, None, None), (WHITE, BLACK));
+        // `cursor-invert-fg-bg = true` is this pair.
+        assert_eq!(cursor(&plain, FOREGROUND, BACKGROUND), (WHITE, BLACK));
+        assert_eq!(cursor(&colored, FOREGROUND, BACKGROUND), (RED, BLUE));
+        assert_eq!(cursor(&colored, BACKGROUND, FOREGROUND), (BLUE, RED));
+        assert_eq!(cursor(&inverse, FOREGROUND, BACKGROUND), (BLUE, RED));
+        assert_eq!(cursor(&faint, FOREGROUND, BACKGROUND), (RED, BLUE));
+        assert_eq!(cursor(&colored, FOREGROUND, PLAIN), (RED, GREEN));
+    }
+
+    #[test]
+    fn a_cursor_colour_the_terminal_has_wins_over_the_cells() {
+        let colored = cell('a', Some(RED), Some(BLUE));
+        let mut frame = frame(vec![colored.clone()]);
+        frame.cursor_color = Some(GREEN);
+        let settings = TerminalViewSettings {
+            cursor_color: FOREGROUND,
+            ..TerminalViewSettings::default()
+        };
+        assert_eq!(
+            cursor_colors(Some(&colored), &frame, &settings, None),
+            (GREEN, BLACK)
+        );
+    }
+
+    #[test]
+    fn a_selected_cell_takes_its_own_colours_or_the_terminals_other_default() {
+        let plain = cell('a', None, None);
+        let colored = cell('a', Some(RED), Some(BLUE));
+        let mut inverse = colored.clone();
+        inverse.inverse = true;
+
+        // `selection-invert-fg-bg = true` is this pair.
+        assert_eq!(selected(&plain, BACKGROUND, FOREGROUND), (BLACK, WHITE));
+        assert_eq!(selected(&colored, BACKGROUND, FOREGROUND), (BLUE, RED));
+        assert_eq!(selected(&inverse, BACKGROUND, FOREGROUND), (RED, BLUE));
+        assert_eq!(selected(&colored, None, FOREGROUND), (BLACK, RED));
+        assert_eq!(selected(&colored, None, BACKGROUND), (BLACK, BLUE));
+        assert_eq!(selected(&colored, PLAIN, FOREGROUND), (GREEN, RED));
+        assert_eq!(selected(&colored, FOREGROUND, PLAIN), (RED, GREEN));
+        assert_eq!(selected(&colored, BACKGROUND, None), (BLUE, WHITE));
+    }
+
+    #[test]
+    fn plain_selection_colours_keep_the_one_tint() {
+        let selection = TerminalSelection {
+            start_row: 0,
+            start_col: 0,
+            end_row: 0,
+            end_col: 2,
+            rectangular: false,
+        };
+        let frame = frame(vec![cell('a', Some(RED), None), cell('b', None, None)]);
+        for (foreground, background, tint) in [
+            (None, None, rgb_to_hsla(WHITE).opacity(0.25)),
+            (PLAIN, None, rgb_to_hsla(WHITE).opacity(0.25)),
+            (PLAIN, PLAIN, rgb_to_hsla(GREEN)),
+        ] {
+            let settings = TerminalViewSettings {
+                selection_foreground: foreground,
+                selection_background: background,
+                ..TerminalViewSettings::default()
+            };
+            assert!(!settings.selection_uses_cell_colors());
+            let spans = layout_selection(Some(selection), &frame, settings.selection_background);
+            assert_eq!(spans.len(), 1);
+            assert_eq!((spans[0].1.col, spans[0].1.len), (0, 2));
+            assert_eq!(spans[0].1.color, tint);
+        }
     }
 }

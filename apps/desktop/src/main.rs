@@ -54,7 +54,8 @@ mod support_logs;
 mod terminal_chat_claim;
 mod terminal_element;
 mod terminal_environment;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", test))]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod terminal_ghostty_surface;
 mod terminal_gpui_engine;
 mod terminal_model;

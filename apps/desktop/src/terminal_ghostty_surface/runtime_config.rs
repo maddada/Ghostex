@@ -1,6 +1,6 @@
 //! What Ghostex's terminals take from its terminal config on macOS (`config_file.rs` reads it).
 
-use std::path::Path;
+use std::{collections::BTreeSet, path::Path, sync::Mutex};
 
 use crate::{
     ghostty_vt::VtOptionAsAlt,
@@ -11,7 +11,7 @@ use crate::{
     },
     terminal_gpui_engine::{
         GpuiTerminalColorDefaults, GpuiTerminalEngineConfig,
-        gpui_engine_terminal_font_config_from_parts,
+        gpui_engine_terminal_font_config_from_parts, split_cursor_color,
     },
     terminal_model::Rgb,
 };
@@ -40,7 +40,29 @@ pub(crate) fn load_ghostty_terminal_engine_config_from_path(
     path: &Path,
     selected_theme_source: Option<&str>,
 ) -> Result<GpuiTerminalEngineConfig, ConfigOptionInvalid> {
-    engine_config(&GhosttyConfigFile::read(path, selected_theme_source))
+    let config = GhosttyConfigFile::read(path, selected_theme_source);
+    log_skipped_settings(config.skipped());
+    engine_config(&config)
+}
+
+/// One warning naming the settings whose value could not be read, never the value. The config is
+/// read for every new terminal, so the same names are logged once until they change.
+fn log_skipped_settings(skipped: &BTreeSet<&'static str>) {
+    static LOGGED: Mutex<BTreeSet<&'static str>> = Mutex::new(BTreeSet::new());
+    let mut logged = LOGGED
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if *logged == *skipped {
+        return;
+    }
+    if !skipped.is_empty() {
+        crate::support_logs::append(
+            crate::support_logs::GpuiSupportLog::TerminalFocus,
+            "gpui.terminalEngine.configSettingsSkipped",
+            serde_json::json!({ "level": "warning", "settings": skipped }),
+        );
+    }
+    logged.clone_from(skipped);
 }
 
 fn engine_config(
@@ -76,7 +98,11 @@ fn engine_config(
 
     let foreground = parse_rgb(value("foreground"))?;
     let background = parse_rgb(value("background"))?;
-    let cursor = value("cursor-color").map(parse_rgb_value).transpose()?;
+    let (cursor, cursor_color) = split_cursor_color(
+        value("cursor-color")
+            .map(parse_terminal_configured_color)
+            .transpose()?,
+    );
     let cursor_shape = match value("cursor-style").unwrap_or("block") {
         "bar" => TerminalCursorShape::Bar,
         "underline" => TerminalCursorShape::Underline,
@@ -116,7 +142,11 @@ fn engine_config(
             background_alpha: 1.0,
             cursor_blink: parse_config_bool(value("cursor-style-blink").unwrap_or("false"))?,
             cursor_opacity: parse_config_f32(value("cursor-opacity"))?,
+            cursor_color,
             cursor_text: value("cursor-text")
+                .map(parse_terminal_configured_color)
+                .transpose()?,
+            selection_foreground: value("selection-foreground")
                 .map(parse_terminal_configured_color)
                 .transpose()?,
             selection_background: value("selection-background")
@@ -218,28 +248,13 @@ fn parse_rgb(value: Option<&str>) -> Result<Rgb, ConfigOptionInvalid> {
 }
 
 fn parse_rgb_value(value: &str) -> Result<Rgb, ConfigOptionInvalid> {
-    let value = value.strip_prefix('#').unwrap_or(value);
-    if value.len() != 6 {
-        return Err(ConfigOptionInvalid);
-    }
-    let component = |range: std::ops::Range<usize>| {
-        u8::from_str_radix(&value[range], 16).map_err(|_| ConfigOptionInvalid)
-    };
-    Ok(Rgb {
-        r: component(0..2)?,
-        g: component(2..4)?,
-        b: component(4..6)?,
-    })
+    crate::terminal_gpui_engine::parse_theme_rgb(value).ok_or(ConfigOptionInvalid)
 }
 
 fn parse_terminal_configured_color(
     value: &str,
 ) -> Result<TerminalConfiguredColor, ConfigOptionInvalid> {
-    match value {
-        "cell-foreground" => Ok(TerminalConfiguredColor::CellForeground),
-        "cell-background" => Ok(TerminalConfiguredColor::CellBackground),
-        value => parse_rgb_value(value).map(TerminalConfiguredColor::Rgb),
-    }
+    crate::terminal_gpui_engine::parse_terminal_configured_color(value).ok_or(ConfigOptionInvalid)
 }
 
 fn parse_config_bool(value: &str) -> Result<bool, ConfigOptionInvalid> {
@@ -291,4 +306,78 @@ fn parse_mouse_scroll_multiplier(value: Option<&str>) -> Result<(f32, f32), Conf
         }
     }
     Ok((precision, discrete))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const RED: Rgb = Rgb { r: 255, g: 0, b: 0 };
+
+    /// The config these lines come to, and the settings that were skipped.
+    fn read(lines: &str) -> (GpuiTerminalEngineConfig, Vec<&'static str>) {
+        let config = GhosttyConfigFile::read(Path::new("/nonexistent"), Some(lines));
+        let skipped = config.skipped().iter().copied().collect();
+        (engine_config(&config).expect("a readable config"), skipped)
+    }
+
+    #[test]
+    fn every_cursor_and_selection_colour_takes_both_cell_words_and_a_colour() {
+        for (value, expected) in [
+            ("cell-foreground", TerminalConfiguredColor::CellForeground),
+            ("cell-background", TerminalConfiguredColor::CellBackground),
+            ("#ff0000", TerminalConfiguredColor::Rgb(RED)),
+        ] {
+            let (config, skipped) = read(&format!(
+                "cursor-color = {value}\ncursor-text = {value}\n\
+                 selection-foreground = {value}\nselection-background = {value}\n"
+            ));
+            let plain = expected == TerminalConfiguredColor::Rgb(RED);
+            let colors = config.colors.as_ref().expect("colours");
+            assert!(skipped.is_empty(), "{value}");
+            assert_eq!(colors.cursor, plain.then_some(RED), "{value}");
+            assert_eq!(config.view.cursor_color, (!plain).then_some(expected));
+            assert_eq!(config.view.cursor_text, Some(expected), "{value}");
+            assert_eq!(config.view.selection_foreground, Some(expected), "{value}");
+            assert_eq!(config.view.selection_background, Some(expected), "{value}");
+        }
+    }
+
+    #[test]
+    fn the_two_invert_switches_set_both_of_their_colours() {
+        let (config, _) = read("cursor-invert-fg-bg = true\nselection-invert-fg-bg = true\n");
+        let foreground = Some(TerminalConfiguredColor::CellForeground);
+        let background = Some(TerminalConfiguredColor::CellBackground);
+        assert_eq!(config.view.cursor_color, foreground);
+        assert_eq!(config.view.cursor_text, background);
+        assert_eq!(config.view.selection_background, foreground);
+        assert_eq!(config.view.selection_foreground, background);
+    }
+
+    #[test]
+    fn a_value_that_cannot_be_read_costs_only_its_own_setting() {
+        for (key, value) in [
+            ("cursor-color", "a-later-word"),
+            ("cursor-text", "caf\u{e9}1"),
+            ("cursor-style", "sparkle"),
+            ("font-size", "large"),
+            ("scrollback-limit-bytes", "plenty"),
+        ] {
+            let (config, skipped) = read(&format!(
+                "font-family = Fira Code\nforeground = #ff0000\n\
+                 selection-background = cell-foreground\npalette = 1=#ff0000\n{key} = {value}\n"
+            ));
+            assert_eq!(skipped, [key]);
+            assert_eq!(config.font.family.as_ref(), "Fira Code", "{key}");
+            let colors = config.colors.expect("colours");
+            assert_eq!(colors.foreground, RED, "{key}");
+            assert_eq!(colors.palette[1], RED, "{key}");
+            assert_eq!(colors.cursor, None, "{key}");
+            assert_eq!(
+                config.view.selection_background,
+                Some(TerminalConfiguredColor::CellForeground),
+                "{key}"
+            );
+        }
+    }
 }

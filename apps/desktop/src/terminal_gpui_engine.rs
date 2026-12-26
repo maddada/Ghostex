@@ -107,15 +107,17 @@ impl GpuiTerminalEngineConfig {
         let Some(theme) = gpui_terminal_theme(name) else {
             return;
         };
+        let (cursor, cursor_color) = split_cursor_color(theme.cursor);
         self.colors = Some(GpuiTerminalColorDefaults {
             foreground: theme.foreground,
             background: theme.background,
-            cursor: theme.cursor,
+            cursor,
             palette: theme.palette,
         });
-        self.view.cursor_text = theme.cursor_text.map(TerminalConfiguredColor::Rgb);
-        self.view.selection_background =
-            theme.selection_background.map(TerminalConfiguredColor::Rgb);
+        self.view.cursor_color = cursor_color;
+        self.view.cursor_text = theme.cursor_text;
+        self.view.selection_foreground = theme.selection_foreground;
+        self.view.selection_background = theme.selection_background;
     }
 
     /// CDXC:Theming 2026-09-13 DECISION:
@@ -136,6 +138,7 @@ impl GpuiTerminalEngineConfig {
             // CDXC:Theming 2026-09-13 WHY:
             // GPUI retains ANSI foreground colors in selected text; Ghostty's opaque selection background assumes a separate selection foreground.
             // Use the renderer's adaptive translucent selection tint so light palettes remain readable.
+            self.view.selection_foreground = None;
             self.view.selection_background = None;
         }
         self.apply_terminal_background(settings.grid_background_rgb(light, theme_background));
@@ -157,6 +160,17 @@ impl GpuiTerminalEngineConfig {
             cursor: None,
             palette: crate::ghostty_vt::default_color_palette(),
         });
+    }
+}
+
+/// `cursor-color` for its two owners: the terminal keeps a plain colour, and the view draws a cell
+/// colour (`TerminalViewSettings::cursor_color`), for which the terminal's stays unset as in Ghostty.
+pub(crate) fn split_cursor_color(
+    color: Option<TerminalConfiguredColor>,
+) -> (Option<Rgb>, Option<TerminalConfiguredColor>) {
+    match color {
+        Some(TerminalConfiguredColor::Rgb(color)) => (Some(color), None),
+        color => (None, color),
     }
 }
 
@@ -183,9 +197,10 @@ pub(crate) fn terminal_background_image_from_settings(
 struct GpuiTerminalTheme {
     foreground: Rgb,
     background: Rgb,
-    cursor: Option<Rgb>,
-    cursor_text: Option<Rgb>,
-    selection_background: Option<Rgb>,
+    cursor: Option<TerminalConfiguredColor>,
+    cursor_text: Option<TerminalConfiguredColor>,
+    selection_foreground: Option<TerminalConfiguredColor>,
+    selection_background: Option<TerminalConfiguredColor>,
     palette: [Rgb; 256],
 }
 
@@ -202,6 +217,7 @@ fn gpui_terminal_theme(name: &str) -> Option<GpuiTerminalTheme> {
     let mut background = None;
     let mut cursor = None;
     let mut cursor_text = None;
+    let mut selection_foreground = None;
     let mut selection_background = None;
     let mut palette = crate::ghostty_vt::default_color_palette();
 
@@ -218,9 +234,10 @@ fn gpui_terminal_theme(name: &str) -> Option<GpuiTerminalTheme> {
         match key {
             "foreground" => foreground = parse_theme_rgb(value),
             "background" => background = parse_theme_rgb(value),
-            "cursor-color" => cursor = parse_theme_rgb(value),
-            "cursor-text" => cursor_text = parse_theme_rgb(value),
-            "selection-background" => selection_background = parse_theme_rgb(value),
+            "cursor-color" => cursor = parse_terminal_configured_color(value),
+            "cursor-text" => cursor_text = parse_terminal_configured_color(value),
+            "selection-foreground" => selection_foreground = parse_terminal_configured_color(value),
+            "selection-background" => selection_background = parse_terminal_configured_color(value),
             "palette" => {
                 let (index, color) = value.split_once('=')?;
                 let index = index.trim().parse::<usize>().ok()?;
@@ -235,6 +252,7 @@ fn gpui_terminal_theme(name: &str) -> Option<GpuiTerminalTheme> {
         background: background?,
         cursor,
         cursor_text,
+        selection_foreground,
         selection_background,
         palette,
     })
@@ -283,7 +301,7 @@ fn custom_ghostty_theme_source(name: &str) -> Option<String> {
 /// drop those palettes wherever this parser reads them (light mode, Windows and Linux). Anything
 /// but exactly six ASCII hex digits is still refused, so a stray sign or a multi-byte character
 /// never reaches the byte slicing below.
-fn parse_theme_rgb(value: &str) -> Option<Rgb> {
+pub(crate) fn parse_theme_rgb(value: &str) -> Option<Rgb> {
     let hex = value.strip_prefix('#').unwrap_or(value);
     if hex.len() != 6 || !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return None;
@@ -293,6 +311,16 @@ fn parse_theme_rgb(value: &str) -> Option<Rgb> {
         g: u8::from_str_radix(&hex[2..4], 16).ok()?,
         b: u8::from_str_radix(&hex[4..6], 16).ok()?,
     })
+}
+
+/// A colour, or one of the two words Ghostty takes in its place (`TerminalColor.parseCLI` in
+/// `.dependencies/ghostty/src/config/Config.zig`).
+pub(crate) fn parse_terminal_configured_color(value: &str) -> Option<TerminalConfiguredColor> {
+    match value {
+        "cell-foreground" => Some(TerminalConfiguredColor::CellForeground),
+        "cell-background" => Some(TerminalConfiguredColor::CellBackground),
+        value => parse_theme_rgb(value).map(TerminalConfiguredColor::Rgb),
+    }
 }
 
 /// One live GPUI-engine terminal owned by the app shell. Dropping the record
@@ -790,6 +818,13 @@ mod ghostex_palette_tests {
         format!("{:02x}{:02x}{:02x}", color.r, color.g, color.b)
     }
 
+    fn configured_hex(color: Option<TerminalConfiguredColor>) -> String {
+        match color {
+            Some(TerminalConfiguredColor::Rgb(color)) => hex(color),
+            color => format!("{color:?}"),
+        }
+    }
+
     #[test]
     fn every_ghostex_palette_reads_its_projects_colours() {
         for (name, expected) in CANONICAL {
@@ -797,12 +832,35 @@ mod ghostex_palette_tests {
             let mut read = vec![
                 hex(theme.background),
                 hex(theme.foreground),
-                theme.cursor.map(hex).unwrap_or_default(),
-                theme.selection_background.map(hex).unwrap_or_default(),
+                configured_hex(theme.cursor),
+                configured_hex(theme.selection_background),
             ];
             read.extend(theme.palette[..16].iter().copied().map(hex));
             assert_eq!(read.join(" "), expected, "{name}");
         }
+    }
+
+    #[test]
+    fn a_theme_can_name_the_cells_own_colours() {
+        let path = std::env::temp_dir().join(format!("ghostex-theme-words-{}", std::process::id()));
+        std::fs::write(
+            &path,
+            "foreground = ffffff\nbackground = 000000\ncursor-color = cell-foreground\n\
+             cursor-text = cell-background\nselection-foreground = cell-background\n\
+             selection-background = cell-foreground\n",
+        )
+        .expect("theme");
+        let theme = gpui_terminal_theme(path.to_str().expect("path"));
+        let _ = std::fs::remove_file(&path);
+        let theme = theme.expect("theme");
+        let (foreground, background) = (
+            Some(TerminalConfiguredColor::CellForeground),
+            Some(TerminalConfiguredColor::CellBackground),
+        );
+        assert_eq!(split_cursor_color(theme.cursor), (None, foreground));
+        assert_eq!(theme.cursor_text, background);
+        assert_eq!(theme.selection_foreground, background);
+        assert_eq!(theme.selection_background, foreground);
     }
 
     #[test]

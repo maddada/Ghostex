@@ -12,7 +12,7 @@
 //! `custom-shader-animation`) loads like any other: a key that is not in `SETTINGS` is ignored.
 
 use std::{
-    collections::HashSet,
+    collections::{BTreeSet, HashSet},
     env, fs, io,
     path::{Component, Path, PathBuf},
 };
@@ -84,6 +84,7 @@ const SETTINGS: &[Setting] = &[
     setting("background", Kind::Color, Some("#282c34")),
     setting("cursor-color", Kind::ColorOr(CELL_COLORS), None),
     setting("cursor-text", Kind::ColorOr(CELL_COLORS), None),
+    setting("selection-foreground", Kind::ColorOr(CELL_COLORS), None),
     setting("selection-background", Kind::ColorOr(CELL_COLORS), None),
     setting(
         "cursor-style",
@@ -153,6 +154,9 @@ pub(crate) struct GhosttyConfigFile {
     /// In the order of `SETTINGS`.
     values: Vec<Vec<String>>,
     palette: [Rgb; 256],
+    /// The settings a line gave a value Ghostty would refuse. A key that is not in `SETTINGS` is
+    /// not one: Ghostex's terminals don't use it.
+    skipped: BTreeSet<&'static str>,
 }
 
 impl GhosttyConfigFile {
@@ -193,6 +197,10 @@ impl GhosttyConfigFile {
         self.palette
     }
 
+    pub(crate) fn skipped(&self) -> &BTreeSet<&'static str> {
+        &self.skipped
+    }
+
     fn defaults() -> Self {
         Self {
             values: SETTINGS
@@ -200,6 +208,7 @@ impl GhosttyConfigFile {
                 .map(|setting| default_values(setting))
                 .collect(),
             palette: default_palette(),
+            skipped: BTreeSet::new(),
         }
     }
 
@@ -267,7 +276,9 @@ impl GhosttyConfigFile {
         match step {
             // A value Ghostty would refuse leaves the setting as it was.
             Step::Set { key, value } => {
-                let _ = self.set(key, value.as_deref());
+                if self.set(key, value.as_deref()).is_none() {
+                    self.skipped.extend(setting_name(key));
+                }
             }
             Step::ResolvePaths(folder) => {
                 for (setting, values) in SETTINGS.iter().zip(&mut self.values) {
@@ -302,6 +313,7 @@ impl GhosttyConfigFile {
             "selection-invert-fg-bg" => {
                 if flag(value.unwrap_or("true"))? {
                     self.set("selection-background", Some("cell-foreground"))?;
+                    self.set("selection-foreground", Some("cell-background"))?;
                 }
                 return Some(());
             }
@@ -367,6 +379,14 @@ impl GhosttyConfigFile {
         };
         Some(())
     }
+}
+
+/// The setting's own name, for one Ghostex's terminals use.
+fn setting_name(key: &str) -> Option<&'static str> {
+    if key == "palette" {
+        return Some("palette");
+    }
+    position(key).map(|index| SETTINGS[index].key)
 }
 
 fn position(key: &str) -> Option<usize> {
