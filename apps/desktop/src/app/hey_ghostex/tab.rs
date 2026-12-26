@@ -33,6 +33,8 @@ const HOVER_LEAVE: Duration = Duration::from_millis(250);
 const OPENS_FOR: Duration = Duration::from_millis(180);
 /// It opens without its glass when the picture takes longer.
 const GLASS_WITHIN: Duration = Duration::from_millis(120);
+/// What the pill says with the mouse on its ×.
+const CLOSES: &str = "Turn it off";
 /// A frame or two, for the pill's new side to be drawn before its window is there.
 const REDRAWN: Duration = Duration::from_millis(40);
 /// How long the note with Undo stays, and how soon it looks again while the mouse is on it.
@@ -133,6 +135,14 @@ impl GhostexGpuiApp {
     }
 
     pub(super) fn hey_ghostex_says(&self) -> Says {
+        let mut says = self.hey_ghostex_says_by_itself();
+        if self.hey_ghostex.tab.over_close {
+            says.detail = Some(CLOSES);
+        }
+        says
+    }
+
+    fn hey_ghostex_says_by_itself(&self) -> Says {
         let hey = &self.hey_ghostex;
         let (title, detail) = if hey.tab.note {
             let back = if super::rail::in_view() {
@@ -158,17 +168,13 @@ impl GhostexGpuiApp {
         };
         Says {
             title: title.to_string(),
-            detail: if hey.tab.over_close {
-                Some("Turn it off")
-            } else {
-                detail
-            },
+            detail,
         }
     }
 
     /// How wide the open pill is: as wide as its words.
     pub(super) fn hey_ghostex_tab_width(&self, cx: &App) -> f32 {
-        let says = self.hey_ghostex_says();
+        let says = self.hey_ghostex_says_by_itself();
         let text = WindowTextSystem::new(cx.text_system().clone());
         let wide = |words: &str, font: Font| {
             let words = ghostex_i18n::tr(words).to_string();
@@ -184,10 +190,12 @@ impl GhostexGpuiApp {
             f32::from(line.width)
         };
         let title = wide(&says.title, tab_look::font(true));
-        // The words change under the mouse, and the pill keeps its size.
-        let detail = says.detail.map_or(0.0, |detail| {
-            wide(detail, tab_look::font(false)).max(wide("Turn it off", tab_look::font(false)))
-        });
+        // The words change with the mouse on the ×, and the pill keeps its size: the × would move away
+        // from under the mouse.
+        let closes = (!self.hey_ghostex.tab.note).then_some(CLOSES);
+        let detail = (says.detail.into_iter().chain(closes))
+            .map(|detail| wide(detail, tab_look::font(false)))
+            .fold(0.0, f32::max);
         (tab_look::around_words(self.hey_ghostex.tab.note) + title.max(detail).ceil())
             .min(WINDOW_WIDE)
     }

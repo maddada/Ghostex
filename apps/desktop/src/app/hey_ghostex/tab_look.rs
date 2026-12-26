@@ -129,7 +129,8 @@ pub(super) struct TabView {
     /// The pill as the system knows it: what it blurs, and what takes clicks.
     blurred: Vec<(Bounds<Pixels>, Pixels)>,
     clicked: Option<Bounds<Pixels>>,
-    drawn: Option<Bounds<Pixels>>,
+    /// In the last two frames.
+    drawn: [Option<Bounds<Pixels>>; 2],
     see_through: bool,
     _observe: Subscription,
 }
@@ -144,7 +145,7 @@ impl TabView {
             background: WindowBackgroundAppearance::Transparent,
             blurred: Vec::new(),
             clicked: None,
-            drawn: None,
+            drawn: [None; 2],
             see_through: own_window::see_through_windows(),
         }
     }
@@ -152,16 +153,21 @@ impl TabView {
     /// The system blurs behind the pill and nowhere else in its window (as the capture button's
     /// `sync_glass`). Linux has the picture (`Tab::glass`).
     ///
-    /// CDXC:HeyGhostex 2026-12-27 WHY: macOS shows a new blur region a frame before the pill drawn with it, a pale patch beside a pill that opens. So there the blur never gets bigger than the pill of the frame before.
+    /// CDXC:HeyGhostex 2026-12-27 WHY: macOS shows a new blur region a frame or two before the pill drawn with it, a pale patch beside a pill that opens. So there the blur never gets bigger than the pill was two frames before.
     fn blur(&mut self, pill: Bounds<Pixels>, on_left: bool, window: &Window) {
-        let before = self.drawn.replace(pill).unwrap_or(pill);
-        let pill =
-            if cfg!(target_os = "macos") && before != pill && pill.intersect(&before) == before {
+        let before = self.drawn;
+        self.drawn = [before[1], Some(pill)];
+        let smaller = before
+            .into_iter()
+            .flatten()
+            .find(|before| *before != pill && pill.intersect(before) == *before);
+        let pill = match smaller {
+            Some(smaller) if cfg!(target_os = "macos") => {
                 window.request_animation_frame();
-                before
-            } else {
-                pill
-            };
+                smaller
+            }
+            _ => pill,
+        };
         let glass = window_glass_active() && !cfg!(target_os = "linux");
         // Windows cuts the window to it, so there it also says what takes clicks.
         if glass || cfg!(target_os = "windows") {
