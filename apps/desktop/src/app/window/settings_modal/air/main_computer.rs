@@ -5,14 +5,15 @@
 
 use super::super::super::native_modal_kit::*;
 use super::super::fields::primary_line::remember_followed_settings;
-use super::super::fields::settings_icon;
+use super::super::fields::{ComputerDropdownLook, ComputerOption, computer_dropdown};
 use super::super::palette::SettingsPalette;
 use super::super::store::{SettingsStore, store_gxserver_rpc};
 use super::{PillKind, RowText, air_card, air_heading, air_pill, air_row, air_small};
+use crate::app::gx_chat::session_directory::computer_icon;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, Div, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
-    Render, Role, Stateful, StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    Render, Stateful, Styled as _, Window, div, px,
 };
 use gpui_component::{h_flex, v_flex};
 use serde_json::{Value, json};
@@ -160,50 +161,41 @@ impl MainComputerView {
         )
     }
 
-    fn picking(&self, p: &SettingsPalette, cx: &Context<Self>) -> Vec<Stateful<Div>> {
-        let wash = ui_hover_wash(p.foreground);
-        let ring = ui_focus_ring_inset(p.ring);
-        let mut rows: Vec<_> = self
+    /// Change pressed: the computer dropdown in Change's place, which asks before it changes.
+    fn picking(
+        &self,
+        p: &SettingsPalette,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let options = self
             .computers
             .iter()
-            .map(|computer| {
-                let is_main = self.main.as_ref() == Some(&computer.id);
-                let id = computer.id.clone();
-                let press = bind_press(cx, move |view: &mut Self, _, cx| {
-                    view.go(Step::Sure(id.clone()), cx)
-                });
-                let name = self.name_of(&computer.id);
-                let text = RowText::plain(name.clone());
-                let text = match (is_main, computer.here) {
-                    (true, _) => text.line("Your main computer now"),
-                    (false, true) => text.line("This computer"),
-                    _ => text,
-                };
-                let end = if is_main {
-                    settings_icon("modals/settings/check.svg", 17.0, p.foreground)
-                } else {
-                    settings_icon("modals/settings/chevron-right.svg", 17.0, p.muted)
-                };
-                let ring = ring.clone();
-                air_row(
-                    p,
-                    format!("air-main-{}", computer.id),
-                    None,
-                    text,
-                    Some(end.into_any_element()),
-                )
-                .when(!is_main, |row| {
-                    row.role(Role::Button)
-                        .aria_label(name)
-                        .cursor_pointer()
-                        .hover(move |row| row.bg(hsla(wash)))
-                        .focusable()
-                        .tab_stop(true)
-                        .focus_visible(move |row| row.shadow(ring))
-                        .on_bound_press(press)
-                })
+            .map(|computer| ComputerOption {
+                id: computer.id.clone(),
+                name: computer.name.clone(),
+                icon: Some(computer_icon(&computer.id)),
+                this_computer: computer.here,
+                unavailable: None,
             })
             .collect();
+        let picker = computer_dropdown(
+            p,
+            "air-main-computer",
+            options,
+            self.main.as_deref().unwrap_or_default(),
+            ComputerDropdownLook {
+                disabled: self.saving,
+                ..ComputerDropdownLook::default()
+            },
+            |view: &mut Self, id, _, cx| {
+                if view.main.as_ref() != Some(&id) {
+                    view.go(Step::Sure(id), cx);
+                }
+            },
+            window,
+            cx,
+        );
         let cancel = self.pill(
             p,
             "air-main-cancel",
@@ -212,16 +204,21 @@ impl MainComputerView {
             |view, cx| view.go(Step::Shown, cx),
             cx,
         );
-        rows.push(air_row(
+        air_row(
             p,
             "air-main-stay",
             None,
             RowText::new("Pick your main computer")
                 .line("Best is one that is always on, with at least 32 GB of memory"),
-            Some(cancel),
-        ));
-        rows.rotate_right(1);
-        rows
+            Some(
+                h_flex()
+                    .gap(px(8.0))
+                    .items_center()
+                    .child(picker)
+                    .child(cancel)
+                    .into_any_element(),
+            ),
+        )
     }
 
     fn sure(&self, p: &SettingsPalette, id: &str, cx: &Context<Self>) -> Stateful<Div> {
@@ -285,7 +282,7 @@ impl MainComputerView {
 }
 
 impl Render for MainComputerView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = self.store.read(cx).palette();
         // One computer is the main one by itself.
         if self.computers.len() < 2 {
@@ -293,7 +290,7 @@ impl Render for MainComputerView {
         }
         let rows = match &self.step {
             Step::Shown => vec![self.shown(&p, cx)],
-            Step::Picking => self.picking(&p, cx),
+            Step::Picking => vec![self.picking(&p, window, cx)],
             Step::Sure(id) => vec![self.sure(&p, id, cx)],
         };
         v_flex()

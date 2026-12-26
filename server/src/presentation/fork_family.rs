@@ -1,3 +1,4 @@
+use std::borrow::Borrow;
 use std::collections::{HashMap, HashSet};
 
 use rusqlite::OptionalExtension;
@@ -29,6 +30,7 @@ no rollout file is opened while a list is being built. Two rules come out of it:
 /// Direct registry ids come from Ghostex's own fork/restore writes; agent
 /// session ids are resolved through the id map because only the transcript
 /// knows them.
+#[derive(PartialEq)]
 struct ParentClaims {
     registry_ids: Vec<String>,
     agent_session_ids: Vec<String>,
@@ -54,9 +56,10 @@ struct ClosedForkUse {
 
 /// What the family derivation reads of one session row, taken from it once by the same readers
 /// the derivation always used, so a registry's rows need not all stay hydrated while it runs.
+#[derive(PartialEq)]
 pub(crate) struct SessionForkFacts {
-    project_id: Option<String>,
-    session_id: Option<String>,
+    pub(super) project_id: Option<String>,
+    pub(super) session_id: Option<String>,
     agent_session_id: Option<String>,
     claims: ParentClaims,
     active: bool,
@@ -111,10 +114,11 @@ impl SessionForkFamilies {
         Self::build_from_facts(&facts)
     }
 
-    pub(crate) fn build_from_facts(sessions: &[SessionForkFacts]) -> Self {
+    pub(crate) fn build_from_facts<F: Borrow<SessionForkFacts>>(sessions: &[F]) -> Self {
+        let sessions: Vec<&SessionForkFacts> = sessions.iter().map(Borrow::borrow).collect();
         let mut known: HashSet<String> = HashSet::new();
         let mut order: Vec<String> = Vec::new();
-        for session in sessions {
+        for session in &sessions {
             let Some(session_id) = session.session_id.clone() else {
                 continue;
             };
@@ -130,7 +134,7 @@ impl SessionForkFamilies {
         a living row behind a coin flip.
         */
         let mut agent_owners: HashMap<String, Vec<String>> = HashMap::new();
-        for session in sessions {
+        for session in &sessions {
             let (Some(session_id), Some(agent_session_id)) =
                 (session.session_id.clone(), session.agent_session_id.clone())
             else {
@@ -153,7 +157,7 @@ impl SessionForkFamilies {
                 session
                     .session_id
                     .clone()
-                    .map(|session_id| (session_id, session))
+                    .map(|session_id| (session_id, *session))
             })
             .collect();
 

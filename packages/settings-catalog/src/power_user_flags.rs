@@ -89,6 +89,7 @@ pub const PAGES: &[PageFlags] = &[
             "workspacePaneGap",
             "sidebarCollapseAnimationDurationMs",
             "closeSidePanelWithLastTab",
+            "keepPageOpenWhenOpenedOutside",
             "closeButtonsOnRight",
             "scrollbars",
             "panelAnimationSpeed",
@@ -196,6 +197,10 @@ pub const PAGES: &[PageFlags] = &[
             "unparkAfterSendingMessage",
             "sidebarSpaceSwitchBehavior",
         ],
+    },
+    PageFlags {
+        page: crate::pages::FLOW_PAGE,
+        keys: &[crate::pages::FLOW_BACK_FORWARD],
     },
     PageFlags {
         page: "terminal",
