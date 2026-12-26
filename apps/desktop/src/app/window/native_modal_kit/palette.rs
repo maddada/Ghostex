@@ -452,14 +452,9 @@ impl ModalPalette {
 
     /// The palette of a dialog under window glass whose background its frame draws
     /// (`crate::app::helpers::card_glass`, CDXC:AppModal 2026-12-26 in helpers/frozen_glass.rs): the
-    /// dialogs' washes, and a clear `surface`. In dark mode the grey text is a step brighter, so it
-    /// stays easy to read where something bright behind the card shines through (4.5:1 and up).
+    /// dialogs' washes, and a clear `surface`.
     pub(crate) fn on_card(self) -> Self {
-        let mut palette = self.frosted_dialog(rgba_of(self.solid_surface, 0.0));
-        if !palette.light {
-            palette.muted = css_mix(palette.foreground, BRIGHTER_GREY_TEXT, palette.muted);
-        }
-        palette
+        self.frosted_dialog(rgba_of(self.solid_surface, 0.0))
     }
 
     /// [`Self::on_card`] for a notice and the Docs and Canvas dialogs.
@@ -472,9 +467,6 @@ impl ModalPalette {
         palette
     }
 }
-
-/// How far a dark card's grey text moves toward its normal text ([`ModalPalette::on_card`]).
-const BRIGHTER_GREY_TEXT: f32 = 0.4;
 
 /// How much more white a notice's main button takes ([`ModalPalette::notice_on_glass`]).
 const BRIGHTER_MAIN_BUTTON_STEP: f32 = 0.06;
