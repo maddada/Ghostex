@@ -2,9 +2,13 @@
 
 use gpui::Window;
 
-use crate::app::helpers::*;
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::browser::*;
+use crate::app::helpers::telemetry::*;
+use crate::app::model::browser_tabs::runtime_policy::*;
+use crate::app::model::terminal_input_handling::*;
+use crate::app::model::titlebar_mode::*;
+use crate::support_logs;
 
 impl GhostexGpuiApp {
     pub(crate) fn set_active_mode(

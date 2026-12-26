@@ -3,15 +3,19 @@
 //! runs an older Ghostex, and Connect both ways.
 //! SEE-ALSO: apps/desktop/src/app/window/connect_device_modal/computer_way.rs (the pane and its
 //! decision record), server/src/remote_access/computer_pairing.rs and connect_back.rs.
-use crate::app::helpers::*;
+use crate::app::core::*;
+use crate::app::helpers::board_gxserver::gxserver_health_and_daemon::*;
 use crate::app::link_computers::{self, LinkEnd, is_unknown_route};
+use crate::app::model::app_modal_kind::*;
 use crate::app::remote_conn::easy_connect_machines::EasyConnectMachine;
 use crate::app::window::connect_device_modal::join_target;
+use crate::app::window::connect_device_modal::*;
+use crate::app::window::easy_fallback::*;
 use crate::app::window::settings_modal::tabs::remote::{
     connect_back_code_params, easy_connect_pairing_params,
 };
-use crate::app::window::*;
-use crate::*;
+use crate::prelude::*;
+use crate::shared_settings;
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 

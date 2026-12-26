@@ -239,6 +239,11 @@ pub fn restore_previous_session_with_db(
             &(project_id.to_string(), session_id.to_string()),
             &(restored_project.clone(), restored_id.clone()),
         );
+        crate::visual_pages::moved::carry_to_restored_chat(
+            db,
+            (project_id, session_id),
+            (&restored_project, &restored_id),
+        );
         crate::session_chat_send::move_held_with_next(
             db,
             (project_id, session_id),
@@ -260,7 +265,12 @@ pub fn restore_previous_session_with_db(
             &(project_id.to_string(), session_id.to_string()),
             &(restored_project.clone(), restored_id.clone()),
         );
-        Ok(())
+        // Last: the replacement is removed again when a step before this one fails.
+        crate::session_chat_queue_stranded::move_queue_to_restored(
+            db,
+            (project_id, session_id),
+            (&restored_project, &restored_id),
+        )
     });
     if let Err(error) = carry_result {
         // Compensate for `/api/createSession` so a post-create DB checkout or carry failure does

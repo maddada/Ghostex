@@ -7,8 +7,10 @@
 //! CDXC:SessionDetails 2026-10-25 DECISION:
 //! User (Q3): the button lives "only in the app header": one button for the window, which in a split opens the panel of the chat last clicked (the focused session's). Whether the panel is open is each chat's own and remembered across restarts (`SessionDetailsChoices`, which supersedes Q6's app-wide switch).
 
+use crate::app::core::*;
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
+use crate::app::model::app_modal_kind::*;
 use crate::app::native_chat::session_details::{DISMISS_SETTLE, SessionDetailsChoices};
-use crate::*;
 use serde_json::Value;
 use std::cell::Cell;
 use std::path::PathBuf;
@@ -24,8 +26,8 @@ pub(crate) struct SessionDetailsSwitch {
     choices: SessionDetailsChoices,
     /// The button's bounds in the window's content, which the floating card opens under.
     pub(crate) button_bounds: Rc<Cell<gpui::Bounds<gpui::Pixels>>>,
-    /// The header's Work button's bounds, which the Work panel's floating card opens under
-    /// (render/workarea_header/work_button.rs).
+    /// The bounds of the header's ⋯, which has Work in it and which the Work panel's floating card opens under
+    /// (render/workarea_header/header_pins.rs).
     pub(crate) work_button_bounds: Rc<Cell<gpui::Bounds<gpui::Pixels>>>,
     dismissed_at: Option<Instant>,
     /// The chat session that last had focus, which the button keeps following while focus is
@@ -66,7 +68,12 @@ impl GhostexGpuiApp {
     ///
     /// CDXC:SessionDetails 2026-10-25 DECISION:
     /// User: "when i click away from the chat session it hides the Show session details button. this shouldn't happen please, should keep it for the last focused chat session". Focus moving to the sidebar, Files, a terminal or another window keeps the button on the last focused chat; only another chat taking focus moves it, and it hides only while no chat has had focus (or that chat is gone).
+    /// In Ghostex Flow each pane has a bar of its own, so there it is the focused pane's chat or none.
     pub(crate) fn session_details_target_session(&self) -> Option<TerminalSessionId> {
+        if self.islands_on() {
+            let focused = self.islands_focused_shell_session();
+            return focused.filter(|id| self.island_chat_view_for_shell_session(*id).is_some());
+        }
         let shows_chat = |session_id: &TerminalSessionId| {
             self.agents_chat_mode_sessions.contains(session_id)
                 && self.native_chat_views.contains_key(session_id)
@@ -84,8 +91,7 @@ impl GhostexGpuiApp {
     pub(crate) fn session_details_target_chat(
         &self,
     ) -> Option<gpui::Entity<crate::app::native_chat::state::NativeChatView>> {
-        let session_id = self.session_details_target_session()?;
-        self.native_chat_views.get(&session_id).cloned()
+        self.native_chat_view_for_shell_session(self.session_details_target_session()?)
     }
 
     /// The saved name of a chat's choice: its gxserver session, which outlives the app's tab ids.
@@ -97,7 +103,12 @@ impl GhostexGpuiApp {
     /// The button's chat has its panel open.
     pub(crate) fn session_details_target_open(&self) -> bool {
         self.session_details_target_session()
-            .and_then(|session_id| self.session_details_chat_key(session_id))
+            .is_some_and(|session_id| self.session_details_open(session_id))
+    }
+
+    /// `session_id`'s chat has its panel open.
+    pub(crate) fn session_details_open(&self, session_id: TerminalSessionId) -> bool {
+        self.session_details_chat_key(session_id)
             .is_some_and(|key| self.session_details.choices.is_open(&key))
     }
 
@@ -130,7 +141,7 @@ impl GhostexGpuiApp {
         cx.notify();
     }
 
-    /// The header's Work button: the focused chat's Work panel opens or closes, and Session
+    /// The header's Work row: the focused chat's Work panel opens or closes, and Session
     /// details makes way while it opens (one panel at a time beside the chat).
     pub(crate) fn toggle_work_panel(
         &mut self,
@@ -200,7 +211,7 @@ impl GhostexGpuiApp {
             self.session_details.save();
         }
         // One panel at a time beside the chat: the Work panel makes way.
-        if let Some(chat) = self.native_chat_views.get(&session_id).cloned() {
+        if let Some(chat) = self.native_chat_view_for_shell_session(session_id) {
             chat.update(cx, |chat, cx| chat.close_work_panel(cx));
         }
         cx.notify();
@@ -224,7 +235,10 @@ impl GhostexGpuiApp {
             let _ = this.update(cx, |this, cx| {
                 let shown = this
                     .session_details_target_session()
-                    .filter(|session_id| this.native_chat_visible_sessions.contains(session_id))
+                    .filter(|session_id| {
+                        this.native_chat_visible_sessions.contains(session_id)
+                            || this.island_chat_on_screen(*session_id)
+                    })
                     .and_then(|session_id| this.session_details_chat_key(session_id));
                 if this
                     .session_details
@@ -248,12 +262,16 @@ impl GhostexGpuiApp {
             .flatten()
             .map(|chat| chat.entity_id());
         let anchor = self.session_details.button_bounds.clone();
-        // The header's Work button serves the chat its Session details button does.
+        // The header's Work row serves the chat its Session details button does.
         let work_target = self
             .session_details_target_chat()
             .map(|chat| chat.entity_id());
         let work_anchor = self.session_details.work_button_bounds.clone();
-        for chat in self.native_chat_views.values() {
+        for chat in self
+            .native_chat_views
+            .values()
+            .chain(self.island_chat_views())
+        {
             let wanted = target == Some(chat.entity_id());
             let served = work_target == Some(chat.entity_id());
             chat.update(cx, |chat, cx| {

@@ -366,10 +366,7 @@ pub(crate) async fn start_cloud_box_move(
         )
         .await;
         let status = match started {
-            Ok((project_id, session_id)) => DraftMoveStatus::Done {
-                project_id,
-                session_id,
-            },
+            Ok(moved) => moved.done(),
             Err(error) => DraftMoveStatus::Failed {
                 message: super::draft_worktree::user_message(error),
             },

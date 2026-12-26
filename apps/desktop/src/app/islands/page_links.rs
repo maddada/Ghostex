@@ -10,8 +10,15 @@ use super::chats::workspace_project_id;
 use super::page_bar::{PageAsked, PageWish};
 use super::pages::PageKey;
 use crate::GhostexGpuiApp;
-use crate::app::helpers::*;
-use crate::app::model::*;
+use crate::app::helpers::browser::*;
+use crate::app::helpers::remote::attach::*;
+use crate::app::helpers::remote::browser_sites::*;
+use crate::app::helpers::titlebar::mode_switcher::*;
+use crate::app::helpers::titlebar::urls_and_sessions::*;
+use crate::app::model::browser_tabs::runtime_policy::*;
+use crate::app::model::browser_tabs::types::*;
+use crate::app::model::sidebar_bridge_messages::*;
+use crate::app::model::titlebar_mode::*;
 use crate::app::workspace_events::link_needs_system_browser;
 use crate::cef;
 

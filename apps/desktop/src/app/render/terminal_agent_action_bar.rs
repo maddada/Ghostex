@@ -47,9 +47,18 @@ use gpui_component::h_flex;
 use gpui_component::tooltip::ManagedTooltipExt as _;
 use gpui_component::tooltip::ManagedTooltipPlacement;
 
-use crate::app::helpers::*;
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::agents_hub::workspace_tab_visuals::*;
+use crate::app::helpers::os_cli::notifications::*;
+use crate::app::helpers::project::terminal_state_types::*;
+use crate::app::helpers::sidebar::command_id_helpers::*;
+use crate::app::helpers::titlebar::chrome_colors::*;
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
+use crate::app::model::sidebar_bridge_messages::*;
+use crate::app::model::terminal_mount_slots::*;
+use crate::app::model::terminal_session_state::*;
+use crate::app::model::workspace_tree::*;
+use crate::terminal_element;
 
 /*
 Geometry is derived from the chat composer (apps/desktop/src/app/native_chat/composer.rs)

@@ -22,9 +22,18 @@ use gpui_component::h_flex;
 use super::header_pins::{HEADER_ICON_BOX, HeaderSlot};
 use crate::app::claude_web::HeaderControl;
 use crate::app::consts::*;
-use crate::app::helpers::*;
-use crate::app::window::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::titlebar::chrome_colors::*;
+use crate::app::helpers::titlebar::header_pins_look::*;
+use crate::app::helpers::titlebar::popup_rows::*;
+use crate::app::helpers::titlebar::progress_indicators::*;
+use crate::app::helpers::titlebar::titlebar_actions::*;
+use crate::app::helpers::titlebar::tooltips_and_popup_geometry::*;
+use crate::app::helpers::titlebar_split_button::*;
+use crate::app::window::hey_ghostex_setup_modal::*;
+use crate::app::window::space_editor_modal::*;
+use crate::app::window::titlebar_panels::*;
+use crate::prelude::*;
 
 /// What a press on one half of a split button runs. A plain `fn` pointer so the two halves and the
 /// diagnostics wrapper can share it without boxing.
@@ -222,7 +231,6 @@ impl GhostexGpuiApp {
                     primary(this, trigger_bounds, window, cx);
                 }),
             )
-            // Right-click unpins (header_pins.rs); the arrow still opens the menu.
             // Right-click opens the menu as the arrow does, ending in "Unpin from header"
             // (header_pins.rs `header_menu_unpin_rows`).
             .on_mouse_down(
@@ -230,9 +238,7 @@ impl GhostexGpuiApp {
                 cx.listener(move |this, _: &MouseDownEvent, window, cx| {
                     window.prevent_default();
                     cx.stop_propagation();
-                    // In Ghostex Flow the pins choose nothing.
-                    let unpins = (!this.islands_on()).then_some(kind);
-                    this.header_pins.unpin_row_in.set(unpins);
+                    this.header_pins.unpin_row_in.set(Some(kind));
                     let state = anchor_main_right.read(cx);
                     let trigger_bounds = state.trigger_bounds_captured.then_some(state.bounds);
                     menu(this, trigger_bounds, window, cx);
@@ -347,8 +353,23 @@ impl GhostexGpuiApp {
             .into_any_element()
     }
 
+    /// What Start, Open and Commit say beside their icon, or something as wide.
+    pub(crate) fn project_button_words(&self, slot: HeaderSlot) -> Option<SharedString> {
+        match slot {
+            HeaderSlot::Start => Some(workarea_header_quick_action_label(
+                self.active_gpui_titlebar_action().as_ref(),
+            )),
+            HeaderSlot::Open => Some(ghostex_i18n::tr("Open").into()),
+            HeaderSlot::Commit if self.workarea_header_git_summary().is_empty() => {
+                Some(ghostex_i18n::tr("Commit").into())
+            }
+            HeaderSlot::Commit => Some("\u{2195}  +99.9k  -99.9k".into()),
+            _ => None,
+        }
+    }
+
     /// Start, Open and Commit, for the header and for a pane's bar in Ghostex Flow
-    /// (islands/bar_project.rs). `drawn` leaves out those it is not true for.
+    /// (islands/bar_buttons.rs). `drawn` leaves out those it is not true for.
     pub(crate) fn render_project_buttons(
         &self,
         compact: bool,
@@ -393,8 +414,8 @@ impl GhostexGpuiApp {
                 "gitActions",
             )
             && drawn(HeaderSlot::Commit);
-        // A pane's bar in Flow never has room for their names.
-        let named = |name: SharedString| self.islands_on().then_some(name);
+        // In a pane's bar in Flow an icon alone says its name.
+        let named = |name: SharedString| (compact && self.islands_on()).then_some(name);
         let mut segments: Vec<AnyElement> = Vec::new();
         if show_start {
             segments.push(self.render_workarea_header_split_button(
@@ -549,11 +570,6 @@ impl GhostexGpuiApp {
             .children(self.render_workarea_header_box_chip(compact, cx))
             .when(shown(HeaderControl::ClaudeCloud), |this| {
                 this.children(self.render_workarea_header_claude_cloud_button(compact, cx))
-            })
-            // Work and Session details: one spot beside the chat, one panel at a time
-            // (work_button.rs).
-            .when(drawn(HeaderSlot::Work), |this| {
-                this.children(self.render_workarea_header_work_button(cx))
             })
             .when(
                 shown(HeaderControl::SessionDetails) && drawn(HeaderSlot::SessionDetails),

@@ -5,7 +5,9 @@
 //! CDXC:Extensions 2026-11-09 DECISION:
 //! User: "let's please add an extension to the app like the claude one ... but this one is to open different grok bot logins". Grok is built the way Claude is, so it reuses Claude's takeover instead of copying it: one of them is on at a time, its sidebar button shows as on, and clicking the other one's button switches to it in place (the layout from before either of them is kept, so turning it off goes back there). Everything else Claude's takeover decided (the hidden panels, the header, opened sessions, showing the sidebar) holds for Grok unchanged.
 
-use crate::*;
+use crate::app::consts::*;
+use crate::app::model::titlebar_mode::*;
+use crate::shared_settings;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum WebPlace {

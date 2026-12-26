@@ -14,7 +14,8 @@ use gpui::Pixels;
 use gpui::Point;
 
 use super::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::prelude::*;
 
 /// How long the pointer may stay off the panel before it slides away, matching the AppKit host's
 /// own 0.2s grace.

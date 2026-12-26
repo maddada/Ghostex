@@ -2,8 +2,11 @@
 //! land, and the little tab that follows the pointer.
 
 use crate::app::consts::*;
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::helpers::drag_ghost::*;
+use crate::app::helpers::titlebar::chrome_colors::*;
+use crate::app::model::browser_tabs::types::*;
+use crate::app::model::titlebar_mode::*;
+use crate::prelude::*;
 
 /// The payload GPUI carries while a view tab is being dragged along the strip.
 #[derive(Clone, Copy, PartialEq, Eq)]

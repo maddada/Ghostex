@@ -1217,11 +1217,10 @@ pub(super) fn decide_prompt(
                         },
                         short(&text, 160)
                     );
-                    // Its buttons by position (connectors/agent/cards.rs `labels`): Approve is the
-                    // first, Deny the last.
-                    let deny = questions
-                        .first()
-                        .map_or(2, |question| question.options.len().saturating_sub(1));
+                    // Its buttons by position (connectors/agent/cards.rs `buttons`): Approve is the
+                    // first. Deny goes by its name, since a button that allows a whole app can
+                    // stand after it.
+                    let deny = (questions.first()).map_or(2, crate::connectors::deny_position);
                     let body = |index: usize| {
                         json!({
                             "kind": "question",

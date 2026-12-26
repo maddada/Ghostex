@@ -1,5 +1,8 @@
 use super::*;
-use crate::mesh::{tests::Computer, Access};
+use crate::{
+    mesh::{tests::Computer, Access},
+    Identity,
+};
 
 fn signed(who: &Computer, rule: Rule) -> Signed {
     let body = rule.body().unwrap();

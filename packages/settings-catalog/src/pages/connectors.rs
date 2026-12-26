@@ -106,8 +106,8 @@ pub(crate) fn rules() -> Section {
             ),
             row(
                 "connectorRulesTools",
-                "Rules for apps and tools",
-                "The tools and whole apps set to always allow or never run, for example after Always allow on a card.",
+                "Allowed apps and tools",
+                "What agents may do without asking, app by app: everything in an app, or single tools, for example after Always allow on a card. Take any of it back here.",
             ),
         ],
     )

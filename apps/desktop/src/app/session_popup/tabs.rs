@@ -16,9 +16,22 @@ use super::{SessionPopupId, window_global_bounds};
 use crate::GhostexGpuiApp;
 use crate::app::consts::*;
 use crate::app::context_menu::GpuiContextMenu;
-use crate::app::helpers::*;
-use crate::app::model::*;
+use crate::app::core::*;
+use crate::app::helpers::agents_hub::workspace_tab_visuals::*;
+use crate::app::helpers::project::colors::*;
+use crate::app::helpers::titlebar::chrome_colors::*;
+use crate::app::helpers::titlebar::tooltips_and_popup_geometry::*;
+use crate::app::helpers::window_glass::*;
+use crate::app::model::drag_transfer::*;
+use crate::app::model::view_tabs::*;
+use crate::app::model::workspace_tree::*;
 use crate::app::render::view_tab_strip::{ViewStripTabSlot, view_strip_drop_line, view_tab_icon};
+use crate::app::screenshot_mode::*;
+use crate::app::window::hey_ghostex_setup_modal::*;
+use crate::app::window::space_editor_modal::*;
+use crate::app::window::update_available_modal::*;
+use crate::app::window::work_link_picker_modal::*;
+use crate::prelude::*;
 
 const POPUP_TAB_GROUP: &str = "session-popup-tab";
 /// The icon a tab whose agent has none of its own shows.

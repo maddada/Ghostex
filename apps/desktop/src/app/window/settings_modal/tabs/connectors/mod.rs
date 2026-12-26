@@ -282,7 +282,7 @@ impl Render for ConnectorsTab {
                 return self.finish(&p, blocks, window, cx);
             }
             view::View::SignIns => self.sub_view_header(&p, "Sign-ins", cx),
-            view::View::Rules => self.sub_view_header(&p, "Rules for apps and tools", cx),
+            view::View::Rules => self.sub_view_header(&p, "Allowed apps and tools", cx),
         };
         blocks.push(PageBlock::plain(header));
         let first_control_block = blocks.len();
@@ -360,15 +360,12 @@ impl Render for ConnectorsTab {
             {
                 blocks.push(PageBlock::section(format!("{id}-cli"), section));
             }
-            if section_shown("rules")
-                && let Some(section) = self.rules_section(
-                    &p,
-                    workspace,
-                    self.titled(workspace, "When agents change something"),
-                    cx,
-                )
-            {
-                blocks.push(PageBlock::section(format!("{id}-rules"), section));
+            if section_shown("rules") {
+                blocks.extend(
+                    self.rules_sections(&p, workspace, cx)
+                        .into_iter()
+                        .map(|(key, section)| PageBlock::section(key, section)),
+                );
             }
         }
         if self.error.as_deref().is_some_and(is_service_unreachable) {

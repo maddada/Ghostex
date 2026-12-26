@@ -80,19 +80,12 @@ fn scope_tooltip(kind: &str, label: &str) -> String {
     if kind == "connector" && label == "Always allow" {
         return "Allows this tool in this thread's workspace from now on, so its agents run it without asking. Change it in Settings > Connectors.".to_string();
     }
-    if kind == "connector" && label.starts_with("Always allow these ") {
-        return "Allows these tools in this thread's workspace from now on, so its agents run them without asking. Change it in Settings > Connectors.".to_string();
+    if kind == "connector" && label == "Always allow everything in this app" {
+        return "Allows this tool's whole app in this thread's workspace from now on. It still asks before it deletes, shares, sends, posts or spends money. Change it in Settings > Connectors.".to_string();
     }
     // A Ghostex command's card (server/src/ghostex_tools/card.rs); its text says what it covers.
     if kind == "connector" && label == "Always allow in this project" {
         return "Allows what the card says from every chat in this thread's project, from now on. `ghostex tools allowed` lists what you allowed, and `ghostex tools forget` takes it back.".to_string();
-    }
-    // The whole app (server/src/connectors/agent/rules.rs `app_key`).
-    if let Some(app) = label
-        .strip_prefix("Always allow ")
-        .filter(|_| kind == "connector")
-    {
-        return format!("Allows everything {app} can do in this thread's workspace from now on, tools it adds later included. Tools named for deleting, publishing, exporting or uploading still ask. Change it in Settings > Connectors.");
     }
     if lower.contains("don't ask again") || lower.contains("always") {
         return format!("{label}: applies to that thread's agent from now on, not just this once.");

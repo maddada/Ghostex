@@ -9,8 +9,10 @@ mod cards;
 mod launch;
 mod revision;
 mod rules;
+mod rules_by_app;
 mod server_calls;
 mod session;
+mod whole_app;
 
 pub(crate) use api::*;
 pub(crate) use cards::answer_from_chat as answer_connector_card_from_chat;
@@ -19,8 +21,9 @@ pub(crate) use cards::has_waiting_card;
 pub(crate) use cards::waiting_card as waiting_connector_card;
 // A coordinator's chat relays a thread's card (coordinators/relay.rs).
 pub(crate) use cards::{
-    card_labels as connector_card_labels, connector_card_outcome, is_connector_card,
-    time_left as connector_card_time_left, Answer as ConnectorCardAnswer,
+    card_labels as connector_card_labels, connector_card_outcome, deny_position, is_connector_card,
+    label_of as connector_card_label_of, time_left as connector_card_time_left,
+    Answer as ConnectorCardAnswer,
 };
 // Ghostex's own tools ask with the same card (crate::ghostex_tools).
 pub(crate) use cards::{
@@ -42,3 +45,5 @@ pub(crate) use rules::forget_with_prefix as forget_rules_with_prefix;
 pub(crate) use session::bind_caller as bind_connector_agent_caller;
 pub(crate) use session::resolve_cached as resolve_connector_session;
 pub(super) use session::AgentSession;
+// What a call's tools are, from the provider that has them.
+pub(super) use whole_app::{asks_on_its_own, AppRef, ToolFacts};

@@ -11937,7 +11937,7 @@
     {
       "key": "coordinatorBoardView",
       "title": "Coordinator board opens as",
-      "subtitle": "What the Work button at the top of the window opens for a coordinator: its lines of work as a list beside the chat, or as columns over the chat, one per group. The switch at the top of either view changes this too.",
+      "subtitle": "What Work in the ⋯ menu at the top of a chat opens for a coordinator: its lines of work as a list beside the chat, or as columns over the chat, one per group. The switch at the top of either view changes this too.",
       "tab": "coordinators",
       "tabTitle": "Coordinators",
       "section": "playbook",
@@ -14634,6 +14634,18 @@
       "agentWritable": true
     },
     {
+      "key": "workTitlebarButtonHidden",
+      "title": "Hide Work",
+      "subtitle": "Hide Work from the ⋯ menu at the top of a chat, and the Work button from a popup.",
+      "tab": "extensions",
+      "tabTitle": "Extensions",
+      "section": "viewOrder",
+      "sectionTitle": "Views",
+      "type": "boolean",
+      "default": false,
+      "agentWritable": true
+    },
+    {
       "key": "linear",
       "title": "Linear",
       "subtitle": "Open your team's issues and projects. Choose a home URL for each project or worktree.",
@@ -14901,6 +14913,17 @@
       "key": "gitActions",
       "title": "Git actions",
       "subtitle": "A work area header button for commit, branch, and worktree helpers on the active project.",
+      "tab": "extensions",
+      "tabTitle": "Extensions",
+      "section": "official",
+      "sectionTitle": "Built-in",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "work",
+      "title": "Work",
+      "subtitle": "Work in the ⋯ menu at the top of a chat, which opens the chat's work items beside it.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
@@ -17543,8 +17566,8 @@
     },
     {
       "key": "connectorRulesTools",
-      "title": "Rules for apps and tools",
-      "subtitle": "The tools and whole apps set to always allow or never run, for example after Always allow on a card.",
+      "title": "Allowed apps and tools",
+      "subtitle": "What agents may do without asking, app by app: everything in an app, or single tools, for example after Always allow on a card. Take any of it back here.",
       "tab": "connectors",
       "tabTitle": "Connectors",
       "section": "rules",

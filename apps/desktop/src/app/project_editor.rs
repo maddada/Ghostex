@@ -11,9 +11,18 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use crate::app::consts::*;
-use crate::app::helpers::*;
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::project::project_settings::*;
+use crate::app::helpers::project::terminal_state_types::*;
+use crate::app::helpers::remote::attach::*;
+use crate::app::helpers::remote::editor_daemon::*;
+use crate::app::helpers::window_glass::*;
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
+use crate::app::model::project_editor_shell::*;
+use crate::app::model::runtime_state::*;
+use crate::app::model::titlebar_mode::*;
+use crate::prelude::*;
+use crate::shared_settings;
 impl GhostexGpuiApp {
     /// CDXC:Workarea 2026-10-26 WHY:
     /// Keep views loaded wakes a view without the awake cap, so website and extension views stay awake beside the built-ins: an opt-in exception to the cap and to its Auto Sleep Off exemption below, which stay the default (`ProjectEditorAutoSleepPolicySnapshot::keep_views_loaded`).

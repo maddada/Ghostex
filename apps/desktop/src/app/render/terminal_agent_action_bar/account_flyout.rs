@@ -26,8 +26,8 @@ use super::{
     TERMINAL_AGENT_BAR_MENU_ICON_SIZE, TERMINAL_AGENT_BAR_SWITCH_ACCOUNT_ICON,
     terminal_agent_bar_icon,
 };
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
 
 pub(super) const ACCOUNT_PAGE_WIDTH: f32 = 280.0;
 const CHECK_ICON: &str = "titlebar/check.svg";

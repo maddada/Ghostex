@@ -1,12 +1,9 @@
 //! What a workspace does when an agent's connector call would change something: ask with
 //! Ghostex's card (the default), allow it, or never run it, for every such call or one tool at a
-//! time. Reads never ask. Kept in `<gxserver state>/connectors/rules/<workspace>.json`.
+//! time, or for a whole app (whole_app.rs). Reads never ask. Kept in `<gxserver state>/connectors/rules/<workspace>.json`.
 //!
 //! CDXC:Connectors 2026-10-16 DECISION:
-//! User (Q7): before an agent sends, posts or deletes through a connector, Ghostex asks with its own card in that session, and each workspace can set it to Ask, Allow or Never. "Always allow" on a card allows that one tool in that workspace only.
-//!
-//! CDXC:Connectors 2026-12-26 DECISION:
-//! User (Q2992, "whole-app"), after a card for each of an app's 91 tools: beside "Always allow" a card has "Always allow <app>", one click for the whole app in that workspace, tools it adds later included. A tool named for deleting, publishing, exporting or uploading still asks, and so does one named for a sign-in, identity check or payment, which stay the user's; each can still be allowed by its own "Always allow". This adds to Q7 above, whose "Always allow" stays for the one tool.
+//! User (Q7): before an agent sends, posts or deletes through a connector, Ghostex asks with its own card in that session, and each workspace can set it to Ask, Allow or Never. "Always allow" on a card allows that one tool in that workspace only; since 2026-12-26 a second button allows its whole app (whole_app.rs).
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -18,8 +15,8 @@ use serde::{Deserialize, Serialize};
 use crate::paths::GxserverPaths;
 use crate::saved_choices::{self, Read};
 
-use super::super::composio::MULTI_WORD_TOOLKITS;
 use super::super::store::file_stem;
+use super::whole_app::{AppRef, ToolFacts};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -40,15 +37,19 @@ impl Rule {
     }
 }
 
-/// A workspace's rules: one for every call that changes something, and one per tool.
+/// A workspace's rules: one for every call that changes something, one per tool, and the apps
+/// whose tools run without asking.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub(crate) struct WorkspaceRules {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) default: Option<Rule>,
-    /// Keyed `composio:<TOOL_SLUG>`, `executor:<app>.<tool>` or `mcp:<connection id>.<tool>`; a
-    /// whole app by [`app_key`].
+    /// Keyed `composio:<TOOL_SLUG>`, `executor:<app>.<tool>` or `mcp:<connection id>.<tool>`.
     #[serde(default)]
     pub(crate) tools: BTreeMap<String, Rule>,
+    /// The apps allowed as a whole, by [`AppRef::key`]. An older Ghostex doesn't know the field and
+    /// asks.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) apps: BTreeMap<String, AppRef>,
 }
 
 fn rules_path(paths: &GxserverPaths, workspace: &str) -> PathBuf {
@@ -121,7 +122,7 @@ fn load_locked(paths: &GxserverPaths, workspace: &str) -> (WorkspaceRules, bool)
     let path = rules_path(paths, workspace);
     let never = || WorkspaceRules {
         default: Some(Rule::Never),
-        tools: BTreeMap::new(),
+        ..WorkspaceRules::default()
     };
     let notice = format!("connectorRules:{}", file_stem(workspace));
     match saved_choices::read(&path, never) {
@@ -180,72 +181,40 @@ pub(crate) fn rule_key(tool: &str) -> String {
     }
 }
 
-/// The key of the rule for every tool of `key`'s app: `executor:<app>.*`, `mcp:<connection id>.*`
-/// or `composio:<TOOLKIT>_*`. `None` when the tool belongs to no app that can be told for sure.
-pub(crate) fn app_key(key: &str) -> Option<String> {
-    let (provider, tool) = key.split_once(':')?;
-    if provider != "composio" {
-        let (app, _) = tool.split_once('.').filter(|(app, _)| !app.is_empty())?;
-        return Some(format!("{provider}:{app}.*"));
-    }
-    let known = MULTI_WORD_TOOLKITS;
-    let named = |toolkit: &&&str| {
-        tool.strip_prefix(**toolkit)
-            .is_some_and(|rest| rest.starts_with('_'))
-    };
-    if let Some(toolkit) = known.iter().find(named) {
-        return Some(format!("composio:{toolkit}_*"));
-    }
-    let (toolkit, _) = tool.split_once('_')?;
-    // Composio's own tools reach every app, and the first word of a name like GOOGLE_MAPS says
-    // only whose app it is.
-    let vague = toolkit == "COMPOSIO"
-        || known
-            .iter()
-            .any(|known| known.split('_').next() == Some(toolkit));
-    (!vague && !toolkit.is_empty()).then(|| format!("composio:{toolkit}_*"))
-}
-
-/// Whether a tool asks although its whole app is allowed, by its name.
-fn asks_in_allowed_app(key: &str) -> bool {
-    let tool = key.split_once(':').map_or(key, |(_, tool)| tool);
-    let tool = tool.split_once('.').map_or(tool, |(_, tool)| tool);
-    let tool = tool.to_ascii_lowercase();
-    [
-        "delet", "remove", "destroy", "erase", "purge", "trash", "wipe", "publish", "export",
-        "upload",
-    ]
-    .iter()
-    .any(|word| tool.contains(word))
-        || crate::server::names_person_step(&tool)
-}
-
-/// The rule of one tool: its own, else its app's, else the workspace's.
-fn rule_of(rules: &WorkspaceRules, key: &str) -> Rule {
-    let default = rules.default.unwrap_or(Rule::Ask);
-    if let Some(rule) = rules.tools.get(key) {
-        return *rule;
-    }
-    match app_key(key).and_then(|app| rules.tools.get(&app)) {
-        Some(Rule::Allow) if asks_in_allowed_app(key) => default,
-        Some(rule) => *rule,
-        None => default,
-    }
-}
-
 /// Drops the workspace's rules for tools whose key starts with `prefix` (a removed server
-/// connection's `mcp:<id>.`).
+/// connection's `mcp:<id>.`), and for the app they are of.
 ///
 /// CDXC:Connectors 2026-12-11 WHY:
 /// A server connection's rules name it by its random id, and go when it is removed, so an Always allow given to one server's tool never carries over to another server added later, even under the same name (as security review M4 found for Executor's app names).
 pub(crate) fn forget_with_prefix(paths: &GxserverPaths, workspace: &str, prefix: &str) {
     let _lock = one_at_a_time();
     let (mut rules, may_save) = load_locked(paths, workspace);
-    let before = rules.tools.len();
+    let count = |rules: &WorkspaceRules| rules.tools.len() + rules.apps.len();
+    let before = count(&rules);
     rules.tools.retain(|key, _| !key.starts_with(prefix));
-    if may_save && rules.tools.len() != before {
+    rules.apps.retain(|_, app| app.prefix != prefix);
+    if may_save && count(&rules) != before {
         let _ = save(paths, workspace, &rules);
     }
+}
+
+/// Changes the workspace's rules and saves them.
+fn change(
+    paths: &GxserverPaths,
+    workspace: &str,
+    edit: impl FnOnce(&mut WorkspaceRules),
+) -> Result<WorkspaceRules, String> {
+    let _lock = one_at_a_time();
+    let (mut rules, may_save) = load_locked(paths, workspace);
+    if !may_save {
+        return Err(format!(
+            "Couldn't save the connector rules. {}",
+            saved_choices::cannot_open(&rules_path(paths, workspace))
+        ));
+    }
+    edit(&mut rules);
+    save(paths, workspace, &rules)?;
+    Ok(rules)
 }
 
 /// Sets the rule for one tool (`Some(key)`) or for every call (`None`); `None` as the rule goes
@@ -256,15 +225,7 @@ pub(crate) fn set(
     key: Option<&str>,
     rule: Option<Rule>,
 ) -> Result<WorkspaceRules, String> {
-    let _lock = one_at_a_time();
-    let (mut rules, may_save) = load_locked(paths, workspace);
-    if !may_save {
-        return Err(format!(
-            "Couldn't save the connector rules. {}",
-            saved_choices::cannot_open(&rules_path(paths, workspace))
-        ));
-    }
-    match (key, rule) {
+    change(paths, workspace, |rules| match (key, rule) {
         (Some(key), Some(rule)) => {
             rules.tools.insert(rule_key(key), rule);
         }
@@ -272,40 +233,122 @@ pub(crate) fn set(
             rules.tools.remove(&rule_key(key));
         }
         (None, rule) => rules.default = rule,
-    }
-    save(paths, workspace, &rules)?;
-    Ok(rules)
+    })
 }
 
-/// What a call that would change something does: never when any of its tools says never,
-/// allowed when all of them are allowed, else ask.
-pub(crate) fn decide(paths: &GxserverPaths, workspace: &str, keys: &[String]) -> Rule {
-    let rules = load(paths, workspace);
-    let rule_of = |key: &String| rule_of(&rules, key);
-    if keys.iter().any(|key| rule_of(key) == Rule::Never) {
+/// Allows everything in an app (whole_app.rs).
+pub(crate) fn allow_app(
+    paths: &GxserverPaths,
+    workspace: &str,
+    app: AppRef,
+) -> Result<WorkspaceRules, String> {
+    change(paths, workspace, |rules| {
+        rules.apps.insert(app.key.clone(), app);
+    })
+}
+
+/// Takes back what the user allowed for an app: the app as a whole (`key`), and with `prefix` also
+/// its tools set to Allow. Tools set to Ask or Never keep their rule.
+pub(crate) fn take_back_app(
+    paths: &GxserverPaths,
+    workspace: &str,
+    key: &str,
+    prefix: Option<&str>,
+) -> Result<WorkspaceRules, String> {
+    change(paths, workspace, |rules| {
+        rules.apps.remove(key);
+        if let Some(prefix) = prefix {
+            rules
+                .tools
+                .retain(|tool, rule| *rule != Rule::Allow || !tool.starts_with(prefix));
+        }
+    })
+}
+
+/// What a call does, and which of its tools the user's rules allow by name or for every call.
+pub(crate) struct Decision {
+    pub(crate) rule: Rule,
+    /// Not the tools that run only because they read or their app is allowed: when Executor itself
+    /// pauses one of those, its app declared that it needs approval, so it still asks.
+    pub(crate) allowed_by_name: Vec<String>,
+}
+
+impl Decision {
+    pub(crate) fn ask() -> Self {
+        Self {
+            rule: Rule::Ask,
+            allowed_by_name: Vec::new(),
+        }
+    }
+}
+
+/// One tool's rule: its own; else allowed when it only reads or its app is allowed; else the
+/// workspace's.
+fn rule_of(rules: &WorkspaceRules, tool: &ToolFacts) -> Rule {
+    if let Some(rule) = rules.tools.get(&tool.key) {
+        return *rule;
+    }
+    let app_allowed = tool
+        .app
+        .as_ref()
+        .is_some_and(|app| rules.apps.contains_key(&app.key));
+    if tool.read_only || app_allowed {
+        return Rule::Allow;
+    }
+    rules.default.unwrap_or(Rule::Ask)
+}
+
+/// Never when any rule says never, allowed when all of them do, else ask.
+fn together(found: &[Rule]) -> Rule {
+    if found.contains(&Rule::Never) {
         Rule::Never
-    } else if !keys.is_empty() && keys.iter().all(|key| rule_of(key) == Rule::Allow) {
+    } else if found.iter().all(|rule| *rule == Rule::Allow) {
         Rule::Allow
     } else {
         Rule::Ask
     }
 }
 
-/// What an Executor program does: never under a Never default; else as [`decide`] for the tools
-/// it calls (`keys`) and, for each app it may use any tool of (`apps`), the default and every
-/// rule for that app's tools. A program that reaches no app runs.
+/// What a call does: never when any of its tools says never, allowed when all of them are
+/// allowed, else ask.
+pub(crate) fn decide(paths: &GxserverPaths, workspace: &str, tools: &[ToolFacts]) -> Decision {
+    let rules = load(paths, workspace);
+    let found: Vec<Rule> = tools.iter().map(|tool| rule_of(&rules, tool)).collect();
+    let by_name = |tool: &&ToolFacts| {
+        rules.tools.get(&tool.key).copied().or(rules.default) == Some(Rule::Allow)
+    };
+    Decision {
+        rule: if tools.is_empty() {
+            Rule::Ask
+        } else {
+            together(&found)
+        },
+        allowed_by_name: tools
+            .iter()
+            .filter(by_name)
+            .map(|tool| tool.key.clone())
+            .collect(),
+    }
+}
+
+/// What an Executor program does: never under a Never default unless it only reads; else as
+/// [`decide`] for the tools it calls and, for each app it may use any tool of (`apps`), the
+/// default and every rule for that app's tools: a rule for the whole app doesn't cover the tools
+/// that keep asking, and such a program could use them. A program that reaches no app runs.
 pub(crate) fn decide_program(
     paths: &GxserverPaths,
     workspace: &str,
-    keys: &[String],
+    tools: &[ToolFacts],
     apps: &[String],
 ) -> Rule {
     let rules = load(paths, workspace);
     let default = rules.default.unwrap_or(Rule::Ask);
-    if default == Rule::Never {
+    let only_reads =
+        apps.is_empty() && !tools.is_empty() && tools.iter().all(|tool| tool.read_only);
+    if default == Rule::Never && !only_reads {
         return Rule::Never;
     }
-    let mut found: Vec<Rule> = keys.iter().map(|key| rule_of(&rules, key)).collect();
+    let mut found: Vec<Rule> = tools.iter().map(|tool| rule_of(&rules, tool)).collect();
     for app in apps {
         let prefix = format!("executor:{app}.");
         found.push(default);
@@ -317,11 +360,5 @@ pub(crate) fn decide_program(
                 .map(|(_, rule)| *rule),
         );
     }
-    if found.contains(&Rule::Never) {
-        Rule::Never
-    } else if found.iter().all(|rule| *rule == Rule::Allow) {
-        Rule::Allow
-    } else {
-        Rule::Ask
-    }
+    together(&found)
 }

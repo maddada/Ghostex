@@ -210,6 +210,8 @@ pub(crate) struct NativeChatView {
     pub(super) page_box_sent: bool,
     /// Words for a page box that came before it was ready to take them.
     pub(super) page_box_words: Option<String>,
+    /// "goes to PM v2", which a page box says in its empty field.
+    pub(crate) page_box_hint: String,
     input_subscription: Option<Subscription>,
     input_observer: Option<Subscription>,
     pub(super) suggestions: super::suggestions::SuggestionWindowState,
@@ -931,6 +933,12 @@ impl NativeChatView {
                 initial_option_labels["modelDisplay"] = json!(model_label);
             }
         }
+        // Until the core's first document.
+        let placeholder = if config.page_box.is_some() {
+            ghostex_gx_chat_core::composer::page_box::PLACEHOLDER
+        } else {
+            ghostex_gx_chat_core::composer::policy::DESKTOP_COMPOSER_PLACEHOLDER
+        };
         Self {
             draft_id: format!(
                 "{}-{}",
@@ -944,7 +952,7 @@ impl NativeChatView {
             runtime,
             error,
             snapshot: Arc::new(json!({
-                "composerPlaceholder": ghostex_gx_chat_core::composer::policy::DESKTOP_COMPOSER_PLACEHOLDER,
+                "composerPlaceholder": placeholder,
                 "composerActions": {"summary": true, "note": false, "stash": true, "attach": true, "terminal": true},
                 "optionLabels": initial_option_labels
             })),
@@ -956,6 +964,7 @@ impl NativeChatView {
             input_enter_sends: true,
             page_box_sent: false,
             page_box_words: None,
+            page_box_hint: String::new(),
             input_subscription: None,
             input_observer: None,
             suggestions: Default::default(),
@@ -1313,8 +1322,9 @@ impl NativeChatView {
                 .unwrap_or_default(),
             super::keyboard::tab_queues(),
         );
+        let placeholder = self.page_box_placeholder(placeholder);
         if self.input_placeholder != placeholder {
-            self.input_placeholder = placeholder.to_owned();
+            self.input_placeholder = placeholder.into_owned();
             self.input.as_ref().unwrap().update(cx, |input, cx| {
                 input.set_placeholder(self.input_placeholder.clone(), window, cx)
             });

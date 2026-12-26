@@ -254,6 +254,7 @@ fn is_door_call(path: &str, params: &Value) -> bool {
         | "/api/signOutExecutorCli"
         | "/api/removeOldExecutor"
         | "/api/setConnectorRule"
+        | "/api/setConnectorAppRule"
         | "/api/setConnectorsMainComputer"
         | "/api/removeConnectorServer"
         | "/api/disconnectComposioApp"
@@ -1616,6 +1617,12 @@ pub(crate) fn asked_by_this_app(request: &ApprovalRequest) -> bool {
     plain::is_own_request(&request.id)
 }
 
+/// What a phone's pairing card also says: the other computers the same Approve lets it use. Read
+/// where the card is drawn, as only what was on the screen counts.
+pub(crate) fn pairing_also_lets(approval_id: &str) -> Option<String> {
+    crate::app::native_sidebar::device_checks::mesh_phones::drawn(approval_id)
+}
+
 /// Whether `request` asks a connected computer to let this very app act as the owner there: only
 /// that computer's own owner can answer it, so this app never shows it as a card.
 pub(crate) fn asks_for_this_app(request: &ApprovalRequest) -> bool {
@@ -2223,8 +2230,13 @@ pub(crate) fn answerer_for(transport: &Transport, request: &ApprovalRequest) -> 
         can_ask: !asked && flooded.is_none(),
         note: flooded.or_else(|| {
             words.filter(|_| asked).map(|words| {
-                let kind = if is_pin { "PIN" } else { "the key words" };
-                format!("Approve that ask only if it shows {kind} {words} and names {there}.")
+                if is_pin {
+                    format!("Approve that ask only if it shows PIN {words} and names {there}.")
+                } else {
+                    format!(
+                        "{there} has an older Ghostex, so that ask shows words instead of a PIN: approve it only if they are {words} and it names {there}. Update Ghostex there to get a PIN."
+                    )
+                }
             })
         }),
     }

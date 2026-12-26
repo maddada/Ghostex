@@ -18,7 +18,9 @@ use serde_json::{json, Map, Value};
 
 use super::records::SessionKey;
 use crate::agents::session_chat_prompt_setting;
-use crate::connectors::{connector_card_labels, connector_card_outcome, ConnectorCardAnswer};
+use crate::connectors::{
+    connector_card_label_of, connector_card_labels, connector_card_outcome, ConnectorCardAnswer,
+};
 use crate::domain::DomainStateError;
 use crate::paths::GxserverPaths;
 use crate::session_chat_interactive::{
@@ -416,14 +418,22 @@ fn ended(relay: &mut ThreadRelay, live: &LiveCard, replaced: bool, now: i64) -> 
         .then(|| live.card["prompt"]["toolUseId"].as_str())
         .flatten()
         .and_then(connector_card_outcome);
-    let label = |index: usize| live.card["labels"][index].as_str().unwrap_or_default();
-    // Deny is the last button.
-    let deny = (live.card["labels"].as_array()).map_or(2, |labels| labels.len().saturating_sub(1));
+    let labels: Vec<String> = live.card["labels"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|label| label.as_str().map(str::to_string))
+        .collect();
     let (status, answer) = match connector_outcome {
-        Some(ConnectorCardAnswer::Approve) => ("answeredInThread", label(0)),
-        Some(ConnectorCardAnswer::Always) => ("answeredInThread", label(1)),
-        Some(ConnectorCardAnswer::AlwaysApp) => ("answeredInThread", label(2)),
-        Some(ConnectorCardAnswer::Deny) => ("answeredInThread", label(deny)),
+        Some(
+            picked @ (ConnectorCardAnswer::Approve
+            | ConnectorCardAnswer::Always
+            | ConnectorCardAnswer::AlwaysApp
+            | ConnectorCardAnswer::Deny),
+        ) => (
+            "answeredInThread",
+            connector_card_label_of(&labels, picked).unwrap_or_default(),
+        ),
         Some(ConnectorCardAnswer::Held) => ("answeredInThread", "Held by Autopilot"),
         Some(ConnectorCardAnswer::Unread) => ("movedOn", ""),
         Some(ConnectorCardAnswer::Expired) => ("expired", ""),

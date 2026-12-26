@@ -158,6 +158,8 @@ open_string_enum! {
         /// "Fall back to Easy Connect" for all of them, on or off. It is about no computer, so
         /// `server_id` and `name` are the asked computer's own.
         Easy => "easy",
+        /// Let the asking phone itself use all of the computers. It is about no computer either.
+        Phone => "phone",
     }
 }
 
@@ -182,6 +184,10 @@ pub struct MeshChange {
     /// phone turned it there.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub easy: Option<bool>,
+    /// The device key of the phone to let in ([`MeshChangeKind::Phone`]): the app reads what it
+    /// signs from the card that phone signed with it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub phone_key: Option<String>,
     /// The mesh, and the version of it the phone saw (hex). Any change since ends the request.
     pub mesh: String,
     pub version: String,
@@ -506,8 +512,9 @@ pub struct ApprovalRequest {
     /// for it goes on.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub not_needed: bool,
-    /// The id of the pairing key a computer asks to connect with, so the app knows that computer
-    /// again when it connects back. Older apps ignore it.
+    /// The id of the pairing key a computer or phone asks with, so the app knows that computer
+    /// again when it connects back, and that phone when it asks for the other computers. Older
+    /// apps ignore it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asking_key: Option<String>,
 }

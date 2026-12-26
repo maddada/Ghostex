@@ -377,6 +377,39 @@ pub fn handle_with_ids(
                 params: Box::new(params),
             }]
         }
+        ActionKind::TakeBackAnswer | ActionKind::PutAnswerBack => {
+            let id = text(action, "id").trim().to_string();
+            if id.is_empty() {
+                return Vec::new();
+            }
+            let undo = action.kind == ActionKind::PutAnswerBack;
+            let request_id = next_request_id();
+            let panels = &mut state.extras.panels;
+            panels.taken_back_notice = (!undo).then(|| crate::state::TakenBackNotice {
+                id: id.clone(),
+                toast_id: request_id,
+                until_ms: context.now_millis() + WITHDRAW_UNDO_TOAST_MS,
+                done: false,
+            });
+            panels.board_change_requests.insert(
+                request_id,
+                crate::state::PendingBoardChange::TakeBack {
+                    id: id.clone(),
+                    undo,
+                },
+            );
+            state.core.request_publish();
+            let params = if undo {
+                json!({ "pageId": id, "undo": true })
+            } else {
+                json!({ "pageId": id })
+            };
+            vec![Effect::SendRpc {
+                request_id,
+                method: ChatRpcMethod::TakeBackVisualPageAnswers,
+                params: Box::new(params),
+            }]
+        }
         ActionKind::RequestPageChanges => {
             let id = text(action, "id")
                 .trim()

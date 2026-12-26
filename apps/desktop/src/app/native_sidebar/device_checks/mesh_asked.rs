@@ -9,6 +9,7 @@
 //! click in Devices would. The gxserver the phone asked takes it only for that ask, once.
 //! SEE-ALSO: server/src/connected_computers/mesh/requests.rs.
 use super::mesh::{Candidate, Card, Change, Done, Operation, look};
+use super::mesh_phones::only_named;
 use crate::GhostexGpuiApp;
 use crate::app::{
     helpers::gpui_remote_machine_name_from_settings, model::GpuiRemoteGxserverRequestTarget,
@@ -36,6 +37,9 @@ pub(crate) struct AskedMeshChange {
     /// What the system prompt says, when Approve asks for Touch ID or the password first.
     prompt: Option<String>,
     shared: bool,
+    request: ApprovalRequest,
+    /// The computers the phone's pairing card named, when its Approve stands for this one, too.
+    named: Option<Vec<String>>,
 }
 
 impl GhostexGpuiApp {
@@ -52,11 +56,21 @@ impl GhostexGpuiApp {
             connected: self.collect_pair_remote_targets(),
             prompt,
             shared: crate::app::remote_screen_state::this_screen_is_viewed(),
+            request: request.clone(),
+            named: None,
         }
     }
 }
 
 impl AskedMeshChange {
+    /// Without a card of its own, for the computers `named` on the phone's pairing card.
+    pub(crate) fn named(self, named: Vec<String>) -> Self {
+        Self {
+            named: Some(named),
+            ..self
+        }
+    }
+
     pub(crate) async fn approve(self, executor: &gpui::BackgroundExecutor) -> Result<(), String> {
         // The phone that asked could be the one pressing Approve, through this screen.
         if self.shared {
@@ -98,9 +112,15 @@ impl AskedMeshChange {
                 m.member.end.server_id == asked.server_id && m.member.end.name == asked.name
             })
         };
+        if let Some(named) = &self.named
+            && !(asked.change == MeshChangeKind::Phone && only_named(&mesh, shown.server(), named))
+        {
+            return Err(MOVED_ON.into());
+        }
         let op = match (&asked.change, asked.on) {
+            (MeshChangeKind::Phone, None) => None,
             (MeshChangeKind::Access, Some(on)) => {
-                Operation::Access(member().ok_or(MOVED_ON)?.id.clone(), on)
+                Some(Operation::Access(member().ok_or(MOVED_ON)?.id.clone(), on))
             }
             (MeshChangeKind::Remove, None) => {
                 let gone = member().ok_or(MOVED_ON)?.id.clone();
@@ -109,12 +129,13 @@ impl AskedMeshChange {
                         "This would take this computer out. Approve it in Ghostex on {name}."
                     ));
                 }
-                Operation::Remove(gone)
+                Some(Operation::Remove(gone))
             }
             (MeshChangeKind::Add, Some(on)) => {
-                Operation::Add(candidate(&asked, self.connected)?, on, None, None)
+                let new = candidate(&asked, self.connected)?;
+                Some(Operation::Add(new, on, None, None))
             }
-            (MeshChangeKind::Easy, Some(on)) => Operation::Easy(on),
+            (MeshChangeKind::Easy, Some(on)) => Some(Operation::Easy(on)),
             _ => return Err(NOT_HERE.into()),
         };
         let mut change = Change::new(shown, executor, false).await?;
@@ -132,6 +153,9 @@ impl AskedMeshChange {
                 .await
                 .map_err(|error| error.to_string())?;
         }
+        let Some(op) = op else {
+            return change.let_phone_in(&asked, &self.request).await;
+        };
         match change.run(op).await? {
             Done::Said(_) => Ok(()),
             Done::Asks(..) => Err(ON_THE_CARD.into()),

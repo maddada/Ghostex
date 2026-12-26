@@ -2,6 +2,8 @@ use ghostex_gx_chat_core::extras::inbox_hints;
 
 use super::*;
 
+pub(super) const BAR_HEIGHT: f32 = 60.0;
+
 impl NativeChatView {
     /// The bar at the window's bottom, in the same place on every card: Later, Snooze and
     /// Dismiss (an ask's), then the card's own next step (Reply, Seen, Go to the asks, Back to the
@@ -26,6 +28,7 @@ impl NativeChatView {
             "status" => {
                 let card = value["card"].clone();
                 let key = text(&card, "key");
+                let read_hint = text(&card, "readHint");
                 if self.catch_up_snoozing(&key) {
                     left = self.catch_up_snooze_lengths(&card["snooze"], fills, p, cx);
                 } else {
@@ -59,7 +62,7 @@ impl NativeChatView {
                         if looking && elsewhere {
                             "Go back to where you were"
                         } else if looking {
-                            inbox_hints::RESTORE
+                            read_hint.as_str()
                         } else if elsewhere {
                             "Go on to the next one"
                         } else if card["review"].is_object() {
@@ -116,7 +119,7 @@ impl NativeChatView {
                         right.push(key_button(
                             "inbox-catch-up-restore",
                             &text(&ask["restore"], "label"),
-                            inbox_hints::RESTORE,
+                            &text(&ask["restore"], "hint"),
                             &bound_key("catchUpRead"),
                             false,
                             ask["restore"]["command"].clone(),
@@ -205,7 +208,7 @@ impl NativeChatView {
             .child(crate::app::element::page_cover())
             .w_full()
             .flex_shrink_0()
-            .min_h(px(60.0 * s))
+            .min_h(px(BAR_HEIGHT * s))
             .flex()
             .flex_wrap()
             .items_center()

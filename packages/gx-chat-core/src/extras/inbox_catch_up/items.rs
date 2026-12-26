@@ -153,11 +153,47 @@ fn menu_of(row: &Value) -> Value {
         }
         let at = rows
             .iter()
-            .position(|entry| entry["action"] == "copyReference")
+            .position(|entry| entry["action"] == "copyReference" || entry["action"] == "shareLink")
             .unwrap_or(rows.len());
         rows.insert(at, json!({ "action": "openChat", "label": "Show in chat" }));
     }
     Value::Array(rows)
+}
+
+/// [`menu_of`] without the rows of its page's own menu (`page_menu.rs`).
+///
+/// CDXC:Inbox 2026-12-26 WHY:
+/// A phone from before 2026-12-26 draws every row of `menu` it is given: it shows a line as an empty heading, and Share link or More as rows that only open the item. So the whole menu of an item about a page goes in `pageRows`, which such a phone does not read.
+fn plain_menu(row: &Value) -> Value {
+    let Value::Array(rows) = menu_of(row) else {
+        return Value::Null;
+    };
+    let own = |entry: &Value| {
+        entry["separator"] != true
+            && (entry["action"] == "copyReference"
+                || crate::extras::page_menu::PageAction::named(
+                    text(entry, "action"),
+                    &row["pageMenu"],
+                )
+                .is_none())
+    };
+    let rows: Vec<Value> = rows.into_iter().filter(|entry| own(entry)).collect();
+    let filled = |at: usize| {
+        rows[at]["heading"] != true || rows.get(at + 1).is_some_and(|next| next["heading"] != true)
+    };
+    (0..rows.len())
+        .filter(|at| filled(*at))
+        .map(|at| rows[at].clone())
+        .collect()
+}
+
+/// The whole menu of an item about a page, `null` for any other.
+fn page_rows(row: &Value) -> Value {
+    if row["pageMenu"].is_object() {
+        menu_of(row)
+    } else {
+        Value::Null
+    }
 }
 
 /// What Copy reference copies: the item as a link named by its title.
@@ -284,6 +320,7 @@ fn ping(state: &ChatState, context: &ChatContext, row: &Value) -> Value {
             .collect::<Vec<_>>(),
         "markAnswered": row["markAnswered"],
         "reference": reference_of(row),
+        "pageMenu": row["pageMenu"],
         // A secret is answered and written back about straight to its session's gxserver
         // (`answerSecretRequest`), with nothing of it passing through the Inbox's own answers.
         "reply": if row["reply"].is_object() && !secret.is_object() {
@@ -292,10 +329,11 @@ fn ping(state: &ChatState, context: &ChatContext, row: &Value) -> Value {
             Value::Null
         },
         "menu": if secret.is_object() {
-            without_reply(menu_of(row))
+            without_reply(plain_menu(row))
         } else {
-            menu_of(row)
+            plain_menu(row)
         },
+        "pageRows": if secret.is_object() { Value::Null } else { page_rows(row) },
         "secret": secret,
     })
 }
@@ -556,7 +594,9 @@ fn finished(state: &ChatState, row: &Value) -> Value {
         "forAgents": cut(text(row, "detailsBody")),
         "why": why::asked(state, row),
         "snooze": row_snooze::choices(row),
-        "menu": menu_of(row),
+        "menu": plain_menu(row),
+        "pageRows": page_rows(row),
+        "pageMenu": row["pageMenu"],
         "reference": reference_of(row),
         "reply": if row["reply"].is_object() {
             reply_of(id, text(&row["reply"], "name"))
@@ -608,7 +648,9 @@ fn suggestion(state: &ChatState, row: &Value) -> Value {
         "body": body_of(row),
         "why": why::asked(state, row),
         "snooze": row_snooze::choices(row),
-        "menu": menu_of(row),
+        "menu": plain_menu(row),
+        "pageRows": page_rows(row),
+        "pageMenu": row["pageMenu"],
         "reference": reference_of(row),
         "reply": if own["reply"].is_object() {
             reply_of(id, text(&own["reply"], "name"))

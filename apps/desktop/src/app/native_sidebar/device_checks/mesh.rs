@@ -29,8 +29,9 @@ use crate::app::{
     owner_security::mesh_sign::{MeshNote, MeshSigner, Wanted, change_mesh_note, mesh_note},
 };
 use ghostex_gx_protocol::approval::APPROVAL_ID_PARAM;
-use ghostex_pair_route::mesh::{
-    Access, Bundle, Listed, Member, MemberId, Mesh, NEW_MEMBER_ACCESS_ON, Record,
+use ghostex_pair_route::{
+    mesh::{Access, Bundle, Listed, Member, MemberId, Mesh, NEW_MEMBER_ACCESS_ON, Record},
+    phones::Phones,
 };
 use std::{
     collections::HashMap,
@@ -472,6 +473,14 @@ pub(super) fn approve_there(name: &str, pin: &str) -> String {
     )
 }
 
+/// [`approve_there`] beside the code in its boxes.
+pub(super) fn approve_there_shown(name: &str) -> String {
+    ghostex_i18n::tr_args(
+        "Press Approve on {name} if it shows this PIN.",
+        &[("name", name)],
+    )
+}
+
 /// What to do while this app's ask waits on `target`'s computer, with the PIN its card shows.
 pub(super) fn waiting(
     target: Option<&GpuiRemoteGxserverRequestTarget>,
@@ -613,6 +622,22 @@ impl Change {
         records: &[Record],
         easy: EasyParts,
     ) -> Result<Mesh, String> {
+        self.send(mesh, records, easy, Phones::default()).await
+    }
+
+    /// Has gxserver take that the phone in `phones` may use all of them.
+    pub(super) async fn send_phones(&self, mesh: &Mesh, phones: Phones) -> Result<(), String> {
+        let easy = EasyParts::default();
+        self.send(mesh, &[], easy, phones).await.map(drop)
+    }
+
+    async fn send(
+        &self,
+        mesh: &Mesh,
+        records: &[Record],
+        easy: EasyParts,
+        phones: Phones,
+    ) -> Result<Mesh, String> {
         let bundle = self.signer.sign(records)?;
         let mut after = mesh.clone();
         after.merge(&bundle);
@@ -620,6 +645,9 @@ impl Change {
             return Err(CHANGED.into());
         }
         let mut params = json!({"action":"apply","bundle":bundle,"easy":easy});
+        if phones.keys().next().is_some() {
+            params["phones"] = json!(phones);
+        }
         match &self.card {
             None => self.local(params).await?,
             Some(card) => {

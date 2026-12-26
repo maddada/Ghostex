@@ -25,9 +25,19 @@ use gpui::WindowKind;
 use gpui::WindowOptions;
 use gpui_component::menu::PopupMenu;
 
-use crate::app::helpers::*;
-use crate::app::window::*;
-use crate::*;
+use crate::app::consts::*;
+use crate::app::core::*;
+use crate::app::helpers::titlebar::chrome_colors::*;
+use crate::app::helpers::titlebar::tooltips_and_popup_geometry::*;
+use crate::app::helpers::window_glass::*;
+use crate::app::model::browser_tabs::device_view::*;
+use crate::app::window::popup_frame::*;
+use crate::app::window::titlebar_panels::*;
+use crate::app::window::titlebar_popup_chrome::*;
+use crate::gpui_platform_window_app_id;
+use crate::prelude::*;
+use crate::support_logs;
+use crate::support_logs::*;
 
 impl GhostexGpuiApp {
     /// CDXC:Titlebar 2026-09-14 DECISION:

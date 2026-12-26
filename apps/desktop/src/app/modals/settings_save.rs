@@ -5,10 +5,22 @@ use std::time::{Duration, SystemTime};
 
 use serde_json::{Map, Value};
 
-use crate::app::helpers::*;
-use crate::app::model::*;
+use crate::app::core::*;
+use crate::app::helpers::board_gxserver::typed_operations::*;
+use crate::app::helpers::board_gxserver::unsent_agent_settings::*;
+use crate::app::helpers::project::colors::*;
+use crate::app::helpers::sidebar::icons_and_indicators::*;
+use crate::app::helpers::sidebar::settings_messages_and_width::*;
+use crate::app::helpers::titlebar::chrome_colors::*;
+use crate::app::helpers::window_glass::*;
+use crate::app::model::app_modal_kind::*;
+use crate::app::model::focus_and_keyboard::*;
+use crate::app::window::native_modal_kit::app_scrollbar::*;
 use crate::app::window::settings_modal::store::SETTINGS_WINDOW_MEMORY_KEYS;
-use crate::*;
+use crate::prelude::*;
+use crate::shared_settings;
+use crate::terminal_ghostty_surface;
+use crate::terminal_gpui_engine;
 
 /// How soon a level that didn't reach gxserver is sent again; each wait doubles.
 const UNSENT_LEVEL_FIRST_RETRY: Duration = Duration::from_secs(3);

@@ -127,10 +127,26 @@ pub fn forget_approver_key(
 }
 
 pub fn list_paired_devices_json(db: &Connection) -> Result<Value> {
+    use crate::connected_computers::mesh;
     let devices = RemotePairingRepository::new(db).list_devices()?;
-    Ok(Value::Array(
-        devices.iter().map(paired_device_json).collect(),
-    ))
+    let (everywhere, others) = (mesh::phones_everywhere(), mesh::has_others());
+    let listed = devices.iter().map(|device| {
+        let mut json = paired_device_json(device);
+        let phone = device
+            .device_key
+            .as_ref()
+            .filter(|_| device.api_token_hash.is_some());
+        // `allComputers`: a phone that may use every computer of the user. `outEverywhere`: Remove
+        // takes it out on the others, too.
+        if phone.is_some_and(|key| everywhere.contains(&key.key_id)) {
+            json["allComputers"] = json!(true);
+        }
+        if phone.is_some() && others {
+            json["outEverywhere"] = json!(true);
+        }
+        json
+    });
+    Ok(Value::Array(listed.collect()))
 }
 
 /*

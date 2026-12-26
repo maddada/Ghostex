@@ -435,6 +435,15 @@ fn move_in_place(state: &AppState, plan: &Plan) -> Result<(Value, bool), DomainS
             }
             runtime.insert(MOVED_FROM_NO_PROJECT_KEY.to_string(), moved_from.clone());
             runtime.remove(after_turn::GOES_TO_KEY);
+            // The project an "Ask an agent" chat was started to get, when the user moves it there.
+            if crate::project_chat::is_project_chat(&row)
+                && super::is_no_project_project(&plan.project)
+            {
+                if let Some(name) = plan.target["name"].as_str() {
+                    let name = crate::project_chat::named_after(name);
+                    runtime.insert(crate::agents::FIRST_PROMPT_TITLE_KEY.into(), json!(name));
+                }
+            }
             if index > 0 {
                 runtime.insert(
                     crate::side_chats::PARENT_KEY.to_string(),

@@ -123,6 +123,7 @@ const COMMON_ACTIONS: &[(&[&str], &str)] = &[
     (&["ask for changes", "ask the agent"], "k"),
     (&["export page"], "e"),
     (&["share link"], "l"),
+    (&["take back answer", "put answer back"], "b"),
     (&["reset zoom"], "r"),
     // The header's ⋯ menu.
     (&["work"], "w"),

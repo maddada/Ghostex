@@ -8,9 +8,14 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 
 use crate::app::consts::*;
-use crate::app::helpers::*;
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::board_gxserver::gxserver_health_and_daemon::*;
+use crate::app::helpers::board_gxserver::project_board_images::*;
+use crate::app::helpers::project::terminal_state_types::*;
+use crate::app::helpers::remote::websocket_presentation::*;
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
+use crate::prelude::*;
+use crate::support_logs;
 
 /// CDXC:Drafts 2026-09-10 DECISION:
 /// User: view switches must preserve unsent text with durable identities, acknowledged transfers, and independent recovery history.

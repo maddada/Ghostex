@@ -1,4 +1,5 @@
-use super::*;
+use crate::app::consts::*;
+use crate::prelude::*;
 
 pub(crate) const COMMAND_PANE_CLOSE_AFTER_DONE_DELAY: Duration = Duration::from_secs(3 * 60);
 
@@ -159,6 +160,8 @@ pub(crate) const EXTENSIONS_TITLEBAR_BUTTON_HIDDEN_SETTINGS_KEY: &str =
 
 pub(crate) const GIT_ACTIONS_TITLEBAR_BUTTON_HIDDEN_SETTINGS_KEY: &str =
     "gitActionsTitlebarButtonHidden";
+
+pub(crate) const WORK_TITLEBAR_BUTTON_HIDDEN_SETTINGS_KEY: &str = "workTitlebarButtonHidden";
 
 pub(crate) const SOURCE_CODE_SERVER_INSTALL_PROMPT: &str = "The VS Code IDE component is a 150mb optional install (one-time).\nWould you like to install it?";
 

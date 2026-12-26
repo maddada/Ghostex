@@ -758,17 +758,21 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
     recent_entries.sort_by(|left, right| right.0.cmp(&left.0));
     let mut recent_rows: Vec<Value> =
         super::recent_answers::trim(recent_entries.into_iter().map(|(_, row)| row).collect());
+    let starred = crate::questions::later::starred_page_ids(state);
     for rows in [
         &mut rows,
         &mut statuses,
         &mut snoozed_rows,
         &mut recent_rows,
     ] {
+        crate::extras::page_menu::mark(state, rows, &starred);
         crate::extras::inbox_menu::add(rows);
     }
-    // The Restore a Recent row shows under the pointer, `null` for what can't be open again.
+    // The Restore, or Take back answer, a Recent row shows under the pointer, `null` for what can't
+    // be open again.
     for row in &mut recent_rows {
-        row["restore"] = json!(super::inbox_catch_up::reopens(row));
+        row["restore"] = json!(super::inbox_catch_up::reopens(row)
+            .or_else(|| crate::extras::page_menu::take_back_command(row)));
     }
     let done_rows: Vec<Value> = done_entries.into_iter().map(|(_, row)| row).collect();
     // The last Clear Inbox or Withdraw page action while it can be undone: each renderer shows
@@ -805,17 +809,19 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
         }),
         (None, None) => Value::Null,
     };
-    // Dismiss all's own notice, when it was the last press.
-    let undo_toast = match crate::extras::inbox_dismiss_all::undo_toast(state, now_ms) {
-        Some((until, toast))
-            if undo_toast["remainingMs"]
-                .as_i64()
-                .is_none_or(|left| until >= now_ms + left) =>
-        {
-            toast
+    // Dismiss all's own notice, or Take back answer's, when it was the last press.
+    let undo_toast = [
+        crate::extras::inbox_dismiss_all::undo_toast(state, now_ms),
+        crate::extras::page_menu::undo_toast(state, now_ms),
+    ]
+    .into_iter()
+    .flatten()
+    .fold(undo_toast, |shown, (until, toast)| {
+        match shown["remainingMs"].as_i64() {
+            Some(left) if until < now_ms + left => shown,
+            _ => toast,
         }
-        _ => undo_toast,
-    };
+    });
     // The Live pages the user asked for that are not shown yet (`being_built`).
     let being_built = super::being_built::dock_value(state, context);
     // What Catch up goes through after the pings: everything under Review, then Finished, pages and

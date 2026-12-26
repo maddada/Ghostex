@@ -6,7 +6,6 @@
 //! The card is the session's stored chat prompt (a question card whose `toolUseId` is `connectorcard:<id>`), so the desktop and phone chats draw it with no new card type, and answering it never types into the terminal: the agent waits inside an MCP tool call, not on a screen prompt. Cards live only in this gxserver, since a restart ends the waiting call anyway; one left on screen by a restart goes away when it is answered.
 //! SEE-ALSO: server/src/session_chat_send/answer_http.rs (the early `connectorcard:` branch), server/src/open_dots/approvals.rs on origin/feat/opendots (the card this one is ported from).
 
-use std::borrow::Cow;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -31,6 +30,7 @@ const CARD_TOOL_NAME: &str = "ghostex_connector_approval";
 const HEADER: &str = "Needs your approval";
 const APPROVE_LABEL: &str = "Approve";
 const ALWAYS_LABEL: &str = "Always allow";
+const ALWAYS_APP_LABEL: &str = "Always allow everything in this app";
 const DENY_LABEL: &str = "Deny";
 
 /// How a card ended.
@@ -39,7 +39,7 @@ pub(crate) enum Answer {
     Approve,
     /// Approve, and allow this tool in this workspace from now on.
     Always,
-    /// Approve, and allow the app's tools in this workspace from now on (rules.rs `app_key`).
+    /// Approve, and allow the tool's whole app in this workspace from now on (whole_app.rs).
     AlwaysApp,
     Deny,
     /// Autopilot held it: the user hasn't said no, and can still allow it (autopilot/held.rs).
@@ -59,6 +59,8 @@ struct Card {
     session_id: String,
     question: String,
     look: CardLook,
+    /// The app the card offers to allow as a whole, by name.
+    app: Option<String>,
     call_id: Option<String>,
     /// When its call stops waiting.
     ends_at: std::time::Instant,
@@ -110,41 +112,67 @@ pub(crate) fn is_connector_card(prompt: &SessionChatInteractivePrompt) -> bool {
 
 /// What differs between the cards of the connector tools and of Ghostex's own tools
 /// (crate::ghostex_tools).
-#[derive(Clone, Debug)]
+#[derive(Clone, Copy, Debug)]
 pub(crate) struct CardLook {
     /// The name its question carries, by which Autopilot tells the two apart.
     pub(crate) tool_name: &'static str,
     /// The second button, which says what it lasts for.
-    pub(crate) always_label: Cow<'static, str>,
-    /// The button that allows the whole app, on a card of one app's tools.
-    pub(crate) app_label: Option<String>,
+    pub(crate) always_label: &'static str,
 }
 
 pub(super) const CONNECTOR_CARD: CardLook = CardLook {
     tool_name: CARD_TOOL_NAME,
-    always_label: Cow::Borrowed(ALWAYS_LABEL),
-    app_label: None,
+    always_label: ALWAYS_LABEL,
 };
 
 impl CardLook {
-    /// The card's buttons in order, which an answer names by position: Deny is the last.
-    fn labels(&self) -> Vec<String> {
-        [APPROVE_LABEL.to_string(), self.always_label.to_string()]
-            .into_iter()
-            .chain(self.app_label.clone())
-            .chain([DENY_LABEL.to_string()])
-            .collect()
-    }
-
-    /// What the button at `position` answers; none is a no.
-    fn answer(&self, position: Option<u64>) -> Answer {
-        match position {
-            Some(0) => Answer::Approve,
-            Some(1) => Answer::Always,
-            Some(2) if self.app_label.is_some() => Answer::AlwaysApp,
-            _ => Answer::Deny,
+    /// The card's buttons in order, each with the line under it. An answer names one by position
+    /// ([`answer_at`]).
+    ///
+    /// CDXC:Connectors 2026-12-26 WHY:
+    /// The app's button is last, after Deny: number keys answer a card, and 3 has always been Deny, so a habit (or a caller that knows the first three) must never allow a whole app.
+    fn buttons(self, app: Option<&str>) -> Vec<(&'static str, Option<String>)> {
+        let mut buttons = vec![
+            (APPROVE_LABEL, None),
+            (self.always_label, None),
+            (DENY_LABEL, None),
+        ];
+        if let Some(app) = app {
+            buttons[1].1 = Some("Only this tool, in this workspace.".to_string());
+            buttons.push((
+                ALWAYS_APP_LABEL,
+                Some(format!("{app}'s tools run without asking in this workspace, except ones that delete, share, send, post or cost money. Take it back in Settings > Connectors.")),
+            ));
         }
+        buttons
     }
+}
+
+/// What the button at `index` of a card with these `labels` answers.
+fn answer_at(labels: &[String], index: Option<u64>) -> Answer {
+    let label = index
+        .and_then(|index| labels.get(usize::try_from(index).ok()?))
+        .map(String::as_str);
+    match (index, label) {
+        (_, Some(ALWAYS_APP_LABEL)) => Answer::AlwaysApp,
+        (Some(0), Some(_)) => Answer::Approve,
+        (Some(1), Some(_)) => Answer::Always,
+        _ => Answer::Deny,
+    }
+}
+
+/// The label of the button that gives `answer`, on a card with these `labels`.
+pub(crate) fn label_of(labels: &[String], answer: Answer) -> Option<&str> {
+    (0..labels.len())
+        .find(|index| answer_at(labels, Some(*index as u64)) == answer)
+        .map(|index| labels[index].as_str())
+}
+
+/// Where Deny stands on a card, for a caller that answers it with a no.
+pub(crate) fn deny_position(card: &SessionChatQuestion) -> usize {
+    (card.options.iter())
+        .position(|option| option.label == DENY_LABEL)
+        .unwrap_or(2)
 }
 
 /// The buttons of a card's stored chat prompt, in order.
@@ -187,7 +215,12 @@ pub(crate) fn button_allows(project_id: &str, session_id: &str, position: u64) -
         cards
             .iter()
             .find(|card| card.project_id == project_id && card.session_id == session_id)
-            .is_some_and(|card| card.look.answer(Some(position)) != Answer::Deny)
+            .is_some_and(|card| {
+                let labels: Vec<String> = (card.look.buttons(card.app.as_deref()).into_iter())
+                    .map(|(label, _)| label.to_string())
+                    .collect();
+                answer_at(&labels, Some(position)) != Answer::Deny
+            })
     })
 }
 
@@ -203,7 +236,12 @@ pub(crate) fn time_left(tool_use_id: &str) -> Option<Duration> {
     })
 }
 
-fn chat_prompt(card_id: &str, question: &str, look: CardLook) -> SessionChatInteractivePrompt {
+fn chat_prompt(
+    card_id: &str,
+    question: &str,
+    look: CardLook,
+    app: Option<&str>,
+) -> SessionChatInteractivePrompt {
     SessionChatInteractivePrompt::Question {
         questions: vec![SessionChatQuestion {
             question: question.to_string(),
@@ -214,11 +252,11 @@ fn chat_prompt(card_id: &str, question: &str, look: CardLook) -> SessionChatInte
             recommended: None,
             preview_layout: false,
             options: look
-                .labels()
+                .buttons(app)
                 .into_iter()
-                .map(|label| SessionChatQuestionOption {
-                    label,
-                    description: None,
+                .map(|(label, description)| SessionChatQuestionOption {
+                    label: label.to_string(),
+                    description,
                     preview: None,
                 })
                 .collect(),
@@ -334,14 +372,21 @@ fn show_next(state: &AppState, project_id: &str, session_id: &str) {
         cards
             .iter()
             .find(|card| card.project_id == project_id && card.session_id == session_id)
-            .map(|card| (card.id.clone(), card.question.clone(), card.look.clone()))
+            .map(|card| {
+                (
+                    card.id.clone(),
+                    card.question.clone(),
+                    card.look,
+                    card.app.clone(),
+                )
+            })
     });
-    if let Some((id, question, look)) = next {
+    if let Some((id, question, look, app)) = next {
         set_session_prompt(
             state,
             project_id,
             session_id,
-            Some(&chat_prompt(&id, &question, look)),
+            Some(&chat_prompt(&id, &question, look, app.as_deref())),
             None,
         );
     }
@@ -394,7 +439,9 @@ impl Drop for WaitGuard {
     }
 }
 
-/// Shows a card in the session's chat and waits for its answer, at most `timeout`.
+/// Shows a card in the session's chat and waits for its answer, at most `timeout`; with `app`, it
+/// also offers to allow that whole app.
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn ask(
     state: &Arc<AppState>,
     project_id: &str,
@@ -402,6 +449,7 @@ pub(crate) async fn ask(
     call_id: Option<&str>,
     question: String,
     look: CardLook,
+    app: Option<String>,
     timeout: Duration,
 ) -> Answer {
     // Subscribed before anything can wait, so a shutdown while the card shows wakes it.
@@ -426,6 +474,7 @@ pub(crate) async fn ask(
             session_id: session_id.to_string(),
             question,
             look,
+            app,
             call_id: call_id.map(str::to_string),
             ends_at: std::time::Instant::now() + timeout,
             sender: Some(sender),
@@ -490,7 +539,7 @@ pub(crate) fn waiting_card(session: &Value) -> Option<String> {
 #[cfg(test)]
 pub(crate) fn hold_waiting_card(project_id: &str, session_id: &str) -> (String, String) {
     let id = uuid::Uuid::new_v4().to_string();
-    let prompt = serde_json::to_string(&chat_prompt(&id, "Send the email?", CONNECTOR_CARD))
+    let prompt = serde_json::to_string(&chat_prompt(&id, "Send the email?", CONNECTOR_CARD, None))
         .expect("card prompt");
     with_cards(|cards| {
         cards.push(Card {
@@ -499,6 +548,7 @@ pub(crate) fn hold_waiting_card(project_id: &str, session_id: &str) -> (String, 
             session_id: session_id.to_string(),
             question: "Send the email?".to_string(),
             look: CONNECTOR_CARD,
+            app: None,
             call_id: None,
             ends_at: std::time::Instant::now() + CARD_TIMEOUT,
             sender: None,
@@ -597,11 +647,7 @@ pub(crate) fn answer_from_chat(
         .and_then(Value::as_array)
         .and_then(|indices| indices.first())
         .and_then(Value::as_u64);
-    let look = with_cards(|cards| {
-        let card = cards.iter().find(|card| card.id == card_id)?;
-        Some(card.look.clone())
-    });
-    let answer = match look.map_or(Answer::Deny, |look| look.answer(picked)) {
+    let answer = match answer_at(&card_labels(&stored), picked) {
         // Who declined it only words what the agent hears.
         Answer::Deny => match params.get("declinedBy").and_then(Value::as_str) {
             Some("autopilot") => Answer::Held,
@@ -612,4 +658,22 @@ pub(crate) fn answer_from_chat(
     };
     finish(state, &card_id, answer);
     Some(Ok(json!({ "answered": true })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Autopilot's no presses this position, so it must never be a button that allows.
+    #[test]
+    fn the_deny_position_never_allows_with_or_without_an_app_button() {
+        for app in [None, Some("Doop")] {
+            let prompt = chat_prompt("card", "Delete the drawing?", CONNECTOR_CARD, app);
+            let SessionChatInteractivePrompt::Question { questions, .. } = &prompt else {
+                panic!("a card is a question");
+            };
+            let deny = deny_position(&questions[0]) as u64;
+            assert_eq!(answer_at(&card_labels(&prompt), Some(deny)), Answer::Deny);
+        }
+    }
 }

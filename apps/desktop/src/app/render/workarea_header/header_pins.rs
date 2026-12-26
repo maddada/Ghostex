@@ -1,12 +1,15 @@
 //! Which of the header's controls are pinned, and the ⋯ menu that holds the rest.
 //!
 //! CDXC:Titlebar 2026-11-19 DECISION:
-//! User (header page, Q4196 C): "too many buttons here, and some of the icons visually look bigger than others". The header keeps the chat's and project's own controls (Start, Open, Commit, Work, the context ring, the two panel toggles) and a ⋯ menu holds the rest (Grok Bot, Claude, Voice, Share, Open in a popup). Then: "when i hover on one of these pls show the pin icon and i should be able to pin some of these", "please allow unpinning any of the buttons that exist now by right clicking on it", "pleas make the 3 dots dropdown organized well". So every control here can be pinned from its ⋯ row (the pin shows on hover) and unpinned by right-clicking it in the header; the choice is `workareaHeaderPins` (control key → pinned) in this computer's settings file, beside the other header settings, so it stays on this computer. A control that is in use (its bot page on, a voice call open, the chat shared) stays in the header while it is, pinned or not, so it can be turned off where it is seen. The ⋯ menu keeps its rows in groups (this chat, the project, agents, panels), each with what it is doing now. The trailing ⋯ removed on 2026-11-11 (CDXC:Titlebar 2026-11-11 in titlebar/menu_panels.rs) held app menus that stay in the sidebar's menu; this one holds only the header's own controls. This supersedes the 2026-11-10 placement of the bot buttons left of Voice and the 2026-10-20 Voice-first rule while those controls are unpinned; pinned, they keep those places, and Voice keeps its outlined split look ("please keep the voice as it is now when it's pinned").
+//! User (header page, Q4196 C): "too many buttons here, and some of the icons visually look bigger than others". The header keeps the chat's and project's own controls (Start, Open, Commit, the context ring, the two panel toggles; Work left it on 2026-12-26, below) and a ⋯ menu holds the rest (Grok Bot, Claude, Voice, Share, Open in a popup). Then: "when i hover on one of these pls show the pin icon and i should be able to pin some of these", "please allow unpinning any of the buttons that exist now by right clicking on it", "pleas make the 3 dots dropdown organized well". So every control here can be pinned from its ⋯ row (the pin shows on hover) and unpinned by right-clicking it in the header; the choice is `workareaHeaderPins` (control key → pinned) in this computer's settings file, beside the other header settings, so it stays on this computer. A control that is in use (its bot page on, a voice call open, the chat shared) stays in the header while it is, pinned or not, so it can be turned off where it is seen. The ⋯ menu keeps its rows in groups (this chat, the project, agents, panels), each with what it is doing now. The trailing ⋯ removed on 2026-11-11 (CDXC:Titlebar 2026-11-11 in titlebar/menu_panels.rs) held app menus that stay in the sidebar's menu; this one holds only the header's own controls. This supersedes the 2026-11-10 placement of the bot buttons left of Voice and the 2026-10-20 Voice-first rule while those controls are unpinned; pinned, they keep those places, and Voice keeps its outlined split look ("please keep the voice as it is now when it's pinned").
 //!
 //! CDXC:Titlebar 2026-12-05 DECISION:
 //! User, on a screenshot of the ⋯ menu: "please remove the headers for these please". The menu draws no group titles (it had This chat, Project, Agents and Panels); a divider still separates the groups. Supersedes the group titles of the 2026-11-19 decision above.
 //! Then: "also add a button here at the bottom to customize the buttons showing here that takes me to the place in extensions page to modify these buttons". The menu ends with a divider and Customize header buttons, which opens Settings > Extensions on its Panels & menus tab, whose first group is Header buttons. No Extensions group lists every control here (Claude, Grok Bot and Voice are under Built-in, the rest are not extensions), so that tab is the closest place; Arch PM chose it while the user was away.
-//! SEE-ALSO: action_buttons.rs (what each slot gates), titlebar/popup_lifecycle.rs (the popup), titlebar/settings_and_action_state.rs `open_gpui_settings_header_buttons`.
+//!
+//! CDXC:Titlebar 2026-12-26 DECISION:
+//! User (Q2983): "please for both classic and flow we need to move the work button to be under the 3 dots always. i might remove it even later im' not sure but just move it there for now and i should be able to just disable it from customize basically". So Work is a row of the ⋯ menu and can't be pinned, whatever a saved pin says, and Settings > Extensions > Panels & menus > Header buttons, where Customize goes, has its switch (`workTitlebarButtonHidden`). A popup window has no ⋯, so its header keeps the button, under the same switch. Supersedes Work's place in the header in the 2026-11-19 decision above.
+//! SEE-ALSO: islands/bar_buttons.rs (the same controls, pins and rows in Ghostex Flow), apps/gpui-web/src/app/web_host/header_menu.rs (the browser's Work row), action_buttons.rs (what each slot gates), titlebar/popup_lifecycle.rs (the popup), titlebar/settings_and_action_state.rs `open_gpui_settings_header_buttons`.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -31,9 +34,19 @@ use serde_json::{Map, Value};
 use crate::app::claude_web::HeaderControl;
 use crate::app::consts::*;
 use crate::app::context_menu::GpuiContextMenu;
-use crate::app::helpers::*;
-use crate::app::window::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::titlebar::chrome_colors::*;
+use crate::app::helpers::titlebar::header_pins_look::*;
+use crate::app::helpers::titlebar::popup_rows::*;
+use crate::app::helpers::titlebar::tooltips_and_popup_geometry::*;
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
+use crate::app::model::command_pane_action_run::*;
+use crate::app::window::agent_update_password_modal::*;
+use crate::app::window::hey_ghostex_setup_modal::*;
+use crate::app::window::space_editor_modal::*;
+use crate::app::window::titlebar_panels::*;
+use crate::prelude::*;
+use crate::shared_settings;
 
 pub(crate) use crate::app::helpers::{
     CustomizeWorkareaHeaderButtons, HEADER_ICON_BOX, HeaderMoreRow, HeaderSlot,
@@ -54,6 +67,9 @@ const RETIRED_SESSION_DETAILS_HIDDEN_KEY: &str = "sessionDetailsPanelHidden";
 /// CDXC:SessionDetails 2026-11-27 DECISION:
 /// User: "we can't disable session details panel and it's no longer shown in extensions, but it can be removed from the top if someone wants". Someone who had turned the Session details panel extension off (`sessionDetailsPanelHidden` true) and never pinned or unpinned the button starts with it unpinned: off the header, still in its ⋯ menu.
 pub(crate) fn header_slot_pinned_in(settings: &Map<String, Value>, slot: HeaderSlot) -> bool {
+    if !slot.can_pin() {
+        return false;
+    }
     settings
         .get(WORKAREA_HEADER_PINS_SETTINGS_KEY)
         .and_then(|pins| pins.get(slot.key()))
@@ -118,6 +134,11 @@ pub(crate) struct HeaderPinsState {
 }
 
 impl HeaderPinsState {
+    /// What a row's popover hangs from: a pane's ⋯ in Ghostex Flow.
+    pub(crate) fn hang_from(&self, more: Option<Bounds<Pixels>>) {
+        self.more_anchor.set(more);
+    }
+
     fn anchor(&self) -> Option<Bounds<Pixels>> {
         self.more_anchor.get()
     }
@@ -168,21 +189,39 @@ impl GhostexGpuiApp {
         cx.notify();
     }
 
+    /// Work is switched off in Customize, here or in this project.
+    pub(crate) fn work_button_hidden(&self) -> bool {
+        self.titlebar_button_hidden(WORK_TITLEBAR_BUTTON_HIDDEN_SETTINGS_KEY, "work")
+    }
+
     /// What `slot` is doing now. `available` repeats the checks its button makes before drawing.
     pub(crate) fn header_slot_state(&self, slot: HeaderSlot, cx: &gpui::App) -> HeaderSlotState {
+        let popout = self.session_popup_focused_target();
+        self.header_slot_state_for(slot, self.session_details_target_session(), popout, cx)
+    }
+
+    /// The same for the chat of `session`, and the session `popout` that Popout would take.
+    pub(crate) fn header_slot_state_for(
+        &self,
+        slot: HeaderSlot,
+        session: Option<TerminalSessionId>,
+        popout: Option<TerminalSessionId>,
+        cx: &gpui::App,
+    ) -> HeaderSlotState {
         let shown = |control| self.header_control_shown(control);
+        let chat = || self.native_chat_view_for_shell_session(session?);
         let mut state = HeaderSlotState::default();
         match slot {
             HeaderSlot::Work => {
-                if let Some(chat) = self.session_details_target_chat() {
+                if let Some(chat) = chat() {
                     let chat = chat.read(cx);
-                    state.available = chat.work_panel_available();
+                    state.available = chat.work_panel_available() && !self.work_button_hidden();
                     state.status = chat.work_panel_shown().then(|| "Open".into());
                 }
             }
             HeaderSlot::SessionDetails => {
                 if shown(HeaderControl::SessionDetails)
-                    && let Some(chat) = self.session_details_target_chat()
+                    && let Some(chat) = chat()
                 {
                     let chat = chat.read(cx);
                     state.available = chat.session_details_available();
@@ -191,7 +230,9 @@ impl GhostexGpuiApp {
                 }
             }
             HeaderSlot::Share => {
-                if let Some(collab) = self.share_button_collab(cx) {
+                if let Some(collab) =
+                    session.and_then(|session| self.share_button_collab(session, cx))
+                {
                     state.available = true;
                     if collab["shared"] == true {
                         state.in_use = true;
@@ -206,10 +247,7 @@ impl GhostexGpuiApp {
                 }
             }
             HeaderSlot::Popout => {
-                state.available = self
-                    .session_popup_focused_target()
-                    .and_then(|id| self.agents_workspace.session(id))
-                    .is_some_and(|session| session.agent_icon != Some("browser"));
+                state.available = popout.is_some_and(|id| self.session_can_pop_out(id));
             }
             HeaderSlot::Start => {
                 let active = self.active_gpui_titlebar_action();
@@ -305,7 +343,6 @@ impl GhostexGpuiApp {
         let open = self.titlebar_popup_menu_open(GpuiTitlebarPopupKind::HeaderMore);
         let text = titlebar_icon_color();
         let anchor = self.header_pins.more_anchor.clone();
-        let work_drawn = self.header_slot_drawn(HeaderSlot::Work, cx);
         let details_drawn = self.header_slot_drawn(HeaderSlot::SessionDetails, cx);
         let work_bounds = self.session_details.work_button_bounds.clone();
         let details_bounds = self.session_details.button_bounds.clone();
@@ -348,13 +385,11 @@ impl GhostexGpuiApp {
                         });
                     }
                 })
-                // A Work or Session details card opened from the chat hangs from ⋯ while its own
-                // button is in here.
+                // The Work card hangs from ⋯, and the Session details card while its own button is
+                // in here.
                 .on_prepaint(move |bounds, _, _| {
                     anchor.set(Some(bounds));
-                    if !work_drawn {
-                        work_bounds.set(bounds);
-                    }
+                    work_bounds.set(bounds);
                     if !details_drawn {
                         details_bounds.set(bounds);
                     }
@@ -490,25 +525,25 @@ impl GhostexGpuiApp {
     ) {
         let anchor = self.header_pins.anchor();
         self.header_pins.unpin_row_in.set(None);
+        // In Ghostex Flow a control can be in ⋯ though it is pinned, for want of room.
+        let drawn = !self.islands_on() && self.header_slot_drawn(slot, cx);
         match slot {
             HeaderSlot::Work => {
-                if let Some(anchor) = anchor
-                    && !self.header_slot_drawn(slot, cx)
-                {
+                if let Some(anchor) = anchor {
                     self.session_details.work_button_bounds.set(anchor);
                 }
                 self.toggle_work_panel(window, cx);
             }
             HeaderSlot::SessionDetails => {
                 if let Some(anchor) = anchor
-                    && !self.header_slot_drawn(slot, cx)
+                    && !drawn
                 {
                     self.session_details.button_bounds.set(anchor);
                 }
                 self.toggle_session_details(cx);
             }
             HeaderSlot::Share => {
-                if !self.header_slot_drawn(slot, cx) {
+                if !drawn {
                     super::share_button::set_share_anchor(anchor);
                 }
                 self.toggle_collab_share_popover(window, cx);
@@ -534,7 +569,7 @@ impl GhostexGpuiApp {
             ),
             HeaderSlot::Commit => self.show_gpui_titlebar_git_menu(anchor, window, cx),
             HeaderSlot::Voice => {
-                if !self.header_slot_drawn(slot, cx) {
+                if !drawn {
                     self.voice_agent.menu_anchor.set(anchor);
                 }
                 self.header_pins.voice_unpin_row.set(false);

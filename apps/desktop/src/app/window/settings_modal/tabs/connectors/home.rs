@@ -4,7 +4,6 @@
 use super::super::super::fields::{
     ButtonVariant, ListItemStatus, settings_button, settings_list_item,
     settings_list_item_wrapped_with_status, settings_note_row, settings_section,
-    settings_segmented,
 };
 use super::super::super::palette::SettingsPalette;
 use super::super::super::store::store_gxserver_rpc;
@@ -446,8 +445,8 @@ impl ConnectorsTab {
         )
     }
 
-    /// The workspace's rule for calls that change something, the tools with their own rule, and
-    /// the sign-ins behind the shared apps.
+    /// The workspace's rule for calls that change something, the apps and tools allowed on
+    /// their own, and the sign-ins behind the shared apps.
     fn approvals_section(
         &mut self,
         p: &SettingsPalette,
@@ -458,47 +457,17 @@ impl ConnectorsTab {
         let read = self.connectors_workspace(&id)?;
         let mut rows: Vec<AnyElement> = Vec::new();
         if let Some(rules) = read.get("rules") {
-            let rule = Some(text(rules, "default"))
-                .filter(|rule| !rule.is_empty())
-                .unwrap_or_else(|| "ask".to_string());
-            let target = id.clone();
-            rows.push(settings_list_item(
+            rows.push(self.default_rule_row(p, &id, rules, "When an agent changes something", cx));
+            rows.push(nav_row(
                 p,
+                SharedString::from(format!("connectors-{id}-open-rules")),
                 None,
+                "Allowed apps and tools",
+                Some(super::rules::apps_summary(rules)),
                 None,
-                "When an agent changes something",
-                Some(detail(super::rules::explain(&rule))),
-                Some(settings_segmented(
-                    p,
-                    &format!("connectors-{id}-home-rule"),
-                    &super::rules::rule_options(),
-                    Some(rule.as_str()),
-                    move |page: &mut Self, value, _window, cx| {
-                        page.set_rule(&target, None, &value, cx)
-                    },
-                    cx,
-                )),
+                |page, _window, cx| page.set_view(View::Rules, cx),
+                cx,
             ));
-            let own = rules
-                .get("tools")
-                .and_then(Value::as_object)
-                .map_or(0, |tools| tools.len());
-            if own > 0 {
-                rows.push(nav_row(
-                    p,
-                    SharedString::from(format!("connectors-{id}-open-rules")),
-                    None,
-                    "Rules for apps and tools",
-                    Some(if own == 1 {
-                        "1 app or tool has its own rule".to_string()
-                    } else {
-                        format!("{own} apps or tools have their own rule")
-                    }),
-                    None,
-                    |page, _window, cx| page.set_view(View::Rules, cx),
-                    cx,
-                ));
-            }
         }
         rows.push(nav_row(
             p,

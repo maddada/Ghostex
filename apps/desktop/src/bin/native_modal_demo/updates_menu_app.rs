@@ -896,6 +896,13 @@ pub(crate) mod window {
     }
 }
 
+/// The line a phone's pairing card gets from the app that signs for this computer (app/owner_security).
+pub(crate) mod owner_security {
+    pub(crate) fn pairing_also_lets(_approval_id: &str) -> Option<String> {
+        Some("It can also use studio and laptop, and computers you add later.".to_owned())
+    }
+}
+
 /// gxserver's calls (app/gx_store): the demo has no gxserver. Only the onboarding's Import step
 pub(crate) mod model {
     #[derive(Clone, Debug)]
