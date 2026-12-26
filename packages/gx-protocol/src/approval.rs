@@ -407,6 +407,16 @@ impl ApprovalRequest {
         std::iter::once(&self.requested_by).chain(&self.also_asked_by)
     }
 
+    /// The names they asked under, as in "Checkout tests, Photo import".
+    pub fn asker_names(&self) -> String {
+        let names: Vec<&str> = self
+            .askers()
+            .map(|asker| asker.label.trim())
+            .filter(|name| !name.is_empty())
+            .collect();
+        names.join(", ")
+    }
+
     /// Whether the chat `session_id` is one of [`ApprovalRequest::askers`].
     pub fn is_asked_by(&self, project_id: &str, session_id: &str) -> bool {
         self.askers()
