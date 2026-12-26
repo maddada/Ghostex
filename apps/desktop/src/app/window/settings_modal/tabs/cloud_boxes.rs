@@ -14,6 +14,7 @@
 use super::super::fields::{
     ButtonVariant, FieldStates, ListItemStatus, SettingsPage, advanced_fold_header, card_inset,
     description_info_button, settings_button, settings_icon, settings_list_item, settings_section,
+    tooltip_text,
 };
 use super::super::model::SettingsTabId;
 use super::super::page::{PageBlock, settings_page};
@@ -50,6 +51,7 @@ const ICON_REFRESH: &str = "modals/settings/refresh.svg";
 const ICON_SPARKLES: &str = "modals/settings/sparkles.svg";
 const ICON_DOWNLOAD: &str = "modals/settings/download.svg";
 const ICON_STETHOSCOPE: &str = "modals/settings/microscope.svg";
+const ICON_ARROW_UP_RIGHT: &str = "modals/settings/arrow-up-right.svg";
 const ICON_EXTERNAL: &str = "modals/settings/external-link.svg";
 const ICON_INFO: &str = "modals/settings/info-circle.svg";
 
@@ -414,11 +416,11 @@ pub(super) fn linked_info_row(
         .into_any_element()
 }
 
-/// A service's homepage as a plain link that reads as its address ("instabox.sh") and opens in the
-/// user's browser.
+/// A service's homepage as a plain "Website ↗" link that opens in the user's browser. Its tooltip and
+/// its name for a screen reader say which site.
 ///
-/// CDXC:CloudBoxes 2026-12-25 DECISION:
-/// User: "for each option please make it have link to their homepage (in settings)".
+/// CDXC:CloudBoxes 2026-12-26 DECISION:
+/// User: "for each option please make it have link to their homepage (in settings)". Then, on links that read "instabox.sh" right after "Instabox": "i prefer "website ↗" sort of link for each instaed of mentionnig their name again man".
 pub(super) fn homepage_link(
     p: &SettingsPalette,
     id: &str,
@@ -428,14 +430,18 @@ pub(super) fn homepage_link(
     let address = url
         .trim_start_matches("https://")
         .trim_start_matches("www.");
-    div()
+    h_flex()
         .id(SharedString::from(format!("cloud-boxes-homepage-{id}")))
         .role(gpui::Role::Link)
+        .aria_label(format!("{} {address}", ghostex_i18n::tr("Website")))
+        .items_center()
+        .gap(px(2.0))
         .text_size(px(13.0))
         .text_color(gpui::Hsla::from(p.muted))
-        .underline()
         .cursor_pointer()
-        .child(address)
+        .child(div().underline().child(ghostex_i18n::tr("Website")))
+        .child(settings_icon(ICON_ARROW_UP_RIGHT, 13.0, p.muted))
+        .tooltip(tooltip_text(address))
         .on_click(cx.listener(move |page, _, _, cx| page.open_url(url, cx)))
         .into_any_element()
 }

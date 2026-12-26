@@ -288,8 +288,11 @@ pub(crate) struct SidebarMenuState {
     pub(crate) trigger: Option<String>,
     pub(crate) scale: f32,
     /// Keeps `window`'s tooltips hidden while the menu is up (`Root::suppress_tooltips`). `None`
-    /// only while the pointer is on a row's (i), whose tooltip is the one exception.
+    /// only while the pointer is on a row's (i) or on a row with a hint of its own, the exceptions.
     pub(crate) tooltips: Option<gpui::TooltipSuppression>,
+    /// The row under the pointer whose hint is up or on its way: its panel and place in it
+    /// (menus/row_hint.rs).
+    pub(crate) hinted: Option<(usize, usize)>,
     /// Where the menu may sit, when it opens outside the sidebar (the Beads view's menus, in the
     /// side panel); `None` keeps it inside the sidebar.
     pub(crate) region: Option<Bounds<Pixels>>,

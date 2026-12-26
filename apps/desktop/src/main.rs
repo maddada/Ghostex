@@ -38,6 +38,8 @@ mod linux_hyprland;
 #[cfg(any(target_os = "linux", test))]
 mod linux_updater;
 #[cfg(target_os = "linux")]
+mod linux_x11_round_window;
+#[cfg(target_os = "linux")]
 mod linux_x11_scale;
 mod navigation_history;
 mod notification_feed;

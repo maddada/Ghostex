@@ -232,8 +232,8 @@ struct Row {
     selected: bool,
 }
 
-const APPLE: &str = "titlebar/brand-apple.svg";
-const WINDOWS: &str = "titlebar/brand-windows.svg";
+const APPLE: &str = "titlebar/computers/brand-apple.svg";
+const WINDOWS: &str = "titlebar/computers/brand-windows.svg";
 
 fn session_row(index: usize, row: &Row, ink: &Ink, state: &PreviewState) -> AnyElement {
     let group: SharedString = format!("experience-preview-row-{index}").into();
@@ -825,7 +825,12 @@ fn chat_box(ink: &Ink, state: &PreviewState, short: bool) -> gpui::Div {
                         .gap(z(8.0))
                         .border_b_1()
                         .border_color(hsla(ink.line))
-                        .child(chip("titlebar/brand-apple.svg", "Ghostex", ink.fg, ink))
+                        .child(chip(
+                            "titlebar/computers/brand-apple.svg",
+                            "Ghostex",
+                            ink.fg,
+                            ink,
+                        ))
                         .child(chip("titlebar/users-group.svg", "Workers 4", ink.fg, ink))
                         .child(chip("titlebar/plane.svg", "Autopilot", ink.fg, ink))
                         .child(chip("titlebar/sparkles.svg", "Boost", ink.gold, ink)),
