@@ -1018,6 +1018,8 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("terminalShadersEnabled", J::Bool(false)),
     // Ghostex Flow and its two rail buttons (macOS).
     ("islandsEnabled", J::Bool(false)),
+    // Flow's Back and Forward buttons (pages/flow.rs).
+    (crate::pages::FLOW_BACK_FORWARD, J::Bool(false)),
     ("gxAirEnabled", J::Bool(false)),
     ("gxAirShowBig", J::Str("ghost")),
     ("gxAirOpenPages", J::Str("popup")),

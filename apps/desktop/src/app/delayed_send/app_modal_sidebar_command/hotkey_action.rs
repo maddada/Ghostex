@@ -203,7 +203,7 @@ impl GhostexGpuiApp {
                     {
                         return;
                     }
-                    self.request_navigation_history_navigation(direction, cx);
+                    self.navigate_history(direction, false, cx);
                     return;
                 }
                 if let Some(command) =

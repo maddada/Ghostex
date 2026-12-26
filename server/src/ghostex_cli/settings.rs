@@ -775,7 +775,8 @@ pub fn apply_setting(
     Ok(())
 }
 
-/// Two rows of Settings > Hotkeys > Swipe and scroll never have the same keys, as in Settings.
+/// Two of the swipe and mouse wheel rows (Settings > Hotkeys and Settings > Flow) never have the
+/// same keys, as in Settings.
 fn refuse_taken_swipe_keys(
     entry: &CatalogEntry,
     value: &Value,
