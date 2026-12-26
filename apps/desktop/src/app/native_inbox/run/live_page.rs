@@ -502,7 +502,11 @@ impl InboxPage {
         let live = &mut self.run_view.live;
         let surface = live.surface.clone();
         match command {
-            PageFindCommand::Close => live.find.close_to_page(surface.as_ref(), window, cx),
+            // Back to the run: the page has the keyboard only after a click in it.
+            PageFindCommand::Close => {
+                live.find.close(surface.as_ref(), cx);
+                self.take_keyboard(window, cx);
+            }
             PageFindCommand::Next => {
                 live.find.navigate(true, surface.as_ref(), cx);
             }

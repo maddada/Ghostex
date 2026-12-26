@@ -49,7 +49,8 @@ impl NativeChatView {
                 .aria_label(text(&row["notice"], "title"))
                 .shadow_lg()
                 .occlude()
-                .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .track_focus(&self.catch_up_focus(cx))
+                .on_mouse_down(gpui::MouseButton::Left, cx.listener(Self::catch_up_pressed))
                 .overflow_y_scroll()
                 .children(card);
             return Self::notice_over_app(panel.into_any_element(), close, window, p, cx);
@@ -130,7 +131,8 @@ impl NativeChatView {
             .line_height(px(PROSE_LINE_HEIGHT * s))
             .text_color(p.primary)
             .occlude()
-            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .track_focus(&self.catch_up_focus(cx))
+            .on_mouse_down(gpui::MouseButton::Left, cx.listener(Self::catch_up_pressed))
             .child(header)
             .child(
                 div()

@@ -37,11 +37,13 @@ use serde_json::{Value, json};
 mod answers;
 mod bar;
 mod deck;
+mod keys;
 mod list;
 pub(crate) mod look;
 pub(crate) mod low_room;
 mod solo;
 
+pub(super) use keys::CatchUpKeys;
 pub(super) use look::CatchUpLook;
 use look::{CardDeck, PageCard};
 
@@ -784,7 +786,8 @@ impl NativeChatView {
             .text_size(px(PROSE_SIZE * s))
             .line_height(px(PROSE_LINE_HEIGHT * s))
             .occlude()
-            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .track_focus(&self.catch_up_focus(cx))
+            .on_mouse_down(gpui::MouseButton::Left, cx.listener(Self::catch_up_pressed))
             .child(
                 div()
                     .relative()

@@ -485,34 +485,27 @@ impl NativeChatView {
                 });
             }
         }
-        self.settle_notice_keyboard(window, cx);
     }
 
-    /// A floating card that just opened from its row has the keyboard: a secret request's private
-    /// field, or no field at all, so its number keys and Escape are its own. Closed, the chat box
-    /// has it again, unless another field took it meanwhile.
-    fn settle_notice_keyboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let value = self.inbox_catch_up();
-        let notice = (value["solo"] == true).then(|| text(&value["ask"], "seq"));
-        if notice == self.board.notice_with_keys {
-            return;
-        }
-        let secret = text(&value["ask"]["row"], "requestId");
-        let opened = notice.is_some();
-        self.board.notice_with_keys = notice;
-        let field = (self.secret_request_inputs.fields.get(&secret))
-            .filter(|_| opened)
-            .map(|(field, _)| field.read(cx).focus_handle(cx));
-        if let Some(field) = field {
-            self.secret_request_inputs.composer_chosen = false;
-            self.focus_private_field(field, window, cx);
-        } else if opened {
-            self.surface_focus.clone().focus(window, cx);
-        } else if self.secret_field_focused(window, cx) || self.surface_focus.is_focused(window) {
-            self.surface_focus.clone().focus(window, cx);
-            self.focus_requested = true;
-            cx.notify();
-        }
+    pub(super) fn secret_field_of(&self, id: &str) -> Option<&Entity<InputState>> {
+        (self.secret_request_inputs.fields.get(id)).map(|(field, _)| field)
+    }
+
+    /// Gives the keyboard to the private field of the request `id`, whose card just came up in
+    /// Catch up or on its own (inbox_catch_up/keys.rs). Whether it has one.
+    pub(super) fn focus_secret_card(
+        &mut self,
+        id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(field) = self.secret_field_of(id) else {
+            return false;
+        };
+        let field = field.read(cx).focus_handle(cx);
+        self.secret_request_inputs.composer_chosen = false;
+        self.focus_private_field(field, window, cx);
+        true
     }
 
     /// The cards the Inbox does not draw, oldest first, or `None` when there is none: a private
