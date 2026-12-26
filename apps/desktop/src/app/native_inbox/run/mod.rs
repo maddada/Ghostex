@@ -194,7 +194,7 @@ impl InboxPage {
             (_, None) => "none".to_string(),
         };
         let has_list = self.has_run_list();
-        self.note_catch_up_card(card, shows_page && has_list, cx);
+        self.note_catch_up_card(card, shows_page, has_list, cx);
         let pane = match run.phase {
             InboxRunPhase::Start => self.render_run_start(run, p, cx),
             InboxRunPhase::Item => self.render_run_item(run, p, window, cx),
@@ -438,6 +438,21 @@ impl InboxPage {
 
     fn run_step(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut InboxRun) + 'static) {
         self.with_app(cx, move |app, cx| app.with_inbox_run(change, cx));
+    }
+
+    /// A row of the list, or of a card's own list, was clicked.
+    fn pick_run_step(&mut self, id: InboxStepId, cx: &mut Context<Self>) {
+        let (InboxStepId::One(item) | InboxStepId::Finished(item)) = &id;
+        self.catch_up_picked(item);
+        self.run_step(cx, move |run| run.open(id));
+    }
+
+    /// What a press in the list brought on screen opens as a clicked item does.
+    fn note_picked_step(&mut self, cx: &mut Context<Self>) {
+        let on = self.run(cx).and_then(|run| run.current().cloned());
+        if let Some(InboxStepId::One(item) | InboxStepId::Finished(item)) = on {
+            self.catch_up_picked(&item);
+        }
     }
 
     fn undo_run(&mut self, cx: &mut Context<Self>) {

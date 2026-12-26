@@ -24,6 +24,7 @@ mod review_old;
 mod runner;
 mod store;
 mod suggestion_answers;
+mod suggestions;
 mod thread;
 pub(crate) mod window;
 
