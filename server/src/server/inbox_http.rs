@@ -189,7 +189,7 @@ fn text(params: &Value, name: &str) -> String {
 /// "markPingsRead", projectId}`, `{op: "removeAnswers", items, removed}`, `{op: "answer",
 /// projectId, sessionId, item, offer, command, answerId, waitMs}`, `{op: "undo", answerId}` and
 /// `{op: "restore", projectId, sessionId, item}`, a seen item unread again (the list says
-/// `restores`); each gives the list as it is then.
+/// `restores`), or a snoozed or dismissed one open again (`restoresClosed`); each gives the list as it is then.
 async fn update(
     state: &Arc<AppState>,
     headers: &HeaderMap,

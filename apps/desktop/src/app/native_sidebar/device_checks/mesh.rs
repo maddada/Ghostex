@@ -687,27 +687,22 @@ impl Change {
         Ok((Arc::new(mesh), me))
     }
 
-    /// Whether the user still wants it, or chose anew meanwhile.
-    pub(super) async fn still(&self, wish: &Wanted) -> Result<bool, String> {
-        // A phone's ask counts as long as its card does.
-        if self.card.is_some() {
-            return Ok(true);
-        }
-        let note = self.note(|_| {}).await?;
-        Ok(note.wanted.iter().any(|w| w.same(wish)))
-    }
-
-    /// Whether an earlier click still counts for the mesh as it is now.
+    /// Whether an earlier click still counts for the mesh as it is now: the user chose nothing else
+    /// since, and nobody took that computer out.
     pub(super) async fn is_wanted(&self, wish: &Wanted) -> Result<bool, String> {
         if !wish.is_for(self.shown.mesh.as_ref().map(|mesh| mesh.id())) {
             return Ok(false);
         }
+        let note = self.note(|_| {}).await?;
+        let Some(kept) = note.wanted.iter().find(|w| w.same(wish)) else {
+            return Ok(false);
+        };
         // Removed since: the later click counts.
-        if times_removed(self.shown.mesh.as_deref(), &wish.server) > wish.removed {
+        if times_removed(self.shown.mesh.as_deref(), &wish.server) > kept.removed {
             self.keep(wish, |_| false).await?;
             return Ok(false);
         }
-        self.still(wish).await
+        Ok(true)
     }
 
     /// Forgets `wish`: something else has to be asked first.
@@ -739,15 +734,14 @@ impl Change {
             return self.bring(new, wish).await;
         }
         let _turn = turn.lock().await;
-        if !self.still(wish).await? {
-            return Ok(self.came_meanwhile(new).await);
-        }
         // An approved card counts only for what it showed.
         if self.card.is_some() {
             return self.bring(new, wish).await;
         }
-        let shown = look(&self.executor, self.background).await?;
-        let now = Self::new(shown, &self.executor, self.background).await?;
+        let now = self.look_again().await?;
+        if !now.is_wanted(wish).await? {
+            return Ok(now.came_meanwhile(new).await);
+        }
         now.bring(new, wish).await
     }
 
@@ -841,8 +835,8 @@ impl Change {
             places => places.iter().all(|m| m.access == Access::On) && !off_there,
         };
         let adding = ADDING.lock().await;
-        // Cancelled, or chosen anew, while the other computer was being asked.
-        if !self.still(wish).await? {
+        // Cancelled, chosen anew, or taken out on another computer, while this one was being asked.
+        if self.card.is_none() && !self.look_again().await?.is_wanted(wish).await? {
             return Ok(Came::No);
         }
         // Each place it never took stays in the records, and they have an end.
@@ -917,8 +911,10 @@ impl Change {
             })
             .await?;
         }
-        self.keep(wish, |w| {
-            w.tries += 1;
+        // A new place takes the one from an earlier try out, which is no removal by the user.
+        let removed = times_removed(Some(&after), &new.server);
+        self.keep(wish, move |w| {
+            (w.tries, w.removed) = (w.tries + 1, w.removed.max(removed));
             true
         })
         .await?;
@@ -947,15 +943,24 @@ impl Change {
         Err(comes_back())
     }
 
-    /// The other turn is over and nothing is left to do: whether it brought `new` in.
+    /// The same with the computers as they are now.
+    async fn look_again(&self) -> Result<Self, String> {
+        let shown = look(&self.executor, self.background).await?;
+        Self::new(shown, &self.executor, self.background).await
+    }
+
+    /// The other turn is over and nothing is left to do: whether `new` is in.
     async fn came_meanwhile(&self, new: &Candidate) -> Came {
-        let ours = look(&self.executor, self.background).await;
-        let ours = ours.ok().and_then(|shown| shown.mesh);
+        let ours = self.shown.mesh.as_ref();
+        let is_in = |mesh: &&Arc<Mesh>| {
+            let mut members = mesh.members().iter();
+            members.any(|m| m.member.end.server_id == new.server)
+        };
         let mut params = json!({"action":"status","expected":new.server});
         params["background"] = json!(self.background);
         let there = call(new.target.clone(), &new.name, params).await;
         let theirs = there.ok().and_then(|status| group_of(&status));
-        match (ours, theirs) {
+        match (ours.filter(is_in), theirs) {
             (Some(ours), Some(theirs)) if ours.id() == theirs.id() => Came::In(vec![]),
             _ => Came::No,
         }
