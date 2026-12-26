@@ -425,18 +425,20 @@ impl IslandsStage {
         }
     }
 
-    /// A key came while fingers have the strip (`key_goes_where_a_swipe_stops`).
+    /// A key came while fingers have the strip or it coasts: what it stops at gets the focus. `None`
+    /// when no swipe is at work (`key_goes_where_a_swipe_stops`).
     pub(super) fn focus_where_it_stops(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> bool {
-        let moved = self.scene.focus_where_it_stops();
-        if moved {
+    ) -> Option<ContentId> {
+        if self.scene.focus_where_it_stops() {
             self.wake(window, cx);
-            self.announce(cx);
+        } else if !self.scene.coasting() {
+            return None;
         }
-        moved
+        self.announce(cx);
+        self.scene.focused().map(|tile| tile.content().id)
     }
 
     /// The keyboard goes back to the last island of the lane when nothing had it. Returns whether

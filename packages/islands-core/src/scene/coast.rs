@@ -88,9 +88,12 @@ impl Scene {
         self.swipe.on_strip() && self.swipe.speed(self.now).abs() > feel::TOO_FAST
     }
 
-    /// Something else moves the lanes from here on.
+    /// Something else moves the lanes from here on, and fingers that rest on a strip they caught take
+    /// nothing of it back when they lift.
     pub(crate) fn end_coast(&mut self) {
         self.coast = None;
+        self.swipe.caught = None;
+        self.swipe.base = None;
     }
 
     /// Once per frame.
