@@ -1710,14 +1710,13 @@ impl NativeChatView {
         // What was typed while it waited stays, behind the message that comes back.
         self.held_send = None;
         if !original_draft.is_empty() && self.draft != original_draft {
-            self.draft = if self.draft.trim().is_empty() {
+            let draft = if self.draft.trim().is_empty() {
                 original_draft.to_string()
             } else {
                 format!("{original_draft}\n\n{}", self.draft)
             };
-            self.draft_revision += 1;
-            self.input_needs_sync = true;
-            self.focus_requested = true;
+            // Saved too: the kept draft is what was typed last.
+            self.replace_draft(&draft, false, false, cx);
             cx.emit(NativeChatEvent::DraftState(false));
         }
         cx.notify();
