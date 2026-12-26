@@ -1084,7 +1084,10 @@ impl NativeChatView {
         super::paste_watch::watch();
         #[cfg(ghostex_web)]
         crate::app::web_host::browser_files::note_chat(cx.weak_entity(), window, cx);
-        if self.held_send.is_none() || !self.composer_ready {
+        if self.held_send.is_none()
+            || !self.composer_ready
+            || self.pending_target_move_in_flight
+        {
             return;
         }
         // A reference's file still being copied to the session's computer

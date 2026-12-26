@@ -42,15 +42,23 @@ pub(super) enum DraftSendMove {
     NotMoved(String),
 }
 
-/// Whether the target project's session list has the chat, or `None` while nobody has said.
-fn chat_is_there(answer: &Result<Value, GxRpcError>, session_id: &str) -> Option<bool> {
+/// Whether a project's session list has the chat, or `None` while nobody has said.
+fn lists_chat(answer: &Result<Value, GxRpcError>, session_id: &str) -> Option<bool> {
     match answer {
         Ok(listed) => listed["sessions"]
             .as_array()
             .map(|sessions| sessions.iter().any(|row| row["sessionId"] == session_id)),
-        // gxserver's own refusal (the project is gone there) is an answer; a dead line is not.
-        Err(error) => error.code.is_some().then_some(false),
+        // The project is gone there. Any other failure says nothing about the chat.
+        Err(error) => (error.code.as_deref() == Some("notFound")).then_some(false),
     }
+}
+
+/// Whether gxserver refused a call for good, rather than being away, starting or in trouble.
+fn refused(error: &GxRpcError) -> bool {
+    !matches!(
+        error.code.as_deref(),
+        None | Some("requestTimeout" | "internalError" | "serverStarting" | "unauthorized")
+    )
 }
 
 impl GhostexGpuiApp {
@@ -100,21 +108,20 @@ impl GhostexGpuiApp {
                 };
                 // Nobody there: nothing was asked to move.
                 if let Err(error) = saved.await
-                    && error.code.is_none()
+                    && !refused(&error)
                 {
                     return DraftSendMove::NotMoved(error.message);
                 }
             }
 
-            let target = if machine_id == LOCAL_MACHINE_ID {
-                SessionKey::local(target_project_id.as_str(), session_id.as_str())
-            } else {
-                SessionKey::remote(
-                    machine_id.as_str(),
-                    target_project_id.as_str(),
-                    session_id.as_str(),
-                )
+            let key = |project_id: &str| {
+                if machine_id == LOCAL_MACHINE_ID {
+                    SessionKey::local(project_id, session_id.as_str())
+                } else {
+                    SessionKey::remote(machine_id.as_str(), project_id, session_id.as_str())
+                }
             };
+            let (source, target) = (key(&send.from_project_id), key(&target_project_id));
             let moved = || DraftSendMove::Moved {
                 project_id: target_project_id.clone(),
                 session_id: session_id.clone(),
@@ -133,7 +140,11 @@ impl GhostexGpuiApp {
                 }
                 let seen = this.update(cx, |this, _| {
                     let store = this.gx_store.core.presentation();
-                    store.loaded_live(&target.machine).is_some() && store.session(&target).is_some()
+                    // Ids are unique in a project only: another chat there can have this one's, so
+                    // the chat has moved once its old project no longer has it.
+                    store.loaded_live(&target.machine).is_some()
+                        && store.session(&target).is_some()
+                        && store.session(&source).is_none()
                 });
                 match seen {
                     Ok(true) => return moved(),
@@ -159,32 +170,45 @@ impl GhostexGpuiApp {
                 Err(error) => error,
             };
 
-            let list = json!({
-                "projectId": target_project_id,
-                "includeStopped": false,
-                "slim": true,
-            });
-            let mut told = false;
+            let list = |project_id: &str| {
+                json!({ "projectId": project_id, "includeStopped": false, "slim": true })
+            };
+            let (mut told, mut not_there) = (false, false);
             loop {
-                let Ok(listed) = this.update(cx, |this, cx| {
-                    this.gx_store_ask_machine(&machine_id, "/api/listSessions", list.clone(), cx)
-                }) else {
-                    return gone();
-                };
-                match chat_is_there(&listed.await, &session_id) {
-                    Some(true) => return moved(),
-                    Some(false) => return DraftSendMove::NotMoved(error.message),
-                    None => {}
+                let mut there = None;
+                for (project_id, is_target) in
+                    [(&send.from_project_id, false), (&target_project_id, true)]
+                {
+                    let Ok(listed) = this.update(cx, |this, cx| {
+                        let params = list(project_id);
+                        this.gx_store_ask_machine(&machine_id, "/api/listSessions", params, cx)
+                    }) else {
+                        return gone();
+                    };
+                    there = lists_chat(&listed.await, &session_id).map(|has| has == is_target);
+                    // Still in its old project, or nobody said.
+                    if there != Some(true) {
+                        break;
+                    }
                 }
-                if !std::mem::replace(&mut told, true) {
-                    let _ = this.update(cx, |this, cx| {
-                        this.gx_store_create_toast(
-                            "warning",
-                            "Message is waiting",
-                            Some("The connection was lost. Your message stays in the chat until the connection is back."),
-                            cx,
-                        );
-                    });
+                match there {
+                    Some(true) => return moved(),
+                    // Twice, 2 seconds apart: a slow move runs on after its line was cut.
+                    Some(false) if not_there => return DraftSendMove::NotMoved(error.message),
+                    Some(false) => not_there = true,
+                    None => {
+                        not_there = false;
+                        if !std::mem::replace(&mut told, true) {
+                            let _ = this.update(cx, |this, cx| {
+                                this.gx_store_create_toast(
+                                    "warning",
+                                    "Message is waiting",
+                                    Some("The connection was lost. Your message stays in the chat until the connection is back."),
+                                    cx,
+                                );
+                            });
+                        }
+                    }
                 }
                 cx.background_executor().timer(ASK_AGAIN_AFTER).await;
             }
@@ -254,16 +278,28 @@ mod tests {
     #[test]
     fn only_an_answer_says_where_the_chat_is() {
         let listed = |id: &str| Ok(json!({ "sessions": [{ "sessionId": id }] }));
-        assert_eq!(chat_is_there(&listed("G1"), "G1"), Some(true));
-        assert_eq!(chat_is_there(&listed("G2"), "G1"), Some(false));
-        let path = "/api/listSessions";
-        let lost = Err(GxRpcError::unanswered(path, "no reply"));
-        assert_eq!(chat_is_there(&lost, "G1"), None);
-        let cut_off = Err(GxRpcError::transport(path, "unreadable"));
-        assert_eq!(chat_is_there(&cut_off, "G1"), None);
-        assert_eq!(chat_is_there(&Ok(json!({})), "G1"), None);
-        let mut refused = GxRpcError::transport(path, "no such project");
-        refused.code = Some("notFound".to_string());
-        assert_eq!(chat_is_there(&Err(refused), "G1"), Some(false));
+        assert_eq!(lists_chat(&listed("G1"), "G1"), Some(true));
+        assert_eq!(lists_chat(&listed("G2"), "G1"), Some(false));
+        assert_eq!(lists_chat(&Ok(json!({})), "G1"), None);
+        let failed = |code: Option<&str>| {
+            let mut error = GxRpcError::transport("/api/listSessions", "failed");
+            error.code = code.map(str::to_string);
+            error
+        };
+        for code in [
+            None,
+            Some("requestTimeout"),
+            Some("internalError"),
+            Some("serverStarting"),
+            Some("unauthorized"),
+        ] {
+            assert_eq!(lists_chat(&Err(failed(code)), "G1"), None, "{code:?}");
+            assert!(!refused(&failed(code)), "{code:?}");
+        }
+        assert_eq!(
+            lists_chat(&Err(failed(Some("notFound"))), "G1"),
+            Some(false)
+        );
+        assert!(refused(&failed(Some("notFound"))));
     }
 }
