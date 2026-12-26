@@ -124,7 +124,7 @@ impl GhostexGpuiApp {
         };
         let id = card_id(machine_id.as_deref(), &request.id);
         if change != "requested" {
-            phone_check::end(&request.id);
+            self.owner_security_end_phone_ask(&request.id, cx);
             held_for_phone().remove(&id);
         } else if let Some(wait) = phone_answers_for(&request, now_ms()) {
             self.owner_security_hold_for_phone(machine_id, request, wait, cx);
@@ -435,7 +435,8 @@ impl GhostexGpuiApp {
                     })
                     .collect();
                 for id in stale {
-                    phone_check::end(id.strip_prefix(&prefix).unwrap_or_default());
+                    let ended = id.strip_prefix(&prefix).unwrap_or_default();
+                    this.owner_security_end_phone_ask(ended, cx);
                     this.remove_gpui_app_toast(&id, cx);
                 }
                 for request in requests {
@@ -757,7 +758,6 @@ impl GhostexGpuiApp {
             let machine = machine_id.as_deref();
             let shows = phone_check::with_pin(&executor, target, machine, in_front, &request).await;
             let shown = matches!(shows, phone_check::Shows::Card(_));
-            let card = card_id(machine, &request.id);
             let _ = this.update(cx, |this, cx| match shows {
                 phone_check::Shows::Card(request) => {
                     this.owner_security_show_approvable_card(machine_id, request, cx);
@@ -770,11 +770,31 @@ impl GhostexGpuiApp {
             if shown {
                 // It goes in time even if that computer never says that the ask ran out.
                 executor.timer(phone_check::left(&request.id)).await;
-                phone_check::end(&request.id);
-                let _ = this.update(cx, |this, cx| this.remove_gpui_app_toast(&card, cx));
+                let _ = this.update(cx, |this, cx| {
+                    this.owner_security_end_phone_ask(&request.id, cx);
+                });
             }
         })
         .detach();
+    }
+
+    /// The phone's ask `request_id` ended: its card goes at once, whichever entry of that computer
+    /// it came through, so the next one never moves up into its place.
+    fn owner_security_end_phone_ask(&mut self, request_id: &str, cx: &mut gpui::Context<Self>) {
+        if !phone_check::end(request_id) {
+            return;
+        }
+        let cards: Vec<String> = self
+            .app_notices
+            .queue
+            .iter()
+            .chain(self.app_toasts.iter())
+            .map(|toast| toast.id.clone())
+            .filter(|id| id.starts_with("security-approval-") && id.ends_with(request_id))
+            .collect();
+        for card in cards {
+            self.remove_gpui_app_toast(&card, cx);
+        }
     }
 
     /// Why a phone's ask has no card in this app. It goes when the ask ends.
@@ -915,7 +935,7 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) -> gpui::Task<bool> {
         if deny {
-            phone_check::end(&request.id);
+            self.owner_security_end_phone_ask(&request.id, cx);
         }
         let transport = match machine_id {
             None => Transport::Local,
@@ -1022,6 +1042,10 @@ impl GhostexGpuiApp {
             let outcome = decided.await;
             let taken = outcome.is_ok();
             let _ = this.update(cx, |this, cx| {
+                // Its event may never come, and an open ask holds back the next one.
+                if !matches!(outcome, Err(Decided::Failed(_))) {
+                    this.owner_security_end_phone_ask(&request_id, cx);
+                }
                 // The unlock card's request may have been asked again: this card goes now.
                 if matches!(outcome, Ok(UNLOCKED)) {
                     this.remove_gpui_app_toast(&card, cx);
@@ -1043,7 +1067,6 @@ impl GhostexGpuiApp {
                         cx,
                     );
                 } else if let Err(Decided::Gone(why)) = outcome {
-                    phone_check::end(&request_id);
                     this.remove_gpui_app_toast(&card, cx);
                     this.dispatch_gpui_workspace_action_toast("info", "No longer waiting", &why, cx);
                 } else if matches!(&outcome, Err(Decided::Failed(error)) if error == ON_THE_CARD) {

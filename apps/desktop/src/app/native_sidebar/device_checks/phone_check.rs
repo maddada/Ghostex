@@ -113,16 +113,18 @@ pub(super) fn checked(request: &ApprovalRequest) -> Option<Signed> {
     (shown == request && is_from(card, phone_ask(shown)?, shown)).then(|| card.clone())
 }
 
-/// The ask `request` ended. It never gets a card again, whatever that computer says.
-pub(crate) fn end(id: &str) {
+/// The ask `id` ended. It never gets a card again, whatever that computer says. False when it is no
+/// phone's ask that this app knows.
+pub(crate) fn end(id: &str) -> bool {
     let mut checks = checks();
     let Some(ask) = checks.asks.get_mut(id) else {
-        return;
+        return false;
     };
     let was = std::mem::replace(&mut ask.stage, Stage::Ended);
     if matches!(was, Stage::Checked(_)) {
         checks.card_ended = Some(Instant::now());
     }
+    true
 }
 
 /// How long the card of the ask `id` may stay.
