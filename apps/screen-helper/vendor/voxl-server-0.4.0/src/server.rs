@@ -1249,6 +1249,17 @@ fn handle_text(s: &AppState, c: &Arc<Client>, t: &str, rtts: &mut std::collectio
         "c" => input(InputEvent::Clipboard(crate::desktop::ClipContent::Text(
             rest.to_string(),
         ))),
+        // Ghostex: formatted text.
+        "cf" => {
+            if let Ok(copy) = serde_json::from_str::<serde_json::Value>(rest) {
+                if let (Some(text), Some(html)) = (copy["text"].as_str(), copy["html"].as_str()) {
+                    input(InputEvent::Clipboard(crate::desktop::ClipContent::Rich {
+                        text: text.to_string(),
+                        html: html.to_string(),
+                    }));
+                }
+            }
+        }
         "v" => {
             let on = rest == "1";
             c.video.store(on, Ordering::Relaxed);

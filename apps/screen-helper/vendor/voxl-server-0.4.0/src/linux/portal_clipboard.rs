@@ -1,7 +1,7 @@
 //! Ghostex: the clipboard of a GNOME desktop, through `org.freedesktop.portal.Clipboard` on the
 //! same session as the screen, so the person allows both at once.
 
-use super::clipboard::{formats, publish, wanted, write_copy};
+use super::clipboard::{formats, publish, wanted, write_copy, HTML};
 use crate::hub::Hub;
 use crate::linux::desktop::{ClipContent, ClipboardHandle, ClipboardMode};
 use parking_lot::Mutex;
@@ -56,14 +56,14 @@ impl PortalClipboard {
     }
 
     /// A program pastes what a viewer copied.
-    fn hand_over(&self, serial: u32) {
+    fn hand_over(&self, format: &str, serial: u32) {
         let Some(copy) = self.own.lock().clone() else {
             return;
         };
         let written = self
             .portal
             .call::<_, _, ZOwnedFd>("SelectionWrite", &(&self.session, serial))
-            .is_ok_and(|fd| write_copy(&OwnedFd::from(fd), &copy));
+            .is_ok_and(|fd| write_copy(&OwnedFd::from(fd), &copy, format));
         let _ = self
             .portal
             .call::<_, _, ()>("SelectionWriteDone", &(&self.session, serial, written));
@@ -75,14 +75,23 @@ impl PortalClipboard {
             .get("session_is_owner")
             .and_then(|v| bool::try_from(v.clone()).ok())
             == Some(true);
-        let Some((mime, is_png)) = wanted(&mime_types(details)).filter(|_| !own) else {
+        let mimes = mime_types(details);
+        let Some((mime, is_png)) = wanted(&mimes).filter(|_| !own) else {
             return;
         };
-        if let Ok(fd) = self
-            .portal
-            .call::<_, _, ZOwnedFd>("SelectionRead", &(&self.session, mime))
-        {
-            publish(hub, OwnedFd::from(fd), is_png);
+        let ask = |mime: &str| {
+            self.portal
+                .call::<_, _, ZOwnedFd>("SelectionRead", &(&self.session, mime))
+                .ok()
+                .map(OwnedFd::from)
+        };
+        if let Some(from) = ask(mime) {
+            let html = if !is_png && mimes.iter().any(|m| m == HTML) {
+                ask(HTML)
+            } else {
+                None
+            };
+            publish(hub, from, html, is_png);
         }
     }
 }
@@ -123,12 +132,12 @@ pub(super) fn spawn(
         .name("portal-clip-out".into())
         .spawn(move || {
             for signal in asked {
-                if let Ok((session, _, serial)) = signal
+                if let Ok((session, format, serial)) = signal
                     .body()
                     .deserialize::<(OwnedObjectPath, String, u32)>()
                 {
                     if session == giving.session {
-                        giving.hand_over(serial);
+                        giving.hand_over(&format, serial);
                     }
                 }
             }

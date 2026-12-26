@@ -55,8 +55,15 @@ impl RemoteScreenWebView {
         self.backend.take_picture(Box::new(done));
     }
 
-    /// Hides the page while the window draws over it (a menu, over its picture), or shows it again.
+    /// The left Option key is a modifier on the viewed computer: keys pressed with it go to the
+    /// page as the plain ones, not as the character Option makes of them (macOS).
     #[cfg(target_os = "macos")]
+    pub(crate) fn set_plain_left_option(&self, plain: bool) {
+        self.backend.set_plain_left_option(plain);
+    }
+
+    /// Hides the page while the window draws over it (a menu or a pop-up), or shows it again.
+    #[cfg(not(target_os = "linux"))]
     pub(crate) fn set_covered(&self, covered: bool) {
         self.backend.set_covered(covered);
     }
@@ -106,6 +113,7 @@ mod backend {
             context: *mut c_void,
         );
         fn GhostexGpuiRemoteScreenWebViewSetCovered(handle: *mut c_void, covered: bool);
+        fn GhostexGpuiRemoteScreenWebViewSetPlainLeftOption(handle: *mut c_void, plain: bool);
     }
 
     type Heard = Box<dyn Fn(String)>;
@@ -214,6 +222,10 @@ mod backend {
         pub(super) fn set_covered(&self, covered: bool) {
             unsafe { GhostexGpuiRemoteScreenWebViewSetCovered(self.handle, covered) };
         }
+
+        pub(super) fn set_plain_left_option(&self, plain: bool) {
+            unsafe { GhostexGpuiRemoteScreenWebViewSetPlainLeftOption(self.handle, plain) };
+        }
     }
 
     impl Drop for Backend {
@@ -242,6 +254,7 @@ mod backend {
 
     pub(super) struct Backend {
         web_view: wry::WebView,
+        covered: std::cell::Cell<bool>,
         /// Kept for the web view's lifetime; WebView2 reads it while it creates its environment.
         _web_context: wry::WebContext,
     }
@@ -268,6 +281,7 @@ mod backend {
                 .map_err(|error| error.to_string())?;
             Ok(Self {
                 web_view,
+                covered: std::cell::Cell::new(false),
                 _web_context: web_context,
             })
         }
@@ -280,11 +294,19 @@ mod backend {
             let _ = self.web_view.focus();
         }
 
+        pub(super) fn set_covered(&self, covered: bool) {
+            self.covered.set(covered);
+            let _ = self.web_view.set_visible(!covered);
+        }
+
         pub(super) fn set_frame(&self, x: f64, y: f64, width: f64, height: f64) {
             let _ = self.web_view.set_bounds(wry::Rect {
                 position: LogicalPosition::new(x, y).into(),
                 size: LogicalSize::new(width.max(0.0), height.max(0.0)).into(),
             });
+            if self.covered.get() {
+                return;
+            }
             let _ = self.web_view.set_visible(true);
             let _ = self.web_view.focus();
         }

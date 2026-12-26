@@ -83,6 +83,19 @@ fn hidden(open: &Open) -> bool {
             .is_ok_and(|allowed| allowed.len() >= 4 && allowed[..4] == [0; 4])
 }
 
+/// The HTML in a Windows copy, which follows a header that says at which bytes the document and the
+/// copied part of it are. A program that gives no document says -1.
+fn document(copy: &[u8]) -> Option<String> {
+    let header = String::from_utf8_lossy(&copy[..copy.len().min(1024)]).into_owned();
+    let number = |name: &str| -> Option<usize> {
+        let rest = &header[header.find(name)? + name.len()..];
+        rest.lines().next()?.trim().parse().ok()
+    };
+    let part = |from: &str, to: &str| copy.get(number(from)?..number(to)?);
+    let html = part("StartHTML:", "EndHTML:").or_else(|| part("StartFragment:", "EndFragment:"))?;
+    Some(String::from_utf8_lossy(html).into_owned())
+}
+
 pub(super) fn read() -> Found {
     let Some(open) = Open::new() else {
         return Found::Nothing;
@@ -102,7 +115,13 @@ pub(super) fn read() -> Found {
                     .map(|unit| u16::from_le_bytes([unit[0], unit[1]]))
                     .take_while(|unit| *unit != 0)
                     .collect();
-                text_found(String::from_utf16_lossy(&units).replace("\r\n", "\n"))
+                let html = unsafe { RegisterClipboardFormatW(w!("HTML Format")) };
+                let html = open
+                    .has(html)
+                    .then(|| open.bytes(html, MAX_TEXT).ok())
+                    .flatten()
+                    .and_then(|copy| document(&copy));
+                text_found(String::from_utf16_lossy(&units).replace("\r\n", "\n"), html)
             }
             Err(TooLarge) => Found::TooLarge,
         };

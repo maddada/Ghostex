@@ -60,6 +60,8 @@ pub(super) struct ScreenInfo {
     pub(super) read_only: bool,
     /// The clipboard may be shared with it.
     pub(super) clipboard: bool,
+    /// It takes formatted text (the Linux viewer; elsewhere the page says so).
+    pub(super) formatted_clipboard: bool,
     pub(super) displays: Vec<(u64, String)>,
     pub(super) display: u64,
     pub(super) download: bool,
@@ -77,6 +79,7 @@ impl ScreenInfo {
         self.os = hello["os"].as_str().unwrap_or_default().to_string();
         self.read_only = hello["readOnly"].as_bool() == Some(true);
         self.clipboard = hello["clipboard"].as_bool() != Some(false);
+        self.formatted_clipboard = hello["clipHtml"].as_bool() == Some(true);
         self.display = hello["displays"]["selected"].as_u64().unwrap_or(0);
         self.displays = hello["displays"]["available"]
             .as_array()
@@ -155,6 +158,8 @@ pub(super) enum BarEvent {
     /// A menu opened (the screen steps aside behind its picture) or closed.
     #[cfg(target_os = "macos")]
     MenuShown(bool),
+    /// Change keys… was chosen: the pop-up opens over the screen (keys_dialog.rs).
+    ChangeKeys,
     /// A control was used: the keyboard belongs to the viewed computer again.
     Refocus,
 }
@@ -171,6 +176,7 @@ enum MenuKind {
 enum MenuPick {
     Command(ScreenCommand),
     Quality(&'static str),
+    ChangeKeys,
 }
 
 struct MenuRow {
@@ -386,6 +392,11 @@ impl ScreenBar {
                 self.quality = Some(quality.to_string());
                 cx.emit(BarEvent::Quality(quality));
             }
+            Some(MenuPick::ChangeKeys) => {
+                cx.emit(BarEvent::ChangeKeys);
+                cx.notify();
+                return;
+            }
             None => {}
         }
         cx.emit(BarEvent::Refocus);
@@ -421,6 +432,12 @@ impl ScreenBar {
                     checked: false,
                     pick: MenuPick::Command(ScreenCommand::Keys(keys)),
                 })
+                .chain([MenuRow {
+                    label: ghostex_i18n::tr("Change keys\u{2026}").into(),
+                    detail: SharedString::default(),
+                    checked: false,
+                    pick: MenuPick::ChangeKeys,
+                }])
                 .collect(),
             MenuKind::Quality => QUALITIES
                 .iter()

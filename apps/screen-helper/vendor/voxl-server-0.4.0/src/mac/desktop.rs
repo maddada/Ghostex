@@ -5,12 +5,18 @@ use super::ffi::*;
 use crate::hub::{Hub, Out};
 use bytes::Bytes;
 use objc2::rc::Retained;
+use objc2::runtime::AnyObject;
+use objc2::AnyThread;
 #[allow(deprecated)]
 use objc2_app_kit::{
-    NSBitmapImageFileType, NSBitmapImageRep, NSCursor, NSPasteboard, NSPasteboardTypePNG,
-    NSPasteboardTypeString, NSPasteboardTypeTIFF,
+    NSAttributedStringAppKitDocumentFormats, NSAttributedStringDocumentFormats,
+    NSBitmapImageFileType, NSBitmapImageRep, NSCursor, NSDocumentTypeDocumentAttribute,
+    NSHTMLTextDocumentType, NSPasteboard, NSPasteboardTypeHTML, NSPasteboardTypePNG,
+    NSPasteboardTypeRTF, NSPasteboardTypeString, NSPasteboardTypeTIFF,
 };
-use objc2_foundation::{NSData, NSDictionary, NSRect, NSSize, NSString};
+use objc2_foundation::{
+    NSAttributedString, NSData, NSDictionary, NSRange, NSRect, NSSize, NSString,
+};
 use parking_lot::Mutex;
 use std::sync::Arc;
 use std::time::Duration;
@@ -18,6 +24,11 @@ use std::time::Duration;
 /// Clipboard contents exchanged with clients.
 pub enum ClipContent {
     Text(String),
+    /// Ghostex: text with its formatting, as HTML.
+    Rich {
+        text: String,
+        html: String,
+    },
     /// PNG bytes.
     Image(Vec<u8>),
 }
@@ -58,6 +69,15 @@ impl ClipboardHandle {
             ClipContent::Text(t) => {
                 unsafe { pb.setString_forType(&NSString::from_str(&t), NSPasteboardTypeString) };
                 *self.hub.last_clipboard.lock() = Some(t);
+            }
+            ClipContent::Rich { text, html } => {
+                unsafe {
+                    pb.setString_forType(&NSString::from_str(&text), NSPasteboardTypeString);
+                    // Without this a Mac app takes the bytes for Latin-1.
+                    let html = format!("<meta charset=\"utf-8\">{html}");
+                    pb.setString_forType(&NSString::from_str(&html), NSPasteboardTypeHTML);
+                }
+                *self.hub.last_clipboard.lock() = Some(text);
             }
             ClipContent::Image(png) => {
                 st.last_image = Some(hash(&png));
@@ -129,6 +149,28 @@ fn hidden(pb: &NSPasteboard) -> bool {
     })
 }
 
+/// Ghostex: the copied text's formatting as HTML. TextEdit, Pages and other Mac apps offer only
+/// RTF, which no other system's apps take.
+fn formatted(pb: &NSPasteboard) -> Option<String> {
+    if let Some(html) = pb.stringForType(unsafe { NSPasteboardTypeHTML }) {
+        return Some(html.to_string());
+    }
+    let rtf = pb.dataForType(unsafe { NSPasteboardTypeRTF })?;
+    unsafe {
+        let text = NSAttributedString::initWithRTF_documentAttributes(
+            NSAttributedString::alloc(),
+            &rtf,
+            None,
+        )?;
+        let kind: &AnyObject = NSHTMLTextDocumentType.as_ref();
+        let wanted = NSDictionary::from_slices(&[NSDocumentTypeDocumentAttribute], &[kind]);
+        let html = text
+            .dataFromRange_documentAttributes_error(NSRange::new(0, text.length()), &wanted)
+            .ok()?;
+        String::from_utf8(html.to_vec()).ok()
+    }
+}
+
 fn clipboard_loop(hub: Arc<Hub>, state: Arc<Mutex<ClipState>>) {
     let pb = NSPasteboard::generalPasteboard();
     let mut seen = pb.changeCount();
@@ -158,8 +200,7 @@ fn clipboard_loop(hub: Arc<Hub>, state: Arc<Mutex<ClipState>>) {
                     }
                     *last = Some(text.clone());
                 }
-                let msg = serde_json::json!({"t": "clip", "d": text}).to_string();
-                hub.broadcast(|| Out::Text(msg.clone()));
+                hub.send_copied_text(&text, formatted(&pb).as_deref());
                 return;
             }
             let png = pb.dataForType(NSPasteboardTypePNG).or_else(|| {

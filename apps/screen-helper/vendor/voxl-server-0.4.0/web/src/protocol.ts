@@ -139,7 +139,7 @@ export type ServerMessage =
 	| InputRefusedMessage
 	| InputReadyMessage
 	| { t: 'ping'; s: number }
-	| { t: 'clip'; d: string }
+	| { t: 'clip'; d: string; html?: string }
 	| { t: 'mic'; on: boolean; mode?: MicMode }
 	/** The host turned its microphone gate on or off (the hello's `mic`, later). */
 	| { t: 'micOffer'; on: boolean }
@@ -175,6 +175,9 @@ export const cmd = {
 	key: (keysym: number, down: boolean) => `k,${keysym},${down ? 1 : 0}`,
 	releaseAll: 'r',
 	clipboard: (text: string) => `c,${text}`,
+	/** Ghostex: text with its formatting. */
+	formattedClipboard: (text: string, html: string) =>
+		`cf,${JSON.stringify({ text, html })}`,
 	video: (on: boolean) => `v,${on ? 1 : 0}`,
 	audio: (mode: AudioMode) => `au,${mode}`,
 	mic: (on: boolean, mode?: MicMode, prerollMs?: number) =>

@@ -451,13 +451,18 @@ fn allow_client_text(text: &str, signal: LeaseSignal) -> bool {
     if signal.window_scope_locked && cmd == "ds" {
         return false;
     }
-    if cmd == "c" && !signal.clipboard_enabled {
+    if is_clipboard_text(cmd) && !signal.clipboard_enabled {
         return false;
     }
     if (cmd == "mi" || cmd == "ma") && !signal.mic_enabled {
         return false;
     }
     true
+}
+
+/// Plain and formatted text for the clipboard.
+fn is_clipboard_text(cmd: &str) -> bool {
+    matches!(cmd, "c" | "cf")
 }
 
 /// Evaluates whether a client -> helper WebSocket binary payload is allowed under `signal`.
@@ -847,7 +852,7 @@ async fn proxy_ws_releasing_after<C, H>(
                         Message::Text(text) => {
                             if !allow_client_text(text.as_str(), signal) {
                                 let cmd = text.as_str().split_once(',').map_or(text.as_str(), |(c, _)| c);
-                                if cmd == "c" && !signal.clipboard_enabled {
+                                if is_clipboard_text(cmd) && !signal.clipboard_enabled {
                                     let refused = Message::Text(CLIP_REFUSED.into());
                                     let _ = notes.try_send(refused);
                                 }

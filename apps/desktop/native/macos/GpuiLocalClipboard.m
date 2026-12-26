@@ -60,3 +60,26 @@ int GhostexGpuiLocalClipboardRead(size_t maxText, size_t maxPicture,
     return GhostexTake(png, maxPicture, GhostexCopyPicture, take, context);
   }
 }
+
+/* The copied text's formatting as HTML. TextEdit, Pages and other Mac apps offer only RTF, which no other system's apps take. */
+void GhostexGpuiLocalClipboardReadFormatting(size_t maxText, GhostexLocalClipboardTake take, void *context) {
+  @autoreleasepool {
+    NSPasteboard *pasteboard = NSPasteboard.generalPasteboard;
+    NSArray<NSPasteboardType> *types = pasteboard.types;
+    NSData *html = nil;
+    if ([types containsObject:NSPasteboardTypeHTML]) {
+      html = [[pasteboard stringForType:NSPasteboardTypeHTML] dataUsingEncoding:NSUTF8StringEncoding];
+    } else if ([types containsObject:NSPasteboardTypeRTF]) {
+      NSData *rtf = [pasteboard dataForType:NSPasteboardTypeRTF];
+      NSAttributedString *text =
+          rtf == nil ? nil : [[NSAttributedString alloc] initWithRTF:rtf documentAttributes:nil];
+      html = [text dataFromRange:NSMakeRange(0, text.length)
+              documentAttributes:@{
+                NSDocumentTypeDocumentAttribute : NSHTMLTextDocumentType,
+                NSCharacterEncodingDocumentAttribute : @(NSUTF8StringEncoding)
+              }
+                           error:nil];
+    }
+    GhostexTake(html, maxText, GhostexCopyText, take, context);
+  }
+}

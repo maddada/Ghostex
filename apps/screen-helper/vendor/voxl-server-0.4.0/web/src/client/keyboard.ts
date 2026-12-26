@@ -51,6 +51,11 @@ export interface SoftKeyEvent {
 	text?: string;
 }
 
+/** Ghostex: what a modifier key of the viewer's keyboard is on the desktop. */
+export type SentModifier = 'control' | 'super' | 'alt';
+/** Ghostex: the viewer's own keys (`meta` is Command, Super or the Windows key). */
+export type KeyMap = Record<'meta' | 'control' | 'alt', SentModifier>;
+
 export interface KeyboardHostHooks {
 	onSoftKey?: (ev: SoftKeyEvent) => void;
 	onSoftText?: (text: string) => void;
@@ -79,20 +84,30 @@ export function setupKeyboard(
 		XK_CONTROL_R = 0xffe4,
 		XK_SUPER_L = 0xffeb,
 		XK_SUPER_R = 0xffec;
+	const SENT: Record<SentModifier, [left: number, right: number]> = {
+		control: [XK_CONTROL_L, XK_CONTROL_R],
+		super: [XK_SUPER_L, XK_SUPER_R],
+		alt: [0xffe9, 0xffea],
+	};
 	const BY_CODE: Record<string, number> = {
 		ShiftLeft: 0xffe1,
 		ShiftRight: 0xffe2,
-		AltLeft: 0xffe9,
-		AltRight: 0xffea,
 		NumpadEnter: 0xff0d,
 	};
-	// The shortcut key is Command on a Mac and Control elsewhere. Linux desktops get
+	/** Ghostex: the person's choices, from the app around the page (`keyMap` in host.ts). */
+	let keyMap: KeyMap | null = null;
+	// Without them the shortcut key is Command on a Mac and Control elsewhere. Linux desktops get
 	// Control for a Mac viewer's Command; a Mac desktop gets Command for another
 	// viewer's Control (and Control for its Windows/Super key).
 	function modifierKeysym(code: string): number | undefined {
 		const isCtrl = code.startsWith('Control');
 		const isMeta = code.startsWith('Meta') || code.startsWith('OS');
-		if (!isCtrl && !isMeta) return undefined;
+		const isAlt = code.startsWith('Alt');
+		if (!isCtrl && !isMeta && !isAlt) return undefined;
+		const side = code.endsWith('Right') ? 1 : 0;
+		if (keyMap)
+			return SENT[keyMap[isMeta ? 'meta' : isCtrl ? 'control' : 'alt']][side];
+		if (isAlt) return SENT.alt[side];
 		const right = code.endsWith('Right');
 		const ctrl = right ? XK_CONTROL_R : XK_CONTROL_L;
 		const sup = right ? XK_SUPER_R : XK_SUPER_L;
@@ -101,19 +116,34 @@ export function setupKeyboard(
 		return isCtrl ? ctrl : sup;
 	}
 
+	/**
+	 * Ghostex: the right Option of a Mac types the characters it types there, on a desktop that is
+	 * not a Mac. Only a key that types none (an arrow, Tab) takes it along as a modifier.
+	 */
+	const optionTypes = (code: string) =>
+		code === 'AltRight' && isMac && keyMap !== null && !app.remoteMac;
+	let optionHeld = false;
+
 	function keysymOf(e: KeyboardEvent): number {
+		// AltGr has done its work here: the character it types is what goes over. Sent along, it is
+		// Alt on a desktop without one, and the character a shortcut.
+		if (e.code === 'AltRight' && e.key === 'AltGraph') return 0;
 		const mod = modifierKeysym(e.code);
 		if (mod !== undefined) return mod;
-		if (BY_CODE[e.code] !== undefined) {
-			if (e.code === 'AltRight' && e.key === 'AltGraph') return 0xfe03;
-			return BY_CODE[e.code];
-		}
+		if (BY_CODE[e.code] !== undefined) return BY_CODE[e.code];
 		const k = e.key;
 		if (NAMED[k] !== undefined) return NAMED[k];
 		if (!k || k === 'Dead' || k === 'Unidentified' || k === 'Process') return 0;
 		const normalized = k.normalize('NFC');
 		if ([...normalized].length !== 1) return 0;
-		return charKeysym(normalized.codePointAt(0)!);
+		// Ghostex: a Mac reports Command+Shift+Z as "z", which would let go of Shift there (undo
+		// instead of redo).
+		const shortcut = e.metaKey || e.ctrlKey || e.altKey;
+		const ch =
+			e.shiftKey && shortcut && /^[a-z]$/.test(normalized)
+				? normalized.toUpperCase()
+				: normalized;
+		return charKeysym(ch.codePointAt(0)!);
 	}
 
 	const down = new Map<string, number>(); // keyId -> keysym
@@ -141,7 +171,8 @@ export function setupKeyboard(
 		const ks = down.get(keyId);
 		if (ks === undefined) return;
 		down.delete(keyId);
-		send(cmd.key(ks, false));
+		// Two of the viewer's keys can be the same one there.
+		if (![...down.values()].includes(ks)) send(cmd.key(ks, false));
 	}
 	/**
 	 * Modifiers let go by `releaseAll` while the person may still hold them. Browsers don't repeat
@@ -160,8 +191,11 @@ export function setupKeyboard(
 			: MODIFIERS.find(([name]) => code.startsWith(name))?.[0];
 	function restoreModifiers(e: KeyboardEvent) {
 		if (letGo.size === 0 || modifierName(e.code)) return;
+		// AltGr reports Control and Alt too, and neither is held.
+		if (e.getModifierState('AltGraph')) return;
 		for (const [name, flag] of MODIFIERS) {
 			if (!letGo.delete(name) || !e[flag]) continue;
+			if (name === 'Alt' && optionHeld) continue;
 			const code = `${name}Left`;
 			press(`again:${name}`, modifierKeysym(code) ?? BY_CODE[code]);
 		}
@@ -174,9 +208,7 @@ export function setupKeyboard(
 		letGo.clear();
 		for (const id of down.keys()) {
 			const name = modifierName(id.replace(/^again:/, ''));
-			// AltGr reports Control and Alt too: it comes back by itself with the next character.
-			if (name && down.get(id) !== 0xfe03 && ![...down.values()].includes(0xfe03))
-				letGo.add(name);
+			if (name) letGo.add(name);
 		}
 		const hadAny =
 			down.size > 0 || bridgeDown.size > 0 || armedKeysyms.length > 0;
@@ -325,6 +357,13 @@ export function setupKeyboard(
 	function onKeyDown(e: KeyboardEvent) {
 		if (e.isComposing) return;
 		onInteract();
+		if (optionTypes(e.code)) {
+			e.preventDefault();
+			optionHeld = true;
+			return;
+		}
+		// Windows presses a Control of its own before each AltGr.
+		if (e.key === 'AltGraph') release('ControlLeft');
 		const ks = keysymOf(e);
 		if (!ks) return;
 		const hasPhysicalMod = e.metaKey || e.ctrlKey || e.altKey;
@@ -370,6 +409,13 @@ export function setupKeyboard(
 			app.onClipboardRefused?.();
 		}
 		e.preventDefault();
+		// Its keyup can go to another window.
+		if (!e.altKey) optionHeld = false;
+		if (optionHeld && !modifierName(e.code)) {
+			if (Object.values(NAMED).includes(ks) && ks !== 0x20)
+				press('AltRight', modifierKeysym('AltRight')!);
+			else release('AltRight');
+		}
 		const keyId = e.code || `k:${ks}`;
 		const held = down.get(keyId);
 		if (e.repeat && held !== undefined) {
@@ -380,6 +426,7 @@ export function setupKeyboard(
 	}
 	function onKeyUp(e: KeyboardEvent) {
 		e.preventDefault();
+		if (e.code === 'AltRight') optionHeld = false;
 		if (pendingPaste && pendingPaste.code === e.code) flushPaste();
 		const ks = keysymOf(e);
 		const keyId = e.code || (ks ? `k:${ks}` : '');
@@ -597,8 +644,22 @@ export function setupKeyboard(
 		hostHooks = hooks;
 	}
 
+	/** What is held now was pressed under the old choices, so it is let go. */
+	function setKeyMap(next: KeyMap) {
+		if (JSON.stringify(next) === JSON.stringify(keyMap)) return;
+		if (down.size > 0) releaseAll(false);
+		keyMap = next;
+	}
+
 	return {
 		releaseAll,
+		/** Ghostex: a key the page never heard of, because the viewer's system would have acted on it. */
+		systemKey(isDown: boolean, key: KeyboardEventInit) {
+			surface.dispatchEvent(
+				new KeyboardEvent(isDown ? 'keydown' : 'keyup', { ...key, cancelable: true })
+			);
+		},
+		setKeyMap,
 		openSoft,
 		closeSoft,
 		isSoftOpen,

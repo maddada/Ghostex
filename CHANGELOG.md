@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Your keys work on the computer you control.** In a remote screen from a Mac to Linux, ⌘ is now Ctrl, ⌃ is Super and ⌥ is Alt, and on Windows ⌃ is the Windows key. From Linux or Windows to a Mac, Ctrl is ⌘. Choose others under **Keys** in Settings > Devices > Remote screen, or with **Change keys…** in the screen's own Keys menu. In full screen, shortcuts such as ⌘Tab, ⌘Space and the Windows key go over too.
+- **One clipboard for both computers.** When you open a remote screen, what you copied is there, and every new copy follows, both ways, between Mac, Windows and Linux: text with its formatting, and pictures. What a password manager copied stays where it is. Turn off **Share the clipboard** in Settings > Devices > Remote screen on either computer if you don't want it.
+- **Letters such as é and € arrive in a remote screen of Hyprland.** They were lost before.
 - **Allow and Deny work from the Inbox again.** In the full Inbox and on the phone, answering an agent that wanted to run a command said "Your answer didn't go through" in 14.2.0. In the chat it worked.
 - **What Autopilot holds back comes to your Inbox.** A step it won't allow by itself keeps its card for 30 minutes, then the agent goes on with the rest. The step stands first in your Inbox, under Urgent, whichever chat, project or computer it is from: **Allow it now**, or **Leave it out**. Before, it was refused and you had to find out yourself.
 - **Every item in the Inbox is one line.** A request for permission says in a few words what it is about ("Run: git push"). **Allow** and **Deny** stand on its line, under each other from line to line, with the three dots at the far right. Click the line for its card with all of it and every answer. Short answers stand side by side there.

@@ -13,9 +13,29 @@
 //! web/src/client/host.ts; `allow_client_text` in server/src/remote_screen/proxy.rs.
 
 use std::hash::{DefaultHasher, Hash as _, Hasher as _};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, channel};
 
 use super::local_clipboard::{Copied, Found, Watch};
+
+/// Share the clipboard (Settings > Devices > Remote screen). The viewed computer has the same
+/// switch for its own side, which its gxserver keeps (server/src/remote_screen/helper/session.rs).
+static SHARED: AtomicBool = AtomicBool::new(true);
+
+/// Takes the switch from the saved settings.
+pub(super) fn read(settings: &crate::shared_settings::SharedSidebarSettingsSnapshot) {
+    let off = settings
+        .object()
+        .get("remoteScreenShareClipboard")
+        .and_then(|value| value.as_bool())
+        == Some(false);
+    SHARED.store(!off, Ordering::Relaxed);
+}
+
+/// Whether this computer shares its clipboard with the ones viewed from it.
+pub(super) fn shared() -> bool {
+    SHARED.load(Ordering::Relaxed)
+}
 
 pub(super) struct ClipboardSync {
     found: Receiver<Found>,
@@ -80,7 +100,8 @@ impl ClipboardSync {
 fn mark(copy: &Copied) -> u64 {
     let mut hasher = DefaultHasher::new();
     match copy {
-        Copied::Text(text) => (0u8, text).hash(&mut hasher),
+        // Programs rewrite the formatting they are given, so only the text says what it is.
+        Copied::Text(text) | Copied::Formatted { text, .. } => (0u8, text).hash(&mut hasher),
         Copied::Picture(png) => (1u8, png).hash(&mut hasher),
     }
     hasher.finish()

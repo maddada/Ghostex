@@ -6,9 +6,9 @@
 //! picture (or macOS asking whether Ghostex may read the clipboard) would hold up the window. A
 //! thread of its own waits for a change, and reads only then. Nothing here is ever logged.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 #[cfg(target_os = "linux")]
@@ -30,20 +30,46 @@ const LOOK_EVERY: Duration = Duration::from_millis(250);
 #[derive(Clone, PartialEq)]
 pub(super) enum Copied {
     Text(String),
+    /// Text with its formatting, as HTML.
+    Formatted {
+        text: String,
+        html: String,
+    },
     /// A PNG.
     Picture(Vec<u8>),
 }
 
 impl Copied {
-    pub(super) fn into_item(self) -> gpui::ClipboardItem {
-        match self {
+    /// Puts it on this computer's clipboard.
+    pub(super) fn put(self, cx: &gpui::App) {
+        let item = match self {
             Self::Text(text) => gpui::ClipboardItem::new_string(text),
+            Self::Formatted { text, html } => {
+                if put_formatted(&text, &html) {
+                    return;
+                }
+                gpui::ClipboardItem::new_string(text)
+            }
             Self::Picture(png) => gpui::ClipboardItem::new_image(&gpui::Image::from_bytes(
                 gpui::ImageFormat::Png,
                 png,
             )),
-        }
+        };
+        cx.write_to_clipboard(item);
     }
+}
+
+/// GPUI's clipboard has no formatting. On Linux the copy lives as long as the program that made it
+/// offers it, so this one is kept.
+fn put_formatted(text: &str, html: &str) -> bool {
+    static CLIPBOARD: Mutex<Option<arboard::Clipboard>> = Mutex::new(None);
+    let mut clipboard = CLIPBOARD.lock().unwrap_or_else(|e| e.into_inner());
+    if clipboard.is_none() {
+        *clipboard = arboard::Clipboard::new().ok();
+    }
+    clipboard
+        .as_mut()
+        .is_some_and(|clipboard| clipboard.set_html(html, Some(text)).is_ok())
 }
 
 pub(super) enum Found {
@@ -127,13 +153,17 @@ fn run(stop: &AtomicBool, found: &Sender<Found>) {
     }
 }
 
-fn text_found(text: String) -> Found {
+fn text_found(text: String, html: Option<String>) -> Found {
     if text.is_empty() {
         Found::Nothing
     } else if text.len() > MAX_TEXT {
         Found::TooLarge
     } else {
-        Found::Copied(Copied::Text(text))
+        // Formatting that would make it too large stays here, and the text goes.
+        match html.filter(|html| !html.is_empty() && html.len() + text.len() <= MAX_TEXT) {
+            Some(html) => Found::Copied(Copied::Formatted { text, html }),
+            None => Found::Copied(Copied::Text(text)),
+        }
     }
 }
 
@@ -186,7 +216,12 @@ mod offered {
         }
         if let Some(format) = TEXT.into_iter().find(|format| has(format)) {
             return match ask(format) {
-                Ok(text) => text_found(String::from_utf8_lossy(&text).into_owned()),
+                Ok(text) => {
+                    let html = has("text/html")
+                        .then(|| ask("text/html").ok().map(html_text))
+                        .flatten();
+                    text_found(String::from_utf8_lossy(&text).into_owned(), html)
+                }
                 Err(NotTaken::TooLarge) => Found::TooLarge,
                 Err(NotTaken::Failed) => Found::Nothing,
             };
@@ -211,6 +246,21 @@ mod offered {
             Err(NotTaken::TooLarge) => Found::TooLarge,
             Err(NotTaken::Failed) => Found::Nothing,
         }
+    }
+
+    /// Programs offer HTML in UTF-8; some X11 ones in UTF-16.
+    fn html_text(bytes: Vec<u8>) -> String {
+        let utf16 = bytes.starts_with(&[0xff, 0xfe]) || bytes.get(1) == Some(&0);
+        let text = if utf16 {
+            let units: Vec<u16> = bytes
+                .chunks_exact(2)
+                .map(|unit| u16::from_le_bytes([unit[0], unit[1]]))
+                .collect();
+            String::from_utf16_lossy(&units)
+        } else {
+            String::from_utf8_lossy(&bytes).into_owned()
+        };
+        text.trim_matches(['\0', '\u{feff}']).to_string()
     }
 
     pub(super) enum NotTaken {

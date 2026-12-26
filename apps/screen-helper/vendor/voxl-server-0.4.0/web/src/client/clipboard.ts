@@ -8,6 +8,8 @@ import type { App } from './app';
 export interface RemoteClipboardSnapshot {
 	text: string | null;
 	hasImage: boolean;
+	/** The formatting of the text, when it was just copied there. */
+	html?: string;
 	/** The PNG, when an image was just copied there. */
 	image?: Uint8Array;
 }
@@ -70,13 +72,13 @@ export function createClipboard(app: App) {
 			suppressBrowserWrite = on;
 			if (on) pending = null;
 		},
-		onRemoteText(text: string) {
+		onRemoteText(text: string, html?: string) {
 			if (!app.clipboardEnabled) return;
 			if (text === last && !remoteHasImage) return;
 			last = text;
 			remoteText = text.length > 0 ? text : null;
 			remoteHasImage = false;
-			onRemoteChange?.(snapshot());
+			onRemoteChange?.({ ...snapshot(), html });
 			if (!suppressBrowserWrite) {
 				pending = text;
 				flush();

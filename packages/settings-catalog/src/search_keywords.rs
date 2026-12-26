@@ -382,6 +382,23 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
             "trackpad gesture",
             "scroll wheel",
         ],
+        "remoteScreenKeys" => &[
+            "remote screen",
+            "command key",
+            "windows key",
+            "super key",
+            "option key",
+            "modifier keys",
+            "map keys",
+            "swap ctrl and cmd",
+        ],
+        "remoteScreenShareClipboard" => &[
+            "remote screen",
+            "copy",
+            "paste",
+            "shared clipboard",
+            "universal clipboard",
+        ],
         "remoteScreenReverseMouseScroll" => &[
             "remote screen",
             "invert scrolling",

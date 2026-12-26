@@ -17,9 +17,16 @@ use x11rb::protocol::Event;
 use x11rb::rust_connection::RustConnection;
 use x11rb::wrapper::ConnectionExt as _;
 
+use crate::linux::clipboard::html_text;
+
 /// Clipboard contents exchanged with clients.
 pub enum ClipContent {
     Text(String),
+    /// Ghostex: text with its formatting, as HTML.
+    Rich {
+        text: String,
+        html: String,
+    },
     /// PNG bytes.
     Image(Vec<u8>),
 }
@@ -62,6 +69,7 @@ struct Atoms {
     png: u32,
     /// Ghostex: on a password manager's copy, which other programs are to leave alone.
     hidden: u32,
+    html: u32,
 }
 
 fn atom(c: &RustConnection, name: &str) -> Result<u32, String> {
@@ -108,6 +116,7 @@ pub fn spawn(
         prop: atom(&conn, "VOXL_CLIP")?,
         png: atom(&conn, "image/png")?,
         hidden: atom(&conn, "x-kde-passwordManagerHint")?,
+        html: atom(&conn, "text/html")?,
     };
     conn.xfixes_select_cursor_input(root, xfixes::CursorNotifyMask::DISPLAY_CURSOR)
         .map_err(|e| e.to_string())?;
@@ -135,6 +144,18 @@ pub fn spawn(
             // INCR transfer in progress: (target being fetched, bytes so far).
             let mut incr: Option<(u32, Vec<u8>)> = None;
             let mut last_image: Option<u64> = None;
+            // Ghostex: the formatting of the copy whose plain text is fetched next.
+            let mut html: Option<String> = None;
+            let fetch = |target: u32| {
+                let _ = conn.convert_selection(
+                    win,
+                    atoms.clipboard,
+                    target,
+                    atoms.prop,
+                    x11rb::CURRENT_TIME,
+                );
+                let _ = conn.flush();
+            };
             send_cursor(&conn, &hub);
             loop {
                 let mut drain = [0u8; 64];
@@ -142,7 +163,9 @@ pub fn spawn(
                 while let Ok((content, done)) = rx.try_recv() {
                     if mode.to_server {
                         match &content {
-                            ClipContent::Text(t) => *hub.last_clipboard.lock() = Some(t.clone()),
+                            ClipContent::Text(t) | ClipContent::Rich { text: t, .. } => {
+                                *hub.last_clipboard.lock() = Some(t.clone())
+                            }
                             ClipContent::Image(png) => last_image = Some(hash(png)),
                         }
                         owned = Some(content);
@@ -184,6 +207,9 @@ pub fn spawn(
                     }
                     Event::SelectionNotify(e) => {
                         if e.property == x11rb::NONE {
+                            if e.target == atoms.html {
+                                fetch(atoms.utf8);
+                            }
                             continue;
                         }
                         if let Ok(Ok(r)) = conn
@@ -194,8 +220,13 @@ pub fn spawn(
                                 let offered: Vec<u32> =
                                     r.value32().map(|v| v.collect()).unwrap_or_default();
                                 // Text wins when both are offered (rich text copies carry both).
+                                html = None;
                                 let want = if offered.contains(&atoms.hidden) {
                                     None
+                                } else if offered.contains(&atoms.utf8)
+                                    && offered.contains(&atoms.html)
+                                {
+                                    Some(atoms.html)
                                 } else if offered.contains(&atoms.utf8) {
                                     Some(atoms.utf8)
                                 } else if offered.contains(&atoms.png) {
@@ -216,8 +247,12 @@ pub fn spawn(
                                 }
                             } else if r.type_ == atoms.incr {
                                 incr = Some((e.target, Vec::new()));
+                            } else if e.target == atoms.html {
+                                html = Some(html_text(r.value));
+                                fetch(atoms.utf8);
                             } else {
-                                publish(&hub, &atoms, e.target, r.value, &mut last_image);
+                                let html = html.take();
+                                publish(&hub, &atoms, e.target, r.value, html, &mut last_image);
                             }
                             let _ = conn.flush();
                         }
@@ -233,7 +268,13 @@ pub fn spawn(
                         {
                             if r.value.is_empty() {
                                 let (target, data) = incr.take().unwrap();
-                                publish(&hub, &atoms, target, data, &mut last_image);
+                                if target == atoms.html {
+                                    html = Some(html_text(data));
+                                    fetch(atoms.utf8);
+                                } else {
+                                    let html = html.take();
+                                    publish(&hub, &atoms, target, data, html, &mut last_image);
+                                }
                             } else {
                                 incr.as_mut().unwrap().1.extend_from_slice(&r.value);
                             }
@@ -252,15 +293,33 @@ pub fn spawn(
                             u32::from(AtomEnum::STRING),
                         ];
                         let ok = match &owned {
-                            Some(ClipContent::Text(text)) if e.selection == atoms.clipboard => {
+                            Some(ClipContent::Rich { html, .. })
+                                if e.selection == atoms.clipboard && e.target == atoms.html =>
+                            {
+                                conn.change_property8(
+                                    PropMode::REPLACE,
+                                    e.requestor,
+                                    prop,
+                                    atoms.html,
+                                    html.as_bytes(),
+                                )
+                                .is_ok()
+                            }
+                            Some(
+                                content
+                                @ (ClipContent::Text(text) | ClipContent::Rich { text, .. }),
+                            ) if e.selection == atoms.clipboard => {
                                 if e.target == atoms.targets {
-                                    let list = [
+                                    let mut list = vec![
                                         atoms.targets,
                                         atoms.utf8,
                                         u32::from(AtomEnum::STRING),
                                         atoms.text,
                                         atoms.text_plain,
                                     ];
+                                    if matches!(content, ClipContent::Rich { .. }) {
+                                        list.push(atoms.html);
+                                    }
                                     conn.change_property32(
                                         PropMode::REPLACE,
                                         e.requestor,
@@ -335,7 +394,14 @@ fn hash(data: &[u8]) -> u64 {
     h.finish()
 }
 
-fn publish(hub: &Hub, atoms: &Atoms, target: u32, data: Vec<u8>, last_image: &mut Option<u64>) {
+fn publish(
+    hub: &Hub,
+    atoms: &Atoms,
+    target: u32,
+    data: Vec<u8>,
+    html: Option<String>,
+    last_image: &mut Option<u64>,
+) {
     if target == atoms.png {
         if data.is_empty() || data.len() > MAX_IMAGE {
             return;
@@ -365,8 +431,7 @@ fn publish(hub: &Hub, atoms: &Atoms, target: u32, data: Vec<u8>, last_image: &mu
         }
         *last = Some(text.clone());
     }
-    let msg = serde_json::json!({"t": "clip", "d": text}).to_string();
-    hub.broadcast(|| Out::Text(msg.clone()));
+    hub.send_copied_text(&text, html.as_deref());
 }
 
 fn send_cursor(conn: &RustConnection, hub: &Hub) {

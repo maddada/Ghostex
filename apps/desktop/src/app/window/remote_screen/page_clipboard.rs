@@ -8,7 +8,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use serde_json::{Value, json};
 
-use super::clipboard_sync::ClipboardSync;
+use super::clipboard_sync::{self, ClipboardSync};
 use super::local_clipboard::Copied;
 
 /// The page answers at once, unless it was loaded anew in between.
@@ -18,12 +18,16 @@ const AGAIN_AFTER: Duration = Duration::from_millis(500);
 
 #[derive(Default)]
 pub(super) struct PageClipboard {
+    /// The page's screen is connected, may be controlled, and shares its clipboard.
+    offered: bool,
     sync: Option<ClipboardSync>,
     /// The page takes pictures, and leaves this computer's clipboard to the app. An older page
     /// takes text only and writes what was copied there itself.
     newer_page: bool,
-    /// The page was told that the app has the clipboard.
-    told: bool,
+    /// It takes formatted text too.
+    formatted: bool,
+    /// The page was told that the app has the clipboard, and whether it is shared.
+    told: Option<bool>,
     asked: u64,
     /// The copy the page has not answered for yet.
     asking: Option<(String, Instant)>,
@@ -47,19 +51,30 @@ impl PageClipboard {
             return;
         }
         self.newer_page = can("clipboardHostV1");
-        self.sync.get_or_insert_with(ClipboardSync::start);
+        self.formatted = can("clipboardFormattedV1");
+        self.offered = true;
     }
 
     /// The next command for the page, and whether a copy was too large to go over.
     pub(super) fn look(&mut self) -> (Option<Value>, bool) {
-        let Some(sync) = &mut self.sync else {
+        if !self.offered {
             return (None, false);
-        };
-        let too_large = sync.look();
-        if self.newer_page && !self.told {
-            self.told = true;
-            return (Some(json!({ "t": "clipboardHost", "on": true })), too_large);
         }
+        let shared = clipboard_sync::shared();
+        if !shared {
+            self.sync = None;
+            self.asking = None;
+        }
+        if self.newer_page && self.told != Some(shared) {
+            self.told = Some(shared);
+            let command = json!({ "t": "clipboardHost", "on": true, "shared": shared });
+            return (Some(command), false);
+        }
+        if !shared {
+            return (None, false);
+        }
+        let sync = self.sync.get_or_insert_with(ClipboardSync::start);
+        let too_large = sync.look();
         let now = Instant::now();
         if self
             .asking
@@ -75,6 +90,12 @@ impl PageClipboard {
         let id = format!("shared-{}", self.asked);
         let command = match copy {
             Copied::Text(text) => json!({ "t": "clipboardSet", "id": id, "text": text }),
+            Copied::Formatted { text, html } if self.formatted => {
+                json!({ "t": "clipboardSet", "id": id, "text": text, "html": html })
+            }
+            Copied::Formatted { text, .. } => {
+                json!({ "t": "clipboardSet", "id": id, "text": text })
+            }
             Copied::Picture(png) if self.newer_page => {
                 json!({ "t": "clipboardPicture", "id": id, "png": STANDARD.encode(png) })
             }
@@ -112,7 +133,14 @@ impl PageClipboard {
             }
             // An older page puts it on the clipboard itself, and says so here too.
             "clipboard" => {
-                let copy = Copied::Text(message["text"].as_str()?.to_string());
+                let text = message["text"].as_str()?.to_string();
+                let copy = match message["html"].as_str() {
+                    Some(html) => Copied::Formatted {
+                        text,
+                        html: html.to_string(),
+                    },
+                    None => Copied::Text(text),
+                };
                 (sync.arrived(&copy) && self.newer_page).then_some(copy)
             }
             "clipboardCopied" => {

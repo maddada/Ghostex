@@ -28,6 +28,11 @@ use windows::Win32::UI::WindowsAndMessaging::{
 /// Clipboard contents exchanged with clients.
 pub enum ClipContent {
     Text(String),
+    /// Ghostex: text with its formatting, as HTML.
+    Rich {
+        text: String,
+        html: String,
+    },
     /// PNG bytes.
     Image(Vec<u8>),
 }
@@ -51,6 +56,53 @@ struct ClipState {
 fn png_format() -> u32 {
     let name = super::wide("PNG");
     unsafe { RegisterClipboardFormatW(PCWSTR(name.as_ptr())) }
+}
+
+fn html_format() -> u32 {
+    unsafe { RegisterClipboardFormatW(windows::core::w!("HTML Format")) }
+}
+
+/// Ghostex: HTML as Windows programs exchange it, after a header that says at which bytes the
+/// document and the copied part of it are.
+fn to_windows_html(html: &str) -> Vec<u8> {
+    const START: &str = "<!--StartFragment-->";
+    const END: &str = "<!--EndFragment-->";
+    let html = if html.contains(START) && html.contains(END) {
+        html.to_string()
+    } else {
+        format!("<html><body>{START}{html}{END}</body></html>")
+    };
+    let header = |document: usize| {
+        let at = |mark: &str| document + html.find(mark).unwrap_or(0);
+        format!(
+            "Version:0.9\r\nStartHTML:{document:010}\r\nEndHTML:{:010}\r\nStartFragment:{:010}\r\nEndFragment:{:010}\r\n",
+            document + html.len(),
+            at(START) + START.len(),
+            at(END),
+        )
+    };
+    // Every number has ten digits, so the header is as long whatever it says.
+    let mut copy = header(header(0).len()).into_bytes();
+    copy.extend_from_slice(html.as_bytes());
+    copy.push(0);
+    copy
+}
+
+/// The document in it, or only the copied part when the program gave no document.
+fn from_windows_html(copy: &[u8]) -> Option<String> {
+    let header = String::from_utf8_lossy(&copy[..copy.len().min(1024)]).into_owned();
+    let number = |name: &str| -> Option<usize> {
+        let rest = &header[header.find(name)? + name.len()..];
+        let digits: String = rest
+            .trim_start()
+            .chars()
+            .take_while(char::is_ascii_digit)
+            .collect();
+        digits.parse().ok()
+    };
+    let part = |from: &str, to: &str| copy.get(number(from)?..number(to)?);
+    let html = part("StartHTML:", "EndHTML:").or_else(|| part("StartFragment:", "EndFragment:"))?;
+    Some(String::from_utf8_lossy(html).into_owned())
 }
 
 /// The clipboard, open for as long as this lives. Another app may hold it for a
@@ -132,6 +184,15 @@ impl ClipboardHandle {
                         .collect();
                     put(CF_UNICODETEXT.0 as u32, &w);
                     *self.hub.last_clipboard.lock() = Some(t);
+                }
+                ClipContent::Rich { text, html } => {
+                    let w: Vec<u8> = super::wide(&text)
+                        .iter()
+                        .flat_map(|u| u.to_le_bytes())
+                        .collect();
+                    put(CF_UNICODETEXT.0 as u32, &w);
+                    put(html_format(), &to_windows_html(&html));
+                    *self.hub.last_clipboard.lock() = Some(text);
                 }
                 ClipContent::Image(png) => {
                     st.last_image = Some(hash(&png));
@@ -314,6 +375,11 @@ fn clipboard_loop(hub: Arc<Hub>, state: Arc<Mutex<ClipState>>) {
             let Some(raw) = (unsafe { get(CF_UNICODETEXT.0 as u32) }) else {
                 continue;
             };
+            let html = if has(html_format()) {
+                unsafe { get(html_format()) }.and_then(|copy| from_windows_html(&copy))
+            } else {
+                None
+            };
             drop(open);
             let units: Vec<u16> = raw
                 .chunks_exact(2)
@@ -330,8 +396,7 @@ fn clipboard_loop(hub: Arc<Hub>, state: Arc<Mutex<ClipState>>) {
                 }
                 *last = Some(text.clone());
             }
-            let msg = serde_json::json!({"t": "clip", "d": text}).to_string();
-            hub.broadcast(|| Out::Text(msg.clone()));
+            hub.send_copied_text(&text, html.as_deref());
             continue;
         }
         let data = if has(png) {

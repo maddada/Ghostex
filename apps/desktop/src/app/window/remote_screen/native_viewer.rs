@@ -15,17 +15,19 @@ use std::time::{Duration, Instant};
 
 use futures::{FutureExt as _, StreamExt as _, channel::mpsc as wake};
 use gpui::{
-    Bounds, Context, EventEmitter, FocusHandle, Focusable, InteractiveElement as _,
-    IntoElement, KeyDownEvent, KeyUpEvent, Keystroke, MouseButton, MouseDownEvent, MouseMoveEvent,
+    Bounds, Context, EventEmitter, FocusHandle, Focusable, InteractiveElement as _, IntoElement,
+    KeyDownEvent, KeyUpEvent, ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, ParentElement as _, Pixels, Point, Render, ScrollDelta, ScrollWheelEvent,
     StatefulInteractiveElement as _, Styled as _, Window, canvas, div, px, rgb,
 };
 use serde_json::Value;
 use tungstenite::Message;
 
-use super::clipboard_sync::ClipboardSync;
+use super::clipboard_sync::{self, ClipboardSync};
 use super::decoder::{Decoder, Unpacked};
+use super::key_map::{self, System};
 use super::local_clipboard::Copied;
+use super::native_keys::{HeldKeys, KeyboardGrab};
 use super::native_sound::{SoundPlayer, SoundSwitch};
 use super::picture::{Decoded, Picture};
 use super::scroll_direction;
@@ -78,6 +80,8 @@ pub(crate) struct NativeRemoteScreenViewer {
     own_screen: bool,
     /// What the bar was last told.
     info: ScreenInfo,
+    keys: HeldKeys,
+    grab: Option<KeyboardGrab>,
     /// What the window last showed.
     status: ViewerStatus,
     /// Which device the scrolling comes from, for Reverse mouse and trackpad scrolling.
@@ -92,6 +96,7 @@ pub(crate) struct NativeRemoteScreenViewer {
     mouse: Option<Point<Pixels>>,
     slid_at: Instant,
     _poller: gpui::Task<()>,
+    _focus: [gpui::Subscription; 2],
 }
 
 impl NativeRemoteScreenViewer {
@@ -105,6 +110,7 @@ impl NativeRemoteScreenViewer {
     ) -> Self {
         let focus_handle = cx.focus_handle();
         window.focus(&focus_handle, cx);
+        let focus = focus_handle.clone();
 
         let shared = Arc::new(Mutex::new(ViewerShared {
             new_picture: None,
@@ -186,6 +192,7 @@ impl NativeRemoteScreenViewer {
                             cx.emit(ViewerEvent::Info(info));
                             changed = true;
                         }
+                        view.follow_full_screen(window);
                         changed |= view.slide(window.is_window_hovered());
                         if changed {
                             cx.notify();
@@ -212,6 +219,8 @@ impl NativeRemoteScreenViewer {
             own_screen,
             info: ScreenInfo::default(),
             status: ViewerStatus::Connecting,
+            keys: HeldKeys::default(),
+            grab: None,
             scroll_device: Default::default(),
             actual_size: false,
             pan: Point::default(),
@@ -219,6 +228,14 @@ impl NativeRemoteScreenViewer {
             mouse: None,
             slid_at: Instant::now(),
             _poller: poller,
+            _focus: [
+                cx.on_blur(&focus, window, |viewer, _, _| viewer.let_go()),
+                cx.observe_window_activation(window, |viewer, window, _| {
+                    if !window.is_window_active() {
+                        viewer.let_go();
+                    }
+                }),
+            ],
         }
     }
 
@@ -230,13 +247,13 @@ impl NativeRemoteScreenViewer {
     }
 
     /// Sends what was copied here, and takes what was copied there (clipboard_sync.rs).
-    fn share_clipboard(
-        &mut self,
-        info: &ScreenInfo,
-        arrived: Vec<Copied>,
-        cx: &mut Context<Self>,
-    ) {
-        if self.own_screen || !info.connected || info.read_only || !info.clipboard {
+    fn share_clipboard(&mut self, info: &ScreenInfo, arrived: Vec<Copied>, cx: &mut Context<Self>) {
+        if self.own_screen
+            || !info.connected
+            || info.read_only
+            || !info.clipboard
+            || !clipboard_sync::shared()
+        {
             self.clipboard = None;
             return;
         }
@@ -246,12 +263,17 @@ impl NativeRemoteScreenViewer {
         }
         for copy in arrived {
             if clipboard.arrived(&copy) {
-                cx.write_to_clipboard(copy.into_item());
+                copy.put(cx);
             }
         }
         if let Some(copy) = clipboard.waiting() {
             let message = match copy {
-                Copied::Text(text) => Message::Text(format!("c,{text}").into()),
+                Copied::Formatted { text, html } if info.formatted_clipboard => Message::Text(
+                    format!("cf,{}", serde_json::json!({ "text": text, "html": html })).into(),
+                ),
+                Copied::Text(text) | Copied::Formatted { text, .. } => {
+                    Message::Text(format!("c,{text}").into())
+                }
                 // 0x11: a PNG for the clipboard there.
                 Copied::Picture(png) => {
                     let mut picture = Vec::with_capacity(png.len() + 1);
@@ -287,7 +309,7 @@ impl NativeRemoteScreenViewer {
                 self.pan = Point::default();
             }
             ScreenCommand::Display(id) => {
-                self.send("r".into());
+                self.let_go();
                 // Watching only does not stop the person from choosing what they watch.
                 let _ = self.cmd_tx.send(Message::Text(format!("ds,{id}").into()));
             }
@@ -451,36 +473,64 @@ impl NativeRemoteScreenViewer {
         }
     }
 
-    fn handle_key_down(
-        &mut self,
-        event: &KeyDownEvent,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        // Sync local clipboard before forwarding Ctrl+V / Cmd+V so remote paste gets fresh text.
+    fn handle_key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        // A password manager's copy is not shared by itself, so a paste brings it along.
         if (event.keystroke.modifiers.control || event.keystroke.modifiers.platform)
             && event.keystroke.key.eq_ignore_ascii_case("v")
+            && self.info.clipboard
+            && clipboard_sync::shared()
+            && let Some(text) = cx.read_from_clipboard().and_then(|item| item.text())
         {
-            if let Some(item) = cx.read_from_clipboard() {
-                if let Some(text) = item.text() {
-                    self.send(format!("c,{text}"));
-                }
-            }
+            self.send(format!("c,{text}"));
         }
-        for ks in modifier_keysyms(&event.keystroke) {
-            self.send(format!("k,{ks},1"));
-        }
-        if let Some(ks) = keystroke_to_x11_keysym(&event.keystroke) {
-            self.send(format!("k,{ks},1"));
-        }
+        self.modifiers_now(event.keystroke.modifiers);
+        self.with_keys(|keys, send| keys.down(&event.keystroke, send));
     }
 
-    fn handle_key_up(&mut self, event: &KeyUpEvent, _window: &mut Window, _cx: &mut Context<Self>) {
-        if let Some(ks) = keystroke_to_x11_keysym(&event.keystroke) {
-            self.send(format!("k,{ks},0"));
-        }
-        for ks in modifier_keysyms(&event.keystroke) {
-            self.send(format!("k,{ks},0"));
+    fn handle_key_up(&mut self, event: &KeyUpEvent, _: &mut Window, _: &mut Context<Self>) {
+        self.with_keys(|keys, send| keys.up(&event.keystroke, send));
+        self.modifiers_now(event.keystroke.modifiers);
+    }
+
+    fn handle_modifiers(
+        &mut self,
+        event: &ModifiersChangedEvent,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) {
+        self.modifiers_now(event.modifiers);
+    }
+
+    fn modifiers_now(&mut self, modifiers: gpui::Modifiers) {
+        let map = key_map::current(System::named(&self.info.os));
+        self.with_keys(|keys, send| keys.modifiers(modifiers, map, send));
+    }
+
+    fn with_keys(&mut self, act: impl FnOnce(&mut HeldKeys, &mut dyn FnMut(u32, bool))) {
+        let mut keys = std::mem::take(&mut self.keys);
+        act(&mut keys, &mut |keysym, down| {
+            self.send(format!("k,{keysym},{}", u8::from(down)))
+        });
+        self.keys = keys;
+    }
+
+    /// The keyboard went elsewhere, and what is let go there is never heard here.
+    fn let_go(&mut self) {
+        self.keys.forget();
+        self.send("r".into());
+    }
+
+    /// In full screen the desktop's own shortcuts go over too, while the screen has the keyboard.
+    fn follow_full_screen(&mut self, window: &Window) {
+        let wanted = window.is_fullscreen()
+            && window.is_window_active()
+            && self.focus_handle.is_focused(window)
+            && self.info.connected
+            && !self.info.read_only;
+        if !wanted {
+            self.grab = None;
+        } else if self.grab.is_none() {
+            self.grab = KeyboardGrab::take(window);
         }
     }
 }
@@ -558,7 +608,8 @@ impl Render for NativeRemoteScreenViewer {
             .on_mouse_up(MouseButton::Middle, cx.listener(Self::handle_mouse_up))
             .on_scroll_wheel(cx.listener(Self::handle_scroll))
             .on_key_down(cx.listener(Self::handle_key_down))
-            .on_key_up(cx.listener(Self::handle_key_up));
+            .on_key_up(cx.listener(Self::handle_key_up))
+            .on_modifiers_changed(cx.listener(Self::handle_modifiers));
 
         if self.remote_size != (0, 0) {
             base
@@ -600,89 +651,6 @@ fn mouse_button_code(button: MouseButton) -> Option<u8> {
         MouseButton::Right => Some(3),
         MouseButton::Navigate(gpui::NavigationDirection::Back) => Some(8),
         MouseButton::Navigate(gpui::NavigationDirection::Forward) => Some(9),
-    }
-}
-
-fn modifier_keysyms(ks: &Keystroke) -> Vec<u32> {
-    let mut out = Vec::new();
-    if ks.modifiers.control {
-        out.push(0xffe3); // Control_L
-    }
-    if ks.modifiers.alt {
-        out.push(0xffe9); // Alt_L
-    }
-    if ks.modifiers.platform {
-        out.push(0xffeb); // Super_L
-    }
-    if ks.modifiers.shift {
-        out.push(0xffe1); // Shift_L
-    }
-    out
-}
-
-fn keystroke_to_x11_keysym(ks: &Keystroke) -> Option<u32> {
-    let key = ks.key.as_str();
-    match key {
-        "enter" | "return" => return Some(0xff0d),
-        "backspace" => return Some(0xff08),
-        "tab" => return Some(0xff09),
-        "escape" => return Some(0xff1b),
-        "space" => return Some(0x0020),
-        "delete" => return Some(0xffff),
-        "insert" => return Some(0xff63),
-        "home" => return Some(0xff50),
-        "end" => return Some(0xff57),
-        "pageup" => return Some(0xff55),
-        "pagedown" => return Some(0xff56),
-        "left" => return Some(0xff51),
-        "up" => return Some(0xff52),
-        "right" => return Some(0xff53),
-        "down" => return Some(0xff54),
-        "f1" => return Some(0xffbe),
-        "f2" => return Some(0xffbf),
-        "f3" => return Some(0xffc0),
-        "f4" => return Some(0xffc1),
-        "f5" => return Some(0xffc2),
-        "f6" => return Some(0xffc3),
-        "f7" => return Some(0xffc4),
-        "f8" => return Some(0xffc5),
-        "f9" => return Some(0xffc6),
-        "f10" => return Some(0xffc7),
-        "f11" => return Some(0xffc8),
-        "f12" => return Some(0xffc9),
-        _ => {}
-    }
-
-    // Prefer printable key_char when no non-shift shortcut modifier is held.
-    if !ks.modifiers.control && !ks.modifiers.alt && !ks.modifiers.platform {
-        if let Some(text) = &ks.key_char {
-            let mut chars = text.chars();
-            if let (Some(ch), None) = (chars.next(), chars.next()) {
-                return char_to_keysym(ch);
-            }
-        }
-    }
-
-    let mut chars = key.chars();
-    if let (Some(ch), None) = (chars.next(), chars.next()) {
-        let ch = if ks.modifiers.shift {
-            ch.to_ascii_uppercase()
-        } else {
-            ch
-        };
-        return char_to_keysym(ch);
-    }
-    None
-}
-
-fn char_to_keysym(ch: char) -> Option<u32> {
-    let cp = ch as u32;
-    if (0x20..=0x7e).contains(&cp) || (0xa0..=0xff).contains(&cp) {
-        Some(cp)
-    } else if cp > 0xff {
-        Some(0x0100_0000 | cp)
-    } else {
-        None
     }
 }
 
@@ -834,7 +802,16 @@ fn run_viewer_loop(
                         Some("clip") => {
                             if let Some(d) = val.get("d").and_then(Value::as_str) {
                                 let mut sh = shared.lock().unwrap_or_else(|e| e.into_inner());
-                                sh.incoming_clipboard.push_back(Copied::Text(d.to_string()));
+                                let text = d.to_string();
+                                sh.incoming_clipboard.push_back(
+                                    match val.get("html").and_then(Value::as_str) {
+                                        Some(html) => Copied::Formatted {
+                                            text,
+                                            html: html.to_string(),
+                                        },
+                                        None => Copied::Text(text),
+                                    },
+                                );
                             }
                         }
                         Some("close") => {

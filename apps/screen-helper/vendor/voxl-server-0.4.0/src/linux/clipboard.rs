@@ -34,17 +34,26 @@ pub(super) fn wanted(mimes: &[String]) -> Option<(&'static str, bool)> {
     .find(|(mime, _)| has(mime))
 }
 
+pub(super) const HTML: &str = "text/html";
+
 pub(super) fn formats(content: &ClipContent) -> &'static [&'static str] {
     match content {
         ClipContent::Text(_) => &["text/plain;charset=utf-8", "text/plain", "UTF8_STRING"],
+        ClipContent::Rich { .. } => &[
+            "text/plain;charset=utf-8",
+            "text/plain",
+            "UTF8_STRING",
+            HTML,
+        ],
         ClipContent::Image(_) => &["image/png"],
     }
 }
 
-/// Hands the copy to the program that pastes it.
-pub(super) fn write_copy(fd: &OwnedFd, content: &ClipContent) -> bool {
+/// Hands the copy to the program that pastes it, in the format it asked for.
+pub(super) fn write_copy(fd: &OwnedFd, content: &ClipContent, format: &str) -> bool {
     let bytes: &[u8] = match content {
-        ClipContent::Text(text) => text.as_bytes(),
+        ClipContent::Rich { html, .. } if format == HTML => html.as_bytes(),
+        ClipContent::Text(text) | ClipContent::Rich { text, .. } => text.as_bytes(),
         ClipContent::Image(png) => png,
     };
     let mut written = 0;
@@ -58,24 +67,11 @@ pub(super) fn write_copy(fd: &OwnedFd, content: &ClipContent) -> bool {
 }
 
 /// Reads what was copied and tells the viewers. A copy that is too large is not sent at all: half
-/// a picture or text would be worse.
-pub(super) fn publish(hub: &Hub, from: OwnedFd, is_png: bool) {
-    let mut copy = Vec::new();
-    let mut chunk = vec![0u8; 64 << 10];
-    loop {
-        match read(&from, &mut chunk) {
-            Ok(0) => break,
-            Ok(n) => copy.extend_from_slice(&chunk[..n]),
-            Err(nix::errno::Errno::EINTR) => {}
-            Err(_) => return,
-        }
-        if copy.len() > MAX {
-            return;
-        }
-    }
-    if copy.is_empty() {
+/// a picture or text would be worse. `html` is the same text with its formatting.
+pub(super) fn publish(hub: &Hub, from: OwnedFd, html: Option<OwnedFd>, is_png: bool) {
+    let Some(copy) = take(from).filter(|copy| !copy.is_empty()) else {
         return;
-    }
+    };
     if is_png {
         let mut message = Vec::with_capacity(1 + copy.len());
         message.push(0x04);
@@ -83,10 +79,43 @@ pub(super) fn publish(hub: &Hub, from: OwnedFd, is_png: bool) {
         let message = Bytes::from(message);
         hub.broadcast(|| Out::Bin(message.clone()));
     } else if let Ok(text) = String::from_utf8(copy) {
-        let message = serde_json::json!({ "t": "clip", "d": text }).to_string();
+        let html = html.and_then(take).map(html_text);
+        hub.send_copied_text(&text, html.as_deref());
         *hub.last_clipboard.lock() = Some(text);
-        hub.broadcast(|| Out::Text(message.clone()));
     }
+}
+
+/// Programs offer HTML in UTF-8; Firefox on X11 did in UTF-16.
+pub fn html_text(bytes: Vec<u8>) -> String {
+    let utf16 = bytes.starts_with(&[0xff, 0xfe]) || bytes.get(1) == Some(&0);
+    let text = if utf16 {
+        let units: Vec<u16> = bytes
+            .chunks_exact(2)
+            .map(|unit| u16::from_le_bytes([unit[0], unit[1]]))
+            .collect();
+        String::from_utf16_lossy(&units)
+    } else {
+        String::from_utf8_lossy(&bytes).into_owned()
+    };
+    text.trim_matches(['\0', '\u{feff}']).to_string()
+}
+
+/// `None` when it could not be read or is too large.
+fn take(from: OwnedFd) -> Option<Vec<u8>> {
+    let mut copy = Vec::new();
+    let mut chunk = vec![0u8; 64 << 10];
+    loop {
+        match read(&from, &mut chunk) {
+            Ok(0) => break,
+            Ok(n) => copy.extend_from_slice(&chunk[..n]),
+            Err(nix::errno::Errno::EINTR) => {}
+            Err(_) => return None,
+        }
+        if copy.len() > MAX {
+            return None;
+        }
+    }
+    Some(copy)
 }
 
 /// Whether this desktop offers its clipboard directly.
@@ -261,11 +290,11 @@ macro_rules! data_control {
                     _: &QueueHandle<Self>,
                 ) {
                     match event {
-                        $source::Event::Send { fd, .. } => {
+                        $source::Event::Send { fd, mime_type } => {
                             if let Some((copy, own)) = &state.own {
                                 if own == source {
                                     let copy = copy.clone();
-                                    std::thread::spawn(move || write_copy(&fd, &copy));
+                                    std::thread::spawn(move || write_copy(&fd, &copy, &mime_type));
                                 }
                             }
                         }
@@ -301,11 +330,20 @@ macro_rules! data_control {
                     if let (true, Some((mime, is_png)), Some(hub)) =
                         (take, wanted(&mimes), state.hub.clone())
                     {
-                        if let Ok((from, to)) = nix::unistd::pipe() {
+                        let ask = |mime: &str| {
+                            let (from, to) = nix::unistd::pipe().ok()?;
                             offer.receive(mime.to_string(), to.as_fd());
                             let _ = connection.flush();
-                            drop(to);
-                            std::thread::spawn(move || publish(&hub, from, is_png));
+                            Some(from)
+                        };
+                        // The plain text first: a program may write one after the other.
+                        if let Some(from) = ask(mime) {
+                            let html = if !is_png && mimes.iter().any(|m| m == HTML) {
+                                ask(HTML)
+                            } else {
+                                None
+                            };
+                            std::thread::spawn(move || publish(&hub, from, html, is_png));
                         }
                     }
                     offer.destroy();

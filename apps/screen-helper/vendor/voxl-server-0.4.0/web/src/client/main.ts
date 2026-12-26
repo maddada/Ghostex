@@ -120,6 +120,7 @@ function main() {
 		readOnly: false,
 		inputPaused: true,
 		clipboardEnabled: true,
+		clipboardUnshared: false,
 		inset: 0,
 		inIframe: window !== window.top,
 		desk: { w: 0, h: 0 },
@@ -288,7 +289,7 @@ function main() {
 				app.desk.h = m.h;
 				app.remoteMac = m.os === 'macos';
 				app.readOnly = !!m.readOnly;
-				app.clipboardEnabled = m.clipboard !== false;
+				app.clipboardEnabled = m.clipboard !== false && !app.clipboardUnshared;
 				if (!app.clipboardEnabled) clipboard.reset();
 				app.tools.classList.toggle('read-only', app.readOnly);
 				if (becameReadOnly) {
@@ -375,7 +376,7 @@ function main() {
 				cursor.set(m.buf);
 				break;
 			case 'clip':
-				clipboard.onRemoteText(m.d);
+				clipboard.onRemoteText(m.d, m.html);
 				break;
 			case 'clipImage':
 				clipboard.onRemoteImage(m.buf);

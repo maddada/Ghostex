@@ -1,6 +1,6 @@
 //! Remote screen, the row at the bottom of Settings > Devices: its switch, then (only while it is
 //! on) whether this computer can capture its screen, file transfers, agent access and the devices
-//! that are always allowed, and always how scrolling goes to a computer viewed from this one. Also the Open screen row in a connected computer's dialog.
+//! that are always allowed, and always what goes to a computer viewed from this one (its keys, the clipboard, scrolling). Also the Open screen row in a connected computer's dialog.
 //!
 //! CDXC:RemoteScreen 2026-12-06 DECISION:
 //! The user picked a section inside Settings > Devices for Remote screen's controls (Q664, option A
@@ -40,6 +40,7 @@ const AGENT_ACCESS: &str = "remoteScreenAgentAccess";
 const QUALITY: &str = "remoteScreenQuality";
 const NOTIFICATION_TARGET: &str = "remoteScreenNotificationTarget";
 const LOCK_ON_END: &str = "remoteScreenLockOnEnd";
+const SHARE_CLIPBOARD: &str = "remoteScreenShareClipboard";
 const REVERSE_MOUSE: &str = "remoteScreenReverseMouseScroll";
 const REVERSE_TRACKPAD: &str = "remoteScreenReverseTrackpadScroll";
 
@@ -96,13 +97,13 @@ pub(crate) struct RemoteScreenView {
 
 impl RemoteTab {
     /// A setting's switch, as the settings file has it (gxserver's default when unset: File
-    /// transfers and Sound start on, server/src/remote_screen/gate.rs).
+    /// transfers, Sound and Share the clipboard start on, server/src/remote_screen/gate.rs).
     fn remote_screen_switch(&self, key: &str, cx: &gpui::App) -> bool {
         self.store
             .read(cx)
             .value(key)
             .as_bool()
-            .unwrap_or(matches!(key, FILE_TRANSFER | SOUND))
+            .unwrap_or(matches!(key, FILE_TRANSFER | SOUND | SHARE_CLIPBOARD))
     }
 
     /// The Picture while things move choice, as an index into [`QUALITIES`] (Balanced when unset).
@@ -297,7 +298,7 @@ pub(super) fn remote_screen_rows(
         rows.extend(super::remote_screen_mic::installed_microphone_row(
             tab, t, cx,
         ));
-        rows.extend(scrolling_rows(tab, t, cx));
+        rows.extend(viewing_rows(tab, t, cx));
         return rows;
     }
     let reset_card = tab.remote_screen.reset_error.clone().map(|error| {
@@ -339,7 +340,7 @@ pub(super) fn remote_screen_rows(
         t,
         "remote-screen-clipboard",
         "Clipboard on phones",
-        "Let phones copy and paste with this computer. The phone shows the text and asks each time. Your other computers always can.",
+        "Let phones copy and paste with this computer. The phone shows the text and asks each time. Your computers have Share the clipboard.",
         tab.remote_screen_switch(CLIPBOARD, cx),
         CLIPBOARD,
         cx,
@@ -394,19 +395,27 @@ pub(super) fn remote_screen_rows(
         approved_devices_row(tab, t, cx),
         remove_card,
     ));
-    rows.extend(scrolling_rows(tab, t, cx));
+    rows.extend(viewing_rows(tab, t, cx));
     rows
 }
 
 /// The rows about viewing another computer from this one. Allow remote screen is about sharing
 /// this one, so they show while it is off too (CDXC:RemoteScreen 2026-12-24 in
-/// app/window/remote_screen/scroll_direction.rs).
-fn scrolling_rows(
-    tab: &RemoteTab,
-    t: &RemoteTokens,
-    cx: &mut Context<RemoteTab>,
-) -> [AnyElement; 2] {
-    [
+/// app/window/remote_screen/scroll_direction.rs, 2026-12-27 in key_map.rs beside it).
+fn viewing_rows(tab: &RemoteTab, t: &RemoteTokens, cx: &mut Context<RemoteTab>) -> Vec<AnyElement> {
+    vec![
+        // A web page is not where the keys are chosen: they belong to the computer viewed from.
+        #[cfg(not(ghostex_web))]
+        super::remote_screen_keys::keys_row(t, cx),
+        switch_row(
+            t,
+            "remote-screen-share-clipboard",
+            "Share the clipboard",
+            "Copy on one computer, paste on the other, while a screen is open. Off on either computer turns it off for both.",
+            tab.remote_screen_switch(SHARE_CLIPBOARD, cx),
+            SHARE_CLIPBOARD,
+            cx,
+        ),
         switch_row(
             t,
             "remote-screen-reverse-mouse",
@@ -575,7 +584,7 @@ fn notification_target_row(
 }
 
 /// A row's title and line, with the muted value at its right end.
-fn titled(t: &RemoteTokens, title: &'static str, line: String) -> AnyElement {
+pub(super) fn titled(t: &RemoteTokens, title: &'static str, line: String) -> AnyElement {
     v_flex()
         .flex_1()
         .min_w_0()

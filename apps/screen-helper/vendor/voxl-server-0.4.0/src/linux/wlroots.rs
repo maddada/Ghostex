@@ -5,7 +5,7 @@
 //! - Outputs: `wl_output` + `zxdg_output_manager_v1` (multi-monitor enumeration & display switching)
 //! - Clipboard: `clipboard.rs`
 
-use super::keysym::{keysym_to_evdev, MOD_SHIFT, US_XKB_KEYMAP};
+use super::keysym::{keysym_to_evdev, ExtraKeys, MOD_SHIFT, US_XKB_KEYMAP};
 use super::{compute_stream_size, DisplayInfo, SHARED_DISPLAY_GEOM};
 use crate::convert::{convert_band, scale_bgrx_rows, I420};
 use crate::hub::wake_pipe;
@@ -1308,17 +1308,7 @@ pub fn spawn_input(
                 .zip(seat.as_ref())
                 .and_then(|(mgr, seat)| {
                     let kb = mgr.create_virtual_keyboard(seat, &qh, ());
-                    let keymap_bytes = US_XKB_KEYMAP.as_bytes();
-                    let size = keymap_bytes.len() + 1;
-                    let fd = create_memfd("voxl-xkb", size).ok()?;
-                    let mut buf = Vec::with_capacity(size);
-                    buf.extend_from_slice(keymap_bytes);
-                    buf.push(0);
-                    let _ = nix::unistd::write(&fd, &buf);
-                    unsafe { libc::lseek(fd.as_raw_fd(), 0, libc::SEEK_SET) };
-                    // WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1 = 1
-                    kb.keymap(1, fd.as_fd(), size as u32);
-                    Some(kb)
+                    set_keymap(&kb, US_XKB_KEYMAP).then_some(kb)
                 });
             let _ = conn.flush();
 
@@ -1336,6 +1326,7 @@ pub fn spawn_input(
             let mut held_buttons: HashSet<u32> = HashSet::new();
             let mut held_keys: HashSet<u32> = HashSet::new();
             let mut mods_depressed: u32 = 0;
+            let mut extra_keys = ExtraKeys::default();
 
             while let Ok(ev) = rx.recv() {
                 // Rebind virtual pointer if active output changed (display switch).
@@ -1408,7 +1399,17 @@ pub fn spawn_input(
                         }
                     }
                     InputEvent::Key { keysym, down } => {
-                        if let (Some(kb), Some(map)) = (&vkbd, keysym_to_evdev(keysym)) {
+                        let map = keysym_to_evdev(keysym).or_else(|| {
+                            let (map, new) = extra_keys.place(keysym, &held_keys)?;
+                            if new {
+                                let kb = vkbd.as_ref()?;
+                                set_keymap(kb, &extra_keys.keymap());
+                                // A new keymap starts with nothing held.
+                                kb.modifiers(mods_depressed, 0, 0, 0);
+                            }
+                            Some(map)
+                        });
+                        if let (Some(kb), Some(map)) = (&vkbd, map) {
                             let t = now_ms();
                             if map.modifier_bit != 0 {
                                 if down {
@@ -1493,6 +1494,21 @@ pub fn spawn_input(
         .recv_timeout(Duration::from_secs(5))
         .map_err(|_| "Wayland input init timed out".to_string())??;
     Ok(tx)
+}
+
+fn set_keymap(kb: &zwp_virtual_keyboard_v1::ZwpVirtualKeyboardV1, keymap: &str) -> bool {
+    let size = keymap.len() + 1;
+    let Ok(fd) = create_memfd("voxl-xkb", size) else {
+        return false;
+    };
+    let mut buf = Vec::with_capacity(size);
+    buf.extend_from_slice(keymap.as_bytes());
+    buf.push(0);
+    let _ = nix::unistd::write(&fd, &buf);
+    unsafe { libc::lseek(fd.as_raw_fd(), 0, libc::SEEK_SET) };
+    // WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1 = 1
+    kb.keymap(1, fd.as_fd(), size as u32);
+    true
 }
 
 fn x11_button_to_evdev(button: u8) -> Option<u32> {

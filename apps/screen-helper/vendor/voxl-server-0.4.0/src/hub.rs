@@ -1498,6 +1498,19 @@ impl Hub {
             .collect()
     }
 
+    /// Ghostex: text copied on this desktop, with its formatting when it has one. Both together
+    /// stay within what the clipboard shares as text; formatting that is larger stays here.
+    pub fn send_copied_text(&self, text: &str, html: Option<&str>) {
+        let mut message = serde_json::json!({ "t": "clip", "d": text });
+        if let Some(html) =
+            html.filter(|html| !html.is_empty() && html.len() + text.len() <= 5 << 20)
+        {
+            message["html"] = html.into();
+        }
+        let message = message.to_string();
+        self.broadcast(|| Out::Text(message.clone()));
+    }
+
     /// Sends one client the `hello` message. Built under the client lock, as `allow_audio` sends
     /// its message, so a hello never brings back an older answer about sound.
     pub fn send_hello(&self, c: &Client) {
@@ -1509,6 +1522,8 @@ impl Hub {
     fn hello(&self) -> String {
         let mut m = self.hello_extra.lock().clone();
         m.insert("t".into(), "hello".into());
+        // Ghostex: takes `cf` (formatted text) and sends the `html` of a `clip`.
+        m.insert("clipHtml".into(), true.into());
         if !crate::audio_out::allowed() {
             m.insert("audio".into(), false.into());
         }
