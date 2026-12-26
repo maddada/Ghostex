@@ -1,5 +1,7 @@
 use super::*;
-use crate::session_chat::{SessionChatBlock, SessionChatInteractivePrompt, SessionChatRole};
+use crate::session_chat::{
+    SessionChatBlock, SessionChatInteractivePrompt, SessionChatQuestionSelection, SessionChatRole,
+};
 use serde_json::{json, Value};
 
 #[test]
