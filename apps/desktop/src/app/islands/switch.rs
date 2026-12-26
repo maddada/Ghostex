@@ -6,8 +6,8 @@ use ghostex_gx_core::{ProjectKey, SessionKey};
 use ghostex_islands_core::{ContentId, LaneId};
 use ghostex_settings_catalog::built_in_extensions::ISLANDS;
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, IntoElement as _, ParentElement as _,
-    Styled as _, Task, Window, div,
+    AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement as _,
+    ParentElement as _, Styled as _, Task, Window, div,
 };
 use serde_json::Value;
 
@@ -37,6 +37,7 @@ use crate::app::model::{
     TitlebarMode,
 };
 use crate::app::native_inbox::InboxPage;
+use crate::app::native_sidebar::drag::SidebarDrag;
 use crate::app::titlebar::open_targets_and_window_controls::built_in_extension_enabled;
 use crate::cef;
 
@@ -85,6 +86,10 @@ pub(crate) struct Islands {
     pub(super) seen_at_rest: Option<SessionKey>,
     /// The last island that had the focus: it is nobody's while the overview has the keyboard.
     pub(super) last_focused: Option<ContentId>,
+    /// The chats that left the strip and still finish something.
+    pub(super) finishing: super::finishing::FinishingChats,
+    /// The islands in the order they had the focus, the last one last.
+    pub(super) by_use: Vec<ContentId>,
     /// The chat or terminal each lane had the focus on last, of those that count for its strip
     /// (`islands_counts_for`), and its project, which is still known once it is closed.
     pub(super) last_chats: HashMap<LaneId, (ContentId, ProjectKey)>,
@@ -137,6 +142,8 @@ impl Islands {
             focused: None,
             last_focused: None,
             seen_at_rest: None,
+            finishing: Default::default(),
+            by_use: Vec::new(),
             last_chats: HashMap::new(),
             last_agents: HashMap::new(),
             chat_in_front: None,
@@ -469,6 +476,7 @@ impl GhostexGpuiApp {
         div()
             .relative()
             .size_full()
+            .on_drag_move::<SidebarDrag>(cx.listener(Self::row_moved))
             .child(stage.cached(gpui::StyleRefinement::default().size_full()))
             .child(drawn)
             .children(menu)

@@ -612,6 +612,7 @@ impl GhostexGpuiApp {
         session_id: &str,
         cx: &mut gpui::Context<Self>,
     ) {
+        self.note_row_click(session_id, false);
         self.dispatch_native_sidebar_ui(
             json!({ "type": "selectSession", "sessionId": session_id, "mode": "focus" }),
             cx,
