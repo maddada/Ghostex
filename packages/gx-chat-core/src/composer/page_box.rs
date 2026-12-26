@@ -28,7 +28,8 @@ use crate::state::{ChatContext, ChatState, Submission};
 /// The host action that carries the finished text: `{pageId, text, changeId}`.
 pub const HANDED_OVER: &str = "pageChangeReady";
 
-pub const PLACEHOLDER: &str = "What should the agent change on this page?";
+/// The app adds which chat it goes to.
+pub const PLACEHOLDER: &str = "What should change?";
 
 /// The page this chat box asks changes of; `None` for a chat's own box.
 pub fn page_id(state: &ChatState) -> Option<&str> {
