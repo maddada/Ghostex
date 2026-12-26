@@ -22,6 +22,7 @@ use serde_json::{json, Value};
 
 use super::autopilot_hard_limits::{Limit, Limits};
 use super::autopilot_limit_words::Unreads;
+use crate::autopilot::held::Step;
 use crate::autopilot::{AutopilotConfig, FlaggedRemovals, GhCommands, Tier};
 use crate::session_chat_interactive::{
     parse_stored_session_chat_prompt, SessionChatInteractivePrompt,
@@ -36,13 +37,22 @@ pub(super) enum PromptAct {
     Wait,
     /// Send this answer (`/api/answerSessionChatPrompt` params, without the session's ids).
     Answer { params: Value, did: String },
-    /// Decline it with this answer, then tell the agent `message`; logged as left for the user,
-    /// or as `did` when nothing is left for them (a read-only thread's step).
+    /// Decline it with this answer, then tell the agent `message`; logged as `did` when nothing is
+    /// left for the user (a read-only thread's step), else `held` waits in their Inbox from now on
+    /// (autopilot/held.rs).
     Decline {
         params: Value,
         message: String,
         note: String,
         did: Option<String>,
+        held: Option<HeldStep>,
+    },
+    /// A step Autopilot won't allow by itself waits for the user; the agent goes on without it in
+    /// this many milliseconds.
+    HoldStep {
+        after_ms: i64,
+        note: String,
+        step: Step,
     },
     /// Leave it for the user, logged once with this note.
     Leave { note: String },
@@ -65,6 +75,12 @@ pub(super) enum PromptAct {
         detail: String,
         check: super::autopilot_judge::FlaggedCheck,
     },
+}
+
+pub(super) struct HeldStep {
+    pub step: Step,
+    /// Its card waited for the user before the agent went on.
+    pub waited: bool,
 }
 
 pub(super) struct PromptDecision {
@@ -479,12 +495,12 @@ enum Verdict {
 }
 
 /// CDXC:Autopilot 2026-12-05 DECISION:
-/// User, on the round 2 Autopilot page: "i think lets just get rid of the timer for auto pilot". Supersedes the 2026-11-14 decision (Q3034) that held every approval card a minute for the user: Autopilot checks a card as soon as it is stored (agent_http.rs wakes it) and answers it at once. The card says so while it checks ("Autopilot is looking at this.", server/src/autopilot/card.rs) and "Leave it" takes it back. Questions keep their own wait, which may now be "Right away" (config.rs `ANSWER_WAITS`).
+/// User, on the round 2 Autopilot page: "i think lets just get rid of the timer for auto pilot". Supersedes the 2026-11-14 decision (Q3034) that held every approval card a minute for the user: Autopilot checks a card as soon as it is stored (agent_http.rs wakes it) and answers it at once. The card says so while it checks ("Autopilot is looking at this.", server/src/autopilot/card.rs) and "Leave it" takes it back. Questions keep their own wait, which may now be "Right away" (config.rs `ANSWER_WAITS`). A card Autopilot won't allow by itself waits for the user again since 2026-12-26 (Q2991, autopilot/held.rs).
 /// What the user's choices make of one approval. `read_only` is a card of a read-only thread that
 /// stays read-only (not its folder trust), and `reads` says the card only reads.
 ///
 /// CDXC:Autopilot 2026-11-18 DECISION:
-/// User, when a read-only thread sat for minutes on a Read and its plan exit: "agent is getting stuck on this which i dont want to happen please fix!!", "we need to fix this". Supersedes the 2026-11-13 rule that left every card of a read-only thread for the user: Autopilot still never takes a read-only thread out of read-only, but it never leaves one waiting either. What only reads is approved, a plan exit gets "No, keep planning" and a note to finish with the plan as its report (`plan_exit`), and an edit, a command that changes something or a Codex sandbox escalation is declined with the usual "carry on without it"; a sign-in and a hard limit keep their own decline. The user's "Let read-only threads leave plan mode" switch (off by default, `AutopilotConfig::read_only_leave_plan`) judges such a thread like any other instead.
+/// User, when a read-only thread sat for minutes on a Read and its plan exit: "agent is getting stuck on this which i dont want to happen please fix!!", "we need to fix this". Supersedes the 2026-11-13 rule that left every card of a read-only thread for the user: Autopilot still never takes a read-only thread out of read-only, but it never leaves one waiting either. What only reads is approved, a plan exit gets "No, keep planning" and a note to finish with the plan as its report (`plan_exit`), and an edit, a command that changes something or a Codex sandbox escalation is declined with the usual "carry on without it"; a sign-in and a hard limit keep their own decline, and wait in the Inbox (2026-12-26, autopilot/held.rs). The user's "Let read-only threads leave plan mode" switch (off by default, `AutopilotConfig::read_only_leave_plan`) judges such a thread like any other instead.
 fn verdict(config: &AutopilotConfig, class: Class, read_only: bool, reads: bool) -> Verdict {
     if !config.answer_approvals || config.tier == Tier::Heal {
         return Verdict::Wait;
@@ -664,6 +680,7 @@ fn plan_exit(
             message: KEEP_PLANNING_MESSAGE.to_string(),
             note: KEEP_PLANNING_DID.to_string(),
             did: Some(KEEP_PLANNING_DID.to_string()),
+            held: None,
         };
     }
     if is_acp && dialog.is_none() {
@@ -900,7 +917,9 @@ const MAX_REWRITES: usize = 3;
 const MAX_REWRITES_AN_HOUR: usize = 12;
 
 /// The decline of a command that could not be read, as the act and its log line.
-fn rewrite(params: Value, why: Unreads) -> PromptAct {
+fn rewrite(mut params: Value, why: Unreads) -> PromptAct {
+    // Its call or its tool tells the agent who declined it (connectors/agent/cards.rs, acp/driver_claude/run.rs).
+    params["declinedBy"] = json!("autopilotCouldNotRead");
     let did = format!(
         "Declined it: Autopilot couldn't read it for certain ({}). Told the agent how to write it instead.",
         why.noted()
@@ -910,6 +929,7 @@ fn rewrite(params: Value, why: Unreads) -> PromptAct {
         message: REWRITE_MESSAGE.replace("{told}", &why.told()),
         note: did.clone(),
         did: Some(did),
+        held: None,
     }
 }
 
@@ -960,7 +980,88 @@ fn rewrite_guard(
     }
 }
 
-const DECLINE_MESSAGE: &str ="Ghostex: [Autopilot] I declined that request: {why}. It's noted for them in Autopilot's log. Carry on with the rest of your task without it, and say at the end what's left for them.";
+const DECLINE_MESSAGE: &str = "Ghostex: [Autopilot] I declined that request: {why}. Carry on with the rest of your task without it, and say at the end what's left for them.";
+
+const HELD_MESSAGE: &str = "Ghostex: [Autopilot] I held that step: {why}. The user hasn't said no: it waits in their Inbox, where only they can allow it (a yes in the chat doesn't), and you'll hear it if they do. Carry on with the rest of your task without it, don't try to get around it, and say at the end what's left for them.";
+
+/// When the card on screen has to be answered at the latest, for a step held for the user.
+struct Wait {
+    /// How long it waited already.
+    waited_ms: i64,
+    /// How long until its call gives up by itself (a Connectors card).
+    left_ms: Option<i64>,
+    read_only: bool,
+}
+
+/// Leaves this much of a Connectors card's own time to answer it.
+const BEFORE_ITS_CALL_ENDS_MS: i64 = 30_000;
+
+impl Wait {
+    /// How long the user still has before the agent goes on without the step.
+    fn left(&self) -> i64 {
+        // A read-only thread is never left waiting (CDXC:Autopilot 2026-11-18 DECISION at `verdict`).
+        if self.read_only {
+            return 0;
+        }
+        let wait = crate::coordinators::test_scaled(crate::autopilot::held::WAIT_MS);
+        let left = wait - self.waited_ms;
+        self.left_ms
+            .map_or(left, |call| left.min(call - BEFORE_ITS_CALL_ENDS_MS))
+            .max(0)
+    }
+
+    /// What a step Autopilot won't allow gets: the user's time to answer its card first, then
+    /// `params` declines it and it stays in their Inbox. One that leaves the user nothing (`did`)
+    /// is declined at once.
+    fn held_back(
+        &self,
+        step: Step,
+        params: Value,
+        (note, why, did): (String, String, Option<String>),
+    ) -> PromptAct {
+        if did.is_some() {
+            return PromptAct::Decline {
+                params,
+                message: DECLINE_MESSAGE.replace("{why}", &why),
+                note,
+                did,
+                held: None,
+            };
+        }
+        let after_ms = self.left();
+        if after_ms > 0 {
+            return PromptAct::HoldStep {
+                after_ms,
+                note,
+                step,
+            };
+        }
+        PromptAct::Decline {
+            params,
+            message: HELD_MESSAGE.replace("{why}", &why),
+            note,
+            did,
+            held: Some(HeldStep {
+                step,
+                waited: !self.read_only,
+            }),
+        }
+    }
+}
+
+/// `verdict`, unless it holds back a step the user allowed from their Inbox and `card` is the one
+/// that sends it again.
+fn unless_allowed(verdict: Verdict, chat: &(String, String), step: &Step, card: &str) -> Verdict {
+    match verdict {
+        Verdict::Decline(_, _, None) if crate::autopilot::held::allows(chat, step, card) => {
+            Verdict::Approve
+        }
+        verdict => verdict,
+    }
+}
+
+/// Why it approved a step the user allowed.
+const ALLOWED_WHY: &str = "You allowed this one from your Inbox.";
 
 /// What to do about the session's waiting prompt, if any: `None` when nothing waits (the other
 /// rules then look at it), `Some(decision)` when something does.
@@ -1116,6 +1217,11 @@ pub(super) fn decide_prompt(
                         },
                         short(&text, 160)
                     );
+                    // Its buttons by position (connectors/agent/cards.rs `labels`): Approve is the
+                    // first, Deny the last.
+                    let deny = questions
+                        .first()
+                        .map_or(2, |question| question.options.len().saturating_sub(1));
                     let body = |index: usize| {
                         json!({
                             "kind": "question",
@@ -1124,18 +1230,31 @@ pub(super) fn decide_prompt(
                         })
                     };
                     let class = classify(config, tool, &text, project_path);
-                    memory.why = Some(approve_why(config, class, read_only, false));
-                    return match rewrite_guard(
-                        memory,
-                        &fingerprint,
-                        verdict(config, class, read_only, false),
+                    let step = Step {
+                        tool: tool.to_string(),
+                        text: text.clone(),
+                    };
+                    let judged = verdict(config, class, read_only, false);
+                    let held_back = matches!(judged, Verdict::Decline(..));
+                    let judged = unless_allowed(judged, key, &step, &fingerprint);
+                    memory.why = Some(if held_back && matches!(judged, Verdict::Approve) {
+                        ALLOWED_WHY.to_string()
+                    } else {
+                        approve_why(config, class, read_only, false)
+                    });
+                    let wait_for_user = Wait {
+                        waited_ms: waited,
+                        left_ms: tool_use_id
+                            .as_deref()
+                            .and_then(crate::connectors::connector_card_time_left)
+                            .map(|left| left.as_millis() as i64),
                         read_only,
-                        now,
-                    ) {
+                    };
+                    return match rewrite_guard(memory, &fingerprint, judged, read_only, now) {
                         Verdict::Wait => wait(),
                         Verdict::Rewrite(why) => {
                             memory.declined_unread(&fingerprint, now);
-                            decision("unread", saw, rewrite(body(2), why))
+                            decision("unread", saw, rewrite(body(deny), why))
                         }
                         Verdict::Approve => {
                             memory.rewrites.clear();
@@ -1151,12 +1270,7 @@ pub(super) fn decide_prompt(
                         Verdict::Decline(note, why, did) => decision(
                             "hard-limit",
                             saw,
-                            PromptAct::Decline {
-                                params: body(2),
-                                message: DECLINE_MESSAGE.replace("{why}", &why),
-                                note,
-                                did,
-                            },
+                            wait_for_user.held_back(step, body(deny), (note, why, did)),
                         ),
                         Verdict::Leave(note) => {
                             decision("approval", saw, PromptAct::Leave { note })
@@ -1293,19 +1407,20 @@ pub(super) fn decide_prompt(
                 User, after the security review of the Codex Native network ask: "Autopilot must always leave Codex managed-network asks (the 'Network access to host (protocol)' cards) to the user, at every Autopilot level, including for sub-agents." The card is Codex enforcing the user's, or their admin's, network allowlist, so only a person answers it: Autopilot neither approves it (All but limits approved it as a plain command) nor declines it (a read-only thread declined it). It is known by the reason the Codex driver gives it (`crate::acp::CODEX_NETWORK_ASK_REASON`), which a sub-agent's ask carries too. Where Autopilot answers no approvals it waits as before.
                 */
                 let flagged = crate::acp::is_claude_flagged_removal(reason.as_deref());
-                memory.why = Some(approve_why(
-                    config,
-                    class,
-                    read_only,
-                    reads_only(&tool, &text),
-                ));
-                let judged = match rewrite_guard(
-                    memory,
-                    &fingerprint,
-                    verdict(config, class, read_only, reads_only(&tool, &text)),
-                    read_only,
-                    now,
-                ) {
+                let step = Step {
+                    tool: tool.clone(),
+                    text: text.clone(),
+                };
+                let judged = verdict(config, class, read_only, reads_only(&tool, &text));
+                let held_back = matches!(judged, Verdict::Decline(..));
+                let judged = unless_allowed(judged, key, &step, &fingerprint);
+                let allowed = held_back && matches!(judged, Verdict::Approve);
+                memory.why = Some(if allowed {
+                    ALLOWED_WHY.to_string()
+                } else {
+                    approve_why(config, class, read_only, reads_only(&tool, &text))
+                });
+                let judged = match rewrite_guard(memory, &fingerprint, judged, read_only, now) {
                     Verdict::Wait => Verdict::Wait,
                     _ if crate::acp::is_codex_network_ask(reason.as_deref()) => Verdict::Leave(
                         "Codex's network policy asks before this connection, so it waits for you."
@@ -1456,15 +1571,16 @@ pub(super) fn decide_prompt(
                             .and_then(|notice| approving_row(&notice_rows(notice)));
                         match (shown, notice.as_ref(), yes) {
                             (Some(shown), Some(notice), Some(index))
-                                if matches!(
-                                    verdict(
-                                        config,
-                                        classify(config, shown.tool, &shown.text, project_path),
-                                        read_only,
-                                        reads_only(shown.tool, &shown.text),
-                                    ),
-                                    Verdict::Approve
-                                ) =>
+                                if (allowed && shown.text.split_whitespace().eq(text.split_whitespace()))
+                                    || matches!(
+                                        verdict(
+                                            config,
+                                            classify(config, shown.tool, &shown.text, project_path),
+                                            read_only,
+                                            reads_only(shown.tool, &shown.text),
+                                        ),
+                                        Verdict::Approve
+                                    ) =>
                             {
                                 memory.rewrites.clear();
                                 decision(
@@ -1522,20 +1638,24 @@ pub(super) fn decide_prompt(
                     Verdict::Decline(note, why, did) => decision(
                         "hard-limit",
                         saw,
-                        PromptAct::Decline {
+                        Wait {
+                            waited_ms: waited,
+                            left_ms: None,
+                            read_only,
+                        }
+                        .held_back(
+                            step,
                             // Bound to this card like an approval, so a decline that arrives after
                             // the user answered it never declines the next card.
-                            params: json!({
+                            json!({
                                 "kind": "approval",
                                 "approvalSend": "",
                                 "promptTool": tool,
                                 "promptSummary": summary,
                                 "toolUseId": tool_use_id,
                             }),
-                            message: DECLINE_MESSAGE.replace("{why}", &why),
-                            note,
-                            did,
-                        },
+                            (note, why, did),
+                        ),
                     ),
                     Verdict::Leave(note) => decision("approval", saw, PromptAct::Leave { note }),
                 };
@@ -1608,18 +1728,21 @@ pub(super) fn decide_prompt(
         let body = |index: usize| answer_body(&notice, index);
         // Trusting the project folder lets the agent start; it is not a step out of read-only.
         let reads = !trust && reads_only(&tool, &text);
+        let step = Step {
+            tool: tool.clone(),
+            text: text.clone(),
+        };
+        let judged = verdict(config, class, read_only && !trust, reads);
+        let held_back = matches!(judged, Verdict::Decline(..));
+        let judged = unless_allowed(judged, key, &step, &fingerprint);
         memory.why = Some(if trust {
             "Trusting its own project folder lets it start.".to_string()
+        } else if held_back && matches!(judged, Verdict::Approve) {
+            ALLOWED_WHY.to_string()
         } else {
             approve_why(config, class, read_only, reads)
         });
-        let judged = match rewrite_guard(
-            memory,
-            &fingerprint,
-            verdict(config, class, read_only && !trust, reads),
-            read_only && !trust,
-            now,
-        ) {
+        let judged = match rewrite_guard(memory, &fingerprint, judged, read_only && !trust, now) {
             Verdict::Wait => Verdict::Wait,
             // CDXC:Autopilot 2026-11-29 WHY: A command read off a Copilot, Antigravity or Grok panel, or a Claude panel no hook named, reached Autopilot cut like the card (12 lines and 1,600 characters, 8 lines for Grok, 80 lines for Claude), started below a line output could plant, or with its start above the screen, so what it judged was not all that runs. Such an approval always waits for the user, at every level, as a hook approval whose summary was cut does.
             _ if !trust && notice.approval_text_was_cut() => Verdict::Leave(
@@ -1678,12 +1801,12 @@ pub(super) fn decide_prompt(
                 Some(index) => decision(
                     "hard-limit",
                     saw,
-                    PromptAct::Decline {
-                        params: body(index),
-                        message: DECLINE_MESSAGE.replace("{why}", &why),
-                        note,
-                        did,
-                    },
+                    Wait {
+                        waited_ms: waited,
+                        left_ms: None,
+                        read_only: read_only && !trust,
+                    }
+                    .held_back(step, body(index), (note, why, did)),
                 ),
                 None => decision("hard-limit", saw, PromptAct::Leave { note }),
             },

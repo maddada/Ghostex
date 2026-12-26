@@ -4,6 +4,9 @@
 //!
 //! CDXC:Connectors 2026-10-16 DECISION:
 //! User (Q7): before an agent sends, posts or deletes through a connector, Ghostex asks with its own card in that session, and each workspace can set it to Ask, Allow or Never. "Always allow" on a card allows that one tool in that workspace only.
+//!
+//! CDXC:Connectors 2026-12-26 DECISION:
+//! User (Q2992, "whole-app"), after a card for each of an app's 91 tools: beside "Always allow" a card has "Always allow <app>", one click for the whole app in that workspace, tools it adds later included. A tool named for deleting, publishing, exporting or uploading still asks, and so does one named for a sign-in, identity check or payment, which stay the user's; each can still be allowed by its own "Always allow". This adds to Q7 above, whose "Always allow" stays for the one tool.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -15,6 +18,7 @@ use serde::{Deserialize, Serialize};
 use crate::paths::GxserverPaths;
 use crate::saved_choices::{self, Read};
 
+use super::super::composio::MULTI_WORD_TOOLKITS;
 use super::super::store::file_stem;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -41,7 +45,8 @@ impl Rule {
 pub(crate) struct WorkspaceRules {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) default: Option<Rule>,
-    /// Keyed `composio:<TOOL_SLUG>`, `executor:<app>.<tool>` or `mcp:<connection id>.<tool>`.
+    /// Keyed `composio:<TOOL_SLUG>`, `executor:<app>.<tool>` or `mcp:<connection id>.<tool>`; a
+    /// whole app by [`app_key`].
     #[serde(default)]
     pub(crate) tools: BTreeMap<String, Rule>,
 }
@@ -175,6 +180,59 @@ pub(crate) fn rule_key(tool: &str) -> String {
     }
 }
 
+/// The key of the rule for every tool of `key`'s app: `executor:<app>.*`, `mcp:<connection id>.*`
+/// or `composio:<TOOLKIT>_*`. `None` when the tool belongs to no app that can be told for sure.
+pub(crate) fn app_key(key: &str) -> Option<String> {
+    let (provider, tool) = key.split_once(':')?;
+    if provider != "composio" {
+        let (app, _) = tool.split_once('.').filter(|(app, _)| !app.is_empty())?;
+        return Some(format!("{provider}:{app}.*"));
+    }
+    let known = MULTI_WORD_TOOLKITS;
+    let named = |toolkit: &&&str| {
+        tool.strip_prefix(**toolkit)
+            .is_some_and(|rest| rest.starts_with('_'))
+    };
+    if let Some(toolkit) = known.iter().find(named) {
+        return Some(format!("composio:{toolkit}_*"));
+    }
+    let (toolkit, _) = tool.split_once('_')?;
+    // Composio's own tools reach every app, and the first word of a name like GOOGLE_MAPS says
+    // only whose app it is.
+    let vague = toolkit == "COMPOSIO"
+        || known
+            .iter()
+            .any(|known| known.split('_').next() == Some(toolkit));
+    (!vague && !toolkit.is_empty()).then(|| format!("composio:{toolkit}_*"))
+}
+
+/// Whether a tool asks although its whole app is allowed, by its name.
+fn asks_in_allowed_app(key: &str) -> bool {
+    let tool = key.split_once(':').map_or(key, |(_, tool)| tool);
+    let tool = tool.split_once('.').map_or(tool, |(_, tool)| tool);
+    let tool = tool.to_ascii_lowercase();
+    [
+        "delet", "remove", "destroy", "erase", "purge", "trash", "wipe", "publish", "export",
+        "upload",
+    ]
+    .iter()
+    .any(|word| tool.contains(word))
+        || crate::server::names_person_step(&tool)
+}
+
+/// The rule of one tool: its own, else its app's, else the workspace's.
+fn rule_of(rules: &WorkspaceRules, key: &str) -> Rule {
+    let default = rules.default.unwrap_or(Rule::Ask);
+    if let Some(rule) = rules.tools.get(key) {
+        return *rule;
+    }
+    match app_key(key).and_then(|app| rules.tools.get(&app)) {
+        Some(Rule::Allow) if asks_in_allowed_app(key) => default,
+        Some(rule) => *rule,
+        None => default,
+    }
+}
+
 /// Drops the workspace's rules for tools whose key starts with `prefix` (a removed server
 /// connection's `mcp:<id>.`).
 ///
@@ -223,14 +281,7 @@ pub(crate) fn set(
 /// allowed when all of them are allowed, else ask.
 pub(crate) fn decide(paths: &GxserverPaths, workspace: &str, keys: &[String]) -> Rule {
     let rules = load(paths, workspace);
-    let rule_of = |key: &String| {
-        rules
-            .tools
-            .get(key)
-            .copied()
-            .or(rules.default)
-            .unwrap_or(Rule::Ask)
-    };
+    let rule_of = |key: &String| rule_of(&rules, key);
     if keys.iter().any(|key| rule_of(key) == Rule::Never) {
         Rule::Never
     } else if !keys.is_empty() && keys.iter().all(|key| rule_of(key) == Rule::Allow) {
@@ -254,10 +305,7 @@ pub(crate) fn decide_program(
     if default == Rule::Never {
         return Rule::Never;
     }
-    let mut found: Vec<Rule> = keys
-        .iter()
-        .map(|key| rules.tools.get(key).copied().unwrap_or(default))
-        .collect();
+    let mut found: Vec<Rule> = keys.iter().map(|key| rule_of(&rules, key)).collect();
     for app in apps {
         let prefix = format!("executor:{app}.");
         found.push(default);

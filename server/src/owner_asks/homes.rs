@@ -1,12 +1,13 @@
 //! Whose Inbox shows a request: the coordinator that owns the thread that asked (or the Lead chat it
 //! is linked under), else the chat that asked.
 
-use ghostex_gx_protocol::approval::{ApprovalRequest, ApprovalRequester};
+use ghostex_gx_protocol::approval::{ApprovalRequest, ApprovalRequester, SensitiveAction};
 use rusqlite::Connection;
 use serde_json::Value;
 
 use crate::coordinators::{self, SessionKey};
 use crate::domain::DomainRepository;
+use crate::server::AppState;
 
 /// A chat whose Inbox shows a request.
 #[derive(Clone, Debug, PartialEq)]
@@ -14,6 +15,15 @@ pub(crate) struct Home {
     pub(crate) chat: SessionKey,
     /// The names of the threads that wait, without the chat itself.
     pub(crate) threads: Vec<String>,
+}
+
+/// The chat whose Inbox shows what `asker` asks the user for.
+pub(crate) fn home_chat(state: &AppState, db: &Connection, asker: &SessionKey) -> SessionKey {
+    Chats {
+        db,
+        repository: DomainRepository::new(db, state.metadata.server_id.as_str()),
+    }
+    .home_of(asker)
 }
 
 pub(super) struct Chats<'a> {
@@ -59,6 +69,10 @@ impl Chats<'_> {
             Err(()) => return false,
             Ok(None) => return true,
             Ok(Some(_)) => {}
+        }
+        // The thread went on without this step long ago; it is the user who has yet to see it.
+        if request.action == SensitiveAction::AutopilotHeldStep {
+            return false;
         }
         let asked_at = asker.asked_at_ms.unwrap_or(request.created_at_ms);
         coordinators::read_thread(self.db, project_id, session_id)

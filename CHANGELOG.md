@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **What Autopilot holds back comes to your Inbox.** A step it won't allow by itself keeps its card for 30 minutes, then the agent goes on with the rest. The step stands first in your Inbox as Blocked, whichever chat, project or computer it is from: **Allow it now**, or **Leave it out**. Before, it was refused and you had to find out yourself.
+- **Autopilot no longer trips over words.** A drawing, a post or a note that mentions payments or a login goes through. Real sign-ins, identity checks and payments still wait for you.
+- **Always allow a whole app.** An app's card has **Always allow Doop** (or whichever app it is) beside Always allow, so 90 tools take one click. Tools named for deleting, publishing, exporting or uploading still ask.
 - **Share links stay up until you end them.** A link comes back by itself at the same address after Ghostex or the computer restarts, an update, sleep or a network change. Before, every restart ended all of them, also those set to Until stopped. Links with an end still end on time. Settings > Share Links now shows when a link is offline and why, and a shared site that isn't running shows visitors a "Back in a moment" page.
 - **Agents suggest things as they finish, sorted by type.** Save time, Bug, Risk, Save usage, Clean up or Idea, each with its own icon, under Suggestions in the Inbox. They make no sound, the same one from several threads is one card, and one you dismiss doesn't come back. **Later** hides one until tomorrow, and **Do it** starts the work.
 - **One search for everything.** Cmd+K (Ctrl+K on Windows and Linux) finds chats by their name or by what was said in them, and your projects, files, Inbox, commands, settings and saved prompts, on every connected computer. Press Space to preview a chat. It lists your own chats and top-level coordinators, never the workers they start. The phone's search works the same way.

@@ -219,6 +219,11 @@ fn ping(state: &ChatState, context: &ChatContext, row: &Value) -> Value {
         Value::Null
     };
     let urgent = is_approval || is_urgent(state, row);
+    // A row's title is one line: what a longer question says after it (an app's card has the call
+    // there) stands under it.
+    let whole = text(row, "title").trim();
+    let (asked, rest) = whole.split_once('\n').unwrap_or((whole, ""));
+    let (asked, rest) = (asked.trim_end(), rest.trim());
     // One ticked in a menu: its choices, sent together through its Reply.
     let choices = if row["multiple"] == true {
         row["buttons"]
@@ -240,7 +245,7 @@ fn ping(state: &ChatState, context: &ChatContext, row: &Value) -> Value {
         "id": text(row, "key"),
         "kind": kind,
         "finished": false,
-        "title": if approval.is_object() { approval["title"].clone() } else { row["title"].clone() },
+        "title": if approval.is_object() { text(approval, "title") } else { asked },
         "from": why::from(state, row, text(approval, "threadTitle"), if only_done { why::Item::ToDo } else { why::Item::Ask }),
         "at": row["since"],
         "unread": row["unread"] == true,
@@ -250,7 +255,11 @@ fn ping(state: &ChatState, context: &ChatContext, row: &Value) -> Value {
             text(&secret, "reason").to_string()
         } else if is_approval {
             String::new()
-        } else { cut(text(row, "preview")) },
+        } else if text(row, "preview").trim().is_empty() {
+            cut(rest)
+        } else {
+            cut(text(row, "preview"))
+        },
         "allows": allows,
         "busy": row["busy"] == true || approval["busy"] == true,
         "page": page,

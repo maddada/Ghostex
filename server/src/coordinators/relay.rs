@@ -417,10 +417,15 @@ fn ended(relay: &mut ThreadRelay, live: &LiveCard, replaced: bool, now: i64) -> 
         .flatten()
         .and_then(connector_card_outcome);
     let label = |index: usize| live.card["labels"][index].as_str().unwrap_or_default();
+    // Deny is the last button.
+    let deny = (live.card["labels"].as_array()).map_or(2, |labels| labels.len().saturating_sub(1));
     let (status, answer) = match connector_outcome {
         Some(ConnectorCardAnswer::Approve) => ("answeredInThread", label(0)),
         Some(ConnectorCardAnswer::Always) => ("answeredInThread", label(1)),
-        Some(ConnectorCardAnswer::Deny) => ("answeredInThread", label(2)),
+        Some(ConnectorCardAnswer::AlwaysApp) => ("answeredInThread", label(2)),
+        Some(ConnectorCardAnswer::Deny) => ("answeredInThread", label(deny)),
+        Some(ConnectorCardAnswer::Held) => ("answeredInThread", "Held by Autopilot"),
+        Some(ConnectorCardAnswer::Unread) => ("movedOn", ""),
         Some(ConnectorCardAnswer::Expired) => ("expired", ""),
         Some(ConnectorCardAnswer::Cancelled | ConnectorCardAnswer::Restarting) => ("movedOn", ""),
         None if replaced => ("movedOn", ""),

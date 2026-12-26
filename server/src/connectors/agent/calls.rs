@@ -13,13 +13,15 @@ use std::time::Duration;
 
 use serde_json::{json, Map, Value};
 
+use crate::paths::GxserverPaths;
 use crate::server::AppState;
 
 // The providers, here or on the main computer for connectors (connectors/main_computer/).
+use super::super::composio::pretty_name;
 use super::super::main_computer::source::composio::{self, ComposioDecision};
 use super::super::main_computer::source::executor::{self, Step};
 use super::super::space_apps::Reach;
-use super::cards::{self, Answer, CARD_TIMEOUT};
+use super::cards::{self, Answer, CardLook, CARD_TIMEOUT};
 use super::rules::{self, Rule};
 use super::session::AgentSession;
 
@@ -151,8 +153,65 @@ pub(super) enum Permission {
     Refused(String),
 }
 
-/// A rule's answer, with the card when it says ask; Always allow writes an Allow rule for
-/// `allow_keys`.
+/// What the card's lasting buttons allow: the tools it names, or their whole app.
+struct Lasting {
+    keys: Vec<String>,
+    /// The app's rule key and its name.
+    app: Option<(String, String)>,
+}
+
+/// How much of an app's name its button shows.
+const LONGEST_APP_NAME: usize = 24;
+
+impl Lasting {
+    /// For a card that names `keys` alone. A whole app can be allowed when they are all of one app
+    /// that isn't allowed yet, which its first label names. Blocking.
+    fn of(paths: &GxserverPaths, workspace: &str, keys: Vec<String>, label: &str) -> Self {
+        let app = keys
+            .first()
+            .and_then(|key| rules::app_key(key))
+            .filter(|app| {
+                keys.iter()
+                    .all(|key| rules::app_key(key).as_ref() == Some(app))
+            })
+            .filter(|app| !rules::load(paths, workspace).tools.contains_key(app))
+            .and_then(|app| {
+                let (provider, rest) = app.split_once(':')?;
+                let name = match provider {
+                    "composio" => pretty_name(&rest.trim_end_matches("_*").to_lowercase()),
+                    // `send_email in Gmail (app app_1)` (executor/agent.rs `tool_label`).
+                    "executor" => {
+                        let (_, named) = label.split_once(" in ")?;
+                        (named.rsplit_once(" (app ").map_or(named, |(name, _)| name)).to_string()
+                    }
+                    // `create_page (Notion · Work)` (server_calls.rs); a server added by its
+                    // address goes by the name it was given, not by its host.
+                    _ => {
+                        let name = label.split_once(" (")?.1.trim_end_matches(')');
+                        name.split_once(" · ")
+                            .filter(|(service, _)| service.contains('.'))
+                            .map_or(name, |(_, given)| given)
+                            .to_string()
+                    }
+                };
+                let name = crate::cloud_boxes::one_line(&name, LONGEST_APP_NAME)?;
+                Some((app, name))
+            });
+        Self { keys, app }
+    }
+
+    fn card(&self) -> CardLook {
+        let mut card = cards::CONNECTOR_CARD;
+        if self.keys.len() > 1 {
+            card.always_label = format!("Always allow these {}", self.keys.len()).into();
+        }
+        card.app_label = (self.app.as_ref()).map(|(_, name)| format!("Always allow {name}"));
+        card
+    }
+}
+
+/// A rule's answer, with the card when it says ask; its lasting buttons write an Allow rule for
+/// what `lasting` holds.
 #[allow(clippy::too_many_arguments)]
 async fn settle_rule(
     state: &Arc<AppState>,
@@ -160,7 +219,7 @@ async fn settle_rule(
     call_id: Option<&str>,
     rule: Rule,
     named: &str,
-    allow_keys: Vec<String>,
+    lasting: Lasting,
     question: String,
     timeout: Duration,
 ) -> Permission {
@@ -178,7 +237,7 @@ async fn settle_rule(
                 &session.session_id,
                 call_id,
                 question,
-                cards::CONNECTOR_CARD,
+                lasting.card(),
                 timeout,
             )
             .await
@@ -186,10 +245,14 @@ async fn settle_rule(
     };
     match answer {
         Answer::Approve => Permission::Run,
-        Answer::Always => {
+        Answer::Always | Answer::AlwaysApp => {
             let (paths, workspace) = (state.paths.clone(), session.workspace.clone());
+            let keys = match lasting.app {
+                Some((app, _)) if answer == Answer::AlwaysApp => vec![app],
+                _ => lasting.keys,
+            };
             let _ = blocking(move || {
-                for key in &allow_keys {
+                for key in &keys {
                     let _ = rules::set(&paths, &workspace, Some(key), Some(Rule::Allow));
                 }
             })
@@ -197,6 +260,12 @@ async fn settle_rule(
             Permission::Run
         }
         Answer::Deny => Permission::Refused(format!("The user said no, so {named} didn't run.")),
+        Answer::Held => Permission::Refused(format!(
+            "Autopilot held this for the user, so {named} didn't run. The user hasn't said no: it waits in their Inbox, and you'll hear it if they allow it. Go on without it."
+        )),
+        Answer::Unread => Permission::Refused(format!(
+            "Autopilot couldn't read this for certain, so {named} didn't run. Its message says how to write it instead."
+        )),
         Answer::Expired => Permission::Refused(format!(
             "Nobody answered within {} minutes, so {named} didn't run.",
             timeout.as_secs() / 60
@@ -226,16 +295,21 @@ pub(super) async fn permission(
     if session.reads_only {
         return Permission::Refused(crate::gbots::read_only_refusal(&named));
     }
-    let rule = {
-        let (paths, workspace, keys) =
-            (state.paths.clone(), session.workspace.clone(), keys.clone());
-        blocking(move || rules::decide(&paths, &workspace, &keys))
-            .await
-            .unwrap_or(Rule::Ask)
+    let decided = {
+        let (paths, workspace) = (state.paths.clone(), session.workspace.clone());
+        let label = labels.first().cloned().unwrap_or_default();
+        blocking(move || {
+            let rule = rules::decide(&paths, &workspace, &keys);
+            (rule, Lasting::of(&paths, &workspace, keys, &label))
+        })
+        .await
+    };
+    let Some((rule, lasting)) = decided else {
+        return Permission::Refused("The call stopped unexpectedly.".to_string());
     };
     let question = card_question(provider, &labels, &inputs);
     settle_rule(
-        state, session, call_id, rule, &named, keys, question, timeout,
+        state, session, call_id, rule, &named, lasting, question, timeout,
     )
     .await
 }
@@ -313,12 +387,25 @@ async fn program_permission(
         Ok(program) => program,
         Err(error) => return Permission::Refused(error),
     };
-    let rule = {
+    let decided = {
         let (paths, workspace) = (state.paths.clone(), session.workspace.clone());
         let (keys, apps) = (program.keys.clone(), program.whole_apps.clone());
-        blocking(move || rules::decide_program(&paths, &workspace, &keys, &apps))
-            .await
-            .unwrap_or(Rule::Ask)
+        let label = program.labels.first().cloned().unwrap_or_default();
+        blocking(move || {
+            let rule = rules::decide_program(&paths, &workspace, &keys, &apps);
+            // One that may use any tool of an app asks each time, whatever is allowed: nothing
+            // says it leaves out the tools that always ask.
+            let lasting = if apps.is_empty() {
+                Lasting::of(&paths, &workspace, keys, &label)
+            } else {
+                Lasting { keys, app: None }
+            };
+            (rule, lasting)
+        })
+        .await
+    };
+    let Some((rule, lasting)) = decided else {
+        return Permission::Refused("The call stopped unexpectedly.".to_string());
     };
     let question = program_question(&program.labels, &program.code);
     settle_rule(
@@ -327,7 +414,7 @@ async fn program_permission(
         call_id,
         rule,
         "this program",
-        program.keys,
+        lasting,
         question,
         EXECUTOR_CARD_TIMEOUT,
     )

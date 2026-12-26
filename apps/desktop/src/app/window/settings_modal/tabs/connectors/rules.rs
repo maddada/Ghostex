@@ -32,10 +32,24 @@ pub(super) fn explain(rule: &str) -> &'static str {
     }
 }
 
+/// What a rule for a whole app names (`executor:doop.*`, `composio:GMAIL_*`, `mcp:<id>.*`).
+fn whole_app(tool: &str) -> Option<&str> {
+    tool.strip_suffix(".*").or_else(|| tool.strip_suffix("_*"))
+}
+
 /// `composio:GMAIL_SEND_EMAIL` as (`GMAIL_SEND_EMAIL`, `Composio`); a server connection's
 /// `mcp:<id>.<tool>` as the tool and the connection's name.
 fn tool_label(workspace: &Value, key: &str) -> (String, String) {
     match key.split_once(':') {
+        Some((provider @ ("composio" | "executor"), tool)) if whole_app(tool).is_some() => {
+            let app = whole_app(tool).unwrap_or_default();
+            let provider = if provider == "composio" {
+                "Composio"
+            } else {
+                "Executor"
+            };
+            (format!("Everything in {app}"), provider.to_string())
+        }
         Some(("composio", tool)) => (tool.to_string(), "Composio".to_string()),
         Some(("executor", tool)) => (tool.to_string(), "Executor".to_string()),
         Some(("mcp", rest)) => {
@@ -48,6 +62,9 @@ fn tool_label(workspace: &Value, key: &str) -> (String, String) {
                 .find(|connection| text(connection, "id") == id)
                 .map(|connection| text(connection, "name"))
                 .unwrap_or_else(|| "A removed connection".to_string());
+            if tool == "*" {
+                return ("Everything it can do".to_string(), name);
+            }
             (tool.to_string(), name)
         }
         _ => (key.to_string(), String::new()),
@@ -139,7 +156,7 @@ impl ConnectorsTab {
             p,
             title,
             Some(
-                "Reads run on their own; every Executor call, and every server tool not marked as only reading, follows these rules. Always allow on a card adds that tool here.".into(),
+                "Reads run on their own; every Executor call, and every server tool not marked as only reading, follows these rules. Always allow on a card adds that tool here, or the whole app; tools named for deleting, publishing, exporting or uploading still ask.".into(),
             ),
             None,
             rows,

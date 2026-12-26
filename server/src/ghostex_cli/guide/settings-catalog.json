@@ -17544,7 +17544,7 @@
     {
       "key": "connectorRulesTools",
       "title": "Rules for one tool",
-      "subtitle": "The tools set to always allow or never run, for example after Always allow on a card. Open them from Rules for single tools.",
+      "subtitle": "The tools, and whole apps, set to always allow or never run, for example after Always allow on a card. Open them from Rules for single tools.",
       "tab": "connectors",
       "tabTitle": "Connectors",
       "section": "rules",

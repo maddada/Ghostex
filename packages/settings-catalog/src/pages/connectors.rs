@@ -107,7 +107,7 @@ pub(crate) fn rules() -> Section {
             row(
                 "connectorRulesTools",
                 "Rules for one tool",
-                "The tools set to always allow or never run, for example after Always allow on a card. Open them from Rules for single tools.",
+                "The tools, and whole apps, set to always allow or never run, for example after Always allow on a card. Open them from Rules for single tools.",
             ),
         ],
     )

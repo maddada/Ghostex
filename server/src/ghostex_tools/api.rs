@@ -207,7 +207,8 @@ async fn permitted(
     .await;
     match answer {
         Answer::Approve => Ok(()),
-        Answer::Always => {
+        // These cards have no button for a whole app.
+        Answer::Always | Answer::AlwaysApp => {
             let (paths, project, rule, command) = (
                 state.paths.clone(),
                 caller.rules_project.clone(),
@@ -226,6 +227,8 @@ async fn permitted(
             Ok(())
         }
         Answer::Deny => Err("The user said no, so the command didn't run.".to_string()),
+        Answer::Held => Err("Autopilot held this for the user, so the command didn't run. The user hasn't said no: it waits in their Inbox, and you'll hear it if they allow it. Go on without it.".to_string()),
+        Answer::Unread => Err("Autopilot couldn't read this for certain, so the command didn't run. Its message says how to write it instead.".to_string()),
         Answer::Expired => Err(format!(
             "Nobody answered within {} minutes, so the command didn't run.",
             CARD_TIMEOUT.as_secs() / 60

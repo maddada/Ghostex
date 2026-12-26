@@ -1072,9 +1072,14 @@ fn handle(
                 key_id,
             });
             if made_here.is_some() {
-                crate::cloud_boxes::ask_approved(&state.paths, security, &request)
-                    .map_err(|error| ("internalError", error))?;
-                crate::cloud_boxes::spend_changed(state);
+                if request.action == security::SensitiveAction::AutopilotHeldStep {
+                    crate::autopilot::held::approved(security, &request)
+                        .map_err(|error| ("internalError", error))?;
+                } else {
+                    crate::cloud_boxes::ask_approved(&state.paths, security, &request)
+                        .map_err(|error| ("internalError", error))?;
+                    crate::cloud_boxes::spend_changed(state);
+                }
             }
             Ok(json!({ "request": request }))
         }

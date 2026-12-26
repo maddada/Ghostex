@@ -110,6 +110,10 @@ These stay yours, in Settings › Connectors (an agent opens it for you with
 
 - Adding a server by its address (Connect app › Custom MCP server).
 - The Ask / Allow / Never rules for what agents may change (Approvals and sign-ins).
+  On a card, **Always allow** covers the tools it asks for and **Always allow
+  <app>** everything the app can do in that workspace, tools it adds later
+  included. Tools named for deleting, publishing, exporting or uploading still
+  ask. Take either back under Rules for single tools.
 - Removing a connection, disconnecting an app or signing out.
 - Adding a service to a Claude login (open the app), and claude.ai's own pages.
 - A self-hosted Executor, This computer and installing Executor directly.

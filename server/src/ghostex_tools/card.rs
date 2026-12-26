@@ -11,7 +11,8 @@ use super::decide::Ask;
 /// command (server/autopilot_answers.rs).
 pub(super) const CARD: CardLook = CardLook {
     tool_name: "ghostex_command_approval",
-    always_label: "Always allow in this project",
+    always_label: std::borrow::Cow::Borrowed("Always allow in this project"),
+    app_label: None,
 };
 
 /// How much of a command, its message included, a card shows.

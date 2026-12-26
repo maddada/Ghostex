@@ -428,6 +428,11 @@ impl GhostexGpuiApp {
         request: ApprovalRequest,
         cx: &mut gpui::Context<Self>,
     ) {
+        // It stands in the Inbox of its chat, and nothing waits for the answer
+        // (server/src/autopilot/held.rs).
+        if request.action == SensitiveAction::AutopilotHeldStep {
+            return;
+        }
         let Some(machine) = machine_id.clone() else {
             self.owner_security_show_approvable_card(None, request, cx);
             return;
