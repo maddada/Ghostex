@@ -202,11 +202,13 @@ async fn permitted(
         call_id,
         question(ask, command),
         CARD,
+        None,
         CARD_TIMEOUT,
     )
     .await;
     match answer {
-        Answer::Approve => Ok(()),
+        // Its card offers no whole app.
+        Answer::Approve | Answer::AlwaysApp => Ok(()),
         Answer::Always => {
             let (paths, project, rule, command) = (
                 state.paths.clone(),

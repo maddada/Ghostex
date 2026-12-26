@@ -80,6 +80,9 @@ fn scope_tooltip(kind: &str, label: &str) -> String {
     if kind == "connector" && label == "Always allow" {
         return "Allows this tool in this thread's workspace from now on, so its agents run it without asking. Change it in Settings > Connectors.".to_string();
     }
+    if kind == "connector" && label == "Always allow everything in this app" {
+        return "Allows this tool's whole app in this thread's workspace from now on. It still asks before it deletes, shares, sends, posts or spends money. Change it in Settings > Connectors.".to_string();
+    }
     // A Ghostex command's card (server/src/ghostex_tools/card.rs); its text says what it covers.
     if kind == "connector" && label == "Always allow in this project" {
         return "Allows what the card says from every chat in this thread's project, from now on. `ghostex tools allowed` lists what you allowed, and `ghostex tools forget` takes it back.".to_string();

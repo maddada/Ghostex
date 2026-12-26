@@ -254,6 +254,7 @@ fn is_door_call(path: &str, params: &Value) -> bool {
         | "/api/signOutExecutorCli"
         | "/api/removeOldExecutor"
         | "/api/setConnectorRule"
+        | "/api/setConnectorAppRule"
         | "/api/setConnectorsMainComputer"
         | "/api/removeConnectorServer"
         | "/api/disconnectComposioApp"

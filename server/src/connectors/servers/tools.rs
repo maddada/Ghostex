@@ -11,6 +11,7 @@ use serde_json::{json, Value};
 
 use crate::paths::GxserverPaths;
 
+use super::super::agent::{asks_on_its_own, AppRef, ToolFacts};
 use super::super::composio::http::clip;
 use super::connections::{self, Connection};
 use super::signin::{self, RpcFailure};
@@ -257,6 +258,37 @@ pub(crate) struct PlannedCall {
     pub(crate) connection: Connection,
     pub(crate) tool: String,
     pub(crate) read_only: bool,
+    /// It deletes, shares, sends, posts or costs money (agent/whole_app.rs).
+    asks_on_its_own: bool,
+}
+
+/// A connection as the workspace's rules name it.
+fn app_ref(connection: &Connection) -> AppRef {
+    AppRef {
+        key: format!("mcp:{}", connection.id),
+        name: connection.display_name(),
+        prefix: format!("mcp:{}.", connection.id),
+    }
+}
+
+/// The workspace's connections, for its rules in Settings.
+pub(crate) fn apps(paths: &GxserverPaths, workspace: &str) -> Vec<AppRef> {
+    connections::list(paths, workspace)
+        .iter()
+        .map(app_ref)
+        .collect()
+}
+
+impl PlannedCall {
+    /// What the workspace's rules need to know of the tool.
+    pub(crate) fn facts(&self) -> ToolFacts {
+        let app = app_ref(&self.connection);
+        ToolFacts {
+            key: format!("{}{}", app.prefix, self.tool),
+            read_only: self.read_only,
+            app: (!self.asks_on_its_own).then_some(app),
+        }
+    }
 }
 
 /// Finds the connection and tool a call names.
@@ -295,6 +327,15 @@ pub(crate) fn plan_call(
         })?;
     Ok(PlannedCall {
         read_only: read_only(tool),
+        asks_on_its_own: asks_on_its_own(
+            tool_name,
+            tool.get("description")
+                .and_then(Value::as_str)
+                .unwrap_or_default(),
+            tool.pointer("/annotations/destructiveHint")
+                .and_then(Value::as_bool)
+                == Some(true),
+        ),
         tool: tool_name.to_string(),
         connection,
     })
