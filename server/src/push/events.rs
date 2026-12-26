@@ -10,7 +10,9 @@ use super::message::{AgentStartEvent, AlertEvent, AlertKind};
 /// wait.
 pub(crate) fn classify_needs_input(session: &Value) -> AlertKind {
     let now = crate::presentation::now_iso();
-    if crate::session_approval::session_awaits_reported_approval(session, &now) {
+    if crate::session_approval::session_awaits_reported_approval(session, &now)
+        || crate::session_approval::session_holds_permission_card(session)
+    {
         AlertKind::Approval
     } else if crate::session_approval::session_has_question(session) {
         AlertKind::Question

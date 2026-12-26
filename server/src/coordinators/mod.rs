@@ -56,6 +56,7 @@ mod read_grants;
 mod read_only;
 mod records;
 mod relay;
+mod remote_agent_change;
 mod remote_relay;
 mod remote_stall;
 mod remote_threads;
@@ -139,6 +140,10 @@ pub use idle_compaction::*;
 pub use idle_progress::*;
 pub use idle_wait::*;
 pub(crate) use import::{deliver_old_coordinator_note, run_coordinator_import};
+#[cfg(test)]
+pub(crate) use import::{
+    in_flight_summary_reservation_count, run_coordinator_import_in_transaction,
+};
 pub use import::{
     is_reminder_memory_note, ImportOptions, OldCoordinatorNote, IMPORT_COORDINATOR_WORK_ENDPOINT,
 };
@@ -166,6 +171,7 @@ pub use read_only::*;
 pub(crate) use records::coordinator_threads_active_writers;
 pub use records::*;
 pub use relay::*;
+pub(crate) use remote_agent_change::*;
 pub use remote_relay::*;
 pub use remote_stall::*;
 pub use remote_threads::*;
@@ -214,6 +220,8 @@ pub(crate) use v2_rollout::rollout_write_generation;
 pub use v2_rollout::*;
 pub use version_upgrades::*;
 pub use versions::*;
+#[cfg(test)]
+pub(crate) use work::write_work_item;
 pub use work::*;
 pub(crate) use work::{
     clear_window_target_for_coordinator, open_window_targets, work_items_active_writers,

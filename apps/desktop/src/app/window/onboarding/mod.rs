@@ -13,6 +13,7 @@
 //! the screen setup ended on.
 //! SEE-ALSO: apps/desktop/src/app/onboarding_modal_lifecycle.rs (open, first-run gating, host commands), apps/desktop/src/app/onboarding_wrap_up.rs (the look question and the Live page after setup), apps/desktop/src/bin/native_modal_demo/onboarding.rs (standalone preview).
 mod agent_cli;
+mod air;
 mod finish_step;
 mod integrations;
 mod intro_web_view;
@@ -30,6 +31,7 @@ mod ui;
 mod welcome;
 
 pub(crate) use agent_cli::AgentCliRequest;
+pub(crate) use air::{AIR_START_HEIGHT, AIR_START_WIDTH, AirFace, DrawAirFace, FirstProject};
 pub(crate) use finish_step::KEYS as DONE_KEY_ACTIONS;
 pub(crate) use integrations::{MacPermission, MacPermissionState};
 pub(crate) use model::OnboardingSettings;
@@ -75,6 +77,8 @@ pub(crate) struct OnboardingConfig {
     pub(crate) video_popup: bool,
     /// You're all set's three keys as the user's keymap labels them (finish_step.rs `KEYS`).
     pub(crate) done_keys: Vec<Option<String>>,
+    /// Gx Air's first start instead of setup (air.rs), with the app's way to draw its faces.
+    pub(crate) air: Option<DrawAirFace>,
 }
 
 /// Where the flow goes once it closes.
@@ -155,6 +159,10 @@ pub(crate) enum OnboardingCommand {
         agent_id: String,
         request: AgentCliRequest,
     },
+    /// Gx Air's first start: makes the project with its coordinator and closes the window.
+    MakeFirstProject(FirstProject),
+    /// Gx Air's first start: the window that connects this computer with another one.
+    ConnectComputer,
     /// Zero-PII onboarding funnel milestone (`onboarding.step`), with the screen setup ended on
     /// for `completed` and `skipped`.
     TelemetryStep(&'static str, Option<&'static str>),
@@ -179,6 +187,8 @@ pub(crate) enum Screen {
     Migrate,
     Phone,
     Done,
+    /// What would you like to do first? (Gx Air, air.rs).
+    First,
 }
 
 impl Screen {
@@ -193,7 +203,7 @@ impl Screen {
             Self::Integrations => "integrations",
             Self::Migrate => "import_chats",
             Self::Phone => "phone",
-            Self::Done => "done",
+            Self::Done | Self::First => "done",
         }
     }
 }
@@ -275,6 +285,7 @@ pub(crate) struct GpuiOnboardingWindow {
     /// Redraws the window when the next thing it waits for is due (`wake_when_due`).
     clock: Option<(Instant, gpui::Task<()>)>,
     closed: bool,
+    air: Option<air::AirStart>,
 }
 
 impl GpuiOnboardingWindow {
@@ -301,6 +312,10 @@ impl GpuiOnboardingWindow {
                 .map_or("claude", |agent| agent.agent_id)
                 .to_string(),
         ];
+        let screen = match config.air {
+            Some(_) => Screen::First,
+            None => Screen::Welcome,
+        };
         let mut this = Self {
             save_progress: config.save_progress,
             host,
@@ -311,7 +326,7 @@ impl GpuiOnboardingWindow {
             has_projects: config.has_projects,
             cli_available: config.cli_available,
             settings: config.settings,
-            screen: Screen::Welcome,
+            screen,
             picked,
             picked_by_user: false,
             more_agents: None,
@@ -339,6 +354,7 @@ impl GpuiOnboardingWindow {
             notice: None,
             clock: None,
             closed: false,
+            air: config.air.map(air::AirStart::new),
         };
         if let Some(saved) = config.resume {
             this.restore(saved, cx);
@@ -410,6 +426,10 @@ impl GpuiOnboardingWindow {
     }
 
     fn send(&self, command: OnboardingCommand, cx: &mut App) {
+        // The funnel counts setup, which Gx Air's first start is not.
+        if self.air.is_some() && matches!(command, OnboardingCommand::TelemetryStep(..)) {
+            return;
+        }
         (self.host)(command, cx);
     }
 
@@ -477,6 +497,9 @@ impl GpuiOnboardingWindow {
                     cx.notify();
                     return;
                 }
+                if self.air.is_some() {
+                    return;
+                }
                 Screen::Look
             }
             // Sign in goes back through the agents it walked before going back to the first screen.
@@ -488,7 +511,7 @@ impl GpuiOnboardingWindow {
                 cx.notify();
                 return;
             }
-            Screen::SettingUp | Screen::SignIn => Screen::Pick,
+            Screen::SettingUp | Screen::SignIn | Screen::First => Screen::Pick,
             // With every picked agent left out there was no Sign in; Back goes to Pick.
             Screen::Integrations if self.sign_in_agents().is_empty() => Screen::Pick,
             Screen::Integrations => Screen::SignIn,
@@ -621,6 +644,7 @@ impl GpuiOnboardingWindow {
             }
             self.pick_installed_when_untouched();
             self.checkpoint();
+            self.air_scanned(cx);
         }
         self.advance_setup(complete, cx);
         // The scan answers once per agent; the first two screens draw nothing of it.
@@ -784,7 +808,7 @@ impl GpuiOnboardingWindow {
             cx.stop_propagation();
             return;
         }
-        if self.sign_in_code_focused(window, cx) {
+        if self.sign_in_code_focused(window, cx) || self.first_words_focused(window, cx) {
             return;
         }
         match self.screen {
@@ -839,6 +863,7 @@ impl GpuiOnboardingWindow {
                 }
             }
             Screen::Done => self.start_chatting(cx),
+            Screen::First => self.send_first_words(cx),
         }
         let _ = window;
     }
@@ -889,13 +914,16 @@ impl Render for GpuiOnboardingWindow {
         let (body, footer) = match self.screen {
             Screen::Welcome => self.render_welcome(cx),
             Screen::Look => self.render_look(cx),
+            Screen::Pick if self.air.is_some() => self.render_air_pick(cx),
             Screen::Pick => self.render_pick(cx),
             Screen::SettingUp => self.render_setting_up(cx),
+            Screen::SignIn if self.air.is_some() => self.render_air_sign_in(window, cx),
             Screen::SignIn => self.render_sign_in(window, cx),
             Screen::Integrations => self.render_integrations(cx),
             Screen::Migrate => self.render_migrate(cx),
             Screen::Phone => self.render_phone(cx),
             Screen::Done => self.render_done(cx),
+            Screen::First => self.render_first(window, cx),
         };
         let overlay = match self.screen {
             Screen::Integrations if self.permissions_step.notice_open => {
@@ -909,6 +937,7 @@ impl Render for GpuiOnboardingWindow {
             _ => None,
         };
         let pointer = self.render_notification_pointer();
+        let centred = self.air.is_some() && self.screen != Screen::SettingUp;
         div()
             .id("onboarding-root")
             .key_context(KEY_CONTEXT)
@@ -930,6 +959,7 @@ impl Render for GpuiOnboardingWindow {
                     .flex()
                     .flex_col()
                     .items_center()
+                    .when(centred, |page| page.justify_center())
                     .px(px(48.0))
                     .pt(px(36.0))
                     .pb(px(28.0))
@@ -944,7 +974,7 @@ impl Render for GpuiOnboardingWindow {
                         div()
                             .w_full()
                             .max_w(px(760.0))
-                            .flex_1()
+                            .when(!centred, |page| page.flex_1())
                             .min_h_0()
                             .flex()
                             .flex_col()
@@ -968,6 +998,9 @@ impl Render for GpuiOnboardingWindow {
 impl GpuiOnboardingWindow {
     /// The large icon over the screen's title.
     fn screen_icon(&self, window: &Window) -> Option<AnyElement> {
+        if let Some(ghost) = self.air_ghost() {
+            return Some(ghost);
+        }
         let p = &self.palette;
         Some(match self.screen {
             Screen::Welcome if window.viewport_size().height < px(welcome::ICON_FROM) => {
@@ -982,7 +1015,7 @@ impl GpuiOnboardingWindow {
             Screen::Phone => ui::step_icon(p, "modals/settings/device-mobile.svg"),
             Screen::Done => ui::app_icon(p, 80.0, true),
             // Setting your agents up shows the agent's own logo.
-            Screen::SettingUp => return None,
+            Screen::SettingUp | Screen::First => return None,
         })
     }
 }

@@ -48,11 +48,6 @@ impl GhostexGpuiApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let view = self.inbox_takeover_view(window, cx);
-        #[cfg(not(ghostex_web))]
-        {
-            let in_gx_air = self.gx_air_on();
-            view.update(cx, |page, _| page.in_gx_air = in_gx_air);
-        }
         div()
             .relative()
             .size_full()

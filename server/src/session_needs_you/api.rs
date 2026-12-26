@@ -1500,10 +1500,12 @@ pub(crate) fn changed(
     let _ = changed_with_sync(state, db, repository, project_id, session_id, record);
 }
 
-fn changed_with_sync(
+/// After a write whose presentation delta is already handled by `presentation_write`:
+/// updates the frames cache, waiting-window target sync, and open chats without acquiring
+/// `presentation_event_sequence` or broadcasting a duplicate presentation delta.
+pub(crate) fn changed_without_delta(
     state: &AppState,
     db: &rusqlite::Connection,
-    repository: &DomainRepository<'_>,
     project_id: &str,
     session_id: &str,
     record: &NeedsYouRecord,
@@ -1513,6 +1515,18 @@ fn changed_with_sync(
     let sync =
         super::window::sync_after_needs_you_change(state, db, project_id, session_id, record);
     crate::server::republish_session_chat(state, project_id, session_id);
+    sync
+}
+
+fn changed_with_sync(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    repository: &DomainRepository<'_>,
+    project_id: &str,
+    session_id: &str,
+    record: &NeedsYouRecord,
+) -> crate::notification_feed::screen_target::SyncResult {
+    let sync = changed_without_delta(state, db, project_id, session_id, record);
     let _ = crate::server::schedule_presentation_session_delta(
         state, db, repository, project_id, session_id,
     );

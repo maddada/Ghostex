@@ -70,7 +70,6 @@ pub(crate) fn gpui_recent_project_from_remote_gxserver(
 }
 
 pub(crate) struct GpuiRemotePreviousSessionSource {
-    pub(crate) machine_name: Option<String>,
     pub(crate) remote_machine_id: String,
     pub(crate) target: GpuiRemoteGxserverRequestTarget,
 }
@@ -534,7 +533,7 @@ pub(crate) fn gpui_list_previous_sessions_from_remote_gxserver(
         projects: result.get("projects").and_then(serde_json::Value::as_array).into_iter().flatten().filter_map(|project| {
             Some(serde_json::json!({
                 "projectId": format!("remote:{}:project:{}", remote_source.remote_machine_id, project.get("projectId")?.as_str()?),
-                "name": format!("{} / {}", remote_source.machine_name.as_deref().unwrap_or(&remote_source.remote_machine_id), project.get("name")?.as_str()?),
+                "name": project.get("name")?.as_str()?,
                 "path": project.get("path"),
             }))
         }).collect(),
@@ -548,7 +547,6 @@ pub(crate) fn gpui_list_previous_sessions_from_remote_gxserver(
                 gpui_gxserver_search_result_to_previous_session_item_with_options(
                     result,
                     history_id_prefix.as_str(),
-                    remote_source.machine_name.as_deref(),
                 )
             })
             .collect(),

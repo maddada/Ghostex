@@ -1153,13 +1153,6 @@ impl NativeChatView {
                         .gap(px(ROW_GAP * s))
                         .mt(px((CONTROLS_GAP - metrics.row_gap_px) * s))
                         .children(options)
-                        // The maximized editor has no top strip.
-                        .when(maximized, |row| {
-                            row.children(
-                                self.control_panel_pill()
-                                    .map(|pill| self.chat_pill(&pill, true, p, cx)),
-                            )
-                        })
                         .child(toolbar),
                 )
             })

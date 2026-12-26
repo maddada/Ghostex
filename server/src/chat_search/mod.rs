@@ -22,6 +22,7 @@ mod indexer;
 mod preview;
 mod query;
 mod rebuild;
+mod session_rows;
 mod store;
 
 use std::collections::HashSet;

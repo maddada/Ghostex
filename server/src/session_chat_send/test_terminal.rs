@@ -27,6 +27,12 @@ pub(crate) struct TestTerminal {
     pub(crate) writes: Vec<String>,
     /// The screen the first write leaves behind: an agent's dialog closing on its answer.
     pub(crate) screen_after_write: Option<String>,
+    /// Draw Claude Code's input box instead of OMP's, and take Claude's keys.
+    pub(crate) claude: bool,
+    /// What Claude's empty input box shows after its marker: its example, with its styles.
+    pub(crate) claude_example: String,
+    /// Claude does not act on a Ctrl+C while the test runs.
+    pub(crate) ignores_interrupt: bool,
 }
 
 thread_local! {
@@ -58,6 +64,16 @@ pub(super) fn capture(name: &str) -> Option<Option<String>> {
             return Some(screen.clone());
         }
         let rule = "\u{2500}".repeat(40);
+        if terminal.claude {
+            let shown = if terminal.input.is_empty() {
+                terminal.claude_example.clone()
+            } else {
+                terminal.input.replace(['\r', '\n'], "\n  ")
+            };
+            return Some(Some(format!(
+                " Ready when you are.\n\n{rule}\n\u{276f}\u{a0}{shown}\n{rule}\n  \u{23f5}\u{23f5} auto mode on (shift+tab to cycle)"
+            )));
+        }
         Some(Some(format!(
             " Ready when you are.\n\n{rule}\n {}\n{rule}\n \u{2b22} Opus 5.5 \u{b7} \u{25d2} high",
             terminal.input
@@ -101,6 +117,12 @@ pub(super) fn write(name: &str, payload: &str) -> Option<Result<(), String>> {
             }
         } else if payload == AGENT_TUI_CLEAR_INPUT_LINE {
             terminal.input.clear();
+        } else if terminal.claude && payload == "\u{3}" {
+            if !terminal.ignores_interrupt {
+                terminal.input.clear();
+            }
+        } else if terminal.claude && !payload.chars().any(char::is_control) {
+            terminal.input.push_str(payload);
         }
         Some(Ok(()))
     })

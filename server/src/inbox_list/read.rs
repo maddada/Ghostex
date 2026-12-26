@@ -568,15 +568,18 @@ fn grouped(
 
 /// Secret requests first, the oldest of them first, as the chat's own Pings has them, then what
 /// gxserver itself is asked for; then what waits now (an approval names no time), then the newest.
-fn ping_order(item: &Value) -> (u8, i64) {
+fn ping_order(item: &Value) -> (u8, i64, String) {
     let at = item["at"].as_i64();
-    if item["kind"] == "secret" {
+    let (rank, at) = if item["kind"] == "secret" {
         (0, at.unwrap_or(0))
     } else if item["approvalRequest"].is_object() {
         (1, at.unwrap_or(0))
     } else {
         (2, at.map_or(i64::MIN, |at| -at))
-    }
+    };
+    // The chats come by what was last active, and a request in one has no time of its own: its row
+    // and its Allow must not move when another chat does something.
+    (rank, at, text(item, "sessionId").to_string())
 }
 
 /// What a row offered when it was shown, sent back with the answer to it.

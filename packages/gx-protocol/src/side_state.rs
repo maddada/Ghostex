@@ -191,7 +191,11 @@ pub struct SidebarWorkspace {
     /// with; empty means follow Settings > Accounts > Account for new sessions.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub claude_account_ids: Vec<String>,
-    /// The remote computer id where this workspace's instructions, Claude accounts and claude.ai
+    /// The saved Codex accounts this workspace's agents may launch with, as `claude_account_ids`
+    /// (issue #2274). Absent from an older gxserver and ignored by older clients.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub codex_account_ids: Vec<String>,
+    /// The remote computer id where this workspace's instructions, accounts and claude.ai
     /// connectors live; absent means this computer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub home_machine_id: Option<String>,

@@ -154,6 +154,13 @@ impl GhostexGpuiApp {
         self.islands.chats.values().map(|chat| &chat.view)
     }
 
+    pub(crate) fn island_chat_views_by_shell(
+        &self,
+    ) -> impl Iterator<Item = (TerminalSessionId, &Entity<NativeChatView>)> {
+        let chats = self.islands.chats.values();
+        chats.map(|chat| (chat.shell_session_id, &chat.view))
+    }
+
     /// The sessions of the strip that can be read, so what they finished counts as seen: not the
     /// small ones of the overview, or on the way there. A popup says so itself of the ones in it.
     pub(crate) fn island_keys_read(&self, cx: &gpui::App) -> Vec<SessionKey> {
@@ -522,7 +529,9 @@ impl GhostexGpuiApp {
                     NativeChatEvent::DraftState(_)
                     | NativeChatEvent::WherePillProject
                     | NativeChatEvent::PageBox(_) => {}
-                    NativeChatEvent::SessionDetailsRing | NativeChatEvent::WorkButton => {
+                    NativeChatEvent::SessionDetailsRing => cx.notify(),
+                    NativeChatEvent::WorkButton => {
+                        this.note_work_panel_choice(shell_session_id, &view, cx);
                         cx.notify()
                     }
                     NativeChatEvent::Host(message) => {

@@ -12,7 +12,7 @@ use gpui::{
     MouseUpEvent, PinchEvent, ScrollDelta, ScrollEvent, Subscription, TouchPhase, Window,
 };
 
-use super::stage::{IslandsStage, on_stage};
+use super::stage::{CloseAsked, IslandsStage, on_stage};
 use crate::GhostexGpuiApp;
 
 /// What the pressed pointer is dragging.
@@ -287,7 +287,17 @@ impl IslandsStage {
                 true
             }
             Hit::Gap(_) => true,
-            Hit::Island { tile, .. } => {
+            Hit::Island { tile, whole, .. } => {
+                if event.button == MouseButton::Middle
+                    && let Some(tab) = self.tab_at(tile, event.position)
+                {
+                    // It closes, and its island doesn't come forward first. The tabs of one that is
+                    // only partly in view hear nothing themselves, under its veil.
+                    if !whole {
+                        cx.emit(CloseAsked(Action::CloseTab(tile, tab)));
+                    }
+                    return !whole;
+                }
                 let focused = |stage: &Self| stage.scene.focused().map(|tile| tile.id);
                 let before = focused(self);
                 let whole = self.scene.press_island(tile);

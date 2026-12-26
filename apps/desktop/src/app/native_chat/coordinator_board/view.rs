@@ -13,6 +13,10 @@ pub(crate) struct CoordinatorBoardView {
     pub(in crate::app::native_chat) motion: crate::app::panel_motion::PanelMotion,
     /// The pane had room to dock last frame; a change of it snaps instead of sliding.
     pub(super) fits: bool,
+    /// `open` as last drawn: the column slides only when it is `open` that changed.
+    pub(super) drawn_open: Option<bool>,
+    /// The app has said how this chat's panel was left (`restore_work_panel`).
+    pub(in crate::app::native_chat) restored: bool,
     /// How wide the docked column was last drawn, sliding included; 0 while it is not docked.
     pub(in crate::app::native_chat) dock_drawn_width: f32,
     pub(in crate::app::native_chat) scroll: ScrollHandle,

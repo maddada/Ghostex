@@ -10,6 +10,7 @@ use ghostex_gx_protocol::coordinator_icon::COORDINATOR_ICON;
 use serde_json::Value;
 
 use super::data::{QuickAccessData, QuickAccessSession, QuickAccessStoreGroup};
+use super::names::machine_of;
 use super::session_titles::is_default_session_search_title;
 use super::text::{
     day_label, format_file_size, is_letter_or_number, locale_compare, parse_timestamp,
@@ -18,6 +19,7 @@ use super::text::{
 use super::wire::{
     QuickAccessGroup, QuickAccessIcon, QuickAccessOption, QuickAccessRow, QuickAccessSelect,
 };
+use crate::keys::{ProjectKey, SessionKey};
 use crate::sidebar_menu::colored_agent_logo;
 use crate::sidebar_view::tags::{
     effective_tag, enabled_visible_tag_filters, matches_tag_filters, normalize_tag_list_items,
@@ -467,6 +469,33 @@ impl SessionItem<'_> {
             Self::Open { copy, .. } | Self::Closed { copy, .. } => *copy,
         }
     }
+    /// The connected computer the chat is on; empty for this one.
+    fn machine_id(&self) -> String {
+        match self {
+            Self::Open { session, .. } => SessionKey::parse_sidebar_session_id(&session.session_id)
+                .map(|key| machine_of(&key))
+                .unwrap_or_default(),
+            Self::Closed { session, .. } => {
+                project_machine_id(session["projectId"].as_str().unwrap_or(""))
+            }
+        }
+    }
+}
+
+/// The connected computer a workspace project id names; empty for a project on this one.
+fn project_machine_id(project_id: &str) -> String {
+    ProjectKey::parse_workspace_project_id(project_id)
+        .and_then(|key| key.machine.remote_id().map(str::to_string))
+        .unwrap_or_default()
+}
+
+/// "project · computer", or whichever of the two there is.
+fn with_computer(project: &str, computer: &str) -> String {
+    [project, computer]
+        .into_iter()
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" · ")
 }
 
 /// `getQuickAccessSessionProjectId`.
@@ -553,7 +582,8 @@ pub(crate) fn visible_items<'a>(
     items
 }
 
-/// `sessionProjectOptions`: the page answer's projects plus the live groups', by name.
+/// `sessionProjectOptions`: the page answer's projects plus the live groups', by name. A project
+/// on a connected computer also says which one, as its chats' rows do; the host sends plain names.
 pub(crate) fn project_options(
     state: &SessionsTabState,
     data: &QuickAccessData,
@@ -576,6 +606,12 @@ pub(crate) fn project_options(
                     name: group.title.clone(),
                 });
             }
+        }
+    }
+    for option in &mut options {
+        let computer = data.machine_name(&project_machine_id(&option.project_id));
+        if !computer.is_empty() {
+            option.name = with_computer(js_trim(&option.name), computer);
         }
     }
     options.sort_by(|left, right| {
@@ -693,9 +729,13 @@ pub(crate) fn session_groups(
             ),
         };
         // While History spans a project's copies every row is that project, so the label names
-        // the row's computer instead, after its icon.
+        // the row's computer instead, after its icon. Any other row names its computer after its
+        // project when that is another one, as a found chat does (`FoundChat::detail`).
         let copy = item.copy();
-        let project_label = copy.map_or(project_label, |copy| copy.computer.clone());
+        let project_label = copy.map_or_else(
+            || with_computer(&project_label, data.machine_name(&item.machine_id())),
+            |copy| copy.computer.clone(),
+        );
         let computer_icon = copy
             .filter(|copy| !copy.icon.is_empty())
             .map_or(QuickAccessIcon::None, |copy| {

@@ -18,6 +18,10 @@ pub struct QuestionCard {
     pub busy: bool,
     /// The saved answers are still being read back.
     pub loading: bool,
+    /// A question that asks for the user's permission: its card has the approvals' red shield and
+    /// "Needs your approval" over what it asks for.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub permission: bool,
     /// An approval card's question, worded for its tool ("Allow this edit?"); empty for a question.
     #[serde(default)]
     pub approval_ask: String,

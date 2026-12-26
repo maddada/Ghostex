@@ -32,11 +32,25 @@ fn text_block(text: &str) -> Vec<SessionChatBlock> {
     }
 }
 
+/// What the chat shows for a turn's error. An interrupted step reads "Step interrupted"; chat draws
+/// gxserver's own interrupted row as the one "Agent was interrupted" marker every agent shares.
+fn error_text(error: &Value) -> String {
+    if error["type"] == "aborted" {
+        return INTERRUPTED_STATUS_TEXT.to_string();
+    }
+    let text = error["message"]
+        .as_str()
+        .map(str::to_string)
+        .unwrap_or_else(|| error.to_string());
+    super::with_neon_setup_help(text)
+}
+
 /// CDXC:SessionChat 2026-11-02 DECISION: User: "make opencode match how Claude Code's chat transcript works". OpenCode writes a short reasoning part for almost every step, so the chat keeps one growing Thought row for the user turn and lets the shared chat core group the calls under it, live and after the turn settles. A reply sentence ends that row, so a thought written after it starts a new row below it instead of joining a row drawn above it.
 pub(crate) fn decode_messages(messages: &[Value]) -> Vec<SessionChatMessage> {
     let mut result = Vec::new();
     let mut turn: Option<String> = None;
     let mut reasoning_row: Option<usize> = None;
+    let mut turn_error_shown = false;
     for message in messages {
         let Some(id) = message["id"].as_str() else {
             continue;
@@ -46,6 +60,7 @@ pub(crate) fn decode_messages(messages: &[Value]) -> Vec<SessionChatMessage> {
             "user" => {
                 turn = Some(id.into());
                 reasoning_row = None;
+                turn_error_shown = false;
                 let text = message["text"].as_str().unwrap_or("");
                 let references = super::attachments::image_references(text);
                 let mut blocks = text_block(text);
@@ -204,24 +219,31 @@ pub(crate) fn decode_messages(messages: &[Value]) -> Vec<SessionChatMessage> {
                     }
                 }
                 if !message["error"].is_null() {
-                    // An interrupted step reads "Step interrupted"; chat draws gxserver's own
-                    // interrupted row as the one "Agent was interrupted" marker every agent shares.
-                    let text = if message["error"]["type"] == "aborted" {
-                        INTERRUPTED_STATUS_TEXT.to_string()
-                    } else {
-                        message["error"]["message"]
-                            .as_str()
-                            .map(str::to_string)
-                            .unwrap_or_else(|| message["error"].to_string())
-                    };
+                    turn_error_shown = true;
                     result.push(row(
                         format!("{id}:error"),
                         SessionChatRole::System,
-                        text_block(&text),
+                        text_block(&error_text(&message["error"])),
                         timestamp,
                         turn.as_deref(),
                     ));
                 }
+            }
+            // CDXC:SessionChat 2026-12-22 WHY:
+            // A turn OpenCode could not start (an unknown model, a provider with no address) has no assistant message; the only trace is the `idle` row that ends it, so the chat showed the prompt and then nothing. Its error is shown unless the turn's own assistant message already was.
+            "idle"
+                if message["outcome"] == "failed"
+                    && !message["error"].is_null()
+                    && !turn_error_shown =>
+            {
+                turn_error_shown = true;
+                result.push(row(
+                    format!("{id}:error"),
+                    SessionChatRole::System,
+                    text_block(&error_text(&message["error"])),
+                    timestamp,
+                    turn.as_deref(),
+                ));
             }
             "compaction" if message["status"] == "completed" => {
                 let tokens_before = message

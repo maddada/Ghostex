@@ -54,12 +54,12 @@ impl GpuiOnboardingWindow {
         self.picked.first().map(String::as_str)
     }
 
-    fn is_picked(&self, agent_id: &str) -> bool {
+    pub(super) fn is_picked(&self, agent_id: &str) -> bool {
         self.picked.iter().any(|picked| picked == agent_id)
     }
 
     /// A card press: picks the agent, or unpicks it when it was picked.
-    fn toggle_pick(&mut self, agent_id: &str, cx: &mut Context<Self>) {
+    pub(super) fn toggle_pick(&mut self, agent_id: &str, cx: &mut Context<Self>) {
         if let Some(index) = self.picked.iter().position(|picked| picked == agent_id) {
             self.picked.remove(index);
         } else {
@@ -518,7 +518,7 @@ impl GpuiOnboardingWindow {
 }
 
 /// Cards in rows of `columns` equal widths; a short last row keeps the same widths.
-fn grid_rows(cards: Vec<AnyElement>, columns: usize, gap: f32) -> Vec<AnyElement> {
+pub(super) fn grid_rows(cards: Vec<AnyElement>, columns: usize, gap: f32) -> Vec<AnyElement> {
     let mut rows = Vec::new();
     let mut cards = cards.into_iter().peekable();
     while cards.peek().is_some() {

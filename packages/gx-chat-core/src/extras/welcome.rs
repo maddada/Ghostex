@@ -8,6 +8,8 @@
 //! "Loading conversation… / Reading the agent transcript." forever instead of the welcome.
 //! SEE-ALSO: apps/desktop/src/app/native_chat/new_session_welcome.rs.
 
+use ghostex_gx_protocol::agent_presets::{is_neon_hub, NEON_HUB_NAME};
+
 use crate::document::{EmptyState, LoadingNotice};
 use crate::extras::agent_tasks::js_trim;
 use crate::extras::agents::{agent_icon_id, default_agent_by_id, is_sidebar_agent_icon};
@@ -57,6 +59,16 @@ pub fn welcome_agent_name(agent_label: Option<&str>) -> Option<String> {
     Some(title_case_words(&replace_separators(normalized)))
 }
 
+/// Whether this is a Neon Hub chat: its agent reads as the OpenCode it runs, but it goes by Neon
+/// Hub's name and logo.
+pub fn is_neon_hub_chat(state: &crate::state::ChatState) -> bool {
+    state
+        .session
+        .session_agent_id
+        .as_deref()
+        .is_some_and(is_neon_hub)
+}
+
 /// The name a chat shows for its agent: an Any ACP agent goes by its saved name (the one saved in
 /// Settings or by `ghostex acp-agents add`), every other agent by `welcome_agent_name`. A new chat
 /// reads it from its own agent list, which has it before the agent starts; otherwise it is the
@@ -65,6 +77,9 @@ pub fn chat_agent_name(
     state: &crate::state::ChatState,
     agent_label: Option<&str>,
 ) -> Option<String> {
+    if is_neon_hub_chat(state) {
+        return Some(NEON_HUB_NAME.to_string());
+    }
     let named = |name: &str| Some(js_trim(name).to_string()).filter(|name| !name.is_empty());
     agent_label
         .map(js_trim)

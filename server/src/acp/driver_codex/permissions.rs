@@ -258,8 +258,13 @@ pub(super) fn codex_turn_policies(
         .map(|p| p.to_string_lossy().to_string())
         .collect();
     match level {
+        // A `--read-only` thread is Codex's own Read Only preset, as in a terminal
+        // (CDXC:Coordinators 2026-11-13 in coordinators/read_only.rs): the sandbox lets reads run
+        // and stops writes, so Codex asks only to leave it. `untrusted` asked before nearly every
+        // read (GitHub #2293). The reviewer stays the user: `auto_review` could approve leaving
+        // read-only mode without them.
         AcpApprovalLevel::Ask if read_only => {
-            (json!("untrusted"), "user", json!({ "type": "readOnly" }))
+            (json!("on-request"), "user", json!({ "type": "readOnly" }))
         }
         // In Ask, keep `workspaceWrite` + `approvalPolicy: "untrusted"` so Codex proposes file
         // edits via `apply_patch` (sending `item/fileChange/requestApproval`) and shell commands

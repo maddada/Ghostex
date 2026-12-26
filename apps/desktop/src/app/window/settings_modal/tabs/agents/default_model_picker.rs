@@ -132,7 +132,13 @@ impl AgentsTab {
             )
         };
         let field = self.default_model_picker(row.agent_id, row.family, cx);
-        let params = json!({ "agent": row.icon, "model": row.model.value, "effort": effort });
+        // Neon Hub's tab is OpenCode's with its own models, so it is asked for by id.
+        let menu_agent = if ghostex_gx_protocol::agent_presets::is_neon_hub(row.agent_id) {
+            row.agent_id
+        } else {
+            row.icon
+        };
+        let params = json!({ "agent": menu_agent, "model": row.model.value, "effort": effort });
         field.update(cx, |field, _| {
             field.sync(p, label, Some(row.icon.to_string()), params, false)
         });

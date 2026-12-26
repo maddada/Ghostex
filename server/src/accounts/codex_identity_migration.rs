@@ -7,11 +7,14 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::Value;
 use std::collections::HashSet;
 
-/// Saved data that names accounts by id outside the registry: the reset warnings already shown (reset_watch.rs).
-const ACCOUNT_KEYED_METADATA: &[&str] = &["agents.accounts.resetWarnings.v1"];
+/// Saved data that names accounts by id outside the registry: the reset warnings already shown (reset_watch.rs) and the workspaces' own accounts.
+const ACCOUNT_KEYED_METADATA: &[&str] = &[
+    "agents.accounts.resetWarnings.v1",
+    crate::workspaces::SIDEBAR_WORKSPACES_METADATA_KEY,
+];
 
 /// CDXC:AgentProviders 2026-10-26 WHY:
-/// Codex accounts saved before members were told apart (see codex_identity.rs) carry the workspace-only identity, and their id is its hash. Once Codex Swap reports the member (`userId`), each saved account moves to its new identity and id with its name, color, indicator, switches and place in the list, and every reference follows: session bindings (`runtimeSettings.accountId` and the switch progress), the pinned new-session account, the Same as last session account and the reset warnings already shown. When one old account now matches several logins (members of one Business workspace), the slot the saved account launches (`selector`) keeps everything, else the lowest slot; each other login is added fresh, as Settings > Accounts adds one, when it is signed in and shares conversations. Rows Codex Swap lists without a member keep the old identity and are left alone. It runs on every registry read, so a later Codex Swap update that starts reporting `userId` migrates the same way.
+/// Codex accounts saved before members were told apart (see codex_identity.rs) carry the workspace-only identity, and their id is its hash. Once Codex Swap reports the member (`userId`), each saved account moves to its new identity and id with its name, color, indicator, switches and place in the list, and every reference follows: session bindings (`runtimeSettings.accountId` and the switch progress), the pinned new-session account, the Same as last session account, a workspace's own accounts and the reset warnings already shown. When one old account now matches several logins (members of one Business workspace), the slot the saved account launches (`selector`) keeps everything, else the lowest slot; each other login is added fresh, as Settings > Accounts adds one, when it is signed in and shares conversations. Rows Codex Swap lists without a member keep the old identity and are left alone. It runs on every registry read, so a later Codex Swap update that starts reporting `userId` migrates the same way.
 pub(super) fn apply(db: &Connection, registry: &mut Registry) {
     if !registry.accounts.iter().any(is_legacy) {
         return;

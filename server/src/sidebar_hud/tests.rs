@@ -435,3 +435,30 @@ fn shared_permission_retry_keeps_other_changes_but_rejects_a_new_mode_for_the_sa
         &original, &current, params
     ));
 }
+
+#[test]
+fn neon_hub_starts_off_and_shows_its_name_and_logo_once_turned_on() {
+    let find = |hud: &Value| {
+        hud["agents"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|agent| agent["agentId"] == "neon-hub")
+            .cloned()
+    };
+    assert_eq!(find(&read_sidebar_hud(&[], None)), None);
+    let on = read_sidebar_hud(
+        &[json!({
+            "customAgents": [{
+                "agentId": "neon-hub", "command": "neon-opencode", "hidden": false,
+                "icon": "neon", "isDefault": true, "name": "Neon Hub"
+            }],
+            "projectId": "P1a"
+        })],
+        None,
+    );
+    let row = find(&on).expect("Neon Hub row");
+    assert_eq!(row["name"], "Neon Hub");
+    assert_eq!(row["icon"], "neon");
+    assert_eq!(row["command"], "neon-opencode");
+}

@@ -96,6 +96,7 @@ pub(super) async fn heal_refused_send(
     send_started_ms: i64,
     agent_stalled: bool,
     kept_in_box: bool,
+    outgoing: Option<&crate::session_chat_send::OutgoingMessage>,
 ) -> SendHeal {
     if gxserver_tools_missing(state, target).await {
         return SendHeal::ToolsMissing;
@@ -128,12 +129,13 @@ pub(super) async fn heal_refused_send(
                 notice,
             )
     }) {
-        record(
+        record_with_screen(
             state,
             target,
             "sessionChatSendHealGaveUp",
             "The terminal is showing something only the user can answer.",
-        );
+        )
+        .await;
         let title = notice.as_ref().map(|notice| notice.title.clone());
         return SendHeal::GaveUp(title.map(|title| format!("The terminal is showing: {title}.")));
     }
@@ -177,28 +179,52 @@ pub(super) async fn heal_refused_send(
     // The message reached the input box, so the terminal and the agent are taking input; a
     // restart would cost the agent its background work without answering why Enter was kept.
     if running && kept_in_box {
-        record(
+        record_with_screen(
             state,
             target,
             "sessionChatSendHealGaveUp",
             "The agent took the message into its input box but kept it there; it was not restarted.",
-        );
+        )
+            .await;
         return SendHeal::GaveUp(None);
     }
     if running && input_box_shows_message(target, terminal_agent, text).await {
-        record(
+        // One Return for a box that holds the message alone (GitHub #2347, session_chat_send/
+        // message_in_box.rs), before the user is asked to press it.
+        if let Some(outgoing) = outgoing {
+            let submitted = crate::session_chat_send::execute_session_chat_send(
+                &target.project_id,
+                &target.session_id,
+                &target.zmx_name,
+                "session-chat-message",
+                vec![
+                    crate::session_chat_send::SessionChatSendStep::OutgoingMessage(Box::new(
+                        outgoing.clone(),
+                    )),
+                    crate::session_chat_send::SessionChatSendStep::SubmitMessageInBox,
+                ],
+            )
+            .await;
+            match submitted {
+                Ok(()) => return SendHeal::Delivered,
+                Err(error) if error.cancelled() => return SendHeal::GaveUp(None),
+                Err(_) => {}
+            }
+        }
+        record_with_screen(
             state,
             target,
             "sessionChatSendHealGaveUp",
             RESTART_CANNOT_HELP_MESSAGE_IN_BOX,
-        );
+        )
+        .await;
         return SendHeal::GaveUp(Some(RESTART_CANNOT_HELP_MESSAGE_IN_BOX.to_string()));
     }
     match restart_agent_for_send(state, target, running).await {
         Ok(()) => SendHeal::Restarting,
         Err(RESTART_TOO_SOON) if !running => SendHeal::Exited,
         Err(reason) => {
-            record(state, target, "sessionChatSendHealGaveUp", reason);
+            record_with_screen(state, target, "sessionChatSendHealGaveUp", reason).await;
             SendHeal::GaveUp(Some(reason.to_string()))
         }
     }
@@ -308,7 +334,7 @@ pub(super) async fn restart_exited_agent_before_send(
                 image_paths,
             ));
         }
-        record(state, target, "sessionChatSendHealGaveUp", reason);
+        record_with_screen(state, target, "sessionChatSendHealGaveUp", reason).await;
         return Some(Err(DomainStateError {
             code: "dependencyUnavailable",
             message: crate::session_chat_send_failure::send_failure_reason(
@@ -401,6 +427,8 @@ pub(crate) async fn restart_agent_for_send(
         wake_fingerprint(state, &session).await
     };
     claim_automatic_restart(target, fingerprint)?;
+    // Read before the restart, which replaces it.
+    let screen = refused_screen(target).await;
     cycle_session(state, &target.project_id, &target.session_id)
         .await
         .inspect_err(|_| release_automatic_restart(target))?;
@@ -424,7 +452,7 @@ pub(crate) async fn restart_agent_for_send(
         })
         .await;
     }
-    record(
+    record_screen(
         state,
         target,
         "sessionChatSendRestartedAgent",
@@ -433,6 +461,7 @@ pub(crate) async fn restart_agent_for_send(
         } else {
             "The agent was no longer running; restarted it on its own conversation."
         },
+        &screen,
     );
     Ok(())
 }
@@ -710,14 +739,16 @@ async fn restart_without_missing_resume(
         restarts.insert(key.clone(), Instant::now());
     }
     forget_repeated_restarts(&target.project_id, &target.session_id);
+    let screen = refused_screen(target).await;
     cycle_session(state, &target.project_id, &target.session_id)
         .await
         .inspect_err(|_| release_automatic_restart(target))?;
-    record(
+    record_screen(
         state,
         target,
         "sessionChatSendRestartedAgent",
         "The agent could not find its conversation by that reference; restarted it without it (its saved file if there is one, or fresh), so the message goes to its next start.",
+        &screen,
     );
     Ok(())
 }
@@ -1070,14 +1101,42 @@ fn record(
     event: &str,
     reason: &str,
 ) {
+    record_screen(state, target, event, reason, &[]);
+}
+
+fn record_screen(
+    state: &AppState,
+    target: &crate::session_chat_send::SessionChatSendTarget,
+    event: &str,
+    reason: &str,
+    screen: &[String],
+) {
     crate::session_chat_send_diagnostics::record_send_recovery(
         state,
         event,
         &target.project_id,
         &target.session_id,
         reason,
-        &[],
+        screen,
     );
+}
+
+/// The end of the terminal's screen as it is now, with its colours.
+async fn refused_screen(target: &crate::session_chat_send::SessionChatSendTarget) -> Vec<String> {
+    crate::session_chat_send::capture_session_terminal_text_vt(&target.zmx_name)
+        .await
+        .map(|screen| crate::session_chat_send_diagnostics::styled_screen_tail(&screen))
+        .unwrap_or_default()
+}
+
+/// `record`, with the screen the heal gave up on.
+async fn record_with_screen(
+    state: &AppState,
+    target: &crate::session_chat_send::SessionChatSendTarget,
+    event: &str,
+    reason: &str,
+) {
+    record_screen(state, target, event, reason, &refused_screen(target).await);
 }
 
 /// The refusals the heal takes on: the terminal refused or never showed the message, or the

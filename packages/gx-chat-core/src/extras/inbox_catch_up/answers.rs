@@ -90,6 +90,28 @@ pub(super) fn numbered(answers: impl Iterator<Item = Value>) -> Value {
         .collect::<Vec<_>>())
 }
 
+/// Which of a permission's answers its one-line row in the full Inbox has as buttons (`role`:
+/// `allow`, `deny`) and which are in the row's menu (`more`), such as Always allow. Unmarked when
+/// they are not told apart for certain, as the ones read from an agent's own screen.
+pub(super) fn with_roles(mut answers: Value) -> Value {
+    let Some(list) = answers.as_array_mut() else {
+        return answers;
+    };
+    // "Approve" from a gxserver before 2026-12-26.
+    let role = |answer: &Value| match text(answer, "label") {
+        "Allow" | "Approve" => "allow",
+        "Deny" => "deny",
+        _ => "more",
+    };
+    let one = |wanted: &str| list.iter().filter(|answer| role(answer) == wanted).count() == 1;
+    if one("allow") && one("deny") {
+        for answer in list.iter_mut() {
+            answer["role"] = json!(role(answer));
+        }
+    }
+    answers
+}
+
 /// The commands that can answer an item.
 pub(super) fn may_answer(kind: &ActionKind) -> bool {
     matches!(
