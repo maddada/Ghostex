@@ -521,6 +521,7 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
         with_view(&host, cx, move |view, cx| match state.as_str() {
             "welcome-video" => view.preview_open_video(cx),
             "look" => view.preview_screen(Screen::Look, cx),
+            "terminal" => view.preview_screen(Screen::Terminal, cx),
             "pick" | "pick-none-installed" | "pick-background-notice" => {
                 view.preview_screen(Screen::Pick, cx)
             }
