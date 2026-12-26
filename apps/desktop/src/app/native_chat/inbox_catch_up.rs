@@ -669,11 +669,18 @@ impl NativeChatView {
             );
             let approval = self.catch_up_approval(&item["approval"], p, cx);
             let why = self.catch_up_why(&item["why"], false, p, cx);
+            let notice = self.catch_up_gone_notice(&item["gone"], p, cx);
+            let head = answers::approval_head(&item["approval"], p).unwrap_or(parts.head);
             let content = catch_up_row_card(
                 &row,
                 &from,
                 &age,
-                answers::approval_head(&item["approval"], p).unwrap_or(parts.head),
+                match notice {
+                    Some(notice) => (div().w_full().flex().flex_col().gap(px(12.0 * s)))
+                        .child(notice)
+                        .child(head),
+                    None => head,
+                },
                 parts.has_body.then_some(parts.column),
                 approval.into_iter().chain(why).collect(),
                 p,
@@ -863,9 +870,10 @@ impl NativeChatView {
         self.catch_up_page_card(page, live, has_list, p, cx)
     }
 
-    /// The line over a page its agent retired or replaced while the run was on it (gx-chat-core
-    /// `inbox_catch_up::gone_notice`): Retired or Replaced, what that means, and Open newest when
-    /// the newer copy is known. The page stays until the reader moves on.
+    /// The line over an item that is not open any more: its agent retired or replaced it while the
+    /// run was on it (gx-chat-core `inbox_catch_up::gone_notice`), with Open newest when the newer
+    /// copy is known, or it is a done one opened again (`looking`). It stays until the reader moves
+    /// on.
     fn catch_up_gone_notice(
         &self,
         gone: &Value,
@@ -877,9 +885,11 @@ impl NativeChatView {
         }
         let s = p.scale;
         let newest = gone["newest"]["command"].clone();
+        let line = crate::app::screenshot_mode::masked_string(text(gone, "line"));
         Some(
             div()
                 .id("inbox-catch-up-gone")
+                .with_tip(&line)
                 .w_full()
                 .flex()
                 .items_center()
@@ -906,7 +916,7 @@ impl NativeChatView {
                         .min_w_0()
                         .truncate()
                         .text_color(p.card_muted)
-                        .child(text(gone, "line")),
+                        .child(line),
                 )
                 .when(newest.is_object(), |row| {
                     row.child(

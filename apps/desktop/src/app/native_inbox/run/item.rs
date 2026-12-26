@@ -99,12 +99,17 @@ impl InboxPage {
             return run.answered_elsewhere().then(|| GONE.into());
         }
         let entry = step.entry;
-        let answer = (run.done_as(&entry.key))
-            .and_then(|what| what.strip_prefix("Sent: "))
-            .map(|answer| format!("Your answer: {}. ", masked_string(answer)));
-        let rest =
-            (self.run_restores(run, entry, cx)).map_or_else(|why| why, |()| inbox_hints::DONE);
-        Some(format!("{}{rest}", answer.unwrap_or_default()).into())
+        Some(match self.run_restores(run, entry, cx) {
+            Ok(()) => inbox_hints::DONE.into(),
+            Err(inbox_hints::STAYS_ANSWERED) => {
+                let answer = (run.done_as(&entry.key))
+                    .and_then(|what| what.strip_prefix("Sent: "))
+                    .map(masked_string)
+                    .unwrap_or_default();
+                inbox_hints::stays_answered(&answer).into()
+            }
+            Err(why) => why.into(),
+        })
     }
 
     /// The project, what the item is and how old, Skip, and ⋯ with the rest.

@@ -170,19 +170,17 @@ pub(super) fn draw(
         })
         .unwrap_or_default();
     let back = way_back_of(run, id, how, past).is_some();
-    let mut words: Vec<String> = Vec::new();
-    if !answer.is_empty() {
-        words.push(format!("Your answer: {answer}."));
-    }
-    if !back {
-        words.push(why_not(run, id).to_string());
-    } else if words.is_empty() {
-        words.push(inbox_hints::DONE.to_string());
-    }
+    let line = if back {
+        inbox_hints::DONE.to_string()
+    } else if label == "Answered" {
+        inbox_hints::stays_answered(answer)
+    } else {
+        why_not(run, id).to_string()
+    };
     let stand = Stand::Done {
         notice: json!({
             "label": label,
-            "line": words.join(" "),
+            "line": line,
             "newest": Value::Null,
             // One button is all the bar has then, as for one that was answered somewhere else.
             "elsewhere": !back,
