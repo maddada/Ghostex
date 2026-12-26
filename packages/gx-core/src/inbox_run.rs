@@ -987,6 +987,18 @@ impl InboxRun {
         }
     }
 
+    /// The page was sent, but as it was before, so nothing went out: its "Sent" goes.
+    pub fn page_unchanged(&mut self, page_id: &str) {
+        let of_page = |key: &String| {
+            (self.entry(key)).is_some_and(|entry| entry.row["page"]["pageId"] == page_id)
+        };
+        let keep: Vec<bool> = (self.done.iter())
+            .map(|done| !(done.over && done.before.marks.iter().any(|(key, _)| of_page(key))))
+            .collect();
+        let mut keep = keep.into_iter();
+        self.done.retain(|_| keep.next().unwrap_or(true));
+    }
+
     /// A secret request was saved or declined from here: for good, so it has no Undo. The list can
     /// have dropped it before this was known, and the reader can have gone on with Later.
     pub fn secret_settled(&mut self, key: &str) {

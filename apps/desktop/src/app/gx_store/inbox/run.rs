@@ -447,6 +447,27 @@ impl GhostexGpuiApp {
         }
     }
 
+    /// A page whose answer was taken back was sent again as it was: its agent was told nothing, and
+    /// the user hears that in place of "Sent".
+    pub(crate) fn page_answers_unchanged(
+        &mut self,
+        page_id: &str,
+        title: &str,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if let Some(open) = &mut self.gx_store.inbox.run {
+            open.change().page_unchanged(page_id);
+        }
+        let what = if title.is_empty() {
+            "This page".to_string()
+        } else {
+            format!("\"{title}\"")
+        };
+        let message = format!("{what} has the same answers as before, so nothing was sent.");
+        self.dispatch_gpui_app_modal_toast("info", "Nothing changed", &message, cx);
+        cx.notify();
+    }
+
     /// A Live page was sent, asked to be changed, or could not be.
     pub(super) fn inbox_run_page_asked(&mut self, page_id: &str, sent: bool) {
         if let Some(open) = &mut self.gx_store.inbox.run {

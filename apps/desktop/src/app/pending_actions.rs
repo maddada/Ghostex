@@ -691,7 +691,7 @@ async fn try_until_settled(id: String, cx: &mut AsyncApp) {
                     .spawn(async move { post(&url, &body, timeout) })
                     .await;
                 if unchanged {
-                    cx.update(|cx| tell_nothing_changed(&action.subject, cx));
+                    cx.update(|cx| tell_nothing_changed(&action, cx));
                 }
                 pending_action_outcome(action.kind, status, error.as_deref())
             }
@@ -859,13 +859,12 @@ fn post(url: &str, body: &str, timeout: Duration) -> (Option<u16>, Option<String
     (Some(status), error, answer["unchanged"] == true)
 }
 
-/// The page sees most of these itself and stays open to say so (server/src/visual_pages/theme.rs
-/// `sameAsBefore`).
-fn tell_nothing_changed(title: &str, cx: &mut App) {
-    let Some(app) = first_app(cx) else { return };
-    let message = format!("\"{title}\" has the same answers as before, so nothing was sent.");
+fn tell_nothing_changed(action: &PendingAction, cx: &mut App) {
+    let (Some(app), Some(page_id)) = (first_app(cx), page_id_of(action)) else {
+        return;
+    };
     app.update(cx, |app, cx| {
-        app.dispatch_gpui_app_modal_toast("info", "Nothing changed", &message, cx)
+        app.page_answers_unchanged(page_id, &action.subject, cx)
     });
 }
 
