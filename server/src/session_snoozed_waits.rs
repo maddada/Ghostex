@@ -117,16 +117,15 @@ fn kept() -> MutexGuard<'static, HashMap<SessionKey, BTreeMap<String, i64>>> {
 
 static PATHS: OnceLock<GxserverPaths> = OnceLock::new();
 
-/// When the waits `which` names are back: the first of them, 0 when the user brought one back, and
-/// `None` when one was never snoozed or its time is over.
+/// When the waits `which` names are back: the first of them, 0 when one is back already (by hand or
+/// because its time is over), and `None` when one was never snoozed. An ended snooze says 0, since a
+/// chat that had put the same wait off for longer would otherwise go by its own list again.
 fn back_at(waits: &[String], which: &Which, snoozed: &BTreeMap<String, i64>) -> Option<i64> {
     let now = now_ms();
     let mut back = None;
     for wait in waits.iter().filter(|wait| which.takes(wait)) {
-        let until = *snoozed.get(wait)?;
-        if until != 0 && until <= now {
-            return None;
-        }
+        let until = Some(*snoozed.get(wait)?).filter(|until| *until > now);
+        let until = until.unwrap_or(0);
         back = Some(back.map_or(until, |first: i64| first.min(until)));
     }
     back
