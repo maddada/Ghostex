@@ -1162,6 +1162,8 @@ pub fn intercept(
         }
     }
     if answers::goes_at_once(&action.kind) {
+        // Its question leaves because of that, not because it was answered somewhere else.
+        state.extras.panels.inbox_catch_up.acted = true;
         return None;
     }
     // Words on a finished page answer it: it is read once they went out.
