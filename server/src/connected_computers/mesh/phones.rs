@@ -167,6 +167,13 @@ impl Book {
         });
     }
 
+    /// Whether the phone made itself a new card since it was let in: the approval is for the old one.
+    pub(super) fn has_new_card(&self, key: &str) -> bool {
+        let n = |card: Option<&Signed>| card.and_then(|card| Card::open(card).ok()).map(|c| c.n);
+        let let_in = n(self.saved.phones.get(key).map(|phone| &phone.card));
+        let_in.is_some() && n(self.saved.cards.get(key)) > let_in
+    }
+
     /// Drops the cards of phones that aren't paired with this computer any more.
     pub(super) fn drop_cards(&mut self, paired: &BTreeSet<String>) {
         self.change(|saved| saved.cards.retain(|key, _| paired.contains(key)));

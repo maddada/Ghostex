@@ -64,16 +64,18 @@ impl State {
 
 fn view(state: &State, key: &str) -> Value {
     let phone = state.phones.phones().get(key);
+    let new_card = state.phones.has_new_card(key);
     let me = state.view.as_ref().map(|view| view.me.as_str());
     let word = match (state.mesh(), phone) {
         (None, _) => "none",
         (Some(_), Some(phone)) if phone.out_ms.is_some() => "out",
-        (Some(_), Some(_)) => "in",
+        (Some(_), Some(_)) if !new_card => "in",
         // Its card waits for the owner in Ghostex on this computer.
-        (Some(_), None) if state.has_others_for_phones() => "ask",
+        (Some(_), _) if state.has_others_for_phones() => "ask",
         _ => "off",
     };
-    let id = phone.filter(|phone| phone.out_ms.is_none()).map(|p| p.id());
+    let live = phone.filter(|phone| phone.out_ms.is_none() && !new_card);
+    let id = live.map(|p| p.id());
     let mut computers: Vec<(&Listed, Value)> = vec![];
     if let (Some(mesh), Some(id), true) = (state.mesh(), &id, state.takes_phones()) {
         for m in mesh.members() {

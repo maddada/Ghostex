@@ -284,7 +284,11 @@ fn ask(
             let own = me.and_then(|me| mesh.member(me)).context(CHANGED)?;
             ensure!(!is_row(&device.id) && state.takes_phones(), ON_A_COMPUTER);
             let known = state.phones.phones().get(&key.public_key);
-            ensure!(known.is_none_or(|phone| phone.out_ms.is_some()), CHANGED);
+            let again = state.phones.has_new_card(&key.public_key);
+            ensure!(
+                again || known.is_none_or(|phone| phone.out_ms.is_some()),
+                CHANGED
+            );
             pin = Some(pairing_match_pin(&Sha256::digest(phone_card_pin_input(
                 &card.body,
             ))));
