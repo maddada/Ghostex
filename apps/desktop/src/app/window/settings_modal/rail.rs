@@ -792,15 +792,22 @@ pub(crate) fn render_rail(
     }
 
     // In a window too short for the whole rail, another group opened by a search or a link is
-    // brought into view: only the rail names it.
-    if shell.rail.shown_tier.replace(selected_tier) != selected_tier
-        && let Some(ix) = selected_tier.and_then(|open| {
-            let ix = grouped.iter().position(|(tier, _)| *tier == open)?;
-            // The spacer over About is one of the rail's items.
-            Some(ix + usize::from(open == RailTier::About))
-        })
-    {
-        shell.icon_rail_scroll.scroll_to_item(ix);
+    // brought into view: only the rail names it. GPUI drops a scroll asked for before the rail was
+    // measured, so a window that opens on such a group scrolls in its second frame.
+    if shell.rail.shown_tier.get() != selected_tier {
+        if shell.icon_rail_scroll.bounds().size.height > px(0.0) {
+            shell.rail.shown_tier.set(selected_tier);
+            if let Some(open) = selected_tier
+                && let Some(ix) = grouped.iter().position(|(tier, _)| *tier == open)
+            {
+                // The spacer over About is one of the rail's items.
+                let spacer = usize::from(open == RailTier::About);
+                shell.icon_rail_scroll.scroll_to_item(ix + spacer);
+            }
+        } else {
+            let shell = cx.entity();
+            cx.defer(move |cx| shell.update(cx, |_, cx| cx.notify()));
+        }
     }
 
     // A page that stands on the rail alone has no page list beside it.
