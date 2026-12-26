@@ -10,7 +10,7 @@ use super::{appearance::ChatAppearance, state::NativeChatView, transcript::text}
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement as _, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, div, px, svg,
+    StatefulInteractiveElement as _, Styled as _, div, px,
 };
 use serde_json::Value;
 
@@ -66,24 +66,31 @@ impl NativeChatView {
         }
     }
 
-    fn row_card_details_open(&self, look: RowCardLook, key: &str) -> bool {
+    /// Whether the card shows its text for agents, picked in its ⋯ menu.
+    fn for_agents_open(&self, look: RowCardLook, key: &str) -> bool {
         if look.in_catch_up {
-            self.board.catch_up_details.as_deref() == Some(key)
+            self.board.catch_up_for_agents.as_deref() == Some(key)
         } else {
-            self.board.dock_modal_details_open
+            self.board.dock_modal_for_agents
         }
     }
 
-    pub(super) fn toggle_row_card_details(&mut self, look: RowCardLook, key: &str) {
-        if look.in_catch_up {
-            self.board.catch_up_details = if self.board.catch_up_details.as_deref() == Some(key) {
-                None
-            } else {
-                Some(key.to_string())
-            };
+    /// The ⋯ menu's For agents: shows or hides the links and numbers of the item `key` on the card
+    /// it is on, and opens its card first when only its row was on screen.
+    pub(super) fn toggle_for_agents(&mut self, key: &str, cx: &mut Context<Self>) {
+        let in_catch_up = text(&self.inbox_catch_up()["card"]["row"], "key") == key;
+        if self.board.dock_modal.as_deref() == Some(key) {
+            self.board.dock_modal_for_agents = !self.board.dock_modal_for_agents;
+        } else if in_catch_up {
+            let open = self.board.catch_up_for_agents.as_deref() == Some(key);
+            self.board.catch_up_for_agents = (!open).then(|| key.to_string());
         } else {
-            self.board.dock_modal_details_open = !self.board.dock_modal_details_open;
+            self.board.recent_back =
+                self.board.dock_modal.as_deref() == Some(super::recent_panel::RECENT_HISTORY_KEY);
+            self.open_dock_ask_modal_cx(key, cx);
+            self.board.dock_modal_for_agents = true;
         }
+        cx.notify();
     }
 
     /// The row's card, in parts: see the module's note.
@@ -307,14 +314,14 @@ impl NativeChatView {
             first_body = false;
         }
         let details_body = text(&row, "detailsBody");
-        let details_open = self.row_card_details_open(look, &key);
+        let details_open = self.for_agents_open(look, &key);
         if !details_body.is_empty() && details_open {
             column = column.child(
                 div()
                     .w_full()
                     .min_w_0()
                     .mt(px(if first_body { body_lead } else { 8.0 } * s))
-                    .child(self.status_details_box(
+                    .child(self.for_agents_box(
                         &key,
                         &details_body,
                         row["realDetailsBody"].as_str(),
@@ -469,35 +476,6 @@ impl NativeChatView {
         // (suggestion_card.rs).
         if row["suggestion"].is_object() {
             (lead, buttons) = self.suggestion_foot(&key, &row["suggestion"], busy, p, cx);
-        }
-        if !text(&row, "detailsBody").is_empty() {
-            let open = details_open;
-            let id = gpui::SharedString::from(format!("status-details-toggle:{key}"));
-            let label = if open { "Hide details" } else { "Details" };
-            let details = if look.in_catch_up {
-                super::inbox_catch_up::details_button(id, label, p)
-            } else {
-                self.tone_square_icon_button_with_key(
-                    id,
-                    label,
-                    super::work_actions::DETAILS_ICON,
-                    false,
-                    None,
-                    p,
-                )
-            };
-            let details = details
-                .aria_expanded(open)
-                .on_click({
-                    let key = key.clone();
-                    cx.listener(move |this, _, _, cx| {
-                        cx.stop_propagation();
-                        this.toggle_row_card_details(look, &key);
-                        cx.notify();
-                    })
-                })
-                .into_any_element();
-            buttons.insert(0, details);
         }
         RowCardParts {
             mark,

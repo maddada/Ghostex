@@ -1734,6 +1734,11 @@ impl NativeChatView {
             self.catch_up_pop_out(cx);
             return;
         }
+        // A row's or card's ⋯ menu For agents (dock_row_card.rs): only what the card shows.
+        if action.get("type").and_then(Value::as_str) == Some(super::work_cards::FOR_AGENTS) {
+            self.toggle_for_agents(action["key"].as_str().unwrap_or_default(), cx);
+            return;
+        }
         // The long paste toast's Keep inline (long_paste.rs): the chat box's own text.
         if action.get("type").and_then(Value::as_str) == Some(super::long_paste::KEEP_PASTE_INLINE)
         {

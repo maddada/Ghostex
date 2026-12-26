@@ -12,6 +12,8 @@
 //! Nothing to check are Dismiss now; Reference in chat and Copy as Markdown are left out of the Inbox
 //! (supersedes the 2026-11-13 decision that asked for Copy as Markdown in this menu, the 2026-11-25
 //! Q4918 word Not needed, and the W770 row Withdraw page of 2026-12-21).
+//! For agents (2026-12-26) shows a finished item's links and numbers on its card; the user's
+//! decision is at `inbox_statuses.rs` `words_of`.
 //! SEE-ALSO: apps/desktop/src/app/native_chat/work_cards/row_parts.rs (`row_menu`),
 //! apps/mobile/app/src/chat/native/cards/workItemParts.tsx (`workMenuRows`),
 //! packages/gx-core/src/menu_letters.rs (the letters).
@@ -22,8 +24,15 @@ fn text<'a>(value: &'a Value, key: &str) -> &'a str {
     value.get(key).and_then(Value::as_str).unwrap_or_default()
 }
 
+/// Shows or hides the row's `detailsBody` on its card.
+pub(super) const FOR_AGENTS: &str = "forAgents";
+
 fn entry(action: &str, label: &str) -> Value {
     json!({ "action": action, "label": label })
+}
+
+fn for_agents(row: &Value) -> Option<Value> {
+    (!text(row, "detailsBody").is_empty()).then(|| entry(FOR_AGENTS, "For agents"))
 }
 
 /// Puts `menu` on each of `rows`: `[{heading, label} | {action, label}]`.
@@ -43,6 +52,7 @@ fn rows_of(row: &Value) -> Vec<Value> {
         .into_iter()
         .filter(|(action, _)| row[*action].is_object())
         .map(|(action, label)| entry(action, label))
+        .chain(for_agents(row))
         .collect();
     }
     let review = super::inbox_review::is_review(row);
@@ -90,6 +100,7 @@ fn rows_of(row: &Value) -> Vec<Value> {
     if !text(row, "reference").is_empty() || !text(row, "mention").is_empty() {
         elsewhere.push(entry("copyReference", "Copy reference"));
     }
+    elsewhere.extend(for_agents(row));
     let sections = [
         ("Tell the agent", tell),
         ("Off my list", off),
