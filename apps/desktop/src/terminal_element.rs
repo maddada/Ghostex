@@ -3364,15 +3364,16 @@ fn hide_mouse_cursor_until_mouse_moves() {
 fn hide_mouse_cursor_until_mouse_moves() {}
 
 impl Render for TerminalView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // The screen as text, one node per row, so a screen reader or an e2e run reads what the
-        // terminal shows without pixels. Built only while an assistive client is connected: gpui
-        // calls the closure only then, and the row strings are made inside it.
-        let a11y_rows: Vec<String> = self
-            .frame
-            .as_ref()
-            .map(|frame| frame.rows.iter().map(SnapshotRow::text).collect())
-            .unwrap_or_default();
+        // terminal shows without pixels. Made only while an assistive client is connected; gpui
+        // redraws when one connects.
+        let a11y_rows: Vec<String> = match &self.frame {
+            Some(frame) if window.is_a11y_active() => {
+                frame.rows.iter().map(SnapshotRow::text).collect()
+            }
+            _ => Vec::new(),
+        };
         let a11y_label = self.title.clone().unwrap_or_else(|| "Terminal".to_string());
         let mut root = div()
             .id("terminal-view")
