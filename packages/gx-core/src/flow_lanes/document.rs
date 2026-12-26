@@ -16,7 +16,7 @@
 //! | `edits/<serverId>` | the last edits made on that computer (`history.rs`), Flow's own under `flow:<serverId>` |
 //! | `suggested/<lanes>` | a merge Flow suggests and nobody answered yet (`agent/merging.rs`) |
 //! | `asked/<lanes>` | lanes the user was asked about together, and what they said |
-//! | `suggester/merges` | the computer that works out those suggestions (`agent/suggester.rs`) |
+//! | `suggester/merges` | the computer that worked out those suggestions up to 14.2.0 |
 //! | `flowChat/<serverId>` | the chat with Flow on that computer |
 //!
 //! `holds.rs` lists the ones for what a Space holds.
@@ -95,10 +95,6 @@ impl FlowDocument {
             .map(|(key, value)| (key.clone(), value.clone()))
             .collect();
         json!({ "version": 1, "values": values })
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.values.is_empty()
     }
 
     /// Every key and value, for settings sync.

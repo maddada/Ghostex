@@ -32,8 +32,7 @@ pub(crate) const PROJECT_CHAT_KEY: &str = "projectChat";
 /// One start at a time, so a repeated one finds the chat the first one made.
 static STARTS: Mutex<()> = Mutex::new(());
 
-/// Whether the chat gets a project first. Where it belongs is that project, so Flow does not file
-/// it by its words (flow_agent/facts.rs).
+/// Whether the chat gets a project first.
 pub(crate) fn is_project_chat(session: &Value) -> bool {
     session["runtimeSettings"][PROJECT_CHAT_KEY].is_object()
 }

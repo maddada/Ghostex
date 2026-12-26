@@ -167,8 +167,6 @@ pub struct SidebarViewModel {
     state: Option<CacheState>,
     /// Builds the groups and stops there: no machine tabs and no list (see [`Self::groups_only`]).
     groups_only: bool,
-    /// Ghostex Flow's lanes, while the window lists them (`lanes.rs`).
-    pub(super) lanes: Option<super::lanes::LaneList>,
 }
 
 impl SidebarViewModel {
@@ -326,10 +324,8 @@ impl SidebarViewModel {
     /// (drop_landing.rs).
     pub(super) fn cached_group(&self, group_id: &str) -> Option<(&GroupBuild, &SidebarInputs)> {
         let state = self.state.as_ref()?;
-        match state.groups.get(group_id) {
-            Some(cached) => Some((&cached.build, &state.inputs)),
-            None => self.cached_lane(group_id),
-        }
+        let cached = state.groups.get(group_id)?;
+        Some((&cached.build, &state.inputs))
     }
 
     /// Every built group, for finding the row a cross-group drop carries.
@@ -337,7 +333,6 @@ impl SidebarViewModel {
         self.state
             .iter()
             .flat_map(|state| state.groups.values().map(|cached| &cached.build))
-            .chain(self.cached_lanes())
     }
 
     /// The next host time at which a row moves on its own (a new session stops leading the list, a

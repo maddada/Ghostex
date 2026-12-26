@@ -11,13 +11,12 @@ use crate::keys::{MachineId, SessionKey};
 use crate::presentation_store::PresentationStore;
 use crate::sidebar_view::rows::{session_row, RowContext};
 use crate::sidebar_view::tags::TagCatalog;
-use crate::sidebar_view::{FoldedStatus, SidebarInputs};
+use crate::sidebar_view::SidebarInputs;
 use crate::unified_sidebar::{came_back_ms, unified_status};
 
 use super::super::document::FlowDocument;
 use super::super::keys::{flow_chat_ref, key, FLOW_CHAT, FLOW_UNGROUPED};
 use super::super::list::{FlowChat, FlowList};
-use super::super::sidebar::status_of;
 
 impl FlowDocument {
     /// The chat with Flow on the computer `server_id`, by [`super::super::flow_chat_ref`].
@@ -31,11 +30,6 @@ impl FlowDocument {
             .filter_map(|(server_id, chat)| Some((server_id, chat.as_str()?)))
     }
 
-    /// Whether `chat` is the chat with Flow on any computer.
-    pub fn is_flow_chat(&self, chat: &str) -> bool {
-        self.flow_chats().any(|(_, known)| known == chat)
-    }
-
     pub fn set_flow_chat(&mut self, server_id: &str, chat: Option<&str>) {
         self.set(&key(FLOW_CHAT, server_id), chat.map(|chat| json!(chat)));
     }
@@ -46,16 +40,6 @@ impl FlowList {
     /// of chats ([`FlowList::chats`]): the sidebar has a row for them.
     pub fn flow_chats(&self) -> impl Iterator<Item = &FlowChat> {
         self.flow.iter().chain(&self.flow_earlier)
-    }
-
-    /// Whether `chat` is one of them.
-    pub fn is_flow_chat(&self, chat: &str) -> bool {
-        self.flow_chats().any(|known| known.id == chat)
-    }
-
-    /// What the row for them shows: how the current one is doing.
-    pub fn flow_status(&self) -> FoldedStatus {
-        status_of(self.flow.iter())
     }
 
     /// Fills them in. Ghostex Classic's lists, which the rest of this list is made of, leave them

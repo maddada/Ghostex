@@ -99,68 +99,6 @@ impl Scene {
         changed
     }
 
-    /// Puts an island, or one of its tabs, in another lane, right of the island that has the focus
-    /// there. It may have nothing open yet. The view stays where it is, or goes along when that was
-    /// all there was in it.
-    pub fn move_to(&mut self, source: DragSource, to: LaneId) -> bool {
-        let (DragSource::Tile(id) | DragSource::Tab(id, _)) = source;
-        let Some(from) = self.lanes.lane_of(id) else {
-            return false;
-        };
-        let possible = from.id != to && self.lanes.get(to).is_none_or(|l| !l.ungrouped);
-        if self.drag.is_some() || !possible {
-            return false;
-        }
-        let from = from.id;
-        let in_view = self.lanes.current().is_some_and(|l| l.id == from);
-        self.recall(|l| l.id == to);
-        // In the overview it flies over; otherwise it goes out of sight and fades where it was.
-        let over = self.in_overview();
-        let frame = self.frame();
-        let seen = frame.islands.iter().find(|i| i.tile == id).map(|i| i.rect);
-        if !over && matches!(source, DragSource::Tile(_)) {
-            self.fade_out(id);
-        }
-        let Some(new) = self.put(source, to, seen.filter(|_| over)) else {
-            return false;
-        };
-        if in_view && self.lanes.get(from).is_none() {
-            self.focus_tile(new);
-        }
-        self.relayout(true);
-        true
-    }
-
-    /// Takes something out of its lane and puts it there. Returns the island it is in now, the
-    /// first one when it is several. `seen` is where on the stage its way starts.
-    fn put(&mut self, source: DragSource, to: LaneId, seen: Option<Rect>) -> Option<TileId> {
-        self.note_left(&self.contents_of(source));
-        let (tile, _) = self.take(source)?;
-        if self.lanes.get(to).is_none() {
-            self.add_lane(Lane::new(to));
-        }
-        let id = tile.id;
-        self.moved.extend(tile.tabs.iter().map(|t| t.content.id));
-        self.tiles.remove(&id);
-        let lane = self.lanes.get_mut(to)?;
-        let at = if lane.columns.is_empty() {
-            0
-        } else {
-            lane.focus.col + 1
-        };
-        let tile = Tile { share: 1.0, ..tile };
-        lane.columns
-            .insert(at, Column::new(vec![tile], Width::Auto));
-        lane.focus = Focus { col: at, tile: 0 };
-        self.tidy();
-        self.relayout(true);
-        if let Some(seen) = seen {
-            self.grow_from(id, to, seen);
-            self.relayout(true);
-        }
-        Some(id)
-    }
-
     pub(crate) fn contents_of(&self, source: DragSource) -> Vec<ContentId> {
         let (DragSource::Tile(id) | DragSource::Tab(id, _)) = source;
         let tabs = self.lanes.tile(id).map_or(&[][..], |t| &t.tabs);

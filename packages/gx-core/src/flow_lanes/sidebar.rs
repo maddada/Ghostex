@@ -1,12 +1,8 @@
-//! Which lanes Ghostex Flow's sidebar lists: the ones of the Space the user picked. `groups.rs` has
-//! them as groups of the sidebar's list.
+//! Which lanes the Space the user picked has.
 
-use crate::keys::MachineId;
 use crate::presentation_store::PresentationStore;
 use crate::sidebar_view::active_projects::row_keeps_active;
-use crate::sidebar_view::{
-    FoldedStatus, SidebarInputs, SpacesState, HOME_SPACE_ID, OTHER_SPACE_ID,
-};
+use crate::sidebar_view::{SidebarInputs, SpacesState, HOME_SPACE_ID, OTHER_SPACE_ID};
 use crate::unified_sidebar::{picked_space_scope, space_row_spaces};
 
 use super::document::FlowSpaceRef;
@@ -30,11 +26,6 @@ pub struct FlowScope {
 }
 
 impl FlowScope {
-    /// Whether `lane` is one of the picked Space's that show.
-    pub fn has(&self, list: &FlowList, lane: &str) -> bool {
-        self.all(list).any(|known| known.id == lane)
-    }
-
     /// Whether the picked Space has `lane`, hidden or not. The Active projects tile has every lane,
     /// so opening a chat while it is picked never switches the Space (as in Classic).
     pub fn holds(&self, list: &FlowList, lane: &str) -> bool {
@@ -51,29 +42,9 @@ impl FlowScope {
         self.home
     }
 
-    /// Whether only what has something going on shows.
-    pub(super) fn only_active(&self) -> bool {
-        self.active
-    }
-
     /// Whether what is picked has no lane that shows.
     pub fn is_empty(&self, list: &FlowList) -> bool {
         self.all(list).next().is_none()
-    }
-
-    /// Whether there are Spaces to pick from.
-    pub fn has_space_row(&self) -> bool {
-        self.spaces.is_some() || self.active
-    }
-
-    /// What a scroll position belongs to.
-    pub(super) fn key(&self) -> String {
-        match (&self.space, self.active) {
-            _ if self.home => "flow|home".to_string(),
-            (_, true) => "flow|active".to_string(),
-            (Some(space), _) => format!("flow|{}", space.id),
-            (None, _) => "flow|".to_string(),
-        }
     }
 
     /// The lanes that show, in the sidebar's order.
@@ -161,31 +132,6 @@ pub fn flow_scope(
     }
 }
 
-/// The tile of the Space row to pick so `lane` shows, or a chat without one, when it doesn't now.
-pub fn flow_space_to_show(
-    store: &PresentationStore,
-    list_inputs: &SidebarInputs,
-    list: &FlowList,
-    lane: Option<&str>,
-) -> Option<(MachineId, String)> {
-    let scope = picked_space_scope(store, list_inputs)?;
-    let picked = flow_scope(store, list_inputs, list);
-    let Some(lane) = lane else {
-        let home = (scope.machine, HOME_SPACE_ID.to_string());
-        return (!picked.has_home()).then_some(home);
-    };
-    if picked.holds(list, lane) {
-        return None;
-    }
-    let space = list
-        .spaces
-        .iter()
-        .find(|space| space.lanes.iter().any(|known| known.id == lane))?;
-    let row = space_row_spaces(store, list_inputs, &scope.machine)?;
-    let tile = tile_of(&row, &space.space).map_or(OTHER_SPACE_ID, String::as_str);
-    Some((scope.machine, tile.to_string()))
-}
-
 /// A Space a lane can move to.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FlowSpaceTile {
@@ -223,7 +169,7 @@ fn indexes(list: &FlowList, shown: impl Fn(&FlowSpace) -> bool) -> Vec<usize> {
 }
 
 /// The tile that stands for `space`: its own, or the one with its name.
-pub(super) fn tile_of<'a>(row: &'a SpacesState, space: &FlowSpaceRef) -> Option<&'a String> {
+fn tile_of<'a>(row: &'a SpacesState, space: &FlowSpaceRef) -> Option<&'a String> {
     let mut shown = row.order.iter().filter_map(|id| row.spaces.get(id));
     if let Some(known) = shown.clone().find(|known| known.space_id == space.id) {
         return Some(&known.space_id);
@@ -234,80 +180,13 @@ pub(super) fn tile_of<'a>(row: &'a SpacesState, space: &FlowSpaceRef) -> Option<
         .map(|known| &known.space_id)
 }
 
-/// Where the user is while that is no chat, so the chat they were in before is not marked. A web
-/// page has a row only while it stands alone.
-#[derive(Clone, Debug, PartialEq)]
-pub enum FlowMark {
-    /// On one of the pages with a row, which says so itself.
-    Page,
-    /// On a page in this lane.
-    Lane(String),
-    /// On a page beside this chat without a lane (its `sidebar_session_id`).
-    Chat(String),
-}
-
-/// The dots of a lane, one at most: the most urgent state of every chat in it.
-pub(super) fn lane_status(lane: &FlowLane) -> FoldedStatus {
-    status_of(lane.coordinator.iter().chain(&lane.chats))
-}
-
-/// Whether what a chat does shows on its lane and Space: not while it is put away, nor what a
-/// computer that is out of reach said last.
-fn counts(chat: &FlowChat) -> bool {
-    !chat.resting && !chat.is_out_of_reach()
-}
-
-pub(super) fn status_of<'a>(chats: impl Iterator<Item = &'a FlowChat>) -> FoldedStatus {
-    fn add(all: &mut FoldedStatus, chat: &FlowChat) {
-        if let Some(row) = chat.row.as_deref().filter(|_| counts(chat)) {
-            let mut own = FoldedStatus::default();
-            if row.is_worker() {
-                own.approval = row.needs_user_only;
-                own.working = row.worker_is_working();
-            } else {
-                own.add(row);
-            }
-            all.approval |= own.approval;
-            all.question |= own.question;
-            all.attention |= own.attention;
-            all.working |= own.working;
-            all.background_work |= own.background_work;
-        }
-        for thread in &chat.threads {
-            add(all, thread);
-        }
-    }
-    let mut all = FoldedStatus::default();
-    for chat in chats {
-        add(&mut all, chat);
-    }
-    most_urgent(all)
-}
-
-/// What waits for the user first, then what runs.
-fn most_urgent(all: FoldedStatus) -> FoldedStatus {
-    let mut one = FoldedStatus::default();
-    if all.approval {
-        one.approval = true;
-    } else if all.question {
-        one.question = true;
-    } else if all.attention {
-        one.attention = true;
-    } else if all.working {
-        one.working = true;
-    } else {
-        one.background_work = all.background_work;
-    }
-    one
-}
-
 fn lane_is_active(lane: &FlowLane, now_ms: u64) -> bool {
     let mut chats = lane.coordinator.iter().chain(&lane.chats);
     chats.any(|chat| chat_is_active(chat, now_ms))
 }
 
 /// Whether something goes on in `chat` or in what it started.
-pub(super) fn chat_is_active(chat: &FlowChat, now_ms: u64) -> bool {
+fn chat_is_active(chat: &FlowChat, now_ms: u64) -> bool {
     let row = chat.row.as_deref();
     chat.focused
         || row.is_some_and(|row| row_keeps_active(row, now_ms).0)

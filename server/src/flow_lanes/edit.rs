@@ -62,9 +62,6 @@ pub(crate) fn read(
     params: &Map<String, Value>,
     caller: &Principal,
 ) -> Result<Value, DomainStateError> {
-    if flow_on(&state.paths) {
-        crate::flow_agent::notice_lanes_read(state);
-    }
     let document = read_flow_document(db)?;
     let mut answer = json!({
         "flowLanes": document.to_wire(),
