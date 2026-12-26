@@ -64,6 +64,7 @@
 - **Undo stays while you catch up.** What you did last shows in the app's own notice over the buttons of Catch up and of the full Inbox, with **Undo** (Z). It no longer goes away after a few seconds, and Undo goes back step by step. An answer that already went out has no Undo.
 - **Reply no longer pops in late.** A finished item you bring back with Undo has all its buttons at once, also from another computer.
 - **Live pages in the Inbox open at full size.** A page you click is there at once, with no small card first. It still grows out of its card when it comes after a question or another card.
+- On Linux, a Live page in a chat’s Catch up is the page itself again, to scroll and answer, not a picture of it.
 
 ## 14.2.0 - 2026-12-25
 
