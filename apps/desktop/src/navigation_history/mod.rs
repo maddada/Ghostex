@@ -74,13 +74,14 @@ pub(crate) fn navigation_history_hotkey_direction(action_id: &str) -> Option<&'s
 }
 
 impl GhostexGpuiApp {
-    /// Walk the trail one stop (`controller.rs`): a hotkey, a mouse button or a swipe.
+    /// One of the two buttons was pressed: walk the trail one stop (`controller.rs`), Flow's web
+    /// pages included. A hotkey, a mouse button or a swipe asks `navigate_history` to go past those.
     pub(crate) fn request_navigation_history_navigation(
         &mut self,
         direction: &'static str,
         cx: &mut gpui::Context<Self>,
     ) {
-        self.navigate_history(direction, false, cx);
+        self.navigate_history(direction, true, cx);
     }
 
     /// CDXC:Navigation 2026-10-01 DECISION:
@@ -139,7 +140,7 @@ impl GhostexGpuiApp {
             self.navigation_history_state.can_go_forward
         };
         if enabled {
-            self.request_navigation_history_navigation(if back { "back" } else { "forward" }, cx);
+            self.navigate_history(if back { "back" } else { "forward" }, false, cx);
         }
     }
 
@@ -239,7 +240,7 @@ impl GhostexGpuiApp {
                             window.prevent_default();
                             cx.stop_propagation();
                             let direction = if back { "back" } else { "forward" };
-                            this.navigate_history(direction, true, cx);
+                            this.request_navigation_history_navigation(direction, cx);
                         }),
                     )
             })
