@@ -686,10 +686,20 @@ impl ChatCore {
             && self.context.utc_offset_minutes == self.published_context.utc_offset_minutes
             && self.context.clock_reads == self.published_context.clock_reads
             && self.context.formatted_times == self.published_context.formatted_times;
-        let document = match probe {
+        let mut document = match probe {
             Some(probe) if same_clock => probe,
             _ => assemble_with(&self.state, &self.context, &mut self.assemble_cache),
         };
+        // What came into the Inbox joins an open Catch up (`inbox_catch_up::arrivals`).
+        let joined = match &document.work_dock {
+            ghostex_gx_protocol::Tri::Value(dock) => {
+                crate::extras::inbox_catch_up::arrivals::take_in(&mut self.state, dock)
+            }
+            _ => false,
+        };
+        if joined {
+            document = assemble_with(&self.state, &self.context, &mut self.assemble_cache);
+        }
         // An Inbox that new rows opened again forgets the reader's fold (`inbox_fold`).
         crate::extras::inbox_fold::forget_reopened_fold(&mut self.state, &document);
         // The rows only change when the projection rebuilt (`transcript::rows` hands back its

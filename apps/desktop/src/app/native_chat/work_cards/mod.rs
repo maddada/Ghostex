@@ -35,6 +35,7 @@ use serde_json::{Value, json};
 
 mod card_stack;
 mod command;
+mod computer_row;
 mod dock;
 mod header;
 mod look;

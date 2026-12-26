@@ -551,6 +551,8 @@ pub struct SidebarSettings {
     pub hide_keep_awake_titlebar_control: bool,
     /// The project header offers New Browser Tab.
     pub browser_view_tab_hidden: bool,
+    /// The New session button with its menu (`sidebarShowNewSessionButton`).
+    pub show_new_session_button: bool,
     /// A project slot hotkey (cmd+ctrl+1..9 by default) expands the project it jumps to.
     pub expand_collapsed_projects_on_jump: bool,
     /// Rows whose agent is working sit in each project's Working section (`groupWorkingSessions`).
@@ -647,6 +649,7 @@ impl Default for SidebarSettings {
             show_session_card_hover_buttons_in_context_menu: true,
             hide_keep_awake_titlebar_control: false,
             browser_view_tab_hidden: false,
+            show_new_session_button: true,
             expand_collapsed_projects_on_jump: true,
             group_working_sessions: false,
             subproject_session_groups: false,
@@ -740,6 +743,10 @@ impl SidebarSettings {
             browser_view_tab_hidden: boolean(
                 "browserViewTabHidden",
                 defaults.browser_view_tab_hidden,
+            ),
+            show_new_session_button: boolean(
+                "sidebarShowNewSessionButton",
+                defaults.show_new_session_button,
             ),
             expand_collapsed_projects_on_jump: boolean(
                 "expandCollapsedProjectsOnJump",

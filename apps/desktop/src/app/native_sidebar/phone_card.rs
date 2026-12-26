@@ -58,6 +58,10 @@ const AWAY_CARD_LIMIT: u32 = 2;
 /// How long the card trusts its last `/api/pairedDevices` answer.
 const PAIRED_FRESH: std::time::Duration = std::time::Duration::from_secs(60);
 
+/// How long a failed ask (gxserver still starting) waits before the next one.
+#[cfg(not(ghostex_web))]
+const RETRY_AFTER: std::time::Duration = std::time::Duration::from_secs(15);
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 struct PhoneCardAnswers {
@@ -83,6 +87,7 @@ struct CardState {
     away_pending: bool,
 }
 
+/// Shared by every window, so whatever changes it redraws them all (`refresh_windows`).
 static STATE: Mutex<Option<CardState>> = Mutex::new(None);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -294,16 +299,35 @@ impl GhostexGpuiApp {
     #[cfg(not(ghostex_web))]
     fn ask_paired_devices(&self, cx: &mut gpui::Context<Self>) {
         cx.spawn(async move |this, cx| {
-            let result =
-                crate::app::gx_store::gx_rpc(None, "/api/pairedDevices", serde_json::json!({}))
-                    .await;
-            with_state(|state| {
-                state.asking = false;
-                if let Ok(paired) = result {
-                    state.paired = Some(paired);
+            // A failed ask is asked again from here: a still window draws nothing that would.
+            let paired = loop {
+                let asked =
+                    crate::app::gx_store::gx_rpc(None, "/api/pairedDevices", serde_json::json!({}));
+                if let Ok(paired) = asked.await {
+                    break paired;
                 }
+                cx.background_executor().timer(RETRY_AFTER).await;
+                if this.upgrade().is_none() {
+                    // Another window may ask instead.
+                    with_state(|state| state.asking = false);
+                    return;
+                }
+            };
+            // The same card as before redraws nothing.
+            let changed = with_state(|state| {
+                state.asking = false;
+                let answers = state.answers.clone().flatten();
+                let card =
+                    |paired: &Value| pick_card(paired, answers.as_ref()?, state.away_pending);
+                let changed = state.paired.as_ref().and_then(card) != card(&paired);
+                state.paired = Some(paired);
+                // The answer may have taken several asks.
+                state.asked_at = Some(std::time::Instant::now());
+                changed
             });
-            let _ = this.update(cx, |_, cx| cx.notify());
+            if changed {
+                let _ = this.update(cx, |_, cx| cx.refresh_windows());
+            }
         })
         .detach();
     }
@@ -422,7 +446,7 @@ impl GhostexGpuiApp {
                                     app.open_connect_phone(cx);
                                 }
                             }
-                            cx.notify();
+                            cx.refresh_windows();
                         })),
                     )
                     .child(
@@ -439,7 +463,7 @@ impl GhostexGpuiApp {
                                 PhoneCard::Update { os, version } => dismiss_update(os, version),
                                 _ => finish_away(),
                             }
-                            cx.notify();
+                            cx.refresh_windows();
                         })),
                     ),
             )
@@ -481,7 +505,7 @@ impl GhostexGpuiApp {
                 .on_click(cx.listener(|_, _, _, cx| {
                     cx.stop_propagation();
                     change_answers(|answers| answers.connect_hidden = true);
-                    cx.notify();
+                    cx.refresh_windows();
                 }))
                 .child(titlebar_svg_icon(
                     "titlebar/x.svg",

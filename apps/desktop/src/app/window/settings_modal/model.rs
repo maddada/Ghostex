@@ -705,7 +705,9 @@ impl SettingsTabId {
             SettingsTabId::BackgroundModel => "modals/settings/bolt.svg",
             SettingsTabId::MediaGen => "modals/settings/photo.svg",
             SettingsTabId::Accounts => "modals/settings/users.svg",
-            SettingsTabId::Coordinators => "modals/settings/sitemap.svg",
+            SettingsTabId::Coordinators => {
+                ghostex_gx_core::protocol::coordinator_icon::COORDINATOR_ICON_PATH
+            }
             SettingsTabId::Permissions => "modals/settings/barrier-block.svg",
             SettingsTabId::Autopilot => "modals/settings/plane.svg",
             SettingsTabId::Boosts => "modals/settings/sparkles.svg",

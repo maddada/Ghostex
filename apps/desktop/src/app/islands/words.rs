@@ -6,10 +6,13 @@
 
 use ghostex_gx_core::{ProjectKey, SessionKey};
 use ghostex_islands_core::{ContentId, ContentKind, Lane};
-use gpui::{App, Context};
+use gpui::{App, Context, Entity};
 
 use super::chats::{content_id, shell_id};
+use super::pages::PageKey;
 use super::stage::IslandsStage;
+use crate::app::element::cef_surface::CefSurface;
+use crate::app::model::{BrowserRuntimeOwner, ProjectWorkareaCefSurfaceSlotKey};
 use crate::{GhostexGpuiApp, TerminalSessionId};
 
 /// What takes the words that go to an island.
@@ -19,7 +22,106 @@ pub(crate) enum IslandWords {
     Terminal,
 }
 
+/// A website or view that keeps its own project, which notes were written on.
+///
+/// CDXC:Islands 2026-12-25 WHY:
+/// Such a pane can be in the strip of another project, and its notes went to the chat in front there, which works on something else. They go to a chat of the pane's own project: the one it was opened from, else the one the user was with last, in whichever strip that is. In its own project's strip, which its worktrees share, they go to the chat in front like all others.
+pub(crate) struct NotedPage {
+    project: ProjectKey,
+    /// What its project is called in a sentence.
+    pub(crate) project_name: String,
+    pane: Option<ContentId>,
+}
+
 impl GhostexGpuiApp {
+    /// The website in the Browser tab `target` names, when it is in the strip of another project.
+    pub(crate) fn noted_website(&self, target: uuid::Uuid, cx: &App) -> Option<NotedPage> {
+        let (tab, owner) = self.browser_tab_of_notification(target)?;
+        let project = match owner {
+            BrowserRuntimeOwner::Live => self.browser_tabs_project_id.clone()?,
+            BrowserRuntimeOwner::Parked(project) => project,
+        };
+        let page = PageKey { project, tab };
+        let pane = self.islands.contents.id_of_page(&page);
+        self.noted_page(&page.project, pane, cx)
+    }
+
+    /// The same for a view whose page is `surface`.
+    pub(crate) fn noted_view(
+        &self,
+        slot: ProjectWorkareaCefSurfaceSlotKey,
+        surface: &Entity<CefSurface>,
+        cx: &App,
+    ) -> Option<NotedPage> {
+        let scope = self.view_scope_where(slot, |page| page.surface == *surface)?;
+        let pane = self.view_pane_of(&scope);
+        self.noted_page(scope.project.as_deref()?, pane, cx)
+    }
+
+    fn noted_page(&self, project: &str, pane: Option<ContentId>, cx: &App) -> Option<NotedPage> {
+        let key = ProjectKey::parse_workspace_project_id(project)?;
+        let away = self.islands_on() && !self.strip_in_view_is_of(&key, cx);
+        away.then(|| {
+            let name = Some(self.island_project_name(project));
+            let name = name.filter(|name| !name.is_empty());
+            NotedPage {
+                project: key,
+                project_name: name.unwrap_or_else(|| "its project".to_string()),
+                pane,
+            }
+        })
+    }
+
+    /// Whether the strip on screen works in `project`, or is the one it shares with its worktrees.
+    fn strip_in_view_is_of(&self, project: &ProjectKey, cx: &App) -> bool {
+        let stage = self.islands.stage.as_ref().map(|stage| stage.read(cx));
+        let lane = stage.and_then(|stage| stage.scene.lanes.current());
+        let strip = lane.and_then(|lane| self.islands.lanes.flow(lane.id));
+        let own = self.gx_store_flow_lane_of_project(project);
+        self.islands_project_in_view(cx).as_ref() == Some(project)
+            || strip.is_some_and(|strip| own.as_deref() == Some(strip))
+    }
+
+    /// The chat, or the agent in a terminal, that notes written on `page` go to.
+    pub(crate) fn island_for_notes_on(
+        &self,
+        page: &NotedPage,
+        cx: &App,
+    ) -> Option<TerminalSessionId> {
+        let contents = &self.islands.contents;
+        let from = page.pane.and_then(|pane| contents.opener(pane));
+        let from = from.and_then(|session| contents.id_of(session));
+        let last = self.islands.last_agents.get(&page.project).copied();
+        let lanes = &self.islands.stage.as_ref()?.read(cx).scene.lanes;
+        // Nobody was with one since the app started: the one in front in its strip, else the one
+        // opened last.
+        let front = lanes.all().filter_map(|lane| lane.focused());
+        let mut others = contents.ids();
+        others.sort_by_key(|id| std::cmp::Reverse(id.0));
+        let mut open = from
+            .into_iter()
+            .chain(last)
+            .chain(front.map(|tile| tile.content().id))
+            .chain(others);
+        let chat = open.find(|id| {
+            let session = contents.key(*id);
+            session.is_some_and(|session| session.project_key() == page.project)
+                && self.island_agent_icon(shell_id(*id)).is_some()
+                && self.island_content(*id, cx).is_some()
+        });
+        chat.map(shell_id)
+    }
+
+    /// Whether `shell` is an island the user doesn't see now, in the strip or in a popup.
+    pub(crate) fn island_out_of_sight(&self, shell: TerminalSessionId) -> bool {
+        content_id(shell).is_some_and(|id| !self.island_works(id))
+    }
+
+    /// Whether `shell` is an island and the keyboard is in another one.
+    pub(crate) fn island_without_keyboard(&self, shell: TerminalSessionId) -> bool {
+        content_id(shell).is_some_and(|id| self.islands.focused != Some(id))
+    }
+
     /// The chat, or the agent in a terminal, that words from this strip go to.
     pub(crate) fn islands_chat_in_front(&self) -> Option<TerminalSessionId> {
         let chat = self.islands.chat_in_front.filter(|_| self.islands_on());
@@ -34,7 +136,7 @@ impl GhostexGpuiApp {
         project: &ProjectKey,
     ) -> Option<ContentId> {
         let contents = &self.islands.contents;
-        let last = self.islands.last_chats.get(&lane.id).copied();
+        let last = self.islands.last_chats.get(&lane.id).map(|(chat, _)| *chat);
         let from = lane
             .focused()
             .and_then(|tile| contents.goes_with(tile.content().id));
@@ -90,6 +192,7 @@ impl GhostexGpuiApp {
         let taken = match self.island_takes_words(shell, cx) {
             Some(IslandWords::Chat) => {
                 self.append_to_session_chat_composer(shell, text, cx);
+                self.start_island_chat_out_of_sight(shell, cx);
                 true
             }
             Some(IslandWords::Terminal) => {

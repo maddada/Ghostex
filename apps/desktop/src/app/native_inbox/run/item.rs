@@ -1,6 +1,7 @@
 //! One item beside the list, as a card: where it comes from, then its Live page, or its words with
-//! the answers under the card, or everything a project finished as one list.
+//! the answers under the card.
 
+use ghostex_gx_chat_core::extras::inbox_hints;
 use ghostex_gx_core::{InboxRun, InboxRunEntry, InboxRunStep, InboxStepId};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -11,23 +12,22 @@ use gpui_component::{ElementExt as _, h_flex, v_flex};
 use serde_json::Value;
 
 use super::ANSWER_KEYS;
-use super::deck::{deck_colors, gone_note};
+use super::deck::{GONE, deck_colors, gone_note};
 use super::kind_label;
-use super::list::row_age;
 use super::parts::{Look, RunButton, key_cap, key_of, tick_box};
 use crate::app::native_chat::card_deck::{CARD_WIDTH, CardDeck as _, PageCard};
 use crate::app::native_chat::zoom::chat_scale;
 use crate::app::native_inbox::menus::item_menu;
 use crate::app::native_inbox::page::InboxPage;
 use crate::app::native_inbox::parts::{
-    COMMAND_TEXT, PILL_TEXT, ROW_TEXT, age, at, icon_at, icon_button, icon_button_with_tip,
+    COMMAND_TEXT, PILL_TEXT, ROW_TEXT, age, at, icon_button, icon_button_with_tip,
 };
 use crate::app::native_inbox::rows::text;
 use crate::app::native_sidebar::menus::{press_position, record_menu_owner};
 use crate::app::native_sidebar::status::QUESTION_COLOR;
 use crate::app::screenshot_mode::{masked_command, masked_string};
 use crate::app::window::native_modal_kit::{
-    MarkdownBox, ModalPalette, hsla, neutral_button_fills, ui_focus_ring_inset, ui_hover_wash,
+    MarkdownBox, ModalPalette, hsla, neutral_button_fills, ui_focus_ring_inset,
 };
 
 /// The narrowest room beside the list whose card has a line for all of its head.
@@ -44,16 +44,13 @@ impl InboxPage {
         let Some(step) = run.step() else {
             return div().into_any_element();
         };
-        let gone = run.answered_elsewhere();
-        let (body, answers) = match step.entries.as_slice() {
-            [entry] if entry.row["page"].is_object() => {
-                (self.run_page(run, &step, entry, gone, p, window, cx), None)
-            }
-            entries => {
-                let words = match entries {
-                    [entry] => self.run_words(entry, p, cx),
-                    entries => self.run_finished(entries, p, cx),
-                };
+        let note = self.run_note(run, &step, cx);
+        let gone = note.is_some();
+        let entry = step.entry;
+        let (body, answers) = match entry.row["page"].is_object() {
+            true => (self.run_page(run, &step, note, p, window, cx), None),
+            false => {
+                let words = self.run_words(entry, p, cx);
                 let card = v_flex()
                     .w_full()
                     .child(
@@ -64,19 +61,19 @@ impl InboxPage {
                             .pr(at(12.0))
                             .child(self.run_item_head(run, &step, gone, p, cx)),
                     )
-                    .when(gone, |card| {
-                        card.child(div().px(at(22.0)).pt(at(8.0)).child(gone_note(p)))
+                    .when_some(note, |card, note| {
+                        card.child(div().px(at(22.0)).pt(at(8.0)).child(gone_note(note, p)))
                     })
                     .child(words);
                 let card = self.catch_up_deck_card(card.into_any_element(), &deck_colors(p), cx);
-                let answers = match entries {
-                    [entry] if !gone && entry.row["secret"].is_object() => {
-                        self.run_secret(&entry.row, p, window, cx)
-                    }
-                    [entry] if !gone && entry.row["busy"] != true => {
-                        Some(self.run_answers(entry, p, cx))
-                    }
-                    _ => None,
+                let answers = if gone {
+                    None
+                } else if entry.row["secret"].is_object() {
+                    self.run_secret(&entry.row, p, window, cx)
+                } else if entry.row["busy"] != true {
+                    Some(self.run_answers(entry, p, cx))
+                } else {
+                    None
                 };
                 (card, answers)
             }
@@ -85,9 +82,34 @@ impl InboxPage {
             .size_full()
             .child(body)
             .children(answers)
-            .children(self.render_run_undo(run, p, cx))
-            .child(self.render_run_bar(&step, gone, p, window, cx))
+            .child(self.render_run_done(run, p, window, cx))
+            .child(self.render_run_bar(run, &step, gone, p, window, cx))
             .into_any_element()
+    }
+
+    /// What is said over an item that is not to be answered any more: what was done with it here,
+    /// or that it went somewhere else.
+    fn run_note(
+        &self,
+        run: &InboxRun,
+        step: &InboxRunStep<'_>,
+        cx: &gpui::App,
+    ) -> Option<SharedString> {
+        if !run.looking() {
+            return run.answered_elsewhere().then(|| GONE.into());
+        }
+        let entry = step.entry;
+        Some(match self.run_restores(run, entry, cx) {
+            Ok(()) => inbox_hints::DONE.into(),
+            Err(inbox_hints::STAYS_ANSWERED) => {
+                let answer = (run.done_as(&entry.key))
+                    .and_then(|what| what.strip_prefix("Sent: "))
+                    .map(masked_string)
+                    .unwrap_or_default();
+                inbox_hints::stays_answered(&answer).into()
+            }
+            Err(why) => why.into(),
+        })
     }
 
     /// The project, what the item is and how old, Skip, and ⋯ with the rest.
@@ -99,22 +121,15 @@ impl InboxPage {
         p: &ModalPalette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let Some(first) = step.entries.first() else {
-            return div().into_any_element();
-        };
+        let first = step.entry;
         let Some(project) = run.project(&first.project) else {
             return div().into_any_element();
         };
-        let single = step.entries.len() == 1;
-        let what = if single {
-            let old = age(first.row["at"].as_i64());
-            if old.is_empty() {
-                kind_label(&first.row).to_string()
-            } else {
-                format!("{} \u{b7} {old}", kind_label(&first.row))
-            }
+        let old = age(first.row["at"].as_i64());
+        let what = if old.is_empty() {
+            kind_label(&first.row).to_string()
         } else {
-            "Finished".to_string()
+            format!("{} \u{b7} {old}", kind_label(&first.row))
         };
         // Beside a list there is always room for it; without one the name gives way.
         let roomy = self.has_run_list();
@@ -124,7 +139,7 @@ impl InboxPage {
         } else {
             "An agent waits for this"
         };
-        let menu = single.then(|| run.session(first)).flatten().map(|session| {
+        let menu = run.session(first).map(|session| {
             let agents_shown = self.run_shows_for_agents(&first.key, cx);
             item_menu(&session, &first.row, &first.key, true, gone, agents_shown)
         });
@@ -174,7 +189,7 @@ impl InboxPage {
                 },
             )
             .child(muted(what))
-            .when(first.urgent && single && !gone, |line| {
+            .when(first.urgent && !gone, |line| {
                 line.child(
                     div()
                         .min_w_0()
@@ -236,20 +251,21 @@ impl InboxPage {
         &mut self,
         run: &InboxRun,
         step: &InboxRunStep<'_>,
-        entry: &InboxRunEntry,
-        gone: bool,
+        note: Option<SharedString>,
         p: &ModalPalette,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let entry = step.entry;
         let page = &entry.row["page"];
         let Some(session) = run.session(entry) else {
             return div().into_any_element();
         };
         let url = text(page, "url");
-        let notice = match gone {
-            true => Some(gone_note(p)),
-            false => self.run_refused(&entry.row, gone, p),
+        let gone = note.is_some();
+        let notice = match note {
+            Some(note) => Some(gone_note(note, p)),
+            None => self.run_refused(&entry.row, gone, p),
         };
         let card = PageCard {
             url,
@@ -416,7 +432,7 @@ impl InboxPage {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let row = &entry.row;
-        let on = InboxStepId::One(entry.key.clone());
+        let on = InboxStepId(entry.key.clone());
         let several = row["choices"].as_array().filter(|list| !list.is_empty());
         let answers = match several {
             Some(choices) => Some(choices),
@@ -591,75 +607,6 @@ impl InboxPage {
                         .child("Recommended"),
                 )
             })
-    }
-
-    /// Everything a project finished, as one list; a press on a line shows it alone.
-    fn run_finished(
-        &self,
-        entries: &[&InboxRunEntry],
-        p: &ModalPalette,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let wash = ui_hover_wash(p.foreground);
-        let ring = p.focus_border;
-        let count = entries.len();
-        let lines = entries.iter().enumerate().map(|(index, entry)| {
-            let done = entry.mark.is_some() || entry.gone;
-            let title = masked_string(text(&entry.row, "title"));
-            let id = InboxStepId::One(entry.key.clone());
-            h_flex()
-                .id(("inbox-run-finished-line", index))
-                .role(gpui::Role::Button)
-                .aria_label(title.clone())
-                .tab_index(0)
-                .focus_visible(move |line| line.shadow(ui_focus_ring_inset(ring)))
-                .w_full()
-                .min_h(at(38.0))
-                .px(at(12.0))
-                .gap(at(10.0))
-                .cursor_pointer()
-                .hover(move |line| line.bg(hsla(wash)))
-                .when(index + 1 < count, |line| {
-                    line.border_b_1().border_color(hsla(p.hairline))
-                })
-                .text_size(at(14.0))
-                .text_color(hsla(if done { p.muted } else { p.foreground }))
-                .child(icon_at(
-                    "titlebar/circle-check.svg",
-                    15.0,
-                    if done { p.muted } else { p.success },
-                ))
-                .child(div().flex_1().min_w_0().truncate().child(title))
-                .child(row_age(entry.row["at"].as_i64(), p))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    let id = id.clone();
-                    this.run_step(cx, move |run| run.open(id));
-                }))
-        });
-        v_flex()
-            .w_full()
-            .px(at(22.0))
-            .pt(at(10.0))
-            .pb(at(22.0))
-            .gap(at(12.0))
-            .child(
-                div()
-                    .text_size(at(20.0))
-                    .line_height(at(28.0))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(hsla(p.foreground))
-                    .child(format!("{count} finished")),
-            )
-            .child(
-                v_flex()
-                    .w_full()
-                    .rounded(at(8.0))
-                    .overflow_hidden()
-                    .border_1()
-                    .border_color(hsla(p.hairline))
-                    .children(lines),
-            )
-            .into_any_element()
     }
 }
 

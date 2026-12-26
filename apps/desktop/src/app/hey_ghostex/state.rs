@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use ghostex_hey_ghostex::guess::Used;
 use ghostex_hey_ghostex::words::{self, Ending, Target};
 use gpui::{Entity, Pixels, Point, RenderImage, Task};
 use image::RgbaImage;
@@ -27,6 +28,8 @@ use crate::app::voice_agent::recorder::ActiveRecording;
 const WRITING: Duration = Duration::from_millis(1500);
 const A_PAUSE: Duration = Duration::from_millis(1000);
 const ONE_WORD: Duration = Duration::from_millis(1200);
+/// A message goes to no chat whose name wasn't on the card for this long.
+const READ_WHERE: Duration = Duration::from_secs(2);
 /// CDXC:HeyGhostex 2026-12-26 WHY: it was three seconds. It is part of the time a message can be undone (`send::wait`), so a longer pause leaves less of that time with the chat's name and Change on the card.
 pub(super) const OVER_PAUSE: Duration = Duration::from_secs(2);
 
@@ -95,10 +98,19 @@ pub(super) struct Talk {
     pub(super) wait: Duration,
     /// When the message goes out, once the user is done talking.
     pub(super) due: Option<Instant>,
+    /// The chat the card says it goes to, by its id, and since when.
+    pub(super) going_to: Option<(String, Instant)>,
     /// A click on the countdown: it goes out as soon as its words and its chat are there.
     pub(super) at_once: bool,
-    /// When the words last changed.
+    /// Change was pressed before the message was ready: the list comes, whatever the words say.
+    pub(super) change: bool,
+    /// When the last words were spoken, at the latest, and when they appeared here.
     pub(super) changed: Instant,
+    pub(super) written: Instant,
+    /// Hex has written, or found empty, everything up to the last sound of a voice.
+    pub(super) caught_up: bool,
+    /// How far into the sound the words written so far reach.
+    pub(super) heard_to: Duration,
     /// When the microphone last heard something that isn't silence.
     pub(super) loud: Instant,
     /// When the voice went on after the last pause.
@@ -114,6 +126,10 @@ pub(super) struct Talk {
     /// each.
     pub(super) targets: Vec<Target>,
     pub(super) looks: HashMap<String, Look>,
+    /// When each of `targets` was last used.
+    pub(super) used: Vec<Used>,
+    /// The chat that was open when Ghostex itself was in front.
+    pub(super) on_screen: Option<String>,
     /// The message the user picks a chat for.
     pub(super) shown: Option<Shown>,
     pub(super) pick: Option<Pick>,
@@ -184,6 +200,34 @@ impl Talk {
         written.max((now - self.loud).min(written + WRITING))
     }
 
+    /// Notes which chat the card names while the countdown runs.
+    pub(super) fn note_going_to(&mut self, now: Instant) {
+        let counting = match self.stage {
+            Stage::Talking => matches!(self.ending(), Ending::Over(_)),
+            Stage::Finishing { .. } => true,
+            _ => return,
+        };
+        let named = match self.pick.as_ref().and_then(|pick| pick.answer.as_ref()) {
+            Some(Picked::One(target)) if counting => Some(target.id.clone()),
+            _ => None,
+        };
+        self.name_going_to(named, now);
+    }
+
+    pub(super) fn name_going_to(&mut self, named: Option<String>, now: Instant) {
+        if self.going_to.as_ref().map(|(id, _)| id) != named.as_ref() {
+            self.going_to = named.map(|id| (id, now));
+        }
+    }
+
+    /// When a message that is due at `due` goes out: its chat's name is on the card for a moment
+    /// first, also when the words took long.
+    pub(super) fn goes_at(&self, due: Instant) -> Instant {
+        self.going_to.as_ref().map_or(due, |(_, since)| {
+            due.max(*since + READ_WHERE.min(self.wait))
+        })
+    }
+
     /// "Over", then this long without another word, ends the talk.
     pub(super) fn over_pause(&self) -> Duration {
         OVER_PAUSE.min(self.wait)
@@ -201,8 +245,8 @@ pub(super) struct Pick {
 #[derive(Clone)]
 pub(super) enum Picked {
     One(Target),
-    /// The user has to say which.
-    Ask,
+    /// The user has to say which. The chat the small model would take, by its id.
+    Ask(Option<String>),
 }
 
 pub(super) enum Stage {
@@ -214,6 +258,8 @@ pub(super) enum Stage {
     /// The user says or clicks which one.
     Choosing {
         targets: Vec<Target>,
+        /// The one "send it" sends to.
+        picked: usize,
         message: Outgoing,
         since: Instant,
         why: Why,

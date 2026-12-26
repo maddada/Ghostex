@@ -76,9 +76,10 @@ fn rows_of(row: &Value) -> Vec<Value> {
     } else if row["snooze"].is_array() {
         off.push(entry("snooze", "Snooze"));
     }
-    // A finished item's own word is Seen; one to review is dismissed: nothing of it is approved.
+    // A finished item's own word is Seen; one to review is dismissed: nothing of it is approved. So
+    // is a suggestion.
     if has("seen") {
-        off.push(if review {
+        off.push(if review || text(row, "noteKind") == "suggestion" {
             entry("seen", "Dismiss")
         } else {
             entry("seen", "Seen")

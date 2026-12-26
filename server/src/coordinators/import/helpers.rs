@@ -367,7 +367,7 @@ pub(super) fn expand_suggestion_note(
                 .collect();
         }
     }
-    let clean_title = strip_suggestion_prefix(&note.title);
+    let clean_title = note.plain_title();
     let detail = if note.detail.trim().is_empty() {
         format!("Imported suggestion from {source_title} ({}).", note.id)
     } else {
@@ -379,18 +379,6 @@ pub(super) fn expand_suggestion_note(
         source_kind: "suggestion",
         source_label: note.id.clone(),
     }]
-}
-
-pub(super) fn strip_suggestion_prefix(title: &str) -> &str {
-    let trimmed = title.trim();
-    if trimmed
-        .get(..11)
-        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("suggestion:"))
-    {
-        trimmed[11..].trim()
-    } else {
-        trimmed
-    }
 }
 
 pub(super) fn parse_bold_bullet(line: &str) -> Option<(String, String)> {

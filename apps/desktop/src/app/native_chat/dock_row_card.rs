@@ -9,7 +9,7 @@ use super::work_cards::{OPENED_ROW_GAP, answers_divider, pill_fit, pill_widths};
 use super::{appearance::ChatAppearance, state::NativeChatView, transcript::text};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, Context, InteractiveElement as _, ParentElement as _,
+    AnyElement, Context, InteractiveElement as _, IntoElement as _, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, div, px,
 };
 use serde_json::Value;
@@ -119,7 +119,26 @@ impl NativeChatView {
         // in its top band: CDXC:Coordinators 2026-12-24 on `panel_mark`.)
         let availability = text(&row, "availability");
         // Catch up's card has the mark and the chip on its own first line.
-        let mark = (!look.in_catch_up).then(|| Self::panel_mark(icon, color, &availability, p));
+        let word = super::inbox_statuses::suggestion_word(&row);
+        let mark = (!look.in_catch_up).then(|| {
+            let mark = Self::panel_mark(icon, color, &availability, p);
+            if word.is_empty() {
+                return mark;
+            }
+            // What a suggestion is about, beside its icon as on its row.
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.0 * s))
+                .child(mark)
+                .child(
+                    div()
+                        .text_size(px(14.0 * s))
+                        .text_color(p.muted)
+                        .child(word),
+                )
+                .into_any_element()
+        });
         let head = div()
             .flex()
             .flex_col()
@@ -249,6 +268,20 @@ impl NativeChatView {
                 p,
                 cx,
             )));
+        }
+        // How often a suggestion came up, and in which thread last.
+        let found_by = text(&row, "foundBy");
+        if !found_by.is_empty() {
+            column = column.child(
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .truncate()
+                    .mt(px(if first_body { body_lead } else { 10.0 } * s))
+                    .text_color(p.muted)
+                    .child(found_by),
+            );
+            first_body = false;
         }
         // What the agent asked to have checked, under a small label of its own.
         let what = text(&row["review"], "what");
@@ -439,7 +472,7 @@ impl NativeChatView {
                 lead.push(action_btn);
             }
         }
-        // A coordinator's suggestion: Not now at the left, Reply and Do it at the right
+        // A suggestion: Dismiss and Later at the left, Reply and Do it at the right
         // (suggestion_card.rs).
         if row["suggestion"].is_object() {
             (lead, buttons) = self.suggestion_foot(&key, &row["suggestion"], busy, p, cx);

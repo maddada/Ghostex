@@ -117,6 +117,9 @@ fn dismiss_tooltip(label: &str, row: &Value, command: &Value) -> &'static str {
         _ if row["review"].is_object() => {
             "Take this off the list without checking it. Nothing is approved. Find it under Recent to bring it back."
         }
+        _ if row["noteKind"] == "suggestion" => {
+            "Take this suggestion off the list. Agents won't send it again. Find it under Recent to bring it back."
+        }
         _ if command["type"] == "markAllInboxRead" => {
             "Take this to-do off the list without doing it. The agent hears of it with the next message it gets. Find it under Recent to bring it back."
         }

@@ -128,6 +128,7 @@ impl GhostexGpuiApp {
             let icon = super::space_drag::space_tile_mark(
                 "home",
                 None,
+                None,
                 appearance.chrome_icon,
                 1.0,
                 scale,

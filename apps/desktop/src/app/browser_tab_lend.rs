@@ -146,7 +146,11 @@ impl GhostexGpuiApp {
                         } else {
                             session.title.clone()
                         },
-                        agent_icon: gpui_sidebar_agent_icon(Some(session.agent_id.as_str())),
+                        agent_icon: if session.coordinator {
+                            Some(COORDINATOR_AGENT_ICON)
+                        } else {
+                            gpui_sidebar_agent_icon(Some(session.agent_id.as_str()))
+                        },
                     },
                 )
             })

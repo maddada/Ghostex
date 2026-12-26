@@ -648,6 +648,9 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
     );
     for row in &mut statuses {
         row["snooze"] = crate::extras::row_snooze::choices(row);
+        if row["suggestion"].is_object() {
+            row["suggestion"]["later"] = crate::extras::row_snooze::later(row);
+        }
     }
     // Autopilot's line on the approval it is looking at (`autopilot_card::line`).
     if let Some(line) = crate::extras::autopilot_card::line(state, context) {
@@ -761,6 +764,10 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
     ] {
         crate::extras::inbox_menu::add(rows);
     }
+    // The Restore a Recent row shows under the pointer, `null` for what can't be open again.
+    for row in &mut recent_rows {
+        row["restore"] = json!(super::inbox_catch_up::reopens(row));
+    }
     let done_rows: Vec<Value> = done_entries.into_iter().map(|(_, row)| row).collect();
     // The last Clear Inbox or Withdraw page action while it can be undone: each renderer shows
     // one small toast per `id` at the bottom of the window, for the time left, with Undo.
@@ -812,6 +819,8 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
     // What Catch up goes through after the pings: everything under Review, then Finished, pages and
     // to-do style statuses alike (`inbox_catch_up::caught_up_statuses`).
     let catch_up_statuses = super::inbox_catch_up::caught_up_statuses(&statuses);
+    let suggestion_asks = super::inbox_catch_up::suggestion_asks(&statuses);
+    let catch_up_rows = || [&rows[..], &suggestion_asks[..]].concat();
     if rows.is_empty()
         && statuses.is_empty()
         && recent_rows.is_empty()
@@ -943,7 +952,9 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
         "statuses": super::inbox_statuses::section(state, &statuses),
         // The header's Catch up button, and the run while it is open (`inbox_catch_up`).
         "catchUpButton": super::inbox_catch_up::button(&rows, &catch_up_statuses),
-        "catchUp": super::inbox_catch_up::value(state, context, &rows, &catch_up_statuses),
+        // The same as two Catch ups, for a client that keeps what finished apart.
+        "catchUpParts": super::inbox_catch_up::parts(&rows, &catch_up_statuses, suggestion_asks.len()),
+        "catchUp": super::inbox_catch_up::value(state, context, &catch_up_rows(), &catch_up_statuses, &super::inbox_catch_up::Past { recent: &recent_rows, snoozed: &snoozed_rows }),
         // How many statuses are unread: the header's gray number beside the pings.
         "statusCount": statuses.len(),
         // How many are for review, which the bar says while the Inbox is closed (`inbox_review`).

@@ -601,23 +601,26 @@ ghostex agents guide (Rename a session) has the rules.
 }
 
 pub fn guide_usage() -> String {
-    "Ghostex Help - the built-in guide that explains and configures Ghostex
+    "Ghostex guide - installed-release local guide and doc entry points
 
 Usage:
-  gx guide                       Show where to search the downloaded Markdown guide
+  gx guide                       Show doc entry points and where to search the downloaded guide
   gx guide <chapter>             Print one chapter: overview, features, settings, hotkeys, connectors
-  gx guide list                  List the chapters
+  gx guide list                  List installed chapters
   gx guide --help
 
-Answering for the user:
-  An agent asked how Ghostex works, or asked to change a setting, follows
-  ghostex help guide: read ghostex guide (and the settings or hotkeys
-  chapter) before answering, find the exact key with ghostex settings list or
-  get, confirm the change with the user, apply it with ghostex settings set,
-  and verify with settings get. Settings agents may not write are opened for
-  the user with settings open.
+Doc entry points:
+  ghostex docs                   Public ghostex.dev/docs (search, read, export, open; includes For Agents pages)
+  ghostex guide <chapter>        Installed-release local guide matching this binary
+  ghostex help guide             Ghostex Help prompt (answering user questions, editing settings/themes/hotkeys)
+  ghostex agent-guide            Compact quickstart for agents running inside Ghostex
+
+Changing settings for the user:
+  Find keys with `ghostex settings list` / `get`, apply with `ghostex settings set`
+  or `ghostex features on|off <name>`, and open owner-only rows with `ghostex settings open`.
 
 Related commands:
+  ghostex docs --help
   ghostex help guide
   ghostex settings --help
 "
@@ -1075,6 +1078,7 @@ pub fn needs_you_usage() -> String {
   ghostex needs-you add "<what to do>" [--detail <text>] [--command <command>] [--window <id|app>] [--answer <label>]... [--recommended <label>] [--answer-detail "<label>=<text>"]... [--free-text] [--session <alias|id|title>]
   ghostex needs-you status "<what happened>" [--detail <markdown>] [--link <url|label=url>] [--availability <text>] [--review "<what to check>"] [--checkpoint] [--session <alias|id|title>]
   ghostex needs-you answer "<subject>: <short answer>" --detail <markdown> [--link <url|label=url>] [--review "<what to check>"] [--session <alias|id|title>]
+  ghostex needs-you suggest "<what is wrong, one line>" --type "<save time|bug|risk|save usage|clean up|idea>" [--detail <what happened>] [--see <how to see it again>] [--cost <what it cost>] [--same S<n> | --new]
   ghostex needs-you list [--all] [--session <alias|id|title>]
   ghostex needs-you done Q<n> [--session <alias|id|title>]
   ghostex needs-you drop Q<n>|S<n> [--session <alias|id|title>]
@@ -1127,6 +1131,14 @@ in the Inbox, above Finished, with your words on its card; say in one or two sen
 at and where. A Live page that asks nothing, a report with pictures and work whose pull request
 is not merged go there by themselves, so leave the flag out for those. The user's Approve arrives as
 a message and means go ahead: merge what was waiting. Leave it out for plain news.
+suggest: something you came across that is worth fixing but is not your task. It goes quietly under
+Suggestions in the Inbox (from a thread, its coordinator's Inbox) and nothing starts until the user
+presses Do it, so don't fix it yourself. When a task is done, two at most, the worst ones; most
+tasks have none. No praise, no guesses, nothing your report already says. --type: save time (it
+slowed the work: a flaky test, a broken script, a wrong instruction), bug, risk (works today but could break or lose
+something), save usage (tokens or money for nothing), clean up (old, unused or doubled), idea.
+If it may be there already, it is not sent and you are shown the ones like it: --same S12 adds
+yours to that one's count, --new sends it as something else. One the user dismissed stays away.
 list: the open to-dos and unseen statuses (--all adds the to-dos settled lately and how).
 done: you saw it happen yourself (the port answers now), so it leaves the user's list.
 drop: it is no longer needed (a to-do Q<n>, or a status S<n> you sent by mistake).

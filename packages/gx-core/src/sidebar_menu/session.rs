@@ -7,6 +7,7 @@
 //! User, 2026-11-08: "this pin is fugly please fix. we should use the other look for the pin we have in the app already (filled / unfilled)". Every pin in the app is now the one Tabler pin pair: Pin shows the outline (`pin-outline`) and Unpin the filled pin (`pin-filled`), in this menu, its hover button and the bulk menus. This supersedes the 2026-09-19 upright pushpin and crossed-out pushpin. Every sidebar menu label is Title Case ("Close Inactive",
 //! "Pin Selected"), except disabled status sentences.
 
+use ghostex_gx_protocol::coordinator_icon::COORDINATOR_ICON;
 use ghostex_gx_protocol::snooze::{SnoozeFor, CUSTOM_LABEL, SNOOZE_CHOICES};
 
 use crate::sidebar_view::ordering::session_is_snoozed;
@@ -655,7 +656,7 @@ fn coordinator_rows(row: &SessionRow, stale: bool, has_inactive_threads: bool) -
         if !row.is_main_coordinator && !row.is_chief {
             rows.push(MenuItem::row(
                 "Make Main Coordinator",
-                "coordinator-crown-points",
+                COORDINATOR_ICON,
                 MenuCommand::coordinator_session(id, "makeMain"),
             ));
         }

@@ -120,8 +120,8 @@ pub use crate::inbox_list::{
     joined_inbox, InboxList, InboxProject, MachineInbox, INBOX_READ_ENDPOINT, INBOX_UPDATE_ENDPOINT,
 };
 pub use crate::inbox_run::{
-    InboxMark, InboxPart, InboxRun, InboxRunEntry, InboxRunPhase, InboxRunProject, InboxRunSection,
-    InboxRunStep, InboxSectionState, InboxStepId, InboxTally,
+    InboxMark, InboxPart, InboxRun, InboxRunEntry, InboxRunGroup, InboxRunKind, InboxRunPhase,
+    InboxRunProject, InboxRunSection, InboxRunStep, InboxSectionState, InboxStepId, InboxTally,
 };
 pub use crate::keys::{
     decode_uri_component, encode_uri_component, encode_workspace_subgroup_id,
@@ -259,15 +259,16 @@ pub use crate::sidebar_drag::{
 pub use crate::sidebar_menu::{
     agent_launcher_items, agent_launcher_items_with_accounts, agent_logo_color, agent_logo_icons,
     agent_logo_svg, colored_agent_logo, folder_display_name, hover_slots, hover_strip,
-    machine_workspace_menu, menu_to_json, more_menu_row_rail_key, project_folder_menu,
-    project_header_actions, unified_default_hover_buttons, unified_delete_worktree_menu,
-    unified_hover_buttons, workspace_menu, workspace_switch_target, FocusedSessionMenuAction,
-    HeaderCommand, HoverAction, HoverSlot, HoverStrip, LauncherAgent, MachineLauncher, MenuCommand,
-    MenuGroup, MenuHost, MenuItem, MenuOpenTarget, MenuSecondary, MenuSplit, SessionActions,
-    SidebarMenus, ADD_PROJECT_ACTION, CLONE_PROJECT_ON_MACHINE, COLLAPSE_ALL_ICON, COMMANDS_ACTION,
-    EXPAND_ALL_ICON, MENU_PANEL_DEV_SERVERS, MENU_PANEL_EXTENSIONS, MENU_PANEL_HELP,
-    MENU_PANEL_MESSAGE_TYPE, MENU_PANEL_RESOURCES, NEW_COORDINATOR_ACTION,
-    NEW_ORCHESTRATOR_BENEFITS, SHOW_ONLY_TAGGED_LABEL, UNIFIED_TOGGLE_GROUPS_ACTION,
+    machine_workspace_menu, menu_to_json, more_menu_row_rail_key, new_session_menu,
+    project_folder_menu, project_header_actions, unified_default_hover_buttons,
+    unified_delete_worktree_menu, unified_hover_buttons, workspace_menu, workspace_switch_target,
+    FocusedSessionMenuAction, HeaderCommand, HoverAction, HoverSlot, HoverStrip, LauncherAgent,
+    MachineLauncher, MenuCommand, MenuGroup, MenuHost, MenuItem, MenuOpenTarget, MenuSecondary,
+    MenuSplit, SessionActions, SidebarMenus, ADD_PROJECT_ACTION, ASK_FOR_PROJECT_ACTION,
+    CLONE_PROJECT_ON_MACHINE, COLLAPSE_ALL_ICON, COMMANDS_ACTION, EXPAND_ALL_ICON,
+    MENU_PANEL_DEV_SERVERS, MENU_PANEL_EXTENSIONS, MENU_PANEL_HELP, MENU_PANEL_MESSAGE_TYPE,
+    MENU_PANEL_RESOURCES, NEW_COORDINATOR_ACTION, NEW_ORCHESTRATOR_BENEFITS,
+    SHOW_ONLY_TAGGED_LABEL, UNIFIED_TOGGLE_GROUPS_ACTION,
 };
 /// The one session menu the sidebar row, the chat box ⋯ and the phone's menus all show, and the
 /// project menu built by the same rules (sidebar_menu/layout.rs).

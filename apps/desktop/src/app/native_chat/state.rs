@@ -360,6 +360,8 @@ pub(crate) struct NativeChatView {
     pub(crate) main_window: Option<gpui::AnyWindowHandle>,
     /// The native view of `main_window`, which the chat's own child windows attach to and are placed in.
     pub(super) drawn_native_view: Option<*mut std::ffi::c_void>,
+    /// What Catch up's Live page is made in, in that window. Linux names one here only: its child windows are placed without a parent.
+    pub(super) drawn_page_parent: Option<*mut std::ffi::c_void>,
     /// The content size of the window that drew the chat last, which an expanded table or picture opens over.
     pub(in crate::app::native_chat) drawn_window_size: gpui::Size<gpui::Pixels>,
     /// Where the composer's model pill was last painted, which Option+P opens the model pop-up against.
@@ -1042,6 +1044,7 @@ impl NativeChatView {
             document_paused: false,
             main_window: None,
             drawn_native_view: None,
+            drawn_page_parent: None,
             drawn_window_size: gpui::Size::default(),
             model_pill_bounds: Default::default(),
             menu_outside_pane: false,
@@ -1810,6 +1813,14 @@ impl NativeChatView {
         let next =
             ghostex_gx_chat_core::composer::review_comments::append_to_draft(&self.draft, &content);
         self.replace_draft(&next, false, false, cx);
+    }
+
+    /// The same for a chat the user is not in: the keyboard stays where it is, also when the chat
+    /// is drawn next.
+    pub(crate) fn append_prompt_without_focus(&mut self, content: &str, cx: &mut Context<Self>) {
+        let focus_requested = self.focus_requested;
+        self.append_prompt(content, cx);
+        self.focus_requested = focus_requested;
     }
 
     pub(super) fn replace_draft(
