@@ -542,15 +542,19 @@ fn project_message_quoting(
         projected.insert("extraPageAnswers".to_string(), Value::Array(extra_cards));
     }
     if let Some(first_change) = page_changes.first() {
-        let link = crate::transcript::page_answers::answered_page_link(
-            crate::state::messages_of(messages),
-            &first_change.page_id,
-        )
-        .or_else(|| {
-            scope.and_then(|scope| {
-                crate::transcript::page_labels::index_link(scope, &first_change.page_id)
+        // A card's answer has a page only when the card was a Live page.
+        let id = first_change.page_id.as_str();
+        let link = (!id.is_empty())
+            .then(|| {
+                crate::transcript::page_answers::answered_page_link(
+                    crate::state::messages_of(messages),
+                    id,
+                )
+                .or_else(|| {
+                    scope.and_then(|scope| crate::transcript::page_labels::index_link(scope, id))
+                })
             })
-        });
+            .flatten();
         projected.insert(
             "pageChange".to_string(),
             project_page_change(&page_changes, link),

@@ -144,13 +144,11 @@ pub use idle_compaction::*;
 pub use idle_progress::*;
 pub use idle_wait::*;
 pub(crate) use import::{deliver_old_coordinator_note, run_coordinator_import};
-#[cfg(test)]
-pub(crate) use import::{
-    in_flight_summary_reservation_count, run_coordinator_import_in_transaction,
-};
 pub use import::{
     is_reminder_memory_note, ImportOptions, OldCoordinatorNote, IMPORT_COORDINATOR_WORK_ENDPOINT,
 };
+#[cfg(test)]
+pub(crate) use import::{is_summary_reservation_in_flight, run_coordinator_import_in_transaction};
 pub use later_hygiene::*;
 pub use launch_env::*;
 pub use left_over_points::*;
@@ -161,6 +159,7 @@ pub(crate) use open_points::*;
 pub use panel::*;
 pub use playbook::*;
 pub(crate) use playbook::{read_metadata, write_metadata};
+pub(crate) use presentation::insert_coordinator_presentation_payload_with_raw_sessions;
 pub use presentation::*;
 pub(crate) use progress_row::{
     note_remote_thread_progress, note_thread_progress, set_thread_progress_line,
@@ -178,7 +177,13 @@ pub use relay::*;
 pub(crate) use remote_agent_change::*;
 pub use remote_relay::*;
 pub use remote_stall::*;
+#[cfg(test)]
+pub(crate) use remote_threads::cached_remote_threads_presentation_by_coordinator;
 pub use remote_threads::*;
+pub(crate) use remote_threads::{
+    note_remote_threads_write_finished, note_remote_threads_write_started,
+    note_remote_threads_written,
+};
 pub use remote_undelivered::*;
 pub use rename::*;
 pub use reopen::*;

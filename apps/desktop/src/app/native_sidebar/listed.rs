@@ -58,12 +58,26 @@ impl NativeSidebarState {
 }
 
 impl GhostexGpuiApp {
-    /// Puts the projects' list in place.
-    pub(super) fn list_native_projects(&mut self, projects: Arc<NativeSidebarSnapshot>) {
+    /// Puts the projects' list in place, dropping the replaced snapshot on a background thread so
+    /// freeing hundreds of cached project/menu trees never stalls the GPUI main thread under memory
+    /// pressure.
+    pub(super) fn list_native_projects(
+        &mut self,
+        projects: Arc<NativeSidebarSnapshot>,
+        cx: &mut gpui::Context<Self>,
+    ) {
         let sidebar = &mut self.native_sidebar;
+        let mut previous = None;
         sidebar.change_list(|sidebar| {
-            sidebar.snapshot = Some(projects);
+            previous = sidebar.snapshot.replace(projects);
         });
+        if let Some(previous) = previous {
+            cx.background_executor()
+                .spawn(async move {
+                    drop(previous);
+                })
+                .detach();
+        }
         self.sync_native_disclosures();
     }
 

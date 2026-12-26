@@ -398,6 +398,13 @@ impl GhostexGpuiApp {
         }
         let host = self.gx_store_menu_host();
         let now_ms = super::host::now_ms();
+        // CDXC:Sidebar 2026-12-27 WHY:
+        // User: "even selecting a bunch and clicking unpin / pin doesn't work". Ghostex Flow and Gx Air keep a list per computer while the Project sidebar is drawn, and those lists answered below first. They hold no selection, so several selected rows got the menu of the one row clicked. The selection's own menu comes before them, without the rows that are about one chat.
+        if action.is_none()
+            && let Some(items) = self.gx_store_selection_menu_rows(session_id, &host, now_ms)
+        {
+            return items;
+        }
         let unified = self.gx_store.unified_sidebar.row_menu(
             &self.gx_store.core,
             &host,
@@ -443,6 +450,25 @@ impl GhostexGpuiApp {
         } else {
             items
         }
+    }
+
+    /// The menu of the selected rows when `session_id` is one of several.
+    fn gx_store_selection_menu_rows(
+        &self,
+        session_id: &str,
+        host: &MenuHost,
+        now_ms: u64,
+    ) -> Option<Vec<Value>> {
+        let list = &self.gx_store.sidebar_list;
+        let core = &self.gx_store.core;
+        let menus = SidebarMenus::new(core, list.view(), &list.last_inputs, host, now_ms);
+        let items = menus.selection_menu(session_id)?;
+        Some(
+            items
+                .iter()
+                .map(ghostex_gx_core::MenuItem::to_json)
+                .collect(),
+        )
     }
 
     /// Answers a `sessionMenu` request from the store rather than sending it to the old runtime.

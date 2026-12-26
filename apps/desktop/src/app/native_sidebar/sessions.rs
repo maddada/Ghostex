@@ -631,11 +631,11 @@ impl GhostexGpuiApp {
                     if unified && (modifiers.shift || modifiers.platform || modifiers.control) { return; }
                     let mode = if modifiers.shift { "range" } else if modifiers.platform || modifiers.control { "additive" } else { "focus" };
                     // A coordinator's thread nested from another computer this app has not connected to yet: connect, then open it.
+                    if mode == "focus" { app.note_row_click(&session_id, modifiers.alt); }
                     if mode == "focus" && borrowed_thread && app.open_borrowed_thread_row_when_connected(&session_id, cx) { return; }
                     // The page Claude's sidebar button opened over the sessions closes first, so the
                     // session shows (CDXC:Extensions 2026-10-25 in app/claude_web/header_buttons.rs).
                     if mode == "focus" { app.close_sidebar_extension_view(window, cx); }
-                    if mode == "focus" && modifiers.alt && app.open_session_popup_beside_lanes(&session_id, cx) { return; }
                     app.dispatch_native_sidebar_ui(json!({"type": "selectSession", "sessionId": session_id, "mode": mode}), cx);
                     if mode == "focus" {
                         let is_pending = ghostex_gx_core::SessionKey::parse_sidebar_session_id(&session_id)
@@ -643,11 +643,6 @@ impl GhostexGpuiApp {
                         if !is_pending {
                             let _ = app.react_to_native_sidebar_session_click(&session_id, cx);
                             app.reveal_floating_sessions(cx);
-                            // Option-click (Alt on Windows and Linux) opens it in its own window too
-                            // (app/session_popup/).
-                            if modifiers.alt {
-                                app.open_session_popup_for_row(&session_id, cx);
-                            }
                         }
                     }
                 }))

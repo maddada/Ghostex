@@ -227,6 +227,7 @@ pub fn mask_document(document: &mut crate::document::Document, kept: &mut Masked
         work_dock,
         work_asks_settled,
         question_states,
+        reply_cards,
         background_tasks_panel,
         chat_pills,
         view_chips,
@@ -635,6 +636,7 @@ pub fn mask_document(document: &mut crate::document::Document, kept: &mut Masked
         &mut twins,
     );
     part(kept, "questionStates", &[], question_states, &mut twins);
+    part(kept, "replyCards", &[], reply_cards, &mut twins);
     part(
         kept,
         "backgroundTasksPanel",

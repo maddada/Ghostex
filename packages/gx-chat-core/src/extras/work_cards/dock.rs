@@ -144,30 +144,8 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
                 if ask["withdrawn"] != true {
                     if let Some(at) = at_ms(text(ask, "settledAt")) {
                         if now_ms - at <= super::recent_answers::RECENT_KEPT_MS {
-                            let key = format!(
-                                "answered:work-ask:{}:{}",
-                                text(item, "ref"),
-                                text(ask, "tag")
-                            );
-                            let outcome = super::recent_answers::outcome(text(ask, "answered"));
-                            let mut row = json!({
-                                "key": key,
-                                "kind": "answered",
-                                // An item ask is drawn as a question while it waits (`row_mark`).
-                                "askKind": "question",
-                                "title": text(ask, "text"),
-                                "titleRuns": crate::questions::form_links::word_runs(text(ask, "text")),
-                                "outcome": outcome,
-                                "age": crate::transcript::message_time::age_label(now_ms, at),
-                                "at": at,
-                                "body": crate::transcript::native_markdown::ask_markdown(text(ask, "detail")),
-                                "readOnly": super::recent_answers::read_only(
-                                    &super::recent_answers::labels_of(&ask["answers"]),
-                                    text(ask, "answered"),
-                                ),
-                                "tag": text(ask, "tag"),
-                            });
-                            row["showInChat"] = show_in_chat(turns, at, &key);
+                            let mut row = answered_ask_row(item, ask, at, now_ms);
+                            row["showInChat"] = show_in_chat(turns, at, text(&row, "key"));
                             answered_rows.push((at, row));
                         }
                     }
@@ -1398,4 +1376,30 @@ fn since(mut row: Value, at: i64, now_ms: i64) -> Value {
         row["since"] = json!(at);
     }
     row
+}
+
+/// A settled ask of a work item as a Recent row with its read-only view.
+pub(in crate::extras) fn answered_ask_row(
+    item: &Value,
+    ask: &Value,
+    at: i64,
+    now_ms: i64,
+) -> Value {
+    json!({
+        "key": format!("answered:work-ask:{}:{}", text(item, "ref"), text(ask, "tag")),
+        "kind": "answered",
+        // An item ask is drawn as a question while it waits (`row_mark`).
+        "askKind": "question",
+        "title": text(ask, "text"),
+        "titleRuns": crate::questions::form_links::word_runs(text(ask, "text")),
+        "outcome": super::recent_answers::outcome(text(ask, "answered")),
+        "age": crate::transcript::message_time::age_label(now_ms, at),
+        "at": at,
+        "body": crate::transcript::native_markdown::ask_markdown(text(ask, "detail")),
+        "readOnly": super::recent_answers::read_only(
+            &super::recent_answers::labels_of(&ask["answers"]),
+            text(ask, "answered"),
+        ),
+        "tag": text(ask, "tag"),
+    })
 }

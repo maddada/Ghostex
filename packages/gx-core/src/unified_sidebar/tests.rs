@@ -72,7 +72,7 @@ fn group(project: &str, path: &str, origin: Option<&str>, sessions: Vec<SessionR
             is_stale: false,
             machine_names: Vec::new(),
             action_target: None,
-            folded_worktrees: Vec::new(),
+            folded_worktrees: Arc::default(),
             lane: None,
             all: Default::default(),
         }),

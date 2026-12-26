@@ -43,6 +43,7 @@ use crate::app::model::browser_toolbar_and_media::*;
 use crate::app::model::focus_and_keyboard::*;
 use crate::app::model::runtime_state::*;
 use crate::app::model::titlebar_mode::*;
+use crate::app::open_outside::{Closed, Leaving};
 use crate::cef;
 use crate::prelude::*;
 
@@ -402,7 +403,7 @@ impl GhostexGpuiApp {
                 }
             }
             BrowserToolbarAction::ResetMediaPermissions | BrowserToolbarAction::LendToAgent => {}
-            BrowserToolbarAction::OpenExternally => self.open_custom_link_page_externally(),
+            BrowserToolbarAction::OpenExternally => self.open_custom_link_page_externally(cx),
         }
         cx.notify();
     }
@@ -512,12 +513,26 @@ impl GhostexGpuiApp {
         cx.notify();
     }
 
-    /// The toolbar's Open Externally on the link page.
-    pub(crate) fn open_custom_link_page_externally(&mut self) {
+    /// The toolbar's Open Externally on the link page, which then closes here
+    /// (CDXC:Browser 2026-12-27 DECISION in app/open_outside.rs).
+    pub(crate) fn open_custom_link_page_externally(&mut self, cx: &mut gpui::Context<Self>) {
         let (address, ..) = self.custom_link_toolbar_page();
-        if !address.is_empty() {
-            let _ = gpui_open_external_http_url(&address);
+        if address.is_empty() {
+            return;
         }
+        let page = self.custom_link_surface();
+        let opened = address.clone();
+        self.open_outside(
+            Leaving::web(address, page.as_ref(), move |this, _, cx| {
+                if this.web_place_open(WebPlace::Link)
+                    && this.custom_link_toolbar_page().0 == opened
+                {
+                    this.close_web_place(WebPlace::Link, cx);
+                }
+                Closed::Done
+            }),
+            cx,
+        );
     }
 
     /// The address field: the page's icon (or the lock or globe), then the address, as the
