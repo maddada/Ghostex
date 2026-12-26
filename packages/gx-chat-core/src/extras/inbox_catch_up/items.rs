@@ -624,3 +624,14 @@ pub fn items(state: &ChatState, context: &ChatContext) -> Option<Value> {
         json!({ "pings": pings, "finished": done, "snoozed": snoozed, "suggestions": suggestions }),
     )
 }
+
+/// The command that makes the done item `id` open again ([`super::looking`]).
+pub fn restores(state: &ChatState, context: &ChatContext, id: &str) -> Option<Value> {
+    let dock = super::super::work_cards::dock(state, context);
+    let rows = |value: &Value| value.as_array().cloned().unwrap_or_default();
+    super::Past {
+        recent: &rows(&dock["recent"]),
+        snoozed: &rows(&dock["snoozed"]),
+    }
+    .way_back(id)
+}

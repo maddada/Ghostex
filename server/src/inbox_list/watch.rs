@@ -28,6 +28,21 @@ fn poke() -> &'static Notify {
     POKE.get_or_init(Notify::new)
 }
 
+/// Something new was put in an Inbox: the next look does not wait for the pause of a slow one.
+///
+/// CDXC:Inbox 2026-12-26 DECISION:
+/// User: "When I'm in catchup and new inbox items come in, please show them in their correct spot. Don't keep them hidden from me until I close it". With hundreds of chats the pause grows to `LATEST`, so what is really new says so here. Only for a page or a to-do, which come now and then: called for every change of a session, the looks would cost far more than their `SHARE`.
+pub(crate) fn hurry() {
+    if RUNNING.load(Ordering::SeqCst) {
+        arrival().notify_one();
+    }
+}
+
+fn arrival() -> &'static Notify {
+    static ARRIVAL: OnceLock<Notify> = OnceLock::new();
+    ARRIVAL.get_or_init(Notify::new)
+}
+
 /// The list as last made; one look at a time, and the others wait for its answer.
 fn last() -> &'static Mutex<Option<Value>> {
     static LAST: OnceLock<Mutex<Option<Value>>> = OnceLock::new();
@@ -77,8 +92,13 @@ async fn watch(state: AppState) {
     let mut looked = Instant::now();
     let mut pause = SOONEST;
     loop {
+        let mut arrived = false;
         tokio::select! {
             () = tokio::time::sleep(pause) => {}
+            () = arrival().notified() => {
+                arrived = true;
+                tokio::time::sleep(SOONEST.saturating_sub(looked.elapsed())).await;
+            }
             () = poke().notified() => { looked = Instant::now(); continue; }
         }
         if idle(&state) {
@@ -89,7 +109,7 @@ async fn watch(state: AppState) {
             }
         }
         let changes = state.event_hub.presentation_change_count();
-        if changes == seen && looked.elapsed() < LATEST {
+        if !arrived && changes == seen && looked.elapsed() < LATEST {
             continue;
         }
         seen = changes;

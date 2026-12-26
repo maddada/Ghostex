@@ -213,7 +213,8 @@ impl GhostexGpuiApp {
                             }),
                         };
                         if let Some(annotation) = annotation {
-                            self.deliver_page_annotation(annotation, cx);
+                            // Files follow the strip, so there is no other project to go to.
+                            self.deliver_page_annotation(annotation, None, cx);
                         }
                         self.dispatch_manage_files_answer(&page, &response.to_string(), cx);
                     } else if action == "annotationSendTarget" {

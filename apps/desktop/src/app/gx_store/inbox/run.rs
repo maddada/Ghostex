@@ -20,7 +20,6 @@ pub(crate) struct OpenRun {
     /// Shared with the page while it draws.
     run: Rc<InboxRun>,
     used: Instant,
-    undo_until: Instant,
     /// The item whose box opens as soon as it is on screen.
     write: Option<(String, InboxWrite)>,
 }
@@ -130,7 +129,6 @@ impl GhostexGpuiApp {
         self.gx_store.inbox.run = Some(OpenRun {
             run: Rc::new(run),
             used: Instant::now(),
-            undo_until: Instant::now(),
             write: None,
         });
     }
@@ -143,6 +141,7 @@ impl GhostexGpuiApp {
     /// The page is shown again: a run that ended or was left long ago is over, and one whose item
     /// was answered in its chat meanwhile goes on to the next.
     pub(crate) fn come_back_to_inbox_run(&mut self) {
+        self.gx_store.inbox.forget_old_held();
         self.let_go_of_old_inbox_run();
         if (self.inbox_run()).is_some_and(|run| run.phase == InboxRunPhase::End) {
             self.gx_store.inbox.run = None;
@@ -176,12 +175,11 @@ impl GhostexGpuiApp {
 
     /// Later: the item stays in the Inbox and the run goes on.
     pub(crate) fn inbox_run_later(&mut self, on: &InboxStepId, cx: &mut gpui::Context<Self>) {
-        self.inbox_run_send(on, InboxMark::Later, "Later", Vec::new(), true, cx);
+        self.inbox_run_send(on, InboxMark::Later, "Kept for later", Vec::new(), true, cx);
     }
 
     pub(crate) fn inbox_run_skip(&mut self, project: &str, cx: &mut gpui::Context<Self>) {
         self.with_inbox_run(|run| run.skip(project), cx);
-        self.hold_inbox_run_undo(cx);
     }
 
     /// Runs `command` for the item `on` and goes on.
@@ -238,7 +236,7 @@ impl GhostexGpuiApp {
             return;
         }
         let sent = uuid::Uuid::new_v4().to_string();
-        self.with_inbox_run(|run| run.clear("Seen", Some(sent.clone())), cx);
+        self.with_inbox_run(|run| run.clear("Read", Some(sent.clone())), cx);
         self.send_for_inbox_run(sent, answers, cx);
     }
 
@@ -272,15 +270,20 @@ impl GhostexGpuiApp {
         self.with_inbox_run(
             |run| {
                 run.take(mark, label, sent.clone());
-                if !undo {
-                    run.forget_undo();
+                if let Some(sent) = sent.as_ref().filter(|_| !undo) {
+                    run.undo_over(sent, false);
                 }
             },
             cx,
         );
-        match sent {
-            Some(sent) => self.send_for_inbox_run(sent, answers, cx),
-            None => self.hold_inbox_run_undo(cx),
+        if let Some(sent) = sent {
+            self.send_for_inbox_run(sent.clone(), answers, cx);
+            if matches!(mark, InboxMark::Snoozed | InboxMark::NotNeeded) {
+                let held = &mut self.gx_store.inbox.held;
+                if let Some(held) = held.iter_mut().find(|held| held.id == sent) {
+                    held.way_back = Some("restoresClosed");
+                }
+            }
         }
     }
 
@@ -290,23 +293,27 @@ impl GhostexGpuiApp {
         answers: Vec<InboxAnswer>,
         cx: &mut gpui::Context<Self>,
     ) {
-        self.hold_inbox_run_undo(cx);
-        let words =
-            (self.inbox_run()).and_then(|run| run.undoable().map(|undo| undo.words.clone()));
+        let words = (self.inbox_run())
+            .and_then(|run| run.undoable().cloned())
+            .filter(|done| done.sent.as_ref() == Some(&sent))
+            .map(|done| format!("{}: {}", done.what, done.title));
+        if words.is_some() {
+            self.watch_inbox_run_undo(sent.clone(), cx);
+        }
         self.gx_store_send_inbox_answers(sent, answers, words, cx);
     }
 
-    fn hold_inbox_run_undo(&mut self, cx: &mut gpui::Context<Self>) {
-        if let Some(open) = &mut self.gx_store.inbox.run {
-            open.undo_until = Instant::now() + UNDO;
-        }
+    /// Notes when what was sent as `sent` has waited out its Undo.
+    fn watch_inbox_run_undo(&mut self, sent: String, cx: &mut gpui::Context<Self>) {
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(UNDO).await;
             let _ = this.update(cx, |app, cx| {
-                if let Some(open) = &mut app.gx_store.inbox.run
-                    && open.undo_until <= Instant::now()
-                {
-                    open.change().forget_undo();
+                let host = &mut app.gx_store.inbox;
+                let restores = (host.held.iter())
+                    .find(|held| held.id == sent)
+                    .is_some_and(|held| host.restores(held));
+                if let Some(open) = &mut host.run {
+                    open.change().undo_over(&sent, restores);
                     cx.notify();
                 }
             });
@@ -320,6 +327,50 @@ impl GhostexGpuiApp {
         self.with_inbox_run(|run| sent = run.undo(), cx);
         if let Some(sent) = sent {
             self.gx_store_undo_inbox_answers(&sent, cx);
+        }
+    }
+
+    /// Whether the done entry can be open again: what was only seen, snoozed or dismissed, where
+    /// its computer can take that back. An answer or an approval has reached its agent.
+    pub(crate) fn inbox_run_can_restore(&self, run: &InboxRun, entry: &InboxRunEntry) -> bool {
+        let field = match entry.mark {
+            Some(InboxMark::Later) => return true,
+            Some(InboxMark::Read) => "restores",
+            Some(InboxMark::Snoozed | InboxMark::NotNeeded) => "restoresClosed",
+            _ => return false,
+        };
+        let Some(session) = run.session(entry) else {
+            return false;
+        };
+        let host = &self.gx_store.inbox;
+        (host.lists.get(&session.machine)).is_some_and(|list| list[field] == true)
+    }
+
+    /// Restore on a done item (CDXC:Coordinators 2026-12-26, W1073, in gx-chat-core
+    /// `inbox_catch_up/looking.rs`).
+    pub(crate) fn inbox_run_restore(&mut self, key: &str, cx: &mut gpui::Context<Self>) {
+        let Some(run) = self.inbox_run() else { return };
+        let Some(entry) = run.entry(key) else { return };
+        let (Some(mark), Some(session)) = (entry.mark, run.session(entry)) else {
+            return;
+        };
+        if !self.inbox_run_can_restore(&run, entry) {
+            return;
+        }
+        let item = InboxItemRef {
+            session,
+            item: entry.row["id"].as_str().unwrap_or_default().to_string(),
+        };
+        let mut sends = false;
+        self.with_inbox_run(|run| sends = run.restore(key), cx);
+        if sends {
+            self.gx_store_restore_inbox_item(item, key.to_string(), mark, cx);
+        }
+    }
+
+    pub(super) fn inbox_run_restore_failed(&mut self, key: &str, mark: InboxMark) {
+        if let Some(open) = &mut self.gx_store.inbox.run {
+            open.change().restore_failed(key, mark);
         }
     }
 

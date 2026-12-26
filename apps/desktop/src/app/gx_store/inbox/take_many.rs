@@ -122,12 +122,12 @@ impl GhostexGpuiApp {
         host.leaving
             .extend(answers.iter().map(|answer| answer.item.clone()));
         host.leaving.extend(copies.iter().cloned());
-        host.held.retain(|held| held.until > Instant::now());
-        host.held.push(HeldInboxAnswer {
+        host.note_held(HeldInboxAnswer {
             id: id.clone(),
             answers: Vec::new(),
             words,
             until: Instant::now() + UNDO,
+            way_back: None,
         });
         host.taking.push(Waiting {
             id: id.clone(),
@@ -149,7 +149,6 @@ impl GhostexGpuiApp {
     /// The Undo is over: each row's own command goes out, one after the other on a computer.
     fn gx_store_send_many(&mut self, id: &str, cx: &mut gpui::Context<Self>) {
         let host = &mut self.gx_store.inbox;
-        host.held.retain(|held| held.id != id);
         let Some(at) = host.taking.iter().position(|waiting| waiting.id == id) else {
             return;
         };
