@@ -19,7 +19,7 @@
 //! the user's is theirs to say too, with its computers in view: the next version took the first
 //! one gxserver showed when a computer was paired, and added that computer to it.
 use super::mesh_answer::{note_main, note_wish};
-use super::mesh_easy::{EasyParts, off_there, say_off};
+use super::mesh_easy::{EasyParts, off_differs, off_there, say_off};
 use super::mesh_saved::{DIFFERENT, shut_there};
 use super::*;
 use crate::app::window::{EasyPick, OffThere};
@@ -1124,7 +1124,7 @@ impl GhostexGpuiApp {
             let mut own = executor.spawn(async { read_own() }).await;
             let mut opened = true;
             loop {
-                let answer = status(true).await;
+                let mut answer = status(true).await;
                 let known = this.update(cx, |app, _| app.native_sidebar.checks.mesh.shown.clone());
                 let known = known.ok().flatten();
                 // A key that couldn't be read is tried again each time the page opens, not on
@@ -1135,9 +1135,19 @@ impl GhostexGpuiApp {
                 if let Some(known) = known.as_ref().filter(|_| !readable) {
                     own = known.own.clone();
                 }
+                let mut told = false;
+                if let (Ok(now), Ok(mine)) = (&answer, &own)
+                    && off_differs(now, &mine.note)
+                {
+                    say_off(now, &executor, true).await;
+                    told = true;
+                    own = executor.spawn(async { read_own() }).await;
+                    answer = status(true).await;
+                }
                 let fresh = match answer {
                     Ok(answer)
                         if readable
+                            || told
                             || known
                                 .as_ref()
                                 .is_none_or(|known| known.stale || known.status != answer) =>
