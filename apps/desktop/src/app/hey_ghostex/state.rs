@@ -103,6 +103,8 @@ pub(super) struct Talk {
     /// When the last words were spoken, at the latest, and when they appeared here.
     pub(super) changed: Instant,
     pub(super) written: Instant,
+    /// Hex has written, or found empty, everything up to the last sound of a voice.
+    pub(super) caught_up: bool,
     /// When the microphone last heard something that isn't silence.
     pub(super) loud: Instant,
     /// When the voice went on after the last pause.

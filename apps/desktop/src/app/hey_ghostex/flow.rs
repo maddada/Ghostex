@@ -374,6 +374,7 @@ impl GhostexGpuiApp {
             change: false,
             changed: now,
             written: now,
+            caught_up: false,
             loud: now,
             spoke_up: None,
             circles: Vec::new(),
@@ -444,6 +445,7 @@ impl GhostexGpuiApp {
                 Stage::Talking => words::without_name(&heard.text, &self.hey_ghostex.saved.like),
                 _ => heard.text.as_str(),
             };
+            talk.caught_up = !heard.until.is_zero() && talk.sound_began + heard.until >= talk.loud;
             let news = words::sentence(said) != talk.words;
             if news {
                 talk.words = words::sentence(said);
@@ -521,8 +523,10 @@ impl GhostexGpuiApp {
                     }
                     Ending::Cancel if quiet >= CANCEL_PAUSE => self.cancel_hey_ghostex(cx),
                     Ending::Open if nothing && now - talk.began >= NOTHING_SAID => {
-                        // Words take a moment to be written: a voice that is still going is given time.
-                        if now - talk.loud >= NOTHING_SAID || now - talk.began >= NO_WORDS {
+                        // CDXC:HeyGhostex 2026-12-26 WHY: words take a moment to be written, and on a very busy computer longer than this. The card used to take that for a mistaken start and close, and what was said was lost.
+                        let quiet = now - talk.loud >= NOTHING_SAID;
+                        let most = if talk.caught_up { NO_WORDS } else { FORGOTTEN };
+                        if quiet && talk.caught_up || now - talk.began >= most {
                             self.end_hey_ghostex_talk(cx);
                         }
                     }
