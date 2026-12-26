@@ -574,14 +574,7 @@ impl InboxPage {
             done_menu(&session, &entry.row, restore)
         });
         let (over, menu_name) = (key.clone(), format!("inbox-run-done-menu-{key}"));
-        row.on_hover(cx.listener(move |this, on: &bool, _, cx| {
-            let own = this.run_view.hovered.as_ref() == Some(&over);
-            if *on != own {
-                this.run_view.hovered = on.then(|| over.clone());
-                cx.notify();
-            }
-        }))
-        .when_some(menu, |row, menu| {
+        row.when_some(menu, |row, menu| {
             row.on_mouse_down(
                 gpui::MouseButton::Right,
                 cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
@@ -590,10 +583,19 @@ impl InboxPage {
                 }),
             )
         })
-        .when_some(restores.err(), |row, why| {
-            row.managed_tooltip_at(gpui_component::Placement::Bottom, move |window, cx| {
-                crate::app::screenshot_mode::tooltip(why).build(window, cx)
-            })
+        // A tip listens for the pointer itself, so the row has one or the other.
+        .map(|row| match restores.err() {
+            Some(why) => row
+                .managed_tooltip_at(gpui_component::Placement::Bottom, move |window, cx| {
+                    crate::app::screenshot_mode::tooltip(why).build(window, cx)
+                }),
+            None => row.on_hover(cx.listener(move |this, on: &bool, _, cx| {
+                let own = this.run_view.hovered.as_ref() == Some(&over);
+                if *on != own {
+                    this.run_view.hovered = on.then(|| over.clone());
+                    cx.notify();
+                }
+            })),
         })
         .child(if hovered && restores.is_ok() {
             small_button(

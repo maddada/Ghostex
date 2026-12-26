@@ -75,8 +75,9 @@ pub(crate) struct HeldInboxAnswer {
     /// "Allow: Send the test order".
     pub(crate) words: String,
     until: Instant,
-    /// It only marked finished items seen, which can be unread again after its wait too.
-    seen: bool,
+    /// The word of a computer's list that says it can bring these back after their wait too:
+    /// `restores` for what was only seen, `restoresClosed` for snoozed and dismissed.
+    way_back: Option<&'static str>,
 }
 
 /// How many presses the page can go back through.
@@ -125,13 +126,15 @@ impl InboxHost {
     }
 
     fn can_take_back(&self, held: &HeldInboxAnswer) -> bool {
-        held.until > Instant::now() || (held.seen && self.restores(held))
+        held.until > Instant::now() || self.restores(held)
     }
 
-    /// Whether the computers of `held` mark a seen item unread again.
+    /// Whether the computers of `held` can bring it back once it went out.
     fn restores(&self, held: &HeldInboxAnswer) -> bool {
-        held.answers.iter().all(|(_, item)| {
-            (self.lists.get(&item.session.machine)).is_some_and(|list| list["restores"] == true)
+        held.way_back.is_some_and(|field| {
+            held.answers.iter().all(|(_, item)| {
+                (self.lists.get(&item.session.machine)).is_some_and(|list| list[field] == true)
+            })
         })
     }
 
@@ -370,7 +373,7 @@ impl GhostexGpuiApp {
         }
         let host = &mut self.gx_store.inbox;
         let wait = if undo.is_some() { UNDO.as_millis() } else { 0 };
-        let seen = answers.iter().all(is_seen);
+        let way_back = answers.iter().all(is_seen).then_some("restores");
         let mut held = Vec::new();
         let mut calls: BTreeMap<MachineId, Vec<(InboxItemRef, Value)>> = BTreeMap::new();
         for answer in answers {
@@ -406,7 +409,7 @@ impl GhostexGpuiApp {
                 answers: held,
                 words,
                 until: Instant::now() + UNDO,
-                seen,
+                way_back,
             });
             cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(UNDO).await;

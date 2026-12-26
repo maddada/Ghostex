@@ -35,13 +35,13 @@ impl NativeChatView {
                         left.push(key_button(
                             "inbox-catch-up-later",
                             &text(&card, "laterLabel"),
-                            if card["gone"].is_object() {
+                            if looking {
                                 "Go back to where you were"
                             } else {
                                 "Keep it in your Inbox for later"
                             },
                             &bound_key("catchUpLater"),
-                            true,
+                            !looking,
                             card["later"].clone(),
                             fills,
                             p,
@@ -93,7 +93,7 @@ impl NativeChatView {
                             "Skip it; it stays in your Inbox"
                         },
                         &bound_key("catchUpLater"),
-                        true,
+                        !looking,
                         ask["later"]["command"].clone(),
                         fills,
                         p,

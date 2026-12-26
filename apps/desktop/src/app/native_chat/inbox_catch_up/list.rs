@@ -213,31 +213,21 @@ impl NativeChatView {
             .rounded(px(7.0 * s))
             .when(current, |row| row.bg(p.foreground.opacity(0.08)))
             .when(gone && !hovered && !current, |row| row.opacity(0.5))
-            .when(gone, |row| {
-                let over = id.clone();
+            .when(restore.is_object(), |row| {
                 let menu = restore.clone();
-                row.on_hover(cx.listener(move |this, on: &bool, _, cx| {
-                    let own = this.board.done_hovered.as_ref() == Some(&over);
-                    if *on != own {
-                        this.board.done_hovered = on.then(|| over.clone());
-                        cx.notify();
-                    }
-                }))
-                .when(menu.is_object(), |row| {
-                    row.on_mouse_down(
-                        gpui::MouseButton::Right,
-                        cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
-                            cx.stop_propagation();
-                            let rows = vec![json!({
-                                "label": menu["label"],
-                                "iconPath": "titlebar/arrow-back-up.svg",
-                                "tooltip": menu["hint"],
-                                "command": menu["command"],
-                            })];
-                            this.show_dock_row_menu(rows, event.position, window, cx);
-                        }),
-                    )
-                })
+                row.on_mouse_down(
+                    gpui::MouseButton::Right,
+                    cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
+                        cx.stop_propagation();
+                        let rows = vec![json!({
+                            "label": menu["label"],
+                            "iconPath": "titlebar/arrow-back-up.svg",
+                            "tooltip": menu["hint"],
+                            "command": menu["command"],
+                        })];
+                        this.show_dock_row_menu(rows, event.position, window, cx);
+                    }),
+                )
             })
             .with_tip(&tip)
             .when(command.is_object(), |row| {
@@ -316,6 +306,21 @@ impl NativeChatView {
                     )
                 },
             );
+        // Around the row: its tip listens for the pointer on the row itself.
+        let row = div()
+            .id(gpui::SharedString::from(format!("{name}:over")))
+            .w_full()
+            .flex_shrink_0()
+            .child(row)
+            .when(gone, |row| {
+                row.on_hover(cx.listener(move |this, on: &bool, _, cx| {
+                    let own = this.board.done_hovered.as_ref() == Some(&id);
+                    if *on != own {
+                        this.board.done_hovered = on.then(|| id.clone());
+                        cx.notify();
+                    }
+                }))
+            });
         self.board.catch_up_list.row(name, row.into_any_element())
     }
 }

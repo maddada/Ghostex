@@ -1039,12 +1039,16 @@ impl InboxRun {
         self.done.last().filter(|done| !done.over)
     }
 
-    /// What was sent as `sent` is past its Undo. Seen can still be taken back where the computer
-    /// can mark it unread again (`restores`).
+    /// What was sent as `sent` is past its Undo. Seen, Snooze and Dismiss can still be taken back
+    /// where the computer can bring the item back (`restores`).
     pub fn undo_over(&mut self, sent: &str, restores: bool) {
         for done in &mut self.done {
             if done.sent.as_deref() == Some(sent)
-                && !(restores && done.mark == Some(InboxMark::Read))
+                && !(restores
+                    && matches!(
+                        done.mark,
+                        Some(InboxMark::Read | InboxMark::Snoozed | InboxMark::NotNeeded)
+                    ))
             {
                 done.over = true;
             }

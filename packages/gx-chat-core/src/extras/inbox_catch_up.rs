@@ -722,7 +722,7 @@ pub fn value(
         ))
         .chain(segments("suggestion", suggestions, suggestions_left))
         .collect();
-    let (undo, done) = steps::values(&run.steps, context.now_millis());
+    let (undo, done) = steps::values(&run.steps, past, context.now_millis());
     let mut out = json!({
         "title": "Catch up",
         "close": close,
@@ -1423,6 +1423,13 @@ pub fn handle(
             }
         }
         "undo" => {
+            let run = &state.extras.panels.inbox_catch_up;
+            let out = run.steps.last().filter(|step| step.is_out());
+            if out.is_some_and(|step| {
+                (step.ids.iter()).any(|id| items::restores(state, context, id).is_none())
+            }) {
+                return Vec::new();
+            }
             let Some(step) = steps::take(state, context) else {
                 return Vec::new();
             };
@@ -1437,6 +1444,11 @@ pub fn handle(
                 run.back = step.back;
             }
             match step.took {
+                Took::Held if step.is_out() => {
+                    for id in &step.ids {
+                        effects.extend(looking::restore(state, context, id));
+                    }
+                }
                 Took::Held => effects.extend(held::undo(state)),
                 Took::Read => {
                     let request_id = state.core.allocate_request_id();

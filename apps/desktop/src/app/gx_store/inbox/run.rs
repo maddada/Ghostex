@@ -277,7 +277,13 @@ impl GhostexGpuiApp {
             cx,
         );
         if let Some(sent) = sent {
-            self.send_for_inbox_run(sent, answers, cx);
+            self.send_for_inbox_run(sent.clone(), answers, cx);
+            if matches!(mark, InboxMark::Snoozed | InboxMark::NotNeeded) {
+                let held = &mut self.gx_store.inbox.held;
+                if let Some(held) = held.iter_mut().find(|held| held.id == sent) {
+                    held.way_back = Some("restoresClosed");
+                }
+            }
         }
     }
 
@@ -305,7 +311,7 @@ impl GhostexGpuiApp {
                 let host = &mut app.gx_store.inbox;
                 let restores = (host.held.iter())
                     .find(|held| held.id == sent)
-                    .is_some_and(|held| held.seen && host.restores(held));
+                    .is_some_and(|held| host.restores(held));
                 if let Some(open) = &mut host.run {
                     open.change().undo_over(&sent, restores);
                     cx.notify();
