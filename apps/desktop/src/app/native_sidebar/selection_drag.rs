@@ -110,6 +110,18 @@ impl GhostexGpuiApp {
                 }
             }
         }
+        self.clear_native_sidebar_selection(cx);
+    }
+
+    /// After a drop outside the list the selection is done with, when `row` was dragged for it.
+    pub(crate) fn dropped_native_sidebar_selection(&mut self, row: &str, cx: &mut Context<Self>) {
+        let selected = &self.gx_store.sidebar_ui.state().selected_session_ids;
+        if selected.iter().any(|selected| selected == row) {
+            self.clear_native_sidebar_selection(cx);
+        }
+    }
+
+    fn clear_native_sidebar_selection(&mut self, cx: &mut Context<Self>) {
         self.dispatch_native_sidebar_ui(json!({"type": "selectSession", "mode": "clear"}), cx);
     }
 

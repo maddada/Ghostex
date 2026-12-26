@@ -243,6 +243,7 @@ impl GhostexGpuiApp {
                 chat.update(cx, |chat, cx| {
                     chat.insert_composer_drop_text(&link, window, cx);
                 });
+                self.dropped_native_sidebar_selection(&row, cx);
             }
             return true;
         }
