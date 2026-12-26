@@ -35,6 +35,21 @@ pub fn is_claude_cloud_agent(agent_id: &str) -> bool {
     agent_id.trim() == CLAUDE_CLOUD_AGENT_ID
 }
 
+/// Whether a git remote is a repository on github.com, the only place a cloud session gets its
+/// code from (`github_repo_of_remote_url` in server/src/work_mode/feeds.rs).
+pub fn is_github_remote(url: Option<&str>) -> bool {
+    url.is_some_and(|url| {
+        ["github.com/", "github.com:"].iter().any(|host| {
+            url.trim()
+                .split_once(host)
+                .and_then(|(_, path)| path.split_once('/'))
+                .is_some_and(|(owner, repo)| {
+                    !owner.is_empty() && !repo.trim_matches('/').is_empty()
+                })
+        })
+    })
+}
+
 /// Whether a `runLocation` names Claude cloud.
 pub fn is_claude_cloud_run_location(run_location: Option<&str>) -> bool {
     run_location.map(str::trim) == Some(CLAUDE_CLOUD_RUN_LOCATION)

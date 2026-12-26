@@ -1,6 +1,6 @@
 //! The "Connect a device" window (sidebar menu > Connect a Device, Settings > Devices's Connect a
 //! Device and Connect a Computer): it turns Easy Connect on by itself, shows the code, turns into
-//! the three words and Approve the moment a phone scans, and ends on "<phone> is connected".
+//! the code to compare and Approve the moment a phone scans, and ends on "<phone> is connected".
 //!
 //! CDXC:RemotePairing 2026-11-11 DECISION:
 //! User, on the Connect a device page (Q2490 "C. Three ways down the side", and "do what's shown in the option I picked above" for the Phone and Computer choice, Tailscale, Copy the code and the Settings button): the window is one title, "Connect a device" whichever way is picked, over a list of three ways at the left (Phone "Scan a code", Computer "Paste a code", Tailscale "Your own network") with the picked way at the right, and a footer with a button to Settings > Devices at the left, called "Remote" ("Devices" since the 2026-12-14 rename, CDXC:RemoteMachines in settings_modal/shell.rs), and "Need the app? Android · iPhone" at the right. A phone's code sits at the top of its way with Copy the code right under it, then the computer's name, the waiting line and the steps. His note on the code: "keep in mind the qr needs to not actually show there cuz too small, i need to click on it to show larger so can be scanned", so the code in the list is small and a click on it (it says "Click to enlarge") fills the window with it at 432px; a click on the large code or Escape goes back, and a phone that scans still turns the window into "Is this your phone?". Tailscale is a way of its own here (ways.rs, tailscale_pane.rs): what it is for, the checklist Settings > Devices's Tailscale row shows, and a button to that row for the code. Supersedes, for the layout only, the 2026-11-10 decision below (the code at 432px in the window, Copy the code beside "Need the app?", and the quiet line that named Tailscale and another computer); what the window does is unchanged.
@@ -1374,7 +1374,7 @@ impl GpuiConnectDeviceWindow {
         self.qr.as_ref().and_then(|(_, grid)| grid.clone())
     }
 
-    /// "Is this your phone?": the device, its three words as the biggest thing, and the two answers.
+    /// "Is this your phone?": the device, its code as the biggest thing, and the two answers.
     fn ask_body(&self, device: &WaitingDevice, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette;
         let deciding = self.deciding;
@@ -1401,12 +1401,16 @@ impl GpuiConnectDeviceWindow {
                 &p,
                 device.pin.as_deref(),
                 &device.words,
-                false,
+                CodeSize::Big,
             ))
             .child(self.muted(pairing_check_sentence(
                 device.phone,
                 device.pin.as_deref().is_some_and(|pin| !pin.trim().is_empty()),
             )))
+            .children(
+                crate::app::owner_security::pairing_also_lets(&device.approval_id)
+                    .map(|also| self.muted(also)),
+            )
             .when(device.sets_up_ssh, |this| {
                 this.child(self.muted(
                     "SSH is off here, so Approve also installs and starts OpenSSH Server, allows it in the firewall and adds the phone's key, after one Windows admin prompt. The first install can take a few minutes.",
@@ -1457,7 +1461,7 @@ impl GpuiConnectDeviceWindow {
                 &self.palette,
                 device.pin.as_deref(),
                 &device.words,
-                false,
+                CodeSize::Big,
             ))
             .child(self.spinner_line(format!(
                 "Approved. Waiting for {} to finish connecting…",

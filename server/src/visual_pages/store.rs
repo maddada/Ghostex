@@ -301,10 +301,9 @@ pub(super) fn replace_page_html(
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let mut record = read_record(gxserver_state_dir, id).ok_or(StoreAnswersError::NotFound)?;
     let path = visual_pages_dir(gxserver_state_dir).join(format!("{id}.html"));
-    let html = &super::question_numbers::keep_question_numbers(
-        &fs::read_to_string(&path).unwrap_or_default(),
-        html,
-    );
+    let stored = fs::read_to_string(&path).unwrap_or_default();
+    let html = &super::question_numbers::keep_question_numbers(&stored, html);
+    let html = &super::section_numbers::keep_section_numbers(&stored, html);
     let temporary = path.with_extension("html.tmp");
     fs::write(&temporary, html)
         .and_then(|()| fs::rename(&temporary, &path))
@@ -697,6 +696,7 @@ pub(super) enum StoreAnswersError {
 
 /// Stores the reader's answers on the page's record, once: the first submission wins, so a page
 /// cannot type a stream of answers into the agent.
+#[cfg(test)]
 pub(super) fn store_answers(
     gxserver_state_dir: &Path,
     id: &str,
@@ -728,8 +728,11 @@ pub(super) fn store_composed_answers(
         return Ok(None);
     };
     record["answers"] = answers;
-    record["answeredAt"] =
-        json!(chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true));
+    // `compose` gives the time itself when the page counts as answered as before (take_back.rs).
+    if !record["answeredAt"].is_string() {
+        record["answeredAt"] =
+            json!(chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true));
+    }
     // The answers replace the draft they were written from.
     if let Some(fields) = record.as_object_mut() {
         fields.remove("draft");
@@ -1074,6 +1077,7 @@ fn write_record(
     )
     .and_then(|()| fs::rename(&temporary, &path))?;
     store_record_cache(&path, Arc::new(record.clone()));
+    super::take_back::note_written(gxserver_state_dir, id, record);
     PAGE_RECORDS_GENERATION.fetch_add(1, std::sync::atomic::Ordering::Release);
     Ok(())
 }
@@ -1095,6 +1099,7 @@ fn write_answers_record(
     #[cfg(unix)]
     fs::File::open(visual_pages_dir(gxserver_state_dir))?.sync_all()?;
     store_record_cache(&path, Arc::new(record.clone()));
+    super::take_back::note_written(gxserver_state_dir, id, record);
     PAGE_RECORDS_GENERATION.fetch_add(1, std::sync::atomic::Ordering::Release);
     Ok(())
 }

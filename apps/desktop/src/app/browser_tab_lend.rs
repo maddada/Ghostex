@@ -20,9 +20,14 @@ use serde_json::json;
 use crate::app::browser_agent_pages::AgentBrowserPage;
 use crate::app::consts::*;
 use crate::app::context_menu::GpuiContextMenu;
-use crate::app::helpers::*;
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::agents_hub::workspace_tab_visuals::*;
+use crate::app::helpers::browser::*;
+use crate::app::helpers::chrome_palette::*;
+use crate::app::helpers::sidebar::env_and_bridge::*;
+use crate::app::helpers::titlebar::tooltips_and_popup_geometry::*;
+use crate::app::model::app_modal_kind::*;
+use crate::app::model::browser_tabs::types::*;
 
 /// The most sessions the Lend to Agent menu lists.
 const LEND_MENU_SESSIONS: usize = 15;

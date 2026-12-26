@@ -93,6 +93,8 @@ action_kinds! {
     PageChangeFailed => "pageChangeFailed",
     WithdrawPage => "withdrawPage",
     UndoWithdrawPage => "undoWithdrawPage",
+    TakeBackAnswer => "takeBackAnswer",
+    PutAnswerBack => "putAnswerBack",
     RequestPageChanges => "requestPageChanges",
     SnoozeWorkAsk => "snoozeWorkAsk",
     SetWorkTopic => "setWorkTopic",

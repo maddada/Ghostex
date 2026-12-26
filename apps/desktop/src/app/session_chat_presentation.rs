@@ -1,4 +1,5 @@
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::project::terminal_state_types::*;
 
 const PRESENTATION_CACHE_ENTRIES: usize = 128;
 const PRESENTATION_CACHE_ENTRY_BYTES: usize = 128 * 1024;

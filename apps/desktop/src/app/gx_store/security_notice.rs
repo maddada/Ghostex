@@ -187,7 +187,8 @@ pub(crate) fn ssh_rows(view: &Value) -> (Vec<SecurityNoticeRow>, Vec<SecurityNot
                         if pin(row).is_some() {
                             "Approve if the phone shows the same PIN".to_string()
                         } else {
-                            "Approve if the phone shows the same words".to_string()
+                            "Approve if the phone shows the same words. Update Ghostex on it to get a PIN instead."
+                                .to_string()
                         }
                     }
                     SecurityNoticeRowStatus::Paired => "Signs in over SSH".to_string(),

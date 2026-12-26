@@ -307,9 +307,14 @@ impl super::presentation::ProjectionScope<'_> {
     ) -> (Vec<String>, Vec<super::open_questions::Asker>) {
         use super::open_questions::AskerKind;
 
+        let taken_back = |id: &str| {
+            self.resource_index
+                .is_some_and(|index| index.is_taken_back(id))
+        };
         let mut ids: Vec<&str> = answers
             .iter()
             .map(|answer| answer.page_id.as_str())
+            .filter(|id| !taken_back(id))
             .collect();
         if let Some(confirmed) = self.server_answered_pages {
             for id in confirmed {

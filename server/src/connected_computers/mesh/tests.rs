@@ -8,6 +8,7 @@ use ring::{
     rand::SystemRandom,
     signature::{EcdsaKeyPair, KeyPair, ECDSA_P256_SHA256_ASN1_SIGNING},
 };
+use serde_json::json;
 
 struct Owner(EcdsaKeyPair);
 impl Owner {
@@ -632,4 +633,87 @@ fn easy_connect_stays_off_until_the_owner_turns_it_on_again() {
     let on = rule(&f, true);
     take(&mut f, &on, true);
     assert!(f.state.easy_on());
+}
+
+/// A phone, approved for all of the computers at `at_ms` by this one's owner. Returns its key.
+fn approve_phone(f: &mut Fixture, at_ms: u64) -> String {
+    use ghostex_pair_route::phones::{Card, Hosts, LetIn, Phone, Phones};
+    let phone = Owner::new();
+    let sign = |by: &Owner, body: String, payload: &[u8]| Signed {
+        signature: STANDARD.encode(by.0.sign(&SystemRandom::new(), payload).unwrap()),
+        body,
+    };
+    let card = Card {
+        device_key: phone.public(),
+        name: "iPhone".into(),
+        platform: "ios".into(),
+        ssh_key: "ssh-ed25519 AAAA phone".into(),
+        easy_key: None,
+        approver_key: None,
+        n: 1,
+    };
+    let body = serde_json::to_string(&card).unwrap();
+    let card = sign(&phone, body.clone(), &Card::signing_payload(&body));
+    let known = f.state.phones.phones().clone();
+    let let_in = LetIn::new(f.mesh(), &f.ids[0], &card, &known, at_ms).unwrap();
+    let body = let_in.body().unwrap();
+    let let_in = sign(&f.owner, body.clone(), &LetIn::signing_payload(&body));
+    let one = Phones::one(Phone::new(card, let_in));
+    let merge = |book: &mut phones::Book, mesh: &Mesh| book.merge(&one, &Hosts::default(), mesh);
+    assert!(f.state.with_phones(merge).unwrap());
+    phone.public()
+}
+
+#[test]
+fn a_phone_from_before_the_update_is_said_once_and_a_later_one_never() {
+    let _serial = crate::connected_computers::tests::serial();
+    crate::connected_computers::tests::reset();
+    let mut f = fixture([ON, ON, ON]);
+    let paths = f.state.paths.clone();
+    // It joined while it knew of phones already.
+    let known = approve_phone(&mut f, 1);
+    assert!(!f.state.phones.came_with_the_update(&known));
+
+    // As after an update: in the mesh, without the file.
+    std::fs::remove_file(paths.root_dir.join("pairing/computer-phones.json")).unwrap();
+    f.state = State::load(&paths, "S1").unwrap();
+    let before = approve_phone(&mut f, 1);
+    f.state = State::load(&paths, "S1").unwrap();
+    assert!(f.state.phones.came_with_the_update(&before));
+    assert!(!f.state.phones.came_with_the_update(&before));
+    let after = approve_phone(&mut f, now_ms().unsigned_abs() + 1000);
+    assert!(!f.state.phones.came_with_the_update(&after));
+}
+
+#[test]
+fn a_computer_that_is_out_goes_on_naming_where_a_removed_phone_still_is() {
+    let _serial = crate::connected_computers::tests::serial();
+    crate::connected_computers::tests::reset();
+    let mut f = fixture([ON, ON, ON]);
+    let paths = f.state.paths.clone();
+    let key = approve_phone(&mut f, 1);
+    // S2 has a Ghostex from before phones, which is known without hearing it again.
+    f.state.phones.heard(&f.ids[1], false);
+    f.state = State::load(&paths, "S1").unwrap();
+    assert!(f.state.phones.take_out(&key, "iPhone", false));
+    // This computer has yet to end what else that phone paired here.
+    assert!(f.state.phones.unfollowed().contains_key(&key));
+    f.state.drop_closed();
+    *mesh() = Some(f.state);
+    let line = |why: [&str; 2]| {
+        let at = |n: usize| json!({"name":format!("Computer {}", n + 2),"why":why[n],"sure":false});
+        vec![json!({"phone":"iPhone","at":[at(0), at(1)]})]
+    };
+    assert_eq!(phones_still_open(), line(["update", "offline"]));
+
+    f.state = mesh().take().unwrap();
+    let _ = f.remove("S1");
+    *mesh() = Some(State::load(&paths, "S1").unwrap());
+    mesh().as_mut().unwrap().drop_closed();
+    assert_eq!(phones_still_open(), line(["there", "there"]));
+    // Until it is paired here by hand again.
+    mesh().as_mut().unwrap().phones.paired_again(&key);
+    assert!(phones_still_open().is_empty());
+    assert!(mesh().as_ref().unwrap().phones.unfollowed().is_empty());
+    reset_for_tests();
 }

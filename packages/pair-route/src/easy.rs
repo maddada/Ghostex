@@ -20,11 +20,9 @@
 //!   user turns it on by hand again.
 use crate::{
     mesh::{can_sign, hash, tailnet, MemberId, Mesh, Signed},
-    End, Identity,
+    notes::{Note, Notes, SignedNote},
 };
-use anyhow::{ensure, Context, Result};
-use base64::{engine::general_purpose::STANDARD, Engine as _};
-use rustls::pki_types::CertificateDer;
+use anyhow::{ensure, Result};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
@@ -202,20 +200,21 @@ pub struct Door {
     pub n: u64,
 }
 
+pub(crate) fn node_key(key: &str) -> bool {
+    key.strip_prefix("nodekey:").is_some_and(|rest| {
+        rest.len() == 64 && rest.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    })
+}
+
 impl Door {
     /// Both go on a helper's command line.
     fn check(&self) -> Result<()> {
         let word = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
-        let key = |key: &String| {
-            key.strip_prefix("nodekey:").is_some_and(|rest| {
-                rest.len() == 64 && rest.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
-            })
-        };
         ensure!(
             self.address.strip_prefix("tc").is_some_and(
                 |rest| rest.len() >= 16 && rest.trim_end_matches('=').chars().all(word)
             ) && (1..=DIAL_KEYS).contains(&self.keys.len())
-                && self.keys.iter().all(key)
+                && self.keys.iter().all(|key| node_key(key))
                 && self.port > 1024
                 && self.tailscale.is_none_or(|at| tailnet(at.ip())
                     && !no_tailscale(at.ip())
@@ -226,98 +225,23 @@ impl Door {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SignedDoor {
-    pub body: String,
-    pub signature: String,
-}
+impl Note for Door {
+    const DOMAIN: &'static [u8] = DOOR_DOMAIN;
+    const MOST: usize = MAX_DOOR;
+    const INVALID: &'static str = "These Easy Connect details aren't from that computer.";
 
-impl SignedDoor {
-    pub fn new(me: &Identity, door: &Door) -> Result<Self> {
-        door.check()?;
-        let body = serde_json::to_string(door)?;
-        let signature = STANDARD.encode(me.sign(&payload(&me.public, &body))?);
-        Ok(Self { body, signature })
+    fn check(&self) -> Result<()> {
+        Door::check(self)
     }
 
-    /// The door, if the computer behind `end` signed it for that place.
-    pub fn open(&self, end: &End) -> Result<Door> {
-        ensure!(
-            self.body.len() <= MAX_DOOR && self.signature.len() <= 128,
-            "Invalid Easy Connect details."
-        );
-        let signature = STANDARD
-            .decode(&self.signature)
-            .context("Invalid signature.")?;
-        let certificate = CertificateDer::from(&end.certificate[..]);
-        webpki::EndEntityCert::try_from(&certificate)
-            .ok()
-            .and_then(|cert| {
-                let payload = payload(end, &self.body);
-                cert.verify_signature(webpki::ring::ECDSA_P256_SHA256, &payload, &signature)
-                    .ok()
-            })
-            .context("These Easy Connect details aren't from that computer.")?;
-        let door: Door = serde_json::from_str(&self.body)?;
-        door.check()?;
-        Ok(door)
+    fn n(&self) -> u64 {
+        self.n
     }
 }
 
-fn payload(end: &End, body: &str) -> Vec<u8> {
-    [DOOR_DOMAIN, &hash(&[&end.certificate]), body.as_bytes()].concat()
-}
-
+pub type SignedDoor = SignedNote<Door>;
 /// The doors of the computers in a mesh.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct Doors(BTreeMap<MemberId, SignedDoor>);
-
-impl Doors {
-    pub fn one(id: MemberId, door: SignedDoor) -> Self {
-        Self(BTreeMap::from([(id, door)]))
-    }
-
-    /// Takes in the newer doors of computers that are in. Returns whether anything changed.
-    pub fn merge(&mut self, offered: &Self, mesh: &Mesh) -> bool {
-        let mut changed = false;
-        for (id, new) in &offered.0 {
-            let Some(listed) = mesh.member(id).filter(|_| self.0.get(id) != Some(new)) else {
-                continue;
-            };
-            let Ok(door) = new.open(&listed.member.end) else {
-                continue;
-            };
-            if self.get(id).is_none_or(|old| old.n < door.n) {
-                self.0.insert(id.clone(), new.clone());
-                changed = true;
-            }
-        }
-        changed
-    }
-
-    /// Those here were checked when they came in.
-    pub fn get(&self, id: &str) -> Option<Door> {
-        serde_json::from_str(&self.0.get(id)?.body).ok()
-    }
-
-    pub fn iter(&self) -> impl Iterator<Item = (&str, Door)> {
-        self.0
-            .keys()
-            .filter_map(|id| Some((id.as_str(), self.get(id)?)))
-    }
-
-    pub fn retain(&mut self, keep: impl Fn(&str) -> bool) {
-        self.0.retain(|id, _| keep(id));
-    }
-
-    /// Whether every door in here is really its computer's: what a file or the app hands over.
-    pub fn checked(self, mesh: &Mesh) -> Self {
-        let mut checked = Self::default();
-        checked.merge(&self, mesh);
-        checked
-    }
-}
+pub type Doors = Notes<Door>;
 
 /// Two copies with the same one hold the same rules and doors.
 pub fn version(rules: &Rules, doors: &Doors, mesh: &Mesh) -> [u8; 32] {
@@ -325,10 +249,7 @@ pub fn version(rules: &Rules, doors: &Doors, mesh: &Mesh) -> [u8; 32] {
     for rule in rules.offs.values().chain(rules.ons.values()) {
         parts.push(rule.body.clone().into_bytes());
     }
-    for (id, door) in doors.0.iter().filter(|(id, _)| mesh.member(id).is_some()) {
-        parts.push(id.clone().into_bytes());
-        parts.push(door.body.clone().into_bytes());
-    }
+    doors.mark(mesh, &mut parts);
     let parts: Vec<&[u8]> = parts.iter().map(Vec::as_slice).collect();
     hash(&parts)
 }

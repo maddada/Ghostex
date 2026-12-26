@@ -192,7 +192,9 @@ impl GhostexGpuiApp {
         };
         let agent_id = agent_id.to_string();
         let group_id = message.get("groupId").and_then(Value::as_str);
-        self.gx_store_remember_agent_pick(&agent_id, group_id, cx);
+        if message.get("standsIn").and_then(Value::as_bool) != Some(true) {
+            self.gx_store_remember_agent_pick(&agent_id, group_id, cx);
+        }
         let account_id = message.get("accountId").and_then(Value::as_str);
         let run_location = message
             .get("runLocation")

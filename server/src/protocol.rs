@@ -819,6 +819,7 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         // CDXC:LivePages 2026-12-21 WHY: remote-allowed like importVisualPageAnswers: Withdraw page, Undo withdraw, and Ask for changes act on the Live page hosted by this gxserver for owner devices (desktop, web, paired phone). Security gate refuses non-owner callers (`visual_page_user_action_refusal`).
         | "/api/withdrawVisualPage"
         | "/api/undoWithdrawVisualPage"
+        | "/api/takeBackVisualPageAnswers"
         | "/api/requestVisualPageChanges"
         | "/api/saveSessionChatImage"
         | "/api/saveSessionChatAttachment"
@@ -1367,6 +1368,7 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         | "/api/waitConnectorAgentTools"
         | "/api/readConnectorRules"
         | "/api/setConnectorRule"
+        | "/api/setConnectorAppRule"
         | "/api/signInConnectorCli"
         | "/api/cancelConnectorCliSignIn"
         | "/api/signOutConnectorCli"
@@ -1631,6 +1633,7 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         crate::connected_computers::pairs::ENDPOINT
         | crate::connected_computers::mesh::ENDPOINT
         | crate::connected_computers::mesh::REQUESTS_ENDPOINT
+        | crate::connected_computers::mesh::PHONES_ENDPOINT
         | "/api/registerConnectedComputer"
         | "/api/unregisterConnectedComputer"
         | "/api/listConnectedComputers"

@@ -83,6 +83,9 @@ impl GhostexGpuiApp {
                 }
                 let told = this.update(cx, |app, cx| {
                     app.gx_store_inbox_page_asked(&page, ask, cx);
+                    if ask == PageAsk::Taken && said["unchanged"] == true {
+                        app.page_answers_unchanged(&page, "", cx);
+                    }
                 });
                 if told.is_err() {
                     return;

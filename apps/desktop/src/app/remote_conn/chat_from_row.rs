@@ -8,9 +8,14 @@ use ghostex_gx_core::SessionKey;
 use ghostex_gx_protocol::PresentationSession;
 use serde_json::{Value, json};
 
-use crate::app::helpers::*;
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::agents_hub::workspace_agent_actions::*;
+use crate::app::helpers::project::terminal_state_types::*;
+use crate::app::helpers::remote::cloud_box_attach::*;
+use crate::app::helpers::remote::types::*;
+use crate::app::helpers::sidebar::native_action_types::*;
+use crate::app::model::sidebar_bridge_messages::*;
+use crate::app::model::workspace_tree::*;
 
 impl GhostexGpuiApp {
     /// Shows the chat of a session whose click armed the Chat view. False when its row can't say
@@ -115,6 +120,7 @@ pub(super) fn failed_open_needs_notice(chat_open: bool, message: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::helpers::project::attach_terminal::gpui_workspace_attach_title;
 
     fn row(agent_icon: Option<&str>) -> PresentationSession {
         serde_json::from_value(json!({

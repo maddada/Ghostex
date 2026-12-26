@@ -3,9 +3,16 @@
 use std::time::Instant;
 use std::time::SystemTime;
 
-use crate::app::helpers::*;
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::os_cli::cli_status::*;
+use crate::app::helpers::os_cli::notifications::*;
+use crate::app::helpers::project::colors::*;
+use crate::app::helpers::project::contract_and_paths::*;
+use crate::app::helpers::sidebar::env_and_bridge::*;
+use crate::app::model::command_pane_action_run::*;
+use crate::app::model::command_pane_delayed_send::*;
+use crate::app::model::focus_and_keyboard::*;
+use crate::app::model::titlebar_mode::*;
 
 impl GhostexGpuiApp {
     pub(crate) fn next_local_workspace_lifecycle_request_id(&mut self) -> Option<u64> {

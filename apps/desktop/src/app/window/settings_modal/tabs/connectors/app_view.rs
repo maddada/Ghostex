@@ -119,6 +119,9 @@ impl ConnectorsTab {
         if in_hub && let Some(section) = self.shared_how_section(p, workspace_id, &row, cx) {
             sections.push(("app-how".to_string(), section));
         }
+        if in_hub && let Some(read) = self.connectors_workspace(workspace_id) {
+            sections.extend(self.service_rules_sections(p, &read, service, cx));
+        }
         let copies = self.own_copy_rows(
             p,
             &workspace,

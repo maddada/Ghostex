@@ -39,6 +39,7 @@ mod bar;
 mod deck;
 mod list;
 pub(crate) mod look;
+pub(crate) mod low_room;
 
 pub(super) use look::CatchUpLook;
 use look::{CardDeck, PageCard};
@@ -578,7 +579,13 @@ impl NativeChatView {
         } else {
             (f32::from(self.bounds.get().size.width), window_height)
         };
-        let margin = WINDOW_MARGIN * s;
+        let low = low_room::is_low(window_width / s, window_height / s);
+        self.look_mut().low = low;
+        let margin = if low {
+            low_room::LOW_MARGIN
+        } else {
+            WINDOW_MARGIN
+        } * s;
         let panel_width = (window_width - 2.0 * margin)
             .min(PAGE_PANEL_MAX_WIDTH * s)
             .max(0.0);
@@ -613,6 +620,11 @@ impl NativeChatView {
                     .truncate()
                     .text_color(p.card_muted)
                     .child(text(&value, "counts")),
+            )
+            .children(
+                low.then(|| self.catch_up_low_notice(&value["done"], p, cx))
+                    .into_iter()
+                    .flatten(),
             )
             .child(self.catch_up_controls(close.clone(), p, cx));
         // A card that is not a page (a to-do style status, any ping that is not a page) draws its
@@ -708,12 +720,22 @@ impl NativeChatView {
         };
         let frosted = crate::app::helpers::window_art_active()
             && crate::app::helpers::window_glass_active_for(self.main_window);
-        let done = crate::app::window::toast::standing_toast_room(
-            24.0 * s,
-            done_toast(&value["done"], p, frosted, cx),
-        );
+        // A low window has it in the header instead.
+        let done = (!low).then(|| {
+            crate::app::window::toast::standing_toast_room(
+                24.0 * s,
+                done_toast(&value["done"], p, frosted, cx),
+            )
+        });
         let answers = (phase == "ask")
-            .then(|| self.catch_up_answers(&value["ask"], p, cx))
+            .then(|| {
+                let list = if show_list { list::LIST_WIDTH * s } else { 0.0 };
+                let room = gpui::size(
+                    px(panel_width - list),
+                    px(panel_height - (HEADER_HEIGHT + bar::BAR_HEIGHT) * s),
+                );
+                self.catch_up_answers(&value["ask"], room, p, cx)
+            })
             .flatten();
         let bar = self.catch_up_bar(&value, &phase, !page_url.is_empty(), foot, p, cx);
         let card = div()
@@ -724,7 +746,7 @@ impl NativeChatView {
             .flex_col()
             .child(body)
             .children(answers)
-            .child(done)
+            .children(done)
             .child(bar);
         // A page that has the whole window slides the list away; every other card shows it.
         let list_share = self.look().list_share();
@@ -1108,6 +1130,41 @@ fn done_column(title: &str, chips: &Value, p: &ChatAppearance) -> gpui::Div {
                         .child(div().text_color(p.card_muted).child(text(chip, "label")))
                 })),
         )
+}
+
+impl NativeChatView {
+    /// What the last step did and its Undo, on the header's line: a low window has no room for the
+    /// notice over the bar. Where the line gets narrow, only the words give way.
+    fn catch_up_low_notice(
+        &self,
+        done: &Value,
+        p: &ChatAppearance,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        if !done.is_object() {
+            return Vec::new();
+        }
+        let s = p.scale;
+        let undo = done["undo"].is_object().then(|| {
+            let command = done["undo"].clone();
+            let key = Some(bound_key("catchUpUndo")).filter(|key| !key.is_empty());
+            plain_button("inbox-catch-up-undo", "Undo", quiet_fills(p), p)
+                .flex_shrink_0()
+                .children(key.map(|key| key_cap(&key, p)))
+                .on_click(cx.listener(move |this, _, _, cx| this.invoke(command.clone(), cx)))
+                .into_any_element()
+        });
+        let what = ghostex_i18n::tr_sent(&text(done, "what")).to_string();
+        let what = crate::app::screenshot_mode::masked_string(what);
+        let what = div()
+            .min_w_0()
+            .max_w(px(190.0 * s))
+            .truncate()
+            .text_color(p.card_muted)
+            .child(what)
+            .into_any_element();
+        std::iter::once(what).chain(undo).collect()
+    }
 }
 
 /// What the last step did, as the app's toasts look, with Undo (Z) while it can be taken back.

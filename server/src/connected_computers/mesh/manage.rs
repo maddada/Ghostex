@@ -18,6 +18,7 @@ use anyhow::{bail, ensure, Context, Result};
 use ghostex_pair_route::{
     easy::{Doors, Rules, SignedDoor},
     mesh::{Access, Bundle, Mesh},
+    phones::{Card, Hosts, Phones},
     Identity, Route,
 };
 use serde_json::{json, Value};
@@ -50,7 +51,10 @@ pub(crate) fn manage(
     let action = params["action"].as_str().unwrap_or_default();
     if action == "status" {
         if BROKEN.load(Ordering::SeqCst) && mesh().is_none() {
-            return Ok(json!({"version":1,"serverId":server_id,"broken":true}));
+            return Ok(json!({
+                "version":1, "serverId":server_id, "broken":true,
+                "phones":{"lines":lines(paths)},
+            }));
         }
         start(paths, server_id)?;
         let guard = mesh();
@@ -63,6 +67,11 @@ pub(crate) fn manage(
     if action == "door" {
         start(paths, server_id)?;
         return own_door(paths, params["wait"] == true);
+    }
+    if action == "phoneHere" {
+        // The owner's click for the administrator prompt Windows shows (phone_rows.rs).
+        super::phone_rows::with_prompt(text(params, "phone")?)?;
+        return Ok(json!({"version":1}));
     }
     if action == "easyOff" {
         start(paths, server_id)?;
@@ -243,6 +252,32 @@ fn take_easy(state: &mut State, rules: &Rules, doors: &Doors) -> Vec<String> {
     (on != was_on).then_some(note).into_iter().collect()
 }
 
+/// The phones the app let in, beside the records.
+fn phones(params: &Value) -> Result<Phones> {
+    let sent: Option<Phones> = serde_json::from_value(params["phones"].clone()).context(CHANGED)?;
+    Ok(sent.unwrap_or_default())
+}
+
+fn take_phones(state: &mut State, phones: &Phones) -> Vec<String> {
+    let mut notes = vec![];
+    for key in phones.keys() {
+        if let Some(card) = state
+            .phones
+            .cards()
+            .get(key)
+            .and_then(|c| Card::open(c).ok())
+        {
+            notes.push(format!("{} can use all your computers", card.name));
+        }
+    }
+    let changed = state.with_phones(|book, mesh| book.merge(phones, &Hosts::default(), mesh));
+    if changed == Some(true) {
+        notes
+    } else {
+        vec![]
+    }
+}
+
 /// Whether this computer has its own door and Tailscale. `wait` gives the door a moment to be
 /// there, before or after this computer is in a mesh.
 fn own_door(paths: &GxserverPaths, wait: bool) -> Result<Value> {
@@ -341,6 +376,7 @@ fn apply(params: &Value, allow: impl FnOnce(Side<'_>, Side<'_>) -> Result<()>) -
     let offered = records(params)?;
     ensure!(offered.records.len() <= 64, CHANGED);
     let (rules, doors) = easy(params)?;
+    let let_in = phones(params)?;
     let mut guard = mesh();
     let state = guard.as_mut().context(UPDATE)?;
     let mut next = state.saved.clone();
@@ -357,13 +393,18 @@ fn apply(params: &Value, allow: impl FnOnce(Side<'_>, Side<'_>) -> Result<()>) -
     let mut after = state.easy.rules().clone();
     after.merge(&rules, &joined.mesh);
     ensure!(after.hold(&rules), CHANGED);
+    let mut with_them = state.phones.phones().clone();
+    with_them.merge(&let_in, &joined.mesh);
+    ensure!(with_them.hold(&let_in), CHANGED);
     let was = Side {
         mesh: &before,
         easy: state.easy.on(&before),
+        phones: state.phones.phones(),
     };
     let is = Side {
         mesh: &joined.mesh,
         easy: state.easy.would_be_on(&rules, &joined.mesh),
+        phones: &with_them,
     };
     // Somebody turned it off since that app read it.
     ensure!(!rules.turns_on() || is.easy, CHANGED);
@@ -378,6 +419,7 @@ fn apply(params: &Value, allow: impl FnOnce(Side<'_>, Side<'_>) -> Result<()>) -
     let more: Vec<String> = more
         .into_iter()
         .chain(take_easy(state, &rules, &doors))
+        .chain(take_phones(state, &let_in))
         .collect();
     // The owner took this computer out from here, so there is nothing to tell them.
     if state.saved.joined.is_none() {
@@ -468,6 +510,12 @@ fn describe(before: &Mesh, after: &Mesh) -> Vec<String> {
     notes
 }
 
+/// The names of the phones that are out while their SSH key is still here, by pairing.
+fn lines(paths: &GxserverPaths) -> std::collections::BTreeMap<String, String> {
+    let lines = super::phone_lines::read(paths).into_iter();
+    lines.map(|(id, line)| (id, line.name)).collect()
+}
+
 /// The records, for the app to check and read, and what only this gxserver knows about each
 /// computer in them.
 fn status(state: &State) -> Value {
@@ -510,6 +558,10 @@ fn status(state: &State) -> Value {
     json!({
         "version":1, "serverId":state.server_id, "name":super::super::this_computer_name(),
         "mesh":mesh, "blocked":blocked, "easy":about_easy(state),
+        "phones":{
+            "all":state.phones.phones(), "cards":state.phones.cards(),
+            "takes":state.takes_phones(), "waiting":state.phones.waiting, "lines":lines(&state.paths),
+        },
         "wasRemoved":state.saved.was_removed, "broken":BROKEN.load(Ordering::SeqCst),
     })
 }

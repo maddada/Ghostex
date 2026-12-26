@@ -1,8 +1,11 @@
 //! Open, close and link plumbing for the native Markdown table popup.
 //! SEE-ALSO: apps/desktop/src/app/window/markdown_table_modal.rs (the window entity), apps/desktop/src/app/native_app_modal_lifecycle.rs (the shared window path).
+use crate::app::core::*;
+use crate::app::model::app_modal_kind::*;
 use crate::app::native_chat::table_preview::{CHAT_PREVIEW_HEIGHT, CHAT_PREVIEW_WIDTH};
-use crate::app::window::*;
-use crate::*;
+use crate::app::window::markdown_table_modal::*;
+use crate::app::window::native_modal_kit::shell::*;
+use crate::prelude::*;
 
 impl GhostexGpuiApp {
     /// Opens the popup for the `markdownTable` open message the React Markdown renderer posts

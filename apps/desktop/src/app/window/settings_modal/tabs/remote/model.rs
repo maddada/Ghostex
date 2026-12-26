@@ -280,6 +280,10 @@ pub(crate) struct PairedDevice {
     pub(super) legacy: bool,
     /// Paired through its own SSH login (Tailscale, the local network), GitHub #495.
     pub(super) over_ssh: bool,
+    /// It was let in for all of the user's computers.
+    pub(super) all_computers: bool,
+    /// Remove takes it out on the user's other computers, too.
+    pub(super) out_everywhere: bool,
 }
 
 /// `GxserverPendingDevice`: a phone that scanned the QR and waits for the owner's approval
@@ -338,6 +342,62 @@ pub(super) fn read_pending_devices(value: &Value) -> Vec<PendingDevice> {
         .unwrap_or_default()
 }
 
+/// For each phone removed on this computer, the line that names the computers it can still use
+/// (`stillOpen` of `/api/pairedDevices` and of `/api/removePairedDevice`'s answer).
+/// SEE-ALSO: server/src/connected_computers/mesh/phone_removal.rs, the phone's
+/// src/screens/machine-form/PairedDevicesSection.tsx.
+pub(super) fn read_still_open(value: &Value) -> Vec<String> {
+    let phones = value.get("stillOpen").and_then(Value::as_array);
+    phones
+        .into_iter()
+        .flatten()
+        .filter_map(still_open_line)
+        .collect()
+}
+
+fn still_open_line(phone: &Value) -> Option<String> {
+    use ghostex_i18n::tr_args;
+    let name = text(phone, "phone")?;
+    let at = |sure: bool| -> String {
+        let computers = phone.get("at").and_then(Value::as_array);
+        let named: Vec<String> = computers
+            .into_iter()
+            .flatten()
+            .filter(|one| (one.get("sure").and_then(Value::as_bool) == Some(true)) == sure)
+            .filter_map(|one| {
+                let computer = text(one, "name")?;
+                let name = [("name", computer.as_str())];
+                Some(match one.get("why").and_then(Value::as_str) {
+                    Some("click") => tr_args("{name} (click Delete the key there)", &name),
+                    Some("offline") => tr_args("{name} (offline)", &name),
+                    Some("update") => tr_args("{name} (update Ghostex)", &name),
+                    Some("there") => tr_args("{name} (remove it there too)", &name),
+                    _ => tr_args("{name} (no answer yet)", &name),
+                })
+            })
+            .collect();
+        named.join(", ")
+    };
+    let (sure, maybe) = (at(true), at(false));
+    if sure.is_empty() {
+        return (!maybe.is_empty()).then(|| {
+            tr_args(
+                "{phone} is removed. Maybe still open on: {computers}.",
+                &[("phone", &name), ("computers", &maybe)],
+            )
+        });
+    }
+    let mut line = tr_args(
+        "{phone} is removed. Still open on: {computers}.",
+        &[("phone", &name), ("computers", &sure)],
+    );
+    if !maybe.is_empty() {
+        line += " ";
+        line += &tr_args("Maybe also on: {computers}.", &[("computers", &maybe)]);
+    }
+    Some(line)
+}
+
 /// `readPairedDevicesResult`.
 pub(super) fn read_paired_devices_result(value: &Value) -> Result<Vec<PairedDevice>, String> {
     let Some(devices) = value.get("devices").and_then(Value::as_array) else {
@@ -358,6 +418,8 @@ pub(super) fn read_paired_devices_result(value: &Value) -> Result<Vec<PairedDevi
             tailcat_client_key: non_empty(device, "tailcatClientKey"),
             legacy: text(device, "status").as_deref() == Some("legacy"),
             over_ssh: device.get("overSsh").and_then(Value::as_bool) == Some(true),
+            all_computers: device.get("allComputers").and_then(Value::as_bool) == Some(true),
+            out_everywhere: device.get("outEverywhere").and_then(Value::as_bool) == Some(true),
         })
         .collect())
 }

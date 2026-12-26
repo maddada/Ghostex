@@ -6,8 +6,15 @@
 
 use std::{path::PathBuf, time::Duration};
 
-use crate::app::helpers::*;
-use crate::*;
+use crate::app::consts::*;
+use crate::app::helpers::agents_hub::status_indicator_fields::*;
+use crate::app::helpers::board_gxserver::automation::*;
+use crate::app::helpers::browser::*;
+use crate::app::helpers::sidebar::settings_messages_and_width::*;
+use crate::app::model::runtime_state::*;
+use crate::app::model::titlebar_mode::*;
+use crate::prelude::*;
+use crate::shared_settings;
 
 pub(crate) fn gpui_project_context_from_env_bridge_value(
     value: Option<&str>,

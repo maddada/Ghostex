@@ -34,7 +34,7 @@ const TITLE_ROOM: f32 = 180.0;
 
 pub(super) fn text<'a>(value: &'a Value, key: &str) -> &'a str {
     let words = value[key].as_str().unwrap_or_default();
-    if value["kind"] == "savedAnswer" && matches!(key, "title" | "detail") {
+    if value["kind"] == "savedAnswer" && key == "detail" {
         ghostex_i18n::tr(words)
     } else {
         words
@@ -132,9 +132,8 @@ impl InboxPage {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let key = row_key(project, row);
-        let saved = row["kind"] == "savedAnswer";
         // One gxserver itself carries out says what it is about in plain words, not as a command.
-        let plain = saved || row["approvalRequest"].is_object();
+        let plain = row["approvalRequest"].is_object();
         let extra = plain || row["allows"].is_object() || !text(row, "refused").is_empty();
         let height = (!extra).then_some(36.0);
         if let Some(space) = rows.space(row_name(&key), TITLE_AT, height) {
@@ -150,7 +149,7 @@ impl InboxPage {
         let quiet = if finished {
             !review.is_object() || review["opened"] == true
         } else {
-            !saved && row["unread"] == false
+            row["kind"] != "savedAnswer" && row["unread"] == false
         };
         // The computer that holds the chat names the row, and one from before 2026-12-25 still names
         // every row (Pictures, Page, To check; gx-chat-core `extras/inbox_review.rs`).
@@ -169,11 +168,18 @@ impl InboxPage {
             (false, "") => from.clone(),
             (false, detail) => format!("{from}\n\n{}", masked_string(detail)),
         };
+        // The whole answer, which its one line may cut.
+        let saved = row["kind"] == "savedAnswer";
+        let tip = match saved {
+            true => format!("{}\n\n{tip}", masked_string(text(row, "command"))),
+            false => tip,
+        };
         let wash = ui_hover_wash(p.foreground);
         let open_key = key.clone();
         let menu = item_menu(&session, row, &key, false, false, false);
         let more = menu.clone();
         let menu_name = format!("inbox-row-menu-{key}");
+        let (press_name, press_menu) = (menu_name.clone(), menu.clone());
         let refused = text(row, "refused").to_string();
         let group = SharedString::from(format!("inbox-row-group-{key}"));
         let line = v_flex()
@@ -234,10 +240,22 @@ impl InboxPage {
                             .tooltip(move |window, cx| {
                                 crate::app::screenshot_mode::tooltip(tip.clone()).build(window, cx)
                             })
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                let id = InboxStepId(open_key.clone());
-                                this.with_app(cx, move |app, cx| app.open_in_inbox_run(id, cx));
-                            })),
+                            .on_click(cx.listener(
+                                move |this, event: &gpui::ClickEvent, window, cx| {
+                                    // Its chat is gone, so there is nothing to open but what it can do.
+                                    if saved {
+                                        let at = gpui::Bounds::new(
+                                            event.position(),
+                                            gpui::size(px(1.0), px(1.0)),
+                                        );
+                                        let (name, rows) = (press_name.clone(), press_menu.clone());
+                                        this.show_menu(name, rows, at, None, window, cx);
+                                        return;
+                                    }
+                                    let id = InboxStepId(open_key.clone());
+                                    this.with_app(cx, move |app, cx| app.open_in_inbox_run(id, cx));
+                                },
+                            )),
                     )
                     .child(
                         h_flex()
@@ -425,33 +443,8 @@ impl InboxPage {
         let id = |name: &str| SharedString::from(format!("inbox-{name}-{key}"));
         let title = text(row, "title").to_string();
         let mut buttons = Vec::new();
+        // Copy and Remove are in its menu (CDXC:Inbox 2026-12-26 DECISION, inbox_list/read.rs).
         if row["kind"] == "savedAnswer" {
-            let answer = text(row, "command").to_string();
-            buttons.push(
-                icon_button(
-                    id("copy-answer"),
-                    "titlebar/copy.svg",
-                    ghostex_i18n::tr("Copy answer"),
-                    p,
-                )
-                .on_click(cx.listener(move |_, _, _, cx| {
-                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(answer.clone()))
-                }))
-                .into_any_element(),
-            );
-            if row["removable"] == true {
-                let row = row.clone();
-                buttons.push(
-                    icon_button(id("remove-answer"), "titlebar/trash.svg", "Remove", p)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            let (session, row) = (session.clone(), row.clone());
-                            this.with_app(cx, move |app, cx| {
-                                app.gx_store_remove_inbox_answer(session, &row, cx)
-                            });
-                        }))
-                        .into_any_element(),
-                );
-            }
             return buttons;
         }
         if row["busy"] == true {

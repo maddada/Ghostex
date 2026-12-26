@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Sections of a Live page have numbers.** Section headings get 1, 2, 3 and the headings under them 1.1, 1.2, so you can write "make 2.4 smaller" in the chat or in Ask for changes and the agent knows what you mean. A new version of a page keeps the numbers.
+- **Your first message stays in view when a chat starts in a new worktree.** It used to vanish for about 8 seconds while the chat moved. Now it stays in place until the agent answers, with its pictures, and comes back to the message box if the worktree can't be made. The "Worktree ready" line sits under your message instead of above it.
+- **Change an answer you already sent.** An answered page has **Take back answer** in its three dots, in Recent, the Inbox, Catch up and on the page itself. It opens the page again with everything you picked, wrote and attached, and the agent isn't told. Send it again and the same agent hears what you changed and adjusts its work. If you changed nothing, nothing is sent.
+- **A page's row has the same menu as the page.** Share link, Open in browser, Star, Export page and Import answers no longer need the page open, in Recent, the Inbox and Catch up.
+- **A chat you open again keeps its pages.** Its open questions said Withdrawn after you closed the chat and opened it again.
 - **Share links stay up until you end them.** A link comes back by itself at the same address after Ghostex or the computer restarts, an update, sleep or a network change. Before, every restart ended all of them, also those set to Until stopped. Links with an end still end on time. Settings > Share Links now shows when a link is offline and why, and a shared site that isn't running shows visitors a "Back in a moment" page.
 - **Agents suggest things as they finish, sorted by type.** Save time, Bug, Risk, Save usage, Clean up or Idea, each with its own icon, under Suggestions in the Inbox. They make no sound, the same one from several threads is one card, and one you dismiss doesn't come back. **Later** hides one until tomorrow, and **Do it** starts the work.
 - **One search for everything.** Cmd+K (Ctrl+K on Windows and Linux) finds chats by their name or by what was said in them, and your projects, files, Inbox, commands, settings and saved prompts, on every connected computer. Press Space to preview a chat. It lists your own chats and top-level coordinators, never the workers they start. The phone's search works the same way.
@@ -14,6 +19,8 @@
 - **Questions about cloud boxes wait in your Inbox.** When an agent needs a higher daily limit, or a project's first cloud box, the question stands first as Blocked and stays until you answer, in the coordinator's Inbox or the chat's own. One answer, on the computer or the phone, lets every waiting thread go on. It was a card that went away after 10 minutes.
 - **Pick your main computer, and all your computers can use each other.** Ghostex asks once, with one button for all of them. A computer you connect after that comes in by itself, whichever of yours you connect it to. One that had its own group comes over after you say so. Settings > Devices > Your computers has Change main computer.
 - **Your computers reach each other without Tailscale.** When it is off or missing on one of them, Easy Connect takes over by itself, and Tailscale again when it's back. Turn off Fall back to Easy Connect where you connect a computer or in Settings > Devices > Your computers if you don't want that.
+- **Pair your phone once and use all your computers.** Approve it on one, and it can open your chats on the others too, also ones you add later. Remove it on any of them and it is out on all, and you see which computers still have to follow.
+- **The PIN looks the same everywhere when you connect a computer or phone.** Each character has its own box, in the app, the browser, on the phone and in the terminal, so the two are easy to compare. If you still see words, one of the two has an older Ghostex, and it says which one to update.
 - **Menus in the browser no longer let the words behind them through.** On themes with a picture they show it blurred, as in the app. On the others they are solid.
 - **Coordinators compact in under a second too.** Quick Compact now writes a coordinator's summary before Ghostex compacts it, so you no longer wait for it.
 - **A chat keeps the record of its earlier agents** whenever its settings change.
@@ -45,6 +52,7 @@
 - **Dictation in Ghostex Flow stops when you let go of its shortcut,** and files dropped on a chat in the sidebar land in its chat box.
 - **Settings > Accounts opened from a chat in Ghostex Flow** shows which account that chat uses, and can switch it.
 - **The sidebar marks the right chat after a restart.** With a page or a view in front in Ghostex Flow, it marked a chat of another project.
+- **Notices show their whole text in a narrow chat.** The last words were cut off, such as where to paste notes that were copied to the clipboard.
 - **Notes in Ghostex Flow go to the chat beside them.** Notes on files, changes and web pages, and Reference in Session, went to the chat you last used in Ghostex Classic, also one of another project. With no chat of the project open, Ghostex says so.
 - **Annotate works in Ghostex Flow.** Start it with the pen in a website's bar, its shortcut or a row in Storybook's menu, as in Classic. Notes on a page from another project go to a chat of that project, and a card names the chat when you can't see it.
 - **Shortcuts pressed in a popup are for its own chat.** Close After Done, Full Reload, Park, Rename, Dictate, Stash Prompt, Attach and the other chat shortcuts went to the chat in the main window.
@@ -89,10 +97,12 @@
 - **New items show up while you catch up.** They stand at the top of their section at once, marked **New**, in a chat's Catch up and in the full Inbox. The item you are at stays where it is, and the new ones come after the last one, before Catch up ends.
 - **A computer that drops off for a moment keeps its items in Catch up.** They used to count as answered somewhere else.
 - **Undo stays while you catch up.** What you did last shows in the app's own notice over the buttons of Catch up and of the full Inbox, with **Undo** (Z). It no longer goes away after a few seconds, and Undo goes back step by step. An answer that already went out has no Undo.
+- **Catch up shows what you approve in a small window too.** It showed only the title over Approve and Deny. The buttons stand side by side there now, and the text gets their room. A text or a list of answers that still doesn't fit fades out, in any window, and **More** scrolls on. In a small window Undo is at the top, beside the title. The full Inbox does the same.
 - **Done items open again, and can be restored.** In the list beside a chat's Catch up and the full Inbox, click a done item to look at it: it stays done. The Restore arrow on the row under your mouse, or **Restore** on the opened item, makes it unread again on every computer and the phone. Recent has the same button.
 - **Reply no longer pops in late.** A finished item you bring back with Undo has all its buttons at once, also from another computer.
 - **Live pages in the Inbox open at full size.** A page you click is there at once, with no small card first. It still grows out of its card when it comes after a question or another card.
 - On Linux, a Live page in a chat’s Catch up is the page itself again, to scroll and answer, not a picture of it.
+- **New session and Coordinator no longer pick Claude (cloud) for a project that isn't on GitHub.** They start an agent that works there, or say which one to install. An agent you pick yourself still starts, and says so if it can't.
 - **Easy Connect is back sooner after sleep.** When its link stopped working while your computer slept, Ghostex now notices as the computer wakes and starts a new one. It took up to a minute before.
 - **A tooltip waits until you move the mouse.** When a click changed what is under your mouse, the new button's tooltip opened by itself. In Catch up it covered Undo after a Dismiss.
 - **Dismiss on a suggestion can be taken back** as long as Catch up is open, with Undo or with Restore in the list, as Dismiss in the three dots could.

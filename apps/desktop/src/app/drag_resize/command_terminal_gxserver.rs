@@ -7,9 +7,23 @@ use anyhow::Result;
 use gpui::Window;
 
 use crate::app::consts::*;
-use crate::app::helpers::*;
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::board_gxserver::command_terminal_sessions::*;
+use crate::app::helpers::remote::sidebar_bridge::request_allowlist::*;
+use crate::app::model::agents_terminal_startup::runtime_sessions::*;
+use crate::app::model::command_pane_focus_return::*;
+use crate::app::model::command_pane_geometry::*;
+use crate::app::model::command_pane_ids::*;
+use crate::app::model::command_terminal_attach::*;
+use crate::app::model::focus_and_keyboard::*;
+use crate::app::model::launch_payload::*;
+use crate::app::model::local_workspace_attach::*;
+use crate::app::model::terminal_mount_slots::*;
+use crate::app::window::hey_ghostex_setup_modal::*;
+use crate::prelude::*;
+use crate::shared_settings;
+use crate::support_logs;
+use crate::support_logs::*;
 
 impl GhostexGpuiApp {
     pub(crate) fn prepare_hidden_command_pane_open_height_from_shared_settings(

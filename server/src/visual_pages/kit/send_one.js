@@ -7,7 +7,7 @@ function sendOne(questions,host){
   var api=window.ghostex;
   if(!api||api.exported||api.shared)return null;
   var known=api.sentCards||{},cards=known,going=[],earlier={},place=host.place;
-  if(!Object.keys(cards).length&&(questions.length<ONE_MIN||window.__gxReadOnly||api.answered||api.withdrawn))return null;
+  if(!Object.keys(cards).length&&(questions.length<ONE_MIN||window.__gxReadOnly||api.answered||api.withdrawn||api.takenBack&&api.takenBack.reached))return null;
   /* `reopened`: sent cards the reader opened for a change, kept in the draft. `until`: when a held card goes, on this device's clock. `told`: the same as Ghostex put it, to notice when a card sent on another device starts the wait again. `asked` counts the presses, so an answer to an older look never undoes what a press just did. */
   var reopened={},until={},told={},locked={},closed=false,previewing=false,asked=0,pressedAt=-1000,looking=false,timer=0,ticker=0,wait=0,queue=Promise.resolve(),units=[],folds=[];
   questions.forEach(function(q){
@@ -46,7 +46,7 @@ function sendOne(questions,host){
   }
   function titleOf(fold){
     var h=fold.node!==fold.qs[0].el&&Array.prototype.filter.call(fold.node.querySelectorAll("h2,h3,h4,h5"),function(h){return !h.closest("gx-question,details");})[0];
-    if(h){h=h.cloneNode(true);Array.prototype.forEach.call(h.querySelectorAll("button"),function(b){b.remove();});}
+    if(h){h=h.cloneNode(true);Array.prototype.forEach.call(h.querySelectorAll("button,.gx-n"),function(b){b.remove();});}
     return h&&h.textContent.replace(/\s+/g," ").trim()||questionText(fold.qs[0]);
   }
   function questionText(q){return q.el.querySelector(".gx-q-title").textContent.replace(/\s+/g," ").trim();}

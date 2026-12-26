@@ -3,7 +3,17 @@
 // C1) into this descriptively named module per its FOLLOW-UPS.md note (pure
 // move, no logic changes).
 
-use crate::*;
+use crate::app::consts::*;
+use crate::app::helpers::project::contract_and_paths::*;
+use crate::app::model::browser_profiles::*;
+use crate::app::model::browser_tabs::types::*;
+use crate::app::model::code_windows::*;
+use crate::app::model::json_helpers::*;
+use crate::app::model::titlebar_mode::*;
+use crate::app::model::view_tabs::*;
+use crate::cef;
+use crate::prelude::*;
+use crate::shared_settings;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ProjectEditorLifecycleState {

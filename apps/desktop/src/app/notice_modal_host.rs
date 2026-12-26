@@ -202,7 +202,12 @@ fn notice_item(toast: &GpuiAppToast) -> NoticeModalItem {
                 tone: NoticeModalTone::Approval,
                 // Worded in packages/gx-protocol/src/plain_ask.rs; `message` is translated on the card.
                 title: ghostex_i18n::tr_sent(&ask.question),
-                message: ask.body,
+                message: match crate::app::owner_security::pairing_also_lets(&request.id) {
+                    Some(also) => ask
+                        .body
+                        .map(|body| format!("{} {also}", ghostex_i18n::tr_sent(&body))),
+                    None => ask.body,
+                },
                 source: Vec::new(),
                 action_label: Some("Approve".to_string()),
                 deny_label: None,

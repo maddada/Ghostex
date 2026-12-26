@@ -11,7 +11,7 @@
 
 use ghostex_gx_core::{ProjectKey, SessionKey};
 
-use crate::*;
+use crate::app::core::*;
 
 /// Where a project's session or group opens.
 pub(crate) enum ProjectWindowRoute {

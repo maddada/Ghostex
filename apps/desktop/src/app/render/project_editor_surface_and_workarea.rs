@@ -19,13 +19,25 @@ use gpui::rgb;
 use gpui_component::h_flex;
 use gpui_component::v_flex;
 
+use crate::app::actions::*;
 use crate::app::consts::*;
-use crate::app::element::*;
-use crate::app::helpers::*;
-use crate::app::model::*;
+use crate::app::core::*;
+use crate::app::element::cef_surface::*;
+#[cfg(not(target_os = "windows"))]
+use crate::app::helpers::board_gxserver::gxserver_start_failure::*;
+use crate::app::helpers::chrome_palette::*;
+use crate::app::helpers::project::colors::*;
+use crate::app::helpers::titlebar::chrome_colors::*;
+use crate::app::helpers::titlebar::mode_switcher::*;
+use crate::app::helpers::titlebar::tooltips_and_popup_geometry::*;
+use crate::app::helpers::window_glass::*;
+use crate::app::model::project_editor_placeholders::*;
+use crate::app::model::runtime_state::*;
+use crate::app::model::titlebar_mode::*;
 use crate::app::render::sleeping_card::{sleeping_card, view_card_button, view_card_frame};
 use crate::app::render::view_instance_tabs::with_view_instance_tab_row;
-use crate::*;
+use crate::component_store;
+use crate::prelude::*;
 
 impl GhostexGpuiApp {
     pub(crate) fn render_project_editor_surface(

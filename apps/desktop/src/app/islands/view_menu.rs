@@ -8,7 +8,7 @@ use super::stage::IslandsStage;
 use super::view_pages::ViewScope;
 use crate::GhostexGpuiApp;
 use crate::app::helpers::gpui_custom_view;
-use crate::app::model::*;
+use crate::app::model::titlebar_mode::*;
 use crate::app::project_views::ProjectViewCommand;
 
 #[derive(Clone)]

@@ -5,9 +5,12 @@
 // Cluster: menu-bar, status item and command-palette activations
 
 use crate::app::consts::*;
-use crate::app::helpers::*;
-use crate::app::model::*;
-use crate::*;
+use crate::app::core::*;
+use crate::app::helpers::agents_hub::status_indicator_fields::*;
+use crate::app::helpers::manage_docs::docs_paths::*;
+use crate::app::model::local_workspace_attach::*;
+use crate::app::model::sidebar_bridge_messages::*;
+use crate::support_logs;
 impl GhostexGpuiApp {
     pub(crate) fn set_gpui_reduce_motion_enabled(
         &mut self,

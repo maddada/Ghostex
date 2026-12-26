@@ -532,7 +532,7 @@ fn approval_action(
         req = req.pin(pin);
     }
     // A server link's computer never signs in here, so it doesn't connect back that way.
-    if params.kind == PairingDeviceKind::Computer && params.server_link.is_none() {
+    if params.server_link.is_none() {
         req.asking_key = Some(key_id.to_owned());
     }
     req
@@ -890,10 +890,13 @@ pub fn begin_ssh_pairing(
         let now = now_ms();
         if let Some(pending) = pairing_runtime
             .waiting_over_ssh(&device_key.public_key, now)
-            // A request for Easy Connect too is another request than one without it.
+            // A request for Easy Connect too is another request than one without it, and so is one that
+            // shows a PIN where the waiting one shows words (its phone updated meanwhile): the card
+            // already on this computer keeps what it was made with.
             .filter(|pending| {
                 pending.tailcat_client_key == params.tailcat_client_key
                     && pending.ssh_public_key == params.ssh_public_key
+                    && pending.pin.is_some() == params.supports_pin
             })
         {
             let still_waiting = security
@@ -1635,6 +1638,12 @@ fn finish_pairing(
         }
     }
 
+    if phone {
+        crate::connected_computers::mesh::phone_paired(
+            context.paths,
+            &pending.device_key.public_key,
+        );
+    }
     let replaced = super::paired_devices::retire_earlier_pairings(
         context.paths,
         context.db,

@@ -217,6 +217,8 @@ pub(crate) struct RemoteTab {
     pub(super) access: Option<AccessStatus>,
     pub(super) pairing: Option<PairingCodes>,
     pub(super) paired_devices: Option<Vec<PairedDevice>>,
+    /// Where the phones removed here can still get in ([`model::read_still_open`]).
+    pub(super) still_open: Vec<String>,
     /// Phones waiting for approval, with their words (pairing v2).
     pub(super) pending_devices: Vec<PendingDevice>,
     /// The approval request being approved for a waiting phone or computer (its system prompt is up).
@@ -422,6 +424,7 @@ impl RemoteTab {
             access: None,
             pairing: None,
             paired_devices: None,
+            still_open: vec![],
             pending_devices: Vec::new(),
             computer_pairing_in_flight: false,
             approving_device: None,
@@ -733,6 +736,7 @@ impl RemoteTab {
             |this, devices, cx| {
                 if let Ok(value) = devices {
                     this.pending_devices = read_pending_devices(&value);
+                    this.still_open = model::read_still_open(&value);
                     if let Ok(devices) = read_paired_devices_result(&value) {
                         this.paired_devices = Some(devices);
                     }
@@ -786,6 +790,7 @@ impl RemoteTab {
                     move |this, devices, cx| {
                         this.slow_in_flight = false;
                         let pending = devices.as_ref().ok().map(read_pending_devices);
+                        let still_open = devices.as_ref().ok().map(model::read_still_open);
                         match devices.and_then(|value| read_paired_devices_result(&value)) {
                             Ok(devices) => {
                                 if access.ssh.enabled {
@@ -795,6 +800,7 @@ impl RemoteTab {
                                 this.access = Some(access);
                                 this.paired_devices = Some(devices);
                                 this.pending_devices = pending.unwrap_or_default();
+                                this.still_open = still_open.unwrap_or_default();
                             }
                             Err(error) => this.request_error = Some(error),
                         }
@@ -961,9 +967,11 @@ impl RemoteTab {
             |this, result, cx| {
                 this.removing_device = None;
                 let pending = result.as_ref().ok().map(read_pending_devices);
+                let still_open = result.as_ref().ok().map(model::read_still_open);
                 match result.and_then(|value| read_paired_devices_result(&value)) {
                     Ok(devices) => {
                         this.paired_devices = Some(devices);
+                        this.still_open = still_open.unwrap_or_default();
                         this.pending_devices = pending.unwrap_or_default();
                         this.request_error = None;
                     }

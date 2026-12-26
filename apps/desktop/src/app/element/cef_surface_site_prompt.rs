@@ -9,7 +9,13 @@ use futures::channel::oneshot;
 use gpui::{KeyDownEvent, MouseDownEvent, WeakEntity};
 use gpui_component::ActiveTheme as _;
 
-use crate::*;
+use crate::app::consts::*;
+use crate::app::element::cef_surface::*;
+use crate::app::helpers::browser::*;
+use crate::app::helpers::chrome_palette::*;
+use crate::app::helpers::titlebar::tooltips_and_popup_geometry::*;
+use crate::app::helpers::titlebar::urls_and_sessions::*;
+use crate::prelude::*;
 
 thread_local! {
     /// Every CEF page's surface by its browser id, so a question reaches the page that asked.
