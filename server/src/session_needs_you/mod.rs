@@ -65,6 +65,7 @@ pub(crate) use store::{
 pub(crate) use suggestion_answers::resume as resume_suggestion_answers;
 pub(crate) use suggestion_cards::Report as SuggestionReport;
 pub(crate) use suggestion_lines::note_report as note_report_suggestions;
+pub(crate) use suggestion_queue::queued_request;
 pub(crate) use thread::{
     add_for_thread_with, coordinator_of, forward_answer, thread_ask_of, ThreadAsk, ThreadAskOptions,
 };

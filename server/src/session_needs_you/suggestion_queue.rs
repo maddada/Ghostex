@@ -42,6 +42,11 @@ const SENT: &str = "Sent";
 /// How much one message says about its suggestions, all together and at most for one.
 const MAX_MESSAGE_CHARS: usize = 30_000;
 const MAX_ONE_CHARS: usize = 4_000;
+/// How the message starts, with one and with several.
+const ONE_QUEUED: &str = "The user queued a suggestion for you to do.";
+const SEVERAL_QUEUED: &str = " suggestions for you to do. ";
+/// The longest list of titles a coordinator keeps as the user's request.
+const MAX_REQUEST_CHARS: usize = 4_000;
 
 /// The queued ones of `record`, the first one queued first.
 fn queued(record: &NeedsYouRecord) -> Vec<&StatusNote> {
@@ -69,10 +74,7 @@ fn message(notes: &[&StatusNote], owner: &str, coordinator: bool) -> String {
         } else {
             ""
         };
-        return format!(
-            "The user queued a suggestion for you to do.{item}\n\n{}",
-            one(note)
-        );
+        return format!("{ONE_QUEUED}{item}\n\n{}", one(note));
     }
     let how = if coordinator {
         "Each one gets its own work item. Group what belongs together, use one thread for things in the same place, and start them in a sensible order."
@@ -83,10 +85,46 @@ fn message(notes: &[&StatusNote], owner: &str, coordinator: bool) -> String {
         .map(|(index, note)| format!("## {}. {}", index + 1, one(note)))
         .collect();
     format!(
-        "The user queued {} suggestions for you to do. {how}\n\n{}",
+        "The user queued {}{SEVERAL_QUEUED}{how}\n\n{}",
         notes.len(),
         list.join("\n\n")
     )
+}
+
+/// The queue's message as the request a coordinator keeps: what the user queued, every title in its
+/// quotes, by which a suggestion knows the work it became (`came_from` in suggestion_pool.rs).
+/// Kept as the message starts, only the first of many would be named. `None` for another message.
+pub(crate) fn queued_request(message: &str) -> Option<String> {
+    let mut lines = message.lines();
+    let first = lines.next()?;
+    let titles: Vec<&str> = if first.starts_with(ONE_QUEUED) {
+        lines
+            .find(|line| line.starts_with('"'))
+            .into_iter()
+            .collect()
+    } else if first.starts_with("The user queued ") && first.contains(SEVERAL_QUEUED) {
+        // A suggestion's own words can have headings too, so only the next number counts.
+        lines.fold(Vec::new(), |mut titles, line| {
+            let next = format!("## {}. ", titles.len() + 1);
+            titles.extend(
+                line.strip_prefix(&next)
+                    .filter(|title| title.starts_with('"')),
+            );
+            titles
+        })
+    } else {
+        return None;
+    };
+    let mut words = String::from("Queued suggestions: ");
+    for (index, title) in titles.iter().enumerate() {
+        if words.chars().count() + title.chars().count() > MAX_REQUEST_CHARS {
+            words.push_str(&format!(" and {} more", titles.len() - index));
+            break;
+        }
+        words.push_str(if index > 0 { ", " } else { "" });
+        words.push_str(title);
+    }
+    (!titles.is_empty()).then_some(words)
 }
 
 /// Takes everything out of the queue into one message, saved with the first of them. Returns that
