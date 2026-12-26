@@ -4,9 +4,7 @@
 //! The sidebar is Classic's in both windows (mod.rs), but New pane is Flow's only way to Files, Changes, the Board and Automate, also in a project with nothing open. So its row stays where it was until the user has picked where it goes with Start, Open and Commit: "i dont like that we're bringing back the strip at the top", about a row over the panes that held them.
 
 use gpui::prelude::FluentBuilder as _;
-use gpui::{
-    AnyElement, ClickEvent, IntoElement, ParentElement, StatefulInteractiveElement, Styled,
-};
+use gpui::{AnyElement, ClickEvent, IntoElement, ParentElement, StatefulInteractiveElement};
 
 use crate::GhostexGpuiApp;
 use crate::app::native_sidebar::appearance::SidebarAppearance;
@@ -35,7 +33,7 @@ impl GhostexGpuiApp {
             )
             .role(gpui::Role::Button)
             .aria_label(label)
-            .child(row.label(label).text_ellipsis())
+            .child(row.label(label))
             .on_click(cx.listener(|app, _: &ClickEvent, _, cx| {
                 cx.stop_propagation();
                 app.islands_open_new_pane(cx);

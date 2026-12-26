@@ -86,6 +86,7 @@ impl TopRow<'_> {
             .min_w_0()
             .overflow_hidden()
             .whitespace_nowrap()
+            .when(self.flow, |label| label.text_ellipsis())
             .text_color(titlebar_project_text_color())
             .child(label)
     }
