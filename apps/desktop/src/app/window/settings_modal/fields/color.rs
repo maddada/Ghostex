@@ -476,6 +476,9 @@ pub(crate) fn open_picker<V: SettingsPage>(
     window: &mut Window,
     cx: &mut Context<V>,
 ) {
+    if crate::app::window::menu_press::closed_by_this_press(key) {
+        return;
+    }
     let Some(state) = page.field_states().colors.get_mut(key) else {
         return;
     };
@@ -816,6 +819,7 @@ fn pick_color_dialog<V: SettingsPage>(
         )
         .on_mouse_down_out(
             cx.listener(move |page: &mut V, _: &MouseDownEvent, window, cx| {
+                crate::app::window::menu_press::note_menu_closed(key);
                 close_picker(page, key, kind, fallback, window, cx);
             }),
         )

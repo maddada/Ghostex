@@ -678,6 +678,7 @@ pub(crate) fn settings_surface(id: &'static str, p: &SettingsPalette) -> gpui::S
         .size_full()
         .overflow_hidden()
         .bg(hsla(p.surface))
+        .child(crate::app::window::menu_press::watch_presses())
         .children(frost)
         .font_family(SETTINGS_FONT)
         .text_size(px(14.0))

@@ -341,6 +341,7 @@ impl Render for GhostexGpuiApp {
             .relative()
             .size_full()
             .bg(window_shell_background())
+            .child(crate::app::window::menu_press::watch_presses())
             .children(art_backdrop)
             .when(
                 self.titlebar_popup_menu.as_ref().is_some_and(|state| {

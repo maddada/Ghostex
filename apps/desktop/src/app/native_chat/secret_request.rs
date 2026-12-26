@@ -375,9 +375,7 @@ impl NativeChatView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.chat_menu_toggled_shut(KEEP_MENU_TRIGGER, cx) {
-            return;
-        }
+        self.menu_toggle.arm(KEEP_MENU_TRIGGER);
         self.menu_side = Some(super::option_menu::MenuSide::Left);
         self.show_chat_menu(rows, trigger, KEEP_MENU_WIDTH, window, cx);
     }

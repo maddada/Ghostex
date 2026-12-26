@@ -1414,6 +1414,12 @@ impl NativeChatView {
             self.menu_from_pill = false;
             return;
         }
+        if self.menu_toggle.reopens_by_same_click(&rows) {
+            self.menu_from_pill = false;
+            self.menu_outside_pane = false;
+            return;
+        }
+        let toggle_rows = super::super::menu_toggle::ChatMenuToggle::rows_of(&rows);
         watch_pointer_presses();
         if let Some(menu) = self.option_menu.take() {
             menu.update(cx, |menu, cx| menu.close_with_focus(None, false, cx));
@@ -1481,7 +1487,7 @@ impl NativeChatView {
             }
         });
         self.option_menu = Some(menu);
-        self.menu_toggle.note_opened();
+        self.menu_toggle.note_opened(toggle_rows);
         cx.notify();
     }
 }

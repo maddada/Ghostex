@@ -1072,7 +1072,7 @@ impl NativeChatView {
                 let key = key.clone();
                 cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
                     cx.stop_propagation();
-                    this.open_board_card_menu(&key, event.position, window, cx);
+                    this.toggle_board_card_menu(&key, event.position, window, cx);
                 })
             })
             // A press from accessibility (VoiceOver, cua-driver), which `on_mouse_down` alone
@@ -1082,7 +1082,7 @@ impl NativeChatView {
                 let anchor = anchor.clone();
                 move |_, window, cx| {
                     let _ = view.update(cx, |this, cx| {
-                        this.open_board_card_menu(&key, anchor.get().bottom_left(), window, cx)
+                        this.toggle_board_card_menu(&key, anchor.get().bottom_left(), window, cx)
                     });
                 }
             })

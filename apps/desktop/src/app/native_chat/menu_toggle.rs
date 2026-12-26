@@ -1,13 +1,9 @@
 //! One toggle rule shared by every chat-box trigger that opens a menu, popup or picker.
 
 use super::state::NativeChatView;
+use crate::app::window::menu_press::{MenuClosed, left_press};
 use gpui::Context;
-use std::time::Duration;
-use web_time::Instant;
-
-/// How long after a menu dismissed itself a press on its own trigger still counts as the
-/// second half of the very press that dismissed it.
-const SAME_PRESS: Duration = Duration::from_millis(250);
+use serde_json::Value;
 
 /// The trigger ids of the composer's option pills, one per `optionMenus` kind.
 pub(in crate::app::native_chat) fn option_pill_trigger_id(kind: &str) -> &'static str {
@@ -21,14 +17,31 @@ pub(in crate::app::native_chat) fn option_pill_trigger_id(kind: &str) -> &'stati
 #[derive(Default)]
 pub(in crate::app::native_chat) struct ChatMenuToggle {
     open: Option<&'static str>,
-    dismissed: Option<(&'static str, Instant)>,
+    dismissed: Option<(&'static str, MenuClosed)>,
     pending: Option<&'static str>,
+    /// The rows of the menu on screen, and of the one the last press dismissed: the same rows
+    /// asked for again by that press come from the same button (`open_chat_menu`).
+    rows: Vec<Value>,
+    dismissed_rows: Option<(Vec<Value>, MenuClosed)>,
+}
+
+/// `rows` without the place the pointer was at, which differs between two clicks on one button.
+fn without_place(rows: &[Value]) -> Vec<Value> {
+    let mut rows = rows.to_vec();
+    for row in &mut rows {
+        if let Some(command) = row["command"].as_object_mut() {
+            command.remove("at");
+        }
+    }
+    rows
 }
 
 impl ChatMenuToggle {
     /// The pointer press that just took the main window dismissed the menu: remember whose it was.
     pub(in crate::app::native_chat) fn note_dismissed(&mut self) {
-        self.dismissed = self.open.take().map(|trigger| (trigger, Instant::now()));
+        let closed = MenuClosed::now();
+        self.dismissed = self.open.take().map(|trigger| (trigger, closed));
+        self.dismissed_rows = Some((std::mem::take(&mut self.rows), closed));
     }
 
     /// The menu closed by a row, by Escape, or because another menu replaced it.
@@ -39,7 +52,7 @@ impl ChatMenuToggle {
     /// The press now landing on `trigger` dismissed its own menu (without consuming that).
     pub(in crate::app::native_chat) fn just_dismissed(&self, trigger: &'static str) -> bool {
         self.dismissed
-            .is_some_and(|(owner, at)| owner == trigger && at.elapsed() < SAME_PRESS)
+            .is_some_and(|(owner, at)| owner == trigger && at.by_this_press())
     }
 
     /// The menu about to go up belongs to `trigger`, opened by something other than a press on
@@ -49,8 +62,29 @@ impl ChatMenuToggle {
     }
 
     /// A menu is going up now: it belongs to the trigger the guard armed, if any.
-    pub(in crate::app::native_chat) fn note_opened(&mut self) {
+    pub(in crate::app::native_chat) fn note_opened(&mut self, rows: Vec<Value>) {
         self.open = self.pending.take();
+        self.rows = rows;
+    }
+
+    /// Whether a menu of `rows` is about to open again by the very click whose press closed it,
+    /// from a button that names no trigger. Right-click menus open again at the pointer.
+    pub(in crate::app::native_chat) fn reopens_by_same_click(&mut self, rows: &[Value]) -> bool {
+        let same = self
+            .dismissed_rows
+            .take()
+            .is_some_and(|(dismissed, closed)| {
+                closed.by_this_press() && left_press() && dismissed == without_place(rows)
+            });
+        if same {
+            self.pending = None;
+        }
+        same
+    }
+
+    /// The rows of a menu going up, as `note_opened` keeps them.
+    pub(in crate::app::native_chat) fn rows_of(rows: &[Value]) -> Vec<Value> {
+        without_place(rows)
     }
 }
 
@@ -64,9 +98,10 @@ impl NativeChatView {
     /// that dismisses itself as soon as the main window takes the press, so the press that closes
     /// it is an outside click and the click that lands on mouse up would find no menu and open a
     /// fresh one. Reading the open state alone therefore cannot toggle. The dismissal records the
-    /// trigger it belonged to, and a press on that same trigger within `SAME_PRESS` is treated as
-    /// the closing half of that press; pressing a different trigger consumes the record without
-    /// matching it, so one click still swaps one menu for another.
+    /// trigger it belonged to and the press that did it (`MenuClosed`, window/menu_press.rs), and
+    /// that press's own click on the same trigger opens nothing; a different trigger consumes the
+    /// record without matching it, so one click still swaps one menu for another. A button that
+    /// names no trigger is recognised by its rows (`reopens_by_same_click`).
     pub(in crate::app::native_chat) fn chat_menu_toggled_shut(
         &mut self,
         trigger: &'static str,
@@ -76,7 +111,7 @@ impl NativeChatView {
             .menu_toggle
             .dismissed
             .take()
-            .is_some_and(|(owner, at)| owner == trigger && at.elapsed() < SAME_PRESS);
+            .is_some_and(|(owner, at)| owner == trigger && at.by_this_press());
         if self.menu_toggle.open == Some(trigger)
             && let Some(menu) = self.option_menu.take()
         {

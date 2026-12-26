@@ -135,6 +135,7 @@ impl Render for SidePanelWindowRoot {
         div()
             .relative()
             .size_full()
+            .child(crate::app::window::menu_press::watch_presses())
             .children(art)
             .child(body)
             .into_any_element()

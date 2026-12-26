@@ -331,6 +331,7 @@ impl Render for GhostexGpuiApp {
                     cx.stop_propagation();
                 }
             }))
+            .child(crate::app::window::menu_press::watch_presses())
             .capture_any_mouse_down(cx.listener(|_, _: &gpui::MouseDownEvent, _, cx| {
                 if crate::app::collab_guest::guest().is_none() {
                     crate::app::gx_store::client_presence::note_user_interaction(cx);
