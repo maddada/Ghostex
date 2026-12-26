@@ -990,10 +990,12 @@ impl GpuiTitlebarReadingPanel {
                                 .text_size(px(13.))
                                 .line_height(px(18.))
                                 .font_weight(FontWeight::BOLD)
+                                .line_clamp(3)
+                                .text_ellipsis()
                                 .child(title.clone()),
                         )
                         .when_some(body.clone(), |this, body| {
-                            this.child(div().text_size(px(13.)).line_height(px(18.)).child(body))
+                            this.child(div().text_size(px(13.)).line_height(px(18.)).line_clamp(gpui_component::tooltip::TOOLTIP_MAX_LINES).text_ellipsis().child(body))
                         })
                 })
                 .px(px(10.))

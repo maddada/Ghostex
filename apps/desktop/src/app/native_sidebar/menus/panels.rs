@@ -277,9 +277,10 @@ impl GhostexGpuiApp {
                 } else {
                     item["label"].as_str().unwrap_or_default()
                 });
-                let icon = item["icon"]
-                    .as_str()
-                    .map(|icon| gpui_sidebar_command_icon_asset_path(Some(icon)).to_string());
+                let icon = item["iconPath"].as_str().map(str::to_string).or_else(|| {
+                    (item["icon"].as_str())
+                        .map(|icon| gpui_sidebar_command_icon_asset_path(Some(icon)).to_string())
+                });
                 let icon_color = item["iconColor"]
                     .as_str()
                     .and_then(|color| u32::from_str_radix(color.trim_start_matches('#'), 16).ok())

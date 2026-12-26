@@ -2,7 +2,8 @@
 //! change. This is the only thing a mesh link carries while Agent access is off.
 use super::{
     door::{self, MeshWays},
-    easy, mesh, now_ms, After, Block, Blocked, Closed, Heard, Id, Joined, Saved, State,
+    easy, mesh, now_ms, phone_rows, phones, After, Block, Blocked, Closed, Heard, Id, Joined,
+    Saved, State,
 };
 use anyhow::{Context, Result};
 use ghostex_pair_route::{
@@ -24,6 +25,8 @@ const EVERY: Duration = Duration::from_secs(60);
 /// After a start or sleep, the next few rounds come sooner while nobody answers.
 const SOON: Duration = Duration::from_secs(10);
 const SOON_TIMES: u32 = 6;
+/// How often a computer that is out asks one of the others which phones were taken out: for a day.
+const GOODBYES: u32 = 24 * 60;
 /// A round older than this means the computer slept, or its clock moved.
 pub(super) const STALE_MS: i64 = 4 * 60 * 1000;
 /// The gap between two beats that means the computer slept (or its clock moved). A shorter sleep is
@@ -49,6 +52,12 @@ pub(super) struct Message {
         skip_serializing_if = "Option::is_none"
     )]
     easy: Option<easy::Part>,
+    #[serde(
+        default,
+        deserialize_with = "easy::lenient",
+        skip_serializing_if = "Option::is_none"
+    )]
+    phones: Option<phones::Part>,
 }
 
 static DUE: Mutex<bool> = Mutex::new(false);
@@ -236,13 +245,13 @@ fn tell_the_removed() {
         let guard = mesh();
         let joined = guard.as_ref().and_then(|state| {
             let me = &state.saved.joined.as_ref()?.me;
-            Some((me.clone(), state.easy.owed()))
+            Some((me.clone(), state.easy.owed(), state.phones.last_part()))
         });
         joined
     };
-    let Some((me, owed)) = owed else { return };
+    let Some((me, owed, out)) = owed else { return };
     for (id, owed) in owed {
-        let me = me.clone();
+        let (me, out) = (me.clone(), out.clone());
         let _ = std::thread::Builder::new()
             .name("gx-mesh-last".into())
             .spawn(move || {
@@ -254,6 +263,7 @@ fn tell_the_removed() {
                     agreement: Id::default(),
                     bundle: Some(owed.words.clone()),
                     easy: None,
+                    phones: Some(out),
                 };
                 let ways = MeshWays::to_owed(&id, &owed);
                 let Ok(message) = serde_json::to_vec(&message) else {
@@ -310,6 +320,7 @@ fn message(state: &State, with_bundle: bool) -> Option<Message> {
         },
         bundle: with_bundle.then(|| mesh.bundle()),
         easy: Some(state.easy.part(mesh, with_bundle)),
+        phones: Some(state.phones.part(mesh, with_bundle)),
     })
 }
 
@@ -353,6 +364,57 @@ fn take_in_easy(from: &str, part: &easy::Part) {
     }
 }
 
+/// Follows which phones `from` says were taken out. Before the records beside it: they may say
+/// that this computer, or `from`, is out as well, and nothing is heard from it after that.
+fn take_in_outs(from: &str, part: Option<&phones::Part>) {
+    hear_outs(part, |state| {
+        state.mesh().and_then(|mesh| mesh.member(from)).is_some()
+    });
+}
+
+fn hear_outs(part: Option<&phones::Part>, counts: impl FnOnce(&State) -> bool) {
+    let Some(outs) = part.and_then(phones::Part::outs) else {
+        return;
+    };
+    let changed = {
+        let mut guard = mesh();
+        let Some(state) = guard.as_mut().filter(|state| counts(state)) else {
+            return;
+        };
+        state.phones.hear(outs)
+    };
+    if changed {
+        phone_rows::wake();
+        // The others hear it from here, too.
+        wake();
+    }
+}
+
+/// Follows what `from` sent about the user's phones, as [`take_in_easy`] does.
+fn take_in_phones(from: &str, part: &phones::Part) {
+    let Some((phones, hosts)) = part.whole() else {
+        return;
+    };
+    let changed = {
+        let mut guard = mesh();
+        let Some(state) = guard.as_mut() else { return };
+        if state.mesh().and_then(|mesh| mesh.member(from)).is_none() {
+            return;
+        }
+        state.with_phones(|book, mesh| {
+            let news = part
+                .notes()
+                .is_some_and(|all| book.take_in_notes(all, mesh));
+            book.merge(phones, hosts, mesh) | news
+        })
+    };
+    if changed == Some(true) {
+        phone_rows::wake();
+        // The others hear it from here, too.
+        wake();
+    }
+}
+
 fn sync_with(member: &str) -> Result<()> {
     let mut with_bundle = false;
     for _ in 0..3 {
@@ -384,11 +446,15 @@ fn sync_with(member: &str) -> Result<()> {
             crate::connected_computers::reachability::Route::Pair,
         );
         let reply: Message = serde_json::from_slice(&reply).context("Unreadable reply.")?;
+        take_in_outs(member, reply.phones.as_ref());
         if let Some(bundle) = &reply.bundle {
             take_in(member, bundle)?;
         }
         if let Some(part) = &reply.easy {
             take_in_easy(member, part);
+        }
+        if let Some(part) = &reply.phones {
+            take_in_phones(member, part);
         }
         let mut guard = mesh();
         let Some(state) = guard.as_mut() else {
@@ -398,6 +464,7 @@ fn sync_with(member: &str) -> Result<()> {
             return Ok(());
         };
         let version = mesh.version();
+        state.phones.heard(member, reply.phones.is_some());
         state.heard.insert(
             member.to_owned(),
             Heard {
@@ -409,6 +476,8 @@ fn sync_with(member: &str) -> Result<()> {
         // One from before it says nothing about Easy Connect.
         let same = |part| state.with_easy(|easy, mesh| easy.same(member, part, mesh));
         let same = reply.easy.as_ref().and_then(same) != Some(false);
+        let alike = |part| state.with_phones(|book, mesh| book.same(part, mesh));
+        let same = same && reply.phones.as_ref().and_then(alike) != Some(false);
         if version == reply.version && same {
             return Ok(());
         }
@@ -435,6 +504,7 @@ pub(in crate::connected_computers) fn answer(id: &Id, request: &[u8]) -> Result<
                 agreement: Id::default(),
                 bundle: Some(Bundle { records }),
                 easy: None,
+                phones: Some(state.phones.last_part()),
             })?);
         }
         let (a, b) = view.links.get(id).context("Not one of your computers.")?;
@@ -444,11 +514,15 @@ pub(in crate::connected_computers) fn answer(id: &Id, request: &[u8]) -> Result<
             .to_owned()
     };
     let request: Message = serde_json::from_slice(request).context("Unreadable message.")?;
+    take_in_outs(&sender, request.phones.as_ref());
     if let Some(bundle) = &request.bundle {
         take_in(&sender, bundle)?;
     }
     if let Some(part) = &request.easy {
         take_in_easy(&sender, part);
+    }
+    if let Some(part) = &request.phones {
+        take_in_phones(&sender, part);
     }
     door::try_again(Some(&sender));
     let mut guard = mesh();
@@ -464,6 +538,7 @@ pub(in crate::connected_computers) fn answer(id: &Id, request: &[u8]) -> Result<
     let version = mesh.version();
     // Which way it came isn't known here, so keep what this computer's own round found.
     let route = state.heard.get(&sender).map(|h| h.route);
+    state.phones.heard(&sender, request.phones.is_some());
     state.heard.insert(
         sender.clone(),
         Heard {
@@ -474,11 +549,16 @@ pub(in crate::connected_computers) fn answer(id: &Id, request: &[u8]) -> Result<
     );
     let same = |part| state.with_easy(|easy, mesh| easy.same(&sender, part, mesh));
     let same = request.easy.as_ref().and_then(same) != Some(false);
+    let alike = |part| state.with_phones(|book, mesh| book.same(part, mesh));
+    let same = same && request.phones.as_ref().and_then(alike) != Some(false);
     let mut reply =
         message(state, version != request.version || !same).context("No other computers.")?;
     if request.easy.is_none() {
         // One from before it: spared the bytes.
         reply.easy = None;
+    }
+    if request.phones.is_none() {
+        reply.phones = None;
     }
     drop(guard);
     crate::connected_computers::reachability::record_success(
@@ -494,6 +574,8 @@ pub(super) struct LastWords {
     pub(super) pair: Pair,
     backup: bool,
     pub(super) message: Message,
+    /// This computer is out, and they are for one that is in.
+    goodbye: bool,
     /// The door of the computer they are for, when that is out now.
     pub(super) door: Option<(MemberId, Door)>,
     ways: MeshWays,
@@ -511,8 +593,25 @@ impl LastWords {
             let message = serde_json::to_vec(&self.message)?;
             ghostex_pair_route::exchange_mesh(&pair, &self.me, &message, self.backup, &self.ways)
         };
-        if said().is_err() {
-            self.remember();
+        if !self.goodbye {
+            if said().is_err() {
+                self.remember();
+            }
+            return;
+        }
+        // CDXC:RemotePairing 2026-12-26 WHY: this computer is out. An older one may have told it so
+        // without the phones that were taken out, so every other one is asked for a day, until it
+        // answers. In a mesh again, it hears of them there.
+        for _ in 0..GOODBYES {
+            if let Ok((_, reply)) = said() {
+                let reply = serde_json::from_slice::<Message>(&reply).ok();
+                hear_outs(reply.and_then(|reply| reply.phones).as_ref(), |_| true);
+                return;
+            }
+            std::thread::sleep(EVERY);
+            if mesh().as_ref().is_none_or(|state| state.mesh().is_some()) {
+                return;
+            }
         }
     }
 
@@ -537,7 +636,9 @@ impl LastWords {
                 agreement: mesh.agreement(),
                 bundle: Some(bundle),
                 easy: None,
+                phones: Some(state.phones.last_part()),
             },
+            goodbye: is_in && mesh.member(me).is_none(),
             door: (!is_in && !mesh.left_by_itself(other))
                 .then(|| door_of(state, other))
                 .flatten(),
@@ -583,7 +684,9 @@ fn dropped_out(state: &State, before: &Joined, after: &Joined) -> Vec<LastWords>
                         records: removals(),
                     }),
                     easy: None,
+                    phones: Some(state.phones.last_part()),
                 },
+                goodbye: false,
                 door: door_of(state, &m.id),
                 ways: state.ways(&m.id, true),
             })

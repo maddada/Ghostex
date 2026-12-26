@@ -139,6 +139,9 @@ pub(crate) async fn read(state: Arc<AppState>, path: String) -> RoutedResponse {
     for (key, value) in super::draft_carry::page_notices(&record) {
         body[key] = value;
     }
+    if let Some(at) = super::take_back::taken_back_at(&record) {
+        body["takenBackAt"] = json!(at);
+    }
     if let Some(cr) = record.get("changeRequest") {
         body["changeRequest"] = cr.clone();
     }

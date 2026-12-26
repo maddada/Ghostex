@@ -662,21 +662,14 @@ impl NativeChatView {
         // A new coordinator's first message, waiting for Start (first_message_card.rs).
         let first_message_card = self.render_first_message_card(p, cx);
         let stack_top = super::suggestions::StackTop::default();
-        let mut footer = div()
+        let mut footer = self
+            .composer_column(p, maximized)
             .relative()
-            .w_full()
             .flex()
             .flex_col()
             .gap(px(8.0 * s))
-            .px(px(16.0 * s))
             .pt(px(8.0 * s))
             .pb(px(12.0 * s))
-            .max_w(px(768.0 * s))
-            // CDXC:SessionChat 2026-11-07 DECISION:
-            // Chat box matches transcript width (`chatComposerMatchesTranscriptWidth`, desktop only). User: "the input bar itself... is very narrow, it does not get wider with the rest". On, the chat box, its pill strip and the status line under it take the transcript column's width, the Transcript width percentage and the width the rows hold while a panel slides (render.rs), so they shrink on a narrow pane exactly as the rows do. Off keeps the fixed 768px chat box: "all of these things need to be advanced mode and if we don't enable anything then it should remain to look like it does now".
-            .when(p.composer_matches_transcript && !maximized, |this| {
-                self.with_transcript_width(this, p)
-            })
             .when(maximized, |this| this.p_0().max_w_full().h_full().min_h_0());
         // First in the stack, right above whatever else waits on the user (working_card.rs).
         // The card, or the dock's bar that carries its line, sets its lifted spark and track again
@@ -1293,6 +1286,22 @@ impl NativeChatView {
             .when(maximized, |this| this.h_full().min_h_0())
             .child(footer)
             .into_any_element()
+    }
+
+    /// The column the chat box fills, to be centred in its row: its widest width and the margin at
+    /// both sides. What belongs to the box but is drawn around it takes the same one
+    /// (app/page_change_box.rs), so their edges line up at every window width.
+    pub(crate) fn composer_column(&self, p: &ChatAppearance, maximized: bool) -> gpui::Div {
+        let s = p.scale;
+        div()
+            .w_full()
+            .px(px(16.0 * s))
+            .max_w(px(768.0 * s))
+            // CDXC:SessionChat 2026-11-07 DECISION:
+            // Chat box matches transcript width (`chatComposerMatchesTranscriptWidth`, desktop only). User: "the input bar itself... is very narrow, it does not get wider with the rest". On, the chat box, its pill strip and the status line under it take the transcript column's width, the Transcript width percentage and the width the rows hold while a panel slides (render.rs), so they shrink on a narrow pane exactly as the rows do. Off keeps the fixed 768px chat box: "all of these things need to be advanced mode and if we don't enable anything then it should remain to look like it does now".
+            .when(p.composer_matches_transcript && !maximized, |this| {
+                self.with_transcript_width(this, p)
+            })
     }
 
     /// The row the chat box is centred in.

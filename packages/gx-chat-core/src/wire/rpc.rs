@@ -43,6 +43,8 @@ pub enum ChatRpcMethod {
     WithdrawVisualPage,
     /// Reverses a user-initiated "Withdraw page" within its 10s Undo window.
     UndoWithdrawVisualPage,
+    /// Takes the reader's answers to a page back, or with `undo` puts them back.
+    TakeBackVisualPageAnswers,
     /// User-initiated "Ask for changes…" (`<ghostex-page-change>`).
     RequestVisualPageChanges,
     SendSessionChatMessage,
@@ -181,6 +183,7 @@ impl ChatRpcMethod {
             Self::ExportVisualPage => "exportVisualPage",
             Self::WithdrawVisualPage => "withdrawVisualPage",
             Self::UndoWithdrawVisualPage => "undoWithdrawVisualPage",
+            Self::TakeBackVisualPageAnswers => "takeBackVisualPageAnswers",
             Self::RequestVisualPageChanges => "requestVisualPageChanges",
             Self::SendSessionChatMessage => "sendSessionChatMessage",
             Self::InterruptSessionChat => "interruptSessionChat",
@@ -265,6 +268,7 @@ impl ChatRpcMethod {
             "exportVisualPage" => Self::ExportVisualPage,
             "withdrawVisualPage" => Self::WithdrawVisualPage,
             "undoWithdrawVisualPage" => Self::UndoWithdrawVisualPage,
+            "takeBackVisualPageAnswers" => Self::TakeBackVisualPageAnswers,
             "requestVisualPageChanges" => Self::RequestVisualPageChanges,
             "sendSessionChatMessage" => Self::SendSessionChatMessage,
             "interruptSessionChat" => Self::InterruptSessionChat,

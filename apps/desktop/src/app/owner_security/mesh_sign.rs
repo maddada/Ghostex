@@ -13,6 +13,7 @@ use ghostex_owner_keys::{DeviceKey, MAX_NOTE, read_note, write_note};
 use ghostex_pair_route::{
     easy::{Rule, Rules},
     mesh::{Bundle, Record, Signed},
+    phones::LetIn,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -301,6 +302,13 @@ impl MeshSigner {
         let body = rule.body().map_err(|error| error.to_string())?;
         let payload = Rule::signing_payload(&body);
         self.signed(body, &payload).map(Rules::one)
+    }
+
+    /// That a phone may use all of the computers.
+    pub(crate) fn sign_let_in(&self, let_in: &LetIn) -> Result<Signed, String> {
+        let body = let_in.body().map_err(|error| error.to_string())?;
+        let payload = LetIn::signing_payload(&body);
+        self.signed(body, &payload)
     }
 
     pub(crate) fn sign(&self, records: &[Record]) -> Result<Bundle, String> {

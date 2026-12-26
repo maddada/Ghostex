@@ -3,7 +3,6 @@
 //! drawn in the page window can sit above its page, so the picker has a small window of its own.
 //! Back puts the menu and its lengths back; a click away only closes the picker.
 use super::more_menu::{OpenMoreMenu, menu_ink};
-use super::more_menu_panel::MoreAction;
 use super::more_menu_panel::{MENU_RADIUS, frame};
 use super::{GpuiVisualPageModalWindow, VisualPageModalCommand};
 use crate::app::native_chat::child_window::{content_bounds, window_native_view};
@@ -12,6 +11,7 @@ use crate::app::window::popup_frame;
 use crate::app::window::snooze_picker::{
     SNOOZE_PICKER_HEIGHT, SNOOZE_PICKER_WIDTH, SnoozePicker, SnoozePickerAnswer, SnoozePickerLook,
 };
+use ghostex_gx_chat_core::extras::page_menu::PageAction;
 use ghostex_gx_protocol::snooze::SnoozeFor;
 use gpui::{
     AppContext as _, Bounds, Context, Entity, IntoElement, ParentElement as _, Pixels, Render,
@@ -80,7 +80,7 @@ impl GpuiVisualPageModalWindow {
             return;
         }
         self.more_menu = Some(OpenMoreMenu {
-            open: Some(MoreAction::Snooze),
+            open: Some(PageAction::Snooze),
             ..menu
         });
         self.show_more_menu(cx);
