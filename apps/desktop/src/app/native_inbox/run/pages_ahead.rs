@@ -209,6 +209,10 @@ impl InboxPage {
         if ahead.starts.is_none() && self.page_to_open(cx).is_some() {
             self.run_view.live.ahead.starts = Some(cx.spawn_in(window, async move |this, cx| {
                 cx.background_executor().timer(AFTER).await;
+                // An Inbox that was open when Ghostex closed is back before any browser can be made.
+                while !crate::cef::context_initialized() {
+                    cx.background_executor().timer(4 * AFTER).await;
+                }
                 let _ = this.update_in(cx, |this, window, cx| {
                     this.run_view.live.ahead.starts = None;
                     this.open_next_page(window, cx);
