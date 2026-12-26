@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 
 use super::menu::TYPE;
 use crate::GhostexGpuiApp;
+use crate::app::helpers::titlebar::mode_switcher::view_shown_at_once;
 use crate::app::model::{TitlebarMode, TitlebarModeSwitcherItem};
 use crate::app::native_sidebar::images::svg_data_url;
 
@@ -30,7 +31,15 @@ impl GhostexGpuiApp {
             let views = views.filter(|view| {
                 !matches!(view.mode, TitlebarMode::Browser | TitlebarMode::Terminal)
             });
-            views.map(|view| app.new_pane_menu_row(view)).collect()
+            let (views, more): (Vec<_>, Vec<_>) =
+                views.partition(|view| view_shown_at_once(view.mode));
+            let row = |view| app.new_pane_menu_row(view);
+            let mut rows: Vec<Value> = views.into_iter().map(row).collect();
+            if !more.is_empty() {
+                let more: Vec<Value> = more.into_iter().map(row).collect();
+                rows.push(json!({ "label": "More views", "icon": "dots", "children": more }));
+            }
+            rows
         })
     }
 

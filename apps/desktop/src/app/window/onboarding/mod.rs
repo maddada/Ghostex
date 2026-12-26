@@ -399,7 +399,7 @@ impl GpuiOnboardingWindow {
             (model::ViewKey::Docs, true),
             (model::ViewKey::Code, false),
             (model::ViewKey::Kanban, false),
-            (model::ViewKey::Automate, false),
+            (model::ViewKey::Automate, true),
         ]);
         if !self.settings.preferred_interface_explicit {
             patch.insert(
