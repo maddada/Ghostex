@@ -1,13 +1,17 @@
-//! The "Worktree ready from main in 27 s" line at the top of a chat that started in a new
-//! worktree, which opens to the setup steps it took.
+//! The "Worktree ready from main in 27 s" line under the first message of a chat that started in a
+//! new worktree, which opens to the setup steps it took.
+//!
+//! CDXC:Worktrees 2026-12-26 DECISION:
+//! User (Q3001, "Under my message"): the line sits under the user's first message, between it and the
+//! agent's reply, so the message never moves when the line arrives. Supersedes its place above the
+//! message, at the top of the chat (2026-12-03).
 //!
 //! CDXC:Worktrees 2026-12-03 DECISION:
-//! User (Q5904, "One line stays"): once setup works, one line stays at the top of the new chat as a
-//! record of how long setup took, and clicking it shows the steps again. gxserver keeps the record
+//! User (Q5904, "One line stays"): once setup works, one line stays in the new chat as a record of how long setup took, and clicking it shows the steps again. gxserver keeps the record
 //! on the session (`runtimeSettings.worktreeSetup`, server/worktree_ops/draft_move_steps.rs
 //! `ready_record`) and hands it with the chat's fork family (`worktreeSetup` of
 //! `/api/sessionForkBranches`), read once per chat like the "Forked from" line
-//! (`forked_from.rs`). The line sits at the top, so it shows once the history's start is loaded;
+//! (`forked_from.rs`). The first message is the history's start, so the line shows once that is loaded;
 //! the renderers draw the `worktree-ready` system card (apps/desktop/src/app/native_chat/system_cards.rs).
 
 use ghostex_gx_protocol::{ChatBlock, ChatMessage, ChatRole, ChatSource, CustomMessage};
@@ -36,7 +40,7 @@ pub struct ReadyStep {
 #[serde(rename_all = "camelCase")]
 pub struct WorktreeReady {
     pub label: String,
-    /// Epoch ms setup finished, the row's time.
+    /// Epoch ms setup finished.
     #[serde(default)]
     pub ready_at_ms: i64,
     #[serde(default)]
@@ -47,7 +51,7 @@ pub struct WorktreeReady {
 #[derive(Clone, Debug, PartialEq)]
 pub struct WorktreeReadyMark {
     pub ready: WorktreeReady,
-    /// No older history is left to load, so the top of what is shown is the chat's top.
+    /// No older history is left to load, so the first message shown is the chat's first.
     pub history_start: bool,
 }
 
@@ -66,8 +70,10 @@ pub fn parse_worktree_ready(result: &Value) -> Option<WorktreeReady> {
     (!ready.label.trim().is_empty()).then_some(ready)
 }
 
-/// `transcript` with the line on top, once the history's start is loaded. An empty transcript
-/// shows no line, so it never stands alone while the chat is still loading.
+/// `transcript` with the line under its first message of the user's, once the history's start is
+/// loaded. Without one there is no line yet, so it never stands alone or above the message. The rows
+/// are sorted by time after this (`foreign::order_cmp`), so the line takes the moment after that
+/// message instead of the earlier one setup ended at.
 pub fn with_worktree_ready_row(
     transcript: Vec<ChatRow>,
     mark: Option<&WorktreeReadyMark>,
@@ -75,15 +81,19 @@ pub fn with_worktree_ready_row(
     let Some(mark) = mark.filter(|mark| mark.history_start) else {
         return transcript;
     };
-    if transcript.is_empty() {
+    let Some(first) = transcript
+        .iter()
+        .position(|message| crate::transcript::turns::opens_turn(message))
+    else {
         return transcript;
-    }
+    };
     let mut transcript = transcript;
-    transcript.insert(0, worktree_ready_row(&mark.ready));
+    let at = transcript[first].timestamp.map(|sent| sent + 1);
+    transcript.insert(first + 1, worktree_ready_row(&mark.ready, at));
     transcript
 }
 
-fn worktree_ready_row(ready: &WorktreeReady) -> ChatRow {
+fn worktree_ready_row(ready: &WorktreeReady, timestamp: Option<i64>) -> ChatRow {
     let steps: Vec<Value> = ready
         .steps
         .iter()
@@ -96,7 +106,7 @@ fn worktree_ready_row(ready: &WorktreeReady) -> ChatRow {
             text: ready.label.clone(),
         }],
         async_questions: None,
-        timestamp: (ready.ready_at_ms > 0).then_some(ready.ready_at_ms),
+        timestamp,
         source: ChatSource::Transcript,
         turn_id: None,
         byte_offset: None,

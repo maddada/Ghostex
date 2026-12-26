@@ -11,6 +11,7 @@
 use std::collections::HashSet;
 
 use crate::state::ChatRow;
+use crate::transcript::worktree_ready::is_worktree_ready_row;
 use ghostex_gx_protocol::{ChatBlock, ChatMessage, ChatRole, DeferredWork};
 
 use crate::transcript::background_rows::{is_background_task_row, OMP_ASYNC_RESULT};
@@ -92,13 +93,18 @@ pub fn summary_cards(
 ) -> Vec<ChatRow> {
     use crate::transcript::question_forms::{content_fences, ContentKind};
     work.iter()
-        .filter(|row| row.role == ChatRole::Assistant && row.id != STREAMING_ID)
+        .filter(|row| {
+            // The "Worktree ready" line, which sits right under the prompt.
+            is_worktree_ready_row(row)
+                || (row.role == ChatRole::Assistant && row.id != STREAMING_ID)
+        })
         .filter(|row| {
             let carded = cards.iter().any(|card| card.id == row.id);
             (carded
                 && content_fences(&crate::transcript::prose::prose_markdown(&row.blocks))
                     .iter()
                     .any(|fence| fence.kind != ContentKind::Form))
+                || is_worktree_ready_row(row)
                 || waiting(&row.id)
                 || starts_helpers(row)
         })
@@ -275,6 +281,7 @@ pub fn summary_mode_turns(
                     || crate::transcript::delivery_notice::is_delivery_notice(row)
                     || (seam
                         && is_turn_seam(row)
+                        && !is_worktree_ready_row(row)
                         && !crate::transcript::published_pages::is_published_page_row(row))
                     // A side question stays in view in summary mode too.
                     || crate::transcript::side_question::is_side_question_message(row)
@@ -902,7 +909,7 @@ pub fn completed_work_render_items(
         let trailing_compactions: Vec<&ChatRow> = tail_from
             .map_or(&[][..], |at| &turn_messages[at + 1..])
             .iter()
-            .filter(|row| is_turn_seam(row))
+            .filter(|row| is_turn_seam(row) && !is_worktree_ready_row(row))
             .collect();
         let raw_start = raw_index(&message.id).expect("a rendered row comes from the raw list");
         let raw_end = messages
@@ -913,6 +920,13 @@ pub fn completed_work_render_items(
         if !opener_is_work {
             items.push(RenderItem::Message(message.clone()));
         }
+        // The "Worktree ready" line stays right under the message it belongs to.
+        items.extend(
+            turn_messages
+                .iter()
+                .filter(|row| is_worktree_ready_row(row))
+                .map(|row| RenderItem::Message(row.clone())),
+        );
         let work_start = if opener_is_work {
             raw_start
         } else {
@@ -925,6 +939,7 @@ pub fn completed_work_render_items(
                     .iter()
                     .filter(|row| {
                         Some(&row.id) != final_id.as_ref()
+                            && !is_worktree_ready_row(row)
                             && !trailing_compactions.iter().any(|seam| seam.id == row.id)
                     })
                     .cloned()

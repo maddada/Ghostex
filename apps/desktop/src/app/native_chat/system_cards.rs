@@ -236,8 +236,8 @@ impl NativeChatView {
             .into_any_element()
     }
 
-    /// The "Worktree ready from main in 27 s" line at the top of a chat that started in a new
-    /// worktree (gx-chat-core `transcript/worktree_ready.rs`, CDXC:Worktrees 2026-12-03 Q5904): the
+    /// The "Worktree ready from main in 27 s" line under the first message of a chat that started in
+    /// a new worktree (gx-chat-core `transcript/worktree_ready.rs`, CDXC:Worktrees 2026-12-26): the
     /// done check and the words in the muted tone, a click opening the setup steps it took under it.
     fn worktree_ready_row(
         &self,
