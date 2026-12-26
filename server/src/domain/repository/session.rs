@@ -1036,8 +1036,7 @@ impl<'a> DomainRepository<'a> {
         struct Snapshot {
             database: String,
             server_id: String,
-            write_gen: u64,
-            db_stamp: crate::presentation::DbFileStamp,
+            fast_path: Option<(u64, crate::presentation::DbFileStamp)>,
             row_hashes: HashMap<(String, String), (u64, usize)>,
             sessions: Arc<Vec<Value>>,
         }
@@ -1059,8 +1058,9 @@ impl<'a> DomainRepository<'a> {
             {
                 if can_fast_path
                     && active_before == 0
-                    && held.write_gen == write_gen
-                    && db_stamp.as_ref() == Some(&held.db_stamp)
+                    && held.fast_path.as_ref().is_some_and(|(cached_gen, stamp)| {
+                        *cached_gen == write_gen && db_stamp.as_ref() == Some(stamp)
+                    })
                 {
                     return Ok(Arc::clone(&held.sessions));
                 }
@@ -1130,20 +1130,35 @@ impl<'a> DomainRepository<'a> {
             }
             _ => Arc::new(parsed_sessions),
         };
-        if can_fast_path
+        let fast_path = if can_fast_path
             && active_before == 0
             && sessions_active_writers() == 0
             && sessions_write_generation() == write_gen
         {
-            if let Some(stamp) = db_stamp
+            db_stamp
                 .filter(|before| crate::presentation::DbFileStamp::read(&database) == *before)
-            {
-                if let Ok(mut held) = snapshot.lock() {
+                .map(|stamp| (write_gen, stamp))
+        } else {
+            None
+        };
+        // Row hashes are content-addressed over every SQL column, so saving `(row_hashes, sessions)`
+        // stays safe even when a concurrent write happened during the read (leaving `fast_path:
+        // None` so the next call still queries SQLite instead of skipping it).
+        if self.db.is_autocommit() {
+            if let Ok(mut held) = snapshot.lock() {
+                let newer_fast_path = held.as_ref().is_some_and(|prev| {
+                    prev.database == database
+                        && prev.server_id == self.server_id
+                        && prev
+                            .fast_path
+                            .as_ref()
+                            .is_some_and(|(prev_gen, _)| *prev_gen > write_gen)
+                });
+                if !newer_fast_path {
                     *held = Some(Snapshot {
                         database,
                         server_id: self.server_id.clone(),
-                        write_gen,
-                        db_stamp: stamp,
+                        fast_path,
                         row_hashes: next_row_hashes,
                         sessions: Arc::clone(&sessions),
                     });
