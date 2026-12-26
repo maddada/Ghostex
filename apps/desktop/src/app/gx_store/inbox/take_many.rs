@@ -127,7 +127,7 @@ impl GhostexGpuiApp {
             answers: Vec::new(),
             words,
             until: Instant::now() + UNDO,
-            seen: false,
+            way_back: None,
         });
         host.taking.push(Waiting {
             id: id.clone(),

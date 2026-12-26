@@ -19,8 +19,8 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use ghostex_gx_core::{
-    INBOX_READ_ENDPOINT, INBOX_UPDATE_ENDPOINT, InboxList, MachineId, MachineInbox, SessionKey,
-    joined_inbox, sidebar_project_order,
+    INBOX_READ_ENDPOINT, INBOX_UPDATE_ENDPOINT, InboxList, InboxMark, MachineId, MachineInbox,
+    SessionKey, joined_inbox, sidebar_project_order,
 };
 use serde_json::{Value, json};
 use web_time::{Duration, Instant};
@@ -75,8 +75,9 @@ pub(crate) struct HeldInboxAnswer {
     /// "Allow: Send the test order".
     pub(crate) words: String,
     until: Instant,
-    /// It only marked finished items seen, which can be unread again after its wait too.
-    seen: bool,
+    /// The word of a computer's list that says it can bring these back after their wait too:
+    /// `restores` for what was only seen, `restoresClosed` for snoozed and dismissed.
+    way_back: Option<&'static str>,
 }
 
 /// How many presses the page can go back through.
@@ -125,13 +126,15 @@ impl InboxHost {
     }
 
     fn can_take_back(&self, held: &HeldInboxAnswer) -> bool {
-        held.until > Instant::now() || (held.seen && self.restores(held))
+        held.until > Instant::now() || self.restores(held)
     }
 
-    /// Whether the computers of `held` mark a seen item unread again.
+    /// Whether the computers of `held` can bring it back once it went out.
     fn restores(&self, held: &HeldInboxAnswer) -> bool {
-        held.answers.iter().all(|(_, item)| {
-            (self.lists.get(&item.session.machine)).is_some_and(|list| list["restores"] == true)
+        held.way_back.is_some_and(|field| {
+            held.answers.iter().all(|(_, item)| {
+                (self.lists.get(&item.session.machine)).is_some_and(|list| list[field] == true)
+            })
         })
     }
 
@@ -370,7 +373,7 @@ impl GhostexGpuiApp {
         }
         let host = &mut self.gx_store.inbox;
         let wait = if undo.is_some() { UNDO.as_millis() } else { 0 };
-        let seen = answers.iter().all(is_seen);
+        let way_back = answers.iter().all(is_seen).then_some("restores");
         let mut held = Vec::new();
         let mut calls: BTreeMap<MachineId, Vec<(InboxItemRef, Value)>> = BTreeMap::new();
         for answer in answers {
@@ -406,7 +409,7 @@ impl GhostexGpuiApp {
                 answers: held,
                 words,
                 until: Instant::now() + UNDO,
-                seen,
+                way_back,
             });
             cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(UNDO).await;
@@ -565,6 +568,61 @@ impl GhostexGpuiApp {
             })
             .detach();
         }
+    }
+
+    /// Makes one item open again that was seen, snoozed or dismissed here: its answer is taken back
+    /// while it still waits, or its chat brings it back.
+    fn gx_store_restore_inbox_item(
+        &mut self,
+        item: InboxItemRef,
+        key: String,
+        mark: InboxMark,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let host = &mut self.gx_store.inbox;
+        host.leaving.retain(|leaving| *leaving != item);
+        let mut waits = None;
+        host.held.retain_mut(|held| {
+            let Some(at) = held.answers.iter().position(|(_, own)| *own == item) else {
+                return true;
+            };
+            let (answer_id, _) = held.answers.remove(at);
+            if held.until > Instant::now() {
+                waits = Some(answer_id);
+            }
+            !held.answers.is_empty()
+        });
+        let InboxItemRef { session, item } = item;
+        let machine = session.machine;
+        let mut calls = vec![json!({
+            "op": "restore",
+            "projectId": session.project_id,
+            "sessionId": session.session_id,
+            "item": item,
+        })];
+        if let Some(answer_id) = waits {
+            // Went out in that very moment: then it is brought back.
+            calls.push(json!({ "op": "undo", "answerId": answer_id }));
+        }
+        cx.spawn(async move |this, cx| {
+            let mut last = None;
+            while let Some(params) = calls.pop() {
+                last = change_inbox(&this, &machine, params, cx).await;
+                if !matches!(last, Some((_, Err(_)))) {
+                    break;
+                }
+            }
+            let Some((call, answer)) = last else { return };
+            let _ = this.update(cx, |this, cx| {
+                if answer.is_err() {
+                    this.inbox_run_restore_failed(&key, mark);
+                } else {
+                    this.inbox_run_undo_landed();
+                }
+                this.gx_store_take_inbox_update(machine, call, answer, "Not restored", cx);
+            });
+        })
+        .detach();
     }
 
     fn gx_store_update_inbox(
