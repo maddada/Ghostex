@@ -31,7 +31,6 @@ const DRAG: f32 = 4.0;
 const WINDOW_WIDE: f32 = 400.0;
 const HOVER_LEAVE: Duration = Duration::from_millis(250);
 const OPENS_FOR: Duration = Duration::from_millis(180);
-const SLIDE_EVERY: Duration = Duration::from_millis(8);
 /// It opens without its glass when the picture takes longer.
 const GLASS_WITHIN: Duration = Duration::from_millis(120);
 /// A frame or two, for the pill's new side to be drawn before its window is there.
@@ -97,8 +96,8 @@ impl Slide {
 }
 
 impl Tab {
-    pub(super) fn open_now(&self) -> f32 {
-        self.slide.now().0
+    pub(super) fn open_now(&self) -> (f32, bool) {
+        self.slide.now()
     }
 }
 
@@ -511,28 +510,6 @@ impl GhostexGpuiApp {
         .detach();
     }
 
-    /// CDXC:HeyGhostex 2026-12-27 WHY: not a chain of `request_animation_frame`: a frame drawn without the pill ends the chain, and the pill stood half open until the mouse moved (as `wake_for_picture` in helpers/frozen_glass.rs).
-    fn slide_hey_ghostex_tab(&mut self, to: f32, still: bool, cx: &mut Context<Self>) {
-        let slide = &mut self.hey_ghostex.tab.slide;
-        slide.go(to, still);
-        let since = slide.since;
-        self.redraw_hey_ghostex(cx);
-        cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor().timer(SLIDE_EVERY).await;
-                let moves = this.update(cx, |app, cx| {
-                    let slide = app.hey_ghostex.tab.slide;
-                    app.redraw_hey_ghostex(cx);
-                    slide.since == since && slide.now().1
-                });
-                if !matches!(moves, Ok(true)) {
-                    break;
-                }
-            }
-        })
-        .detach();
-    }
-
     fn grow_hey_ghostex_tab(&mut self, cx: &mut Context<Self>) {
         let still = cx.reduce_motion();
         let tab = &mut self.hey_ghostex.tab;
@@ -540,7 +517,8 @@ impl GhostexGpuiApp {
             return;
         }
         tab.wide = true;
-        self.slide_hey_ghostex_tab(1.0, still, cx);
+        tab.slide.go(1.0, still);
+        self.redraw_hey_ghostex(cx);
     }
 
     /// It slides shut, and its glass goes once it has.
@@ -550,7 +528,8 @@ impl GhostexGpuiApp {
         if tab.hovered || tab.note {
             return;
         }
-        self.slide_hey_ghostex_tab(0.0, still, cx);
+        tab.slide.go(0.0, still);
+        self.redraw_hey_ghostex(cx);
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(OPENS_FOR).await;
             let _ = this.update(cx, |app, cx| {

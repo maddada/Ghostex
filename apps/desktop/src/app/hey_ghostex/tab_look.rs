@@ -266,7 +266,10 @@ impl Render for TabView {
         let own = app.hey_ghostex_tab_window();
         let hey = &app.hey_ghostex;
         let left = hey.tab.on_left;
-        let open = hey.tab.open_now();
+        let (open, moves) = hey.tab.open_now();
+        if moves {
+            window.request_animation_frame();
+        }
         let pill = app.hey_ghostex_pill(open, cx);
         let extent = pill.size;
         let whole = app.hey_ghostex_pill(1.0, cx).size;
