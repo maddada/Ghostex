@@ -795,9 +795,9 @@ works.
    also cap the HTML file itself at 512 KiB). `ghostex visual check` ends
    with the page's size, the space left and its largest parts first (each
    image by its path, inline scripts and styles, what Ghostex adds), so you
-   know what to shrink before `ghostex show` refuses it. Embed screenshots at
-   full size while the page fits that limit: the reader can open a picture and
-   zoom in, and a shrunken one stays blurry. Every other request must be
+   know what to shrink before `ghostex show` refuses it. Embed screenshots with
+   `<img>`, at full size while the page fits that limit: the reader can open such
+   a picture and zoom in (not a CSS background), and a shrunken one stays blurry. Every other request must be
    https. Video and audio never play on their own (on Ghostex newer than
    12.8.0 `autoplay` and a `play()` the reader didn't start are refused), so
    give every `<video>` and `<audio>` `controls`.
