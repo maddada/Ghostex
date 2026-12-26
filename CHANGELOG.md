@@ -83,6 +83,7 @@
 - **Live pages in the Inbox open at full size.** A page you click is there at once, with no small card first. It still grows out of its card when it comes after a question or another card.
 - On Linux, a Live page in a chat’s Catch up is the page itself again, to scroll and answer, not a picture of it.
 - **A tooltip waits until you move the mouse.** When a click changed what is under your mouse, the new button's tooltip opened by itself. In Catch up it covered Undo after a Dismiss.
+- **Dismiss on a suggestion can be taken back** as long as Catch up is open, with Undo or with Restore in the list, as Dismiss in the three dots could.
 
 ## 14.2.0 - 2026-12-25
 
