@@ -596,6 +596,8 @@ body>.gx-send>.gx-bar-more{display:none;width:26px;padding:0;align-items:center;
 body>.gx-send.gx-has-more>.gx-bar-more{display:inline-flex}
 body>.gx-send:not([data-gx-fold="0"])>.gx-send-info,body>.gx-send:not([data-gx-fold="0"],[data-gx-fold="1"])>.gx-ask-changes,html[data-gx-ask-menu]:not([data-gx-ask-bar]) body>.gx-send>.gx-ask-changes{display:none}
 html[data-gx-bar=bottom] body>.gx-send>:is(.gx-send-count,.gx-send-status){margin-right:auto;font-size:13px}
+/* Without a count (a page that asks nothing) its empty place still keeps the buttons at the right end. */
+html[data-gx-bar=bottom] body>.gx-send:not(.gx-said)>.gx-send-count:empty{display:block}
 html[data-gx-bar=bottom] body>.gx-send>:is(.gx-ask-changes,.gx-send-button,.gx-bar-more){height:40px;padding:0 16px;border-radius:12px;font-size:14px;line-height:40px}
 html[data-gx-bar=bottom] body>.gx-send>.gx-bar-more{width:40px;padding:0}
 html[data-gx-bar=bottom][data-gx-tight] body>.gx-send{padding-top:3px;padding-bottom:3px}
@@ -1464,7 +1466,7 @@ function setupTabs(){
     include_str!("kit/example.js"),
     include_str!("kit/section_numbers.js"),
     r#"/* SEEN_FOOTER: a page that asks nothing, published to wait until the reader has looked at it (`awaitsSeen`, server/src/visual_pages/publish.rs), ends with a reply box and has the bar every page has (kit/send_bar.js), with Seen where a question page says Submit; it says Send to agent once the reader types a reply, and sends `{"seen": true, "reply": …}` as the answers.
-   CDXC:LivePages 2026-12-27 DECISION: User, of a page without questions, which ended with a wide bar of its own: "i dont like the the experience when the page has this button at the bottom is different than live page that has submit at the bottom pls makje them same / and please show ask for changes in same spot also / and top bar needs to be same between the 2 u know?" So both kinds of page are set up by the same code (`setup`) and share one bar: never give either a bar, a button size or a place of its own.
+   CDXC:LivePages 2026-12-27 DECISION: User, of a page without questions, which ended with a wide bar of its own: "i dont like the the experience when the page has this button at the bottom is different than live page that has submit at the bottom pls makje them same / and please show ask for changes in same spot also / and top bar needs to be same between the 2 u know?" So both kinds of page are set up by the same code (`setup`) and share one bar: never give either a bar, a button size or a place of its own. Supersedes the part of the SessionChat 2026-11-11 DECISION (publish.rs) by which the reader scrolls to the end to press it; the reply box stays there.
    CDXC:Coordinators 2026-12-23 DECISION: User, on the Catch up page, picked "One Reply and one Read for a Live page": a Catch up whose own bar has both opens the page with `gx-bar=1`, and the page leaves out its reply box and Seen (`bare`, kit/setup.js) but keeps Ask for changes, which that bar does not have. An older app opens it without, so its page keeps them. */
 function seenFooter(){var r=document.createElement("gx-questions");r.setAttribute("data-gx-seen","");(document.querySelector("gx-page")||document.body).append(r);setup(r);}
 /* CDXC:SessionChat 2026-12-12 DECISION:
