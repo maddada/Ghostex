@@ -96,10 +96,15 @@ impl GhostexGpuiApp {
         if self.inbox_run().is_none() {
             let list = self.gx_store.inbox.list();
             let finished = InboxRun::over(&list, InboxRunKind::Finished, None);
-            self.hold_inbox_run(match finished.entry(&id.0) {
+            let run = match finished.entry(&id.0) {
                 Some(_) => finished,
                 None => InboxRun::new(&list),
-            });
+            };
+            // An answer that was not sent, or a row that just left the list.
+            if !run.opens(&id) {
+                return;
+            }
+            self.hold_inbox_run(run);
         }
         self.with_inbox_run(|run| run.open(id), cx);
     }
