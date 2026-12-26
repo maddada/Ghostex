@@ -49,6 +49,7 @@
 - **Dictation in Ghostex Flow stops when you let go of its shortcut,** and files dropped on a chat in the sidebar land in its chat box.
 - **Settings > Accounts opened from a chat in Ghostex Flow** shows which account that chat uses, and can switch it.
 - **The sidebar marks the right chat after a restart.** With a page or a view in front in Ghostex Flow, it marked a chat of another project.
+- **Notices show their whole text in a narrow chat.** The last words were cut off, such as where to paste notes that were copied to the clipboard.
 - **Notes in Ghostex Flow go to the chat beside them.** Notes on files, changes and web pages, and Reference in Session, went to the chat you last used in Ghostex Classic, also one of another project. With no chat of the project open, Ghostex says so.
 - **Annotate works in Ghostex Flow.** Start it with the pen in a website's bar, its shortcut or a row in Storybook's menu, as in Classic. Notes on a page from another project go to a chat of that project, and a card names the chat when you can't see it.
 - **Shortcuts pressed in a popup are for its own chat.** Close After Done, Full Reload, Park, Rename, Dictate, Stash Prompt, Attach and the other chat shortcuts went to the chat in the main window.
