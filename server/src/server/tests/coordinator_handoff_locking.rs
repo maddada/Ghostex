@@ -8,8 +8,8 @@
 
 use super::*;
 use crate::coordinators::{
-    find_imported_item, handoff_item_fingerprint, in_flight_summary_reservation_count,
-    insert_coordinator, is_v1_silenced, list_work_items, now_iso, read_handoff,
+    find_imported_item, handoff_item_fingerprint, insert_coordinator,
+    is_summary_reservation_in_flight, is_v1_silenced, list_work_items, now_iso, read_handoff,
     record_imported_item, run_coordinator_import, run_coordinator_import_in_transaction,
     stamp_coordinator, write_work_item, CoordinatorVersion, ImportOptions, WorkItem,
 };
@@ -723,21 +723,75 @@ impl HandoffFixture {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn import_post_commit_drop_releases_in_flight_summary_reservation() {
-    let fixture = HandoffFixture::new();
-    fixture.seed_source_work();
-    let dest = fixture.create_v2_coordinator("Guard Drop Target");
-    let source_key = (fixture.project.clone(), fixture.source.clone());
-    let dest_key = (fixture.project.clone(), dest.clone());
-
-    let db = crate::storage::open_gxserver_database(&fixture.state.paths).expect("db");
-    let repository = DomainRepository::new(&db, fixture.state.metadata.server_id.as_str());
     let opts = ImportOptions {
         no_note: true,
         ..ImportOptions::default()
     };
 
-    let baseline = in_flight_summary_reservation_count();
-    {
+    // Hold a second independent import between `apply_under_needs_you_lock` and
+    // `apply_after_commit` (with `needs_you_lock` already released, mirroring a parallel test
+    // publishing its summary page) so we prove per-reservation isolation deterministically.
+    let other_fixture = HandoffFixture::new();
+    other_fixture.seed_source_work();
+    let other_dest = other_fixture.create_v2_coordinator("Concurrent In-Flight Target");
+    let other_source_key = (other_fixture.project.clone(), other_fixture.source.clone());
+    let other_dest_key = (other_fixture.project.clone(), other_dest.clone());
+    let other_server_id = other_fixture.state.metadata.server_id.as_str();
+    let other_summary_fp = handoff_item_fingerprint(&[
+        "summary_page",
+        &create_global_session_ref(other_server_id, &other_source_key.0, &other_source_key.1),
+        &create_global_session_ref(other_server_id, &other_dest_key.0, &other_dest_key.1),
+    ]);
+    let other_db = crate::storage::open_gxserver_database(&other_fixture.state.paths).expect("db");
+    let other_repository = DomainRepository::new(&other_db, other_server_id);
+    let (other_reservation, other_post_commit) = {
+        let needs_you_lock = crate::session_needs_you::write_lock();
+        let (mut result, _, _, mut post_commit) =
+            crate::server::presentation_write(&other_fixture.state, &other_db, |events| {
+                run_coordinator_import_in_transaction(
+                    &other_fixture.state,
+                    &other_db,
+                    &other_repository,
+                    &other_source_key,
+                    &other_dest_key,
+                    &opts,
+                    Some(events),
+                    Some(&needs_you_lock),
+                )
+            })
+            .expect("other in-transaction import");
+        let reservation = find_imported_item(
+            &other_db,
+            &other_source_key,
+            &other_dest_key,
+            "summary_page",
+            &other_summary_fp,
+        )
+        .expect("other pending summary reservation");
+        post_commit.apply_under_needs_you_lock(&other_fixture.state, &other_db, Some(&mut result));
+        (reservation, post_commit)
+    };
+    assert!(
+        is_summary_reservation_in_flight(&other_reservation),
+        "concurrent import guard must hold its own in-flight reservation"
+    );
+
+    let fixture = HandoffFixture::new();
+    fixture.seed_source_work();
+    let dest = fixture.create_v2_coordinator("Guard Drop Target");
+    let source_key = (fixture.project.clone(), fixture.source.clone());
+    let dest_key = (fixture.project.clone(), dest.clone());
+    let server_id = fixture.state.metadata.server_id.as_str();
+    let summary_fp = handoff_item_fingerprint(&[
+        "summary_page",
+        &create_global_session_ref(server_id, &source_key.0, &source_key.1),
+        &create_global_session_ref(server_id, &dest_key.0, &dest_key.1),
+    ]);
+
+    let db = crate::storage::open_gxserver_database(&fixture.state.paths).expect("db");
+    let repository = DomainRepository::new(&db, server_id);
+
+    let reservation = {
         let needs_you_lock = crate::session_needs_you::write_lock();
         let (mut result, _, _, mut post_commit) =
             crate::server::presentation_write(&fixture.state, &db, |events| {
@@ -753,18 +807,34 @@ async fn import_post_commit_drop_releases_in_flight_summary_reservation() {
                 )
             })
             .expect("in-transaction import");
+        let reservation =
+            find_imported_item(&db, &source_key, &dest_key, "summary_page", &summary_fp)
+                .expect("pending summary reservation must be persisted");
+        assert!(
+            reservation.starts_with("pending:"),
+            "expected pending reservation, got {reservation}"
+        );
+        assert_ne!(reservation, other_reservation);
+        assert!(
+            !is_summary_reservation_in_flight(&reservation),
+            "reservation must not be marked in-flight before apply_under_needs_you_lock"
+        );
         post_commit.apply_under_needs_you_lock(&fixture.state, &db, Some(&mut result));
         assert!(
-            in_flight_summary_reservation_count() > baseline,
-            "guard must hold in-flight reservation after apply_under_needs_you_lock"
+            is_summary_reservation_in_flight(&reservation),
+            "guard must hold this import's in-flight reservation after apply_under_needs_you_lock"
         );
         // Drop `post_commit` early without calling `apply_after_commit` (simulates panic/unwind).
         drop(post_commit);
-    }
-    assert_eq!(
-        in_flight_summary_reservation_count(),
-        baseline,
-        "dropping ImportPostCommit early must not leak the in-flight summary reservation"
+        reservation
+    };
+    assert!(
+        !is_summary_reservation_in_flight(&reservation),
+        "dropping ImportPostCommit early must release this import's in-flight summary reservation"
+    );
+    assert!(
+        is_summary_reservation_in_flight(&other_reservation),
+        "dropping this import's guard must not release another concurrent import's reservation"
     );
 
     // Retry with `total_moved == 0` must still publish the real non-empty saved summary page.
@@ -785,6 +855,12 @@ async fn import_post_commit_drop_releases_in_flight_summary_reservation() {
     assert!(
         stored.html.contains("Open work item for handoff"),
         "recovered summary page must contain real moved work, not a blank summary"
+    );
+
+    drop(other_post_commit);
+    assert!(
+        !is_summary_reservation_in_flight(&other_reservation),
+        "dropping the concurrent ImportPostCommit must release its own reservation"
     );
 }
 
