@@ -33,8 +33,9 @@ const FROM_BOTTOM: f32 = 28.0;
 const HIGH: f32 = 650.0;
 /// While only the ring and the bars run.
 const SOON: Duration = Duration::from_millis(33);
-/// A frame that took longer moves everything as if it took this long, so nothing jumps.
-const LONGEST_STEP: f32 = 0.08;
+/// The most the card moves on in one frame, in seconds: after a late frame it goes on from where it
+/// was, a little longer, instead of jumping.
+const LONGEST_STEP: f32 = 1.0 / 30.0;
 /// So a card that goes is seen going.
 const LAST_STEP: f32 = 0.05;
 /// A card opens without the picture behind it when that takes longer.
