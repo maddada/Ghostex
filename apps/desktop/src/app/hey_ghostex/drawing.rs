@@ -331,7 +331,12 @@ impl Talk {
         };
         let drawing = self.drawings.remove(at);
         if drawing.typed {
-            self.words = words::without_piece(&self.words, &words::mark_piece(drawing.number));
+            let piece = words::mark_piece(drawing.number);
+            self.words = words::without_piece(&self.words, &piece);
+            // While the user talks the words are made from this.
+            if let Some(typed) = &mut self.typed {
+                *typed = words::without_piece(typed, &piece);
+            }
         }
     }
 }

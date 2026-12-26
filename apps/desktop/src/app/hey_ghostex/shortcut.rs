@@ -319,6 +319,7 @@ mod backend {
 mod backend {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex};
+    use std::thread::JoinHandle;
     use std::time::Duration;
 
     use x11rb::connection::Connection as _;
@@ -328,7 +329,7 @@ mod backend {
     use super::{Chord, Refused};
     use crate::linux_hyprland::global_shortcut;
 
-    static STOP: Mutex<Option<Arc<AtomicBool>>> = Mutex::new(None);
+    static STOP: Mutex<Option<(Arc<AtomicBool>, JoinHandle<()>)>> = Mutex::new(None);
     const EVERY: Duration = Duration::from_millis(40);
 
     pub(super) fn register(chord: &Chord) -> Result<(), Refused> {
@@ -344,9 +345,11 @@ mod backend {
     pub(super) fn unregister() {
         global_shortcut::give_back();
         if let Ok(mut slot) = STOP.lock()
-            && let Some(stop) = slot.take()
+            && let Some((stop, thread)) = slot.take()
         {
             stop.store(true, Ordering::Relaxed);
+            // The same keys can be taken again only once it gave them back.
+            let _ = thread.join();
         }
     }
 
@@ -422,13 +425,11 @@ mod backend {
                 .ok_or(Refused::Taken)?;
         }
         let stop = Arc::new(AtomicBool::new(false));
-        if let Ok(mut slot) = STOP.lock() {
-            *slot = Some(stop.clone());
-        }
+        let stopped = stop.clone();
         let thread = std::thread::Builder::new().name("hey-ghostex-shortcut".into());
         // The key is given back with the connection.
         let spawned = thread.spawn(move || {
-            while !stop.load(Ordering::Relaxed) {
+            while !stopped.load(Ordering::Relaxed) {
                 match connection.poll_for_event() {
                     Ok(Some(Event::KeyPress(_))) => super::pressed(),
                     Ok(Some(_)) => {}
@@ -437,6 +438,10 @@ mod backend {
                 }
             }
         });
-        spawned.map(|_| ()).map_err(|_| Refused::Desktop)
+        let spawned = spawned.map_err(|_| Refused::Desktop)?;
+        if let Ok(mut slot) = STOP.lock() {
+            *slot = Some((stop, spawned));
+        }
+        Ok(())
     }
 }

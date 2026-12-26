@@ -115,28 +115,29 @@ fn unbind(directory: &PathBuf, chord: &Chord) {
 
 pub(crate) fn take(chord: &Chord) -> Result<(), Refused> {
     let directory = instance_directory().ok_or(Refused::Desktop)?;
+    // Held until Hyprland answered, here and below, so none of the three gets between another's steps.
+    let mut taken = TAKEN.lock().map_err(|_| Refused::Desktop)?;
     bind(&directory, chord)?;
-    if let Ok(mut taken) = TAKEN.lock() {
-        *taken = Some(chord.clone());
-    }
+    *taken = Some(chord.clone());
     Ok(())
 }
 
 pub(crate) fn give_back() {
-    let taken = TAKEN.lock().ok().and_then(|mut taken| taken.take());
-    if let (Some(chord), Some(directory)) = (taken, instance_directory()) {
+    let Ok(mut taken) = TAKEN.lock() else {
+        return;
+    };
+    if let (Some(chord), Some(directory)) = (taken.take(), instance_directory()) {
         unbind(&directory, &chord);
     }
 }
 
 /// The config was read again.
 pub(super) fn renew(directory: &PathBuf) {
-    let taken = TAKEN.lock().ok().and_then(|taken| taken.clone());
-    if let Some(chord) = taken
-        && bind(directory, &chord).is_err()
-        && let Ok(mut taken) = TAKEN.lock()
+    if let Ok(taken) = TAKEN.lock()
+        && let Some(chord) = taken.as_ref()
     {
-        *taken = None;
+        // When the new config has the keys itself, the next one may not.
+        let _ = bind(directory, chord);
     }
 }
 

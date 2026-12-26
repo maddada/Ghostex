@@ -1232,7 +1232,7 @@ Turn it off to keep that list to the chats you started in Codex. New ones, coord
 ### Hey Ghostex
 
 - **Listen for “Hey Ghostex”** `heyGhostexEnabled` (boolean, default false) [not agent-writable]: Say the name in any app, talk, point at things on the screen with arrows and boxes, and end with “over”. It goes to the right coordinator, with your pictures. Your microphone stays on, and only this computer listens.
-- **Open with a shortcut** `heyGhostexShortcutOn` (boolean, default false): Press it in any app and type what you want. Enter sends it, and the microphone stays off until you press its button. Works without listening for the name.
+- **Open with a shortcut** `heyGhostexShortcutOn` (boolean, default false): Press it in any app and type what you want. Enter sends it, and nothing you say goes into it until you press the microphone button. Works without listening for the name.
 - **Shortcut** `heyGhostexShortcut` (text, default cmd+ctrl+d): Click it and press the keys you want.
 - **Your voice** `heyGhostexSetup` (Settings UI row without a settings key; use `ghostex settings open`): Say the name three times again, for example when it often misses you.
 ### Past recordings

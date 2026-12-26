@@ -74,9 +74,13 @@ pub(crate) fn take() {
 
 /// Unless the user is somewhere else by now.
 pub(crate) fn give_back() {
-    start(|directory, _| {
-        let before = BEFORE.lock().ok().and_then(|mut before| before.take());
+    start(|directory, request| {
         let on_card = active(&directory).is_some_and(|(title, _)| title == CARD_TITLE);
+        // The card opened again meanwhile.
+        if !is_last(request) {
+            return;
+        }
+        let before = BEFORE.lock().ok().and_then(|mut before| before.take());
         if let Some(address) = before.filter(|_| on_card) {
             focus(&directory, &format!("address:{address}"));
         }

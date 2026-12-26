@@ -306,17 +306,23 @@ async fn pick(state: &AppState, params: &Value) -> Result<Value, DomainStateErro
             return Ok(json!({"pick": target.id, "how": "named"}));
         }
     }
-    let (seen, mut more) = (seen(params, &targets), more(params, &targets));
+    let (mut seen, mut more) = (seen(params, &targets), more(params, &targets));
     let lines: Vec<_> = more
         .iter_mut()
         .map(|more| std::mem::take(&mut more.about))
         .collect();
-    let bare = prompt(text, &seen, &targets, &more).chars().count();
+    // Quick tasks that are off say so below.
+    let most = crate::extensions::script::quick::prompt_max_chars(state).unwrap_or_default();
+    let mut bare = prompt(text, &seen, &targets, &more).chars().count();
+    // A prompt that is too long loses its end, where the words are.
+    while bare > most && !seen.learned.is_empty() {
+        // The oldest is last.
+        seen.learned.pop();
+        bare = prompt(text, &seen, &targets, &more).chars().count();
+    }
     for (more, lines) in more.iter_mut().zip(lines) {
         more.about = lines;
     }
-    // Quick tasks that are off say so below.
-    let most = crate::extensions::script::quick::prompt_max_chars(state).unwrap_or_default();
     fit(&mut more, most.saturating_sub(bare));
     let prompt = prompt(text, &seen, &targets, &more);
     let answer = crate::extensions::script::quick::ask(state, &prompt, "Hey Ghostex").await;

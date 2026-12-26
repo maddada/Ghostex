@@ -71,6 +71,8 @@ pub(super) struct Talk {
     pub(super) recording: Option<ActiveRecording>,
     /// It began with the shortcut (`typing.rs`): what was there before the microphone was turned on.
     pub(super) typed: Option<String>,
+    /// What was said is still being written down, and whether Enter was pressed meanwhile.
+    pub(super) writing: Option<bool>,
     /// Sent with the microphone off.
     pub(super) words_were_typed: bool,
     /// Why the microphone doesn't open.
@@ -166,6 +168,11 @@ impl Talk {
     /// Hex writes no full stop before a "cancel" said after a pause, so the sound tells: a voice
     /// this short after a pause said one word.
     pub(super) fn ending(&self) -> Ending<'_> {
+        // "over" and "cancel" are commands only when they are spoken.
+        let typed = self.typed.as_ref().map_or(0, |typed| typed.trim().len());
+        if self.typed.is_some() && (self.types() || self.words.trim().len() <= typed) {
+            return Ending::Open;
+        }
         let alone = self
             .spoke_up
             .is_some_and(|since| self.loud - since <= ONE_WORD);

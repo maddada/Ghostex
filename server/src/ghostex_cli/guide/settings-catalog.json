@@ -17695,7 +17695,7 @@
     {
       "key": "heyGhostexShortcutOn",
       "title": "Open with a shortcut",
-      "subtitle": "Press it in any app and type what you want. Enter sends it, and the microphone stays off until you press its button. Works without listening for the name.",
+      "subtitle": "Press it in any app and type what you want. Enter sends it, and nothing you say goes into it until you press the microphone button. Works without listening for the name.",
       "tab": "dictation",
       "tabTitle": "Dictation",
       "section": "heyGhostex",

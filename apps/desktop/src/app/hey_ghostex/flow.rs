@@ -94,8 +94,14 @@ impl GhostexGpuiApp {
     ///
     /// CDXC:HeyGhostex 2026-12-24 DECISION: User, asked what happens to a message that can still be undone when Hey Ghostex is paused or turned off: "Do not send it. The words stay in Past recordings." The card used to go away while the message stayed in `Saved::waiting`, and it went to the coordinator at Ghostex's next start. Quitting is different (`release_hey_ghostex`): that message still goes out at the next start.
     pub(super) fn sync_hey_ghostex(&mut self, cx: &mut Context<Self>) {
-        let hey = &mut self.hey_ghostex;
+        let hey = &self.hey_ghostex;
         let listen = hey.setup.is_some() || (hey.on && !hey.saved.paused);
+        let talk = hey.talk.as_ref();
+        if !listen && talk.is_some_and(|talk| talk.typed.is_some() && talk.recording.is_some()) {
+            // It gets no more sound: what was said is written down, and the user types on.
+            self.toggle_hey_ghostex_microphone(cx);
+        }
+        let hey = &mut self.hey_ghostex;
         if !listen {
             hey.listening = None;
             hey.events = None;
@@ -308,6 +314,8 @@ impl GhostexGpuiApp {
             talk.unchecked = false;
             (talk.began, talk.changed, talk.written, talk.loud) = (now, now, now, now);
         }
+        // Its answer is for the talk that began now.
+        self.ask_about_hey_ghostex_chats(cx);
         self.hey_ghostex_tools_take_keys(cx);
         self.redraw_hey_ghostex(cx);
     }
@@ -327,7 +335,6 @@ impl GhostexGpuiApp {
         self.close_hey_ghostex_talk(cx);
         self.start_hey_ghostex_stage(Stage::Talking, front, cx);
         self.hide_hey_ghostex_tab(cx);
-        self.ask_about_hey_ghostex_chats(cx);
         let talk = self.hey_ghostex.talk.as_mut()?;
         talk.unchecked = true;
         talk.sound_began = sound_began;
@@ -383,6 +390,7 @@ impl GhostexGpuiApp {
             stage,
             recording: None,
             typed: None,
+            writing: None,
             words_were_typed: false,
             deaf: None,
             unchecked: false,

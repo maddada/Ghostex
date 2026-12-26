@@ -193,8 +193,7 @@ impl Scene {
         };
         Some(match &talk.stage {
             Stage::Talking => {
-                let over =
-                    matches!(words::ending(&talk.words), Ending::Over(_)) && talk.stroke.is_none();
+                let over = matches!(talk.ending(), Ending::Over(_)) && talk.stroke.is_none();
                 let said = Self::saying(talk, quiet);
                 if over {
                     let now = Instant::now();
@@ -306,7 +305,7 @@ impl Scene {
             "Say \u{201c}over\u{201d} to send"
         };
         // Without the "over", which would fill a line and go again.
-        let said = match words::ending(&talk.words) {
+        let said = match talk.ending() {
             Ending::Over(before) => before,
             _ => &talk.words,
         };

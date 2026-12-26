@@ -151,6 +151,7 @@ impl GhostexGpuiApp {
             let before = talk.typed.clone().unwrap_or_default();
             let live = talk.words.clone();
             talk.typed = Some(String::new());
+            talk.writing = Some(false);
             self.hey_ghostex_listen_again();
             self.give_hey_ghostex_keyboard(cx);
             let written = cx
@@ -160,7 +161,9 @@ impl GhostexGpuiApp {
                 let written = written.await;
                 let _ = this.update(cx, |app, cx| {
                     let talk = app.hey_ghostex.talk.as_mut();
-                    let talk = talk.filter(|talk| talk.began == began && talk.types());
+                    let mut talk = talk.filter(|talk| talk.began == began);
+                    let sends = talk.as_mut().and_then(|talk| talk.writing.take());
+                    let talk = talk.filter(|talk| talk.types());
                     let nothing = written.text.is_none() && live == before;
                     if nothing && let Some(talk) = talk {
                         let problem = "I couldn't write that down. It's in Past recordings.";
@@ -176,6 +179,9 @@ impl GhostexGpuiApp {
                     }
                     talk.type_drawings();
                     app.redraw_hey_ghostex(cx);
+                    if sends == Some(true) {
+                        app.send_typed_hey_ghostex(cx);
+                    }
                 });
             })
             .detach();
@@ -240,6 +246,11 @@ impl GhostexGpuiApp {
         let Some(talk) = self.hey_ghostex.talk.as_mut() else {
             return;
         };
+        if let Some(sends) = &mut talk.writing {
+            // It goes out with what was said.
+            *sends = true;
+            return;
+        }
         let text = talk.words.trim().to_string();
         if text.is_empty() && talk.pictures.is_empty() {
             return;
@@ -258,7 +269,8 @@ impl GhostexGpuiApp {
     /// The card is closed before what was typed went out: it is there again the next time.
     pub(super) fn keep_typed_hey_ghostex(&mut self) {
         let talk = self.hey_ghostex.talk.as_ref();
-        if let Some(talk) = talk.filter(|talk| talk.types()) {
+        let talking = |talk: &&Talk| talk.typed.is_some() && matches!(talk.stage, Stage::Talking);
+        if let Some(talk) = talk.filter(talking) {
             // The pictures go, so their numbers do too.
             let numbers = talk.drawings.iter().filter(|drawing| drawing.typed);
             self.hey_ghostex.unsent = numbers.fold(talk.words.clone(), |words, drawing| {
@@ -283,10 +295,14 @@ impl GhostexGpuiApp {
 
 /// What the user gave: a request that was typed keeps every word, "over" too.
 pub(super) fn spoken<'a>(talk: &Talk, text: &'a str, like: &[String]) -> &'a str {
-    if talk.typed.is_some() {
+    if let Some(typed) = &talk.typed {
         return match words::ending(text) {
-            // Said after the typing.
-            words::Ending::Over(before) if !talk.words_were_typed => before,
+            // Said after the typing, so nothing typed is missing without it.
+            words::Ending::Over(before)
+                if !talk.words_were_typed && before.trim().len() >= typed.trim().len() =>
+            {
+                before
+            }
             _ => text,
         };
     }

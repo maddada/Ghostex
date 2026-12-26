@@ -192,7 +192,9 @@ pub(crate) fn set_window_regions(native: NativeWindow, regions: &[Region], scale
 /// The keyboard goes back to the app the user is in, and the window stays where it is.
 pub(crate) fn give_keyboard_back(native: NativeWindow) {
     #[cfg(target_os = "macos")]
-    if hide_window(native) {
+    {
+        // It says whether the window had the keyboard, and hides it either way.
+        hide_window(native);
         show_window(native, false);
     }
     #[cfg(target_os = "windows")]

@@ -440,31 +440,40 @@ pub fn area_piece(index: usize) -> String {
 /// picture. The first thing said about a picture names it, `[Image #1]`, and every number is
 /// `(mark 2)`, as it is on the picture. A picture nothing was said about comes last.
 pub fn name_pictures(text: &str, pictures: &[Vec<u32>]) -> String {
-    let mut text = text.to_string();
+    let mut pieces: Vec<(usize, usize, String, Option<u32>)> = Vec::new();
+    let mut silent = String::new();
     for (index, marks) in pictures.iter().enumerate() {
-        let image = format!("[Image #{}]", index + 1);
-        let area = area_piece(index);
-        let marks = marks
-            .iter()
-            .map(|number| (mark_piece(*number), format!("(mark {number})")));
-        let mut pieces: Vec<(usize, String, String)> = std::iter::once((area, String::new()))
-            .chain(marks)
-            .filter_map(|(piece, name)| Some((text.find(&piece)?, piece, name)))
-            .collect();
-        pieces.sort();
-        if pieces.is_empty() {
-            text = format!("{text} {image}").trim().to_string();
-        }
-        for (order, (_, piece, name)) in pieces.into_iter().enumerate() {
-            text = match (order, name.as_str()) {
-                (0, "") => text.replacen(&piece, &image, 1),
-                (0, name) => text.replacen(&piece, &format!("{image} {name}"), 1),
-                (_, "") => without_piece(&text, &piece),
-                (_, name) => text.replacen(&piece, name, 1),
-            };
+        let marks = marks.iter().map(|mark| (mark_piece(*mark), Some(*mark)));
+        let all = std::iter::once((area_piece(index), None)).chain(marks);
+        let found = pieces.len();
+        pieces
+            .extend(all.filter_map(|(piece, mark)| Some((text.find(&piece)?, index, piece, mark))));
+        if pieces.len() == found {
+            silent.push_str(&format!(" [Image #{}]", index + 1));
         }
     }
-    text
+    pieces.sort();
+    let mut text = text.to_string();
+    let mut named = vec![false; pictures.len()];
+    let mut last = None;
+    for (_, index, piece, mark) in pieces {
+        let image = format!("[Image #{}]", index + 1);
+        // A number belongs to the picture named last before it.
+        let name = match mark {
+            Some(mark) if last == Some(index) => format!("(mark {mark})"),
+            Some(mark) => format!("{image} (mark {mark})"),
+            None if named[index] => String::new(),
+            None => image,
+        };
+        if name.is_empty() {
+            text = without_piece(&text, &piece);
+            continue;
+        }
+        text = text.replacen(&piece, &name, 1);
+        named[index] = true;
+        last = Some(index);
+    }
+    format!("{text}{silent}").trim().to_string()
 }
 
 /// A part of the words as the card shows them, from either form.
