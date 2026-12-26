@@ -65,7 +65,7 @@ impl GhostexGpuiApp {
     /// Whether a chat of the workspace is on its way to another project with its first message.
     pub(crate) fn draft_send_is_moving(&self, cx: &gpui::App) -> bool {
         #[cfg(ghostex_web)]
-        let mut views = self.native_chats.values();
+        let mut views = self.native_chats.values().map(|(_, view)| view);
         #[cfg(not(ghostex_web))]
         let mut views = self
             .native_chat_views
