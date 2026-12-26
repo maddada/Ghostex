@@ -108,6 +108,35 @@ pub(crate) fn watch_presses() -> impl IntoElement {
     .size_0()
 }
 
+/// The main window's `watch_presses`, which also tells the popups open in windows of their own of
+/// each press (Linux, `popup_dismissal::observe_main_window_press`). The root's own mouse-down
+/// listener misses the presses on parts that hide the root, so a menu opened from the Inbox bar
+/// over the chat box stayed open and its button opened it again.
+#[cfg(not(ghostex_web))]
+pub(crate) fn watch_main_window_presses() -> impl IntoElement {
+    use gpui::ParentElement as _;
+    let tell_popups = gpui::canvas(
+        |_, _, _| {},
+        |_, _, window, _| {
+            window.on_mouse_event(|_: &MouseDownEvent, phase, window, cx| {
+                if phase == gpui::DispatchPhase::Capture {
+                    crate::app::window::popup_dismissal::note_main_window_pointer_press(
+                        Window::window_handle(window).window_id(),
+                        cx,
+                    );
+                }
+            });
+        },
+    )
+    .absolute()
+    .size_0();
+    gpui::div()
+        .absolute()
+        .size_0()
+        .child(watch_presses())
+        .child(tell_popups)
+}
+
 /// When a menu closed, and the press going on at that moment.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct MenuClosed {

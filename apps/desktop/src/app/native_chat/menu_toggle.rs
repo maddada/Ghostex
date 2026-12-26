@@ -19,6 +19,9 @@ pub(in crate::app::native_chat) struct ChatMenuToggle {
     open: Option<&'static str>,
     dismissed: Option<(&'static str, MenuClosed)>,
     pending: Option<&'static str>,
+    /// A trigger whose menu reads its rows before it opens: a second click meanwhile (a fast
+    /// double click) drops it, so it never opens.
+    loading: Option<(&'static str, gpui::Task<()>)>,
     /// The rows of the menu on screen, and of the one the last press dismissed: the same rows
     /// asked for again by that press come from the same button (`open_chat_menu`).
     rows: Vec<Value>,
@@ -59,6 +62,15 @@ impl ChatMenuToggle {
     /// it (a count opening the Work panel's card under the header's button).
     pub(in crate::app::native_chat) fn arm(&mut self, trigger: &'static str) {
         self.pending = Some(trigger);
+    }
+
+    /// `trigger`'s menu opens when `task` has its rows.
+    pub(in crate::app::native_chat) fn note_loading(
+        &mut self,
+        trigger: &'static str,
+        task: gpui::Task<()>,
+    ) {
+        self.loading = Some((trigger, task));
     }
 
     /// A menu is going up now: it belongs to the trigger the guard armed, if any.
@@ -121,6 +133,14 @@ impl NativeChatView {
             return true;
         }
         if dismissed {
+            return true;
+        }
+        // Any other trigger's menu takes the place of one still reading its rows.
+        if let Some((owner, task)) = self.menu_toggle.loading.take()
+            && !task.is_ready()
+            && owner == trigger
+        {
+            self.menu_toggle.pending = None;
             return true;
         }
         self.menu_toggle.pending = Some(trigger);
