@@ -691,44 +691,12 @@ impl<'a> DomainRepository<'a> {
     ) -> DomainResult<Vec<T>> {
         let mut statement = self
             .db
-            .prepare_cached(
-                r#"
-                SELECT projectId, sessionId, lifecycleState,
-                       CASE WHEN json_type(providerStateJson, '$.lifecycleState') = 'text'
-                            THEN json_extract(providerStateJson, '$.lifecycleState') END,
-                       CASE WHEN json_type(launchSettingsJson, '$.forkedFromSessionId') = 'text'
-                            THEN json_extract(launchSettingsJson, '$.forkedFromSessionId') END,
-                       CASE WHEN json_type(runtimeSettingsJson, '$.forkedFromSessionId') = 'text'
-                            THEN json_extract(runtimeSettingsJson, '$.forkedFromSessionId') END,
-                       CASE WHEN json_type(runtimeSettingsJson, '$.agentSessionId') = 'text'
-                            THEN json_extract(runtimeSettingsJson, '$.agentSessionId') END,
-                       CASE WHEN json_type(runtimeSettingsJson, '$.sessionPersistenceProvider') = 'text'
-                            THEN json_extract(runtimeSettingsJson, '$.sessionPersistenceProvider') END,
-                       CASE WHEN json_type(runtimeSettingsJson, '$.previousAgentSessionIds') = 'array'
-                            THEN json_extract(runtimeSettingsJson, '$.previousAgentSessionIds') END,
-                       restoredFromSessionId, createdAt, lastActiveAt
-                FROM sessions
-                ORDER BY updatedAt DESC, projectId ASC, sessionId ASC
-                "#,
-            )
+            .prepare_cached(&format!(
+                "SELECT {SESSION_FORK_COLUMNS} FROM sessions ORDER BY updatedAt DESC, projectId ASC, sessionId ASC"
+            ))
             .map_err(sql_error)?;
         let rows = statement
-            .query_map([], |row| {
-                Ok(SessionForkRow {
-                    project_id: row.get(0)?,
-                    session_id: row.get(1)?,
-                    lifecycle_state: row.get(2)?,
-                    provider_lifecycle_state: row.get(3)?,
-                    launch_forked_from_session_id: row.get(4)?,
-                    runtime_forked_from_session_id: row.get(5)?,
-                    agent_session_id: row.get(6)?,
-                    session_persistence_provider: row.get(7)?,
-                    previous_agent_session_ids_json: row.get(8)?,
-                    restored_from_session_id: row.get(9)?,
-                    created_at: row.get(10)?,
-                    last_active_at: row.get(11)?,
-                })
-            })
+            .query_map([], SessionForkRow::from_sql)
             .map_err(sql_error)?;
         let mut mapped = Vec::new();
         for row in rows {
@@ -1332,6 +1300,22 @@ impl<'a> DomainRepository<'a> {
     }
 }
 
+/// What a fork row (`list_session_fork_rows`) reads of a chat's row.
+pub(crate) const SESSION_FORK_COLUMNS: &str = "projectId, sessionId, lifecycleState,
+    CASE WHEN json_type(providerStateJson, '$.lifecycleState') = 'text'
+         THEN json_extract(providerStateJson, '$.lifecycleState') END AS providerLifecycle,
+    CASE WHEN json_type(launchSettingsJson, '$.forkedFromSessionId') = 'text'
+         THEN json_extract(launchSettingsJson, '$.forkedFromSessionId') END AS launchFork,
+    CASE WHEN json_type(runtimeSettingsJson, '$.forkedFromSessionId') = 'text'
+         THEN json_extract(runtimeSettingsJson, '$.forkedFromSessionId') END AS runtimeFork,
+    CASE WHEN json_type(runtimeSettingsJson, '$.agentSessionId') = 'text'
+         THEN json_extract(runtimeSettingsJson, '$.agentSessionId') END AS agentSession,
+    CASE WHEN json_type(runtimeSettingsJson, '$.sessionPersistenceProvider') = 'text'
+         THEN json_extract(runtimeSettingsJson, '$.sessionPersistenceProvider') END AS persistence,
+    CASE WHEN json_type(runtimeSettingsJson, '$.previousAgentSessionIds') = 'array'
+         THEN json_extract(runtimeSettingsJson, '$.previousAgentSessionIds') END AS previousAgentSessions,
+    restoredFromSessionId, createdAt, lastActiveAt, updatedAt";
+
 struct SessionForkRow {
     project_id: String,
     session_id: String,
@@ -1347,6 +1331,31 @@ struct SessionForkRow {
     restored_from_session_id: Option<String>,
     created_at: Option<String>,
     last_active_at: Option<String>,
+}
+
+impl SessionForkRow {
+    fn from_sql(row: &rusqlite::Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            project_id: row.get("projectId")?,
+            session_id: row.get("sessionId")?,
+            lifecycle_state: row.get("lifecycleState")?,
+            provider_lifecycle_state: row.get("providerLifecycle")?,
+            launch_forked_from_session_id: row.get("launchFork")?,
+            runtime_forked_from_session_id: row.get("runtimeFork")?,
+            agent_session_id: row.get("agentSession")?,
+            session_persistence_provider: row.get("persistence")?,
+            previous_agent_session_ids_json: row.get("previousAgentSessions")?,
+            restored_from_session_id: row.get("restoredFromSessionId")?,
+            created_at: row.get("createdAt")?,
+            last_active_at: row.get("lastActiveAt")?,
+        })
+    }
+}
+
+/// One fork row (`SESSION_FORK_COLUMNS`) as `list_session_fork_rows` gives it.
+pub(crate) fn read_session_fork_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
+    session_fork_row_value("", SessionForkRow::from_sql(row)?)
+        .map_err(|_| rusqlite::Error::InvalidQuery)
 }
 
 fn session_fork_row_value(server_id: &str, row: SessionForkRow) -> DomainResult<Value> {
