@@ -9208,5 +9208,9 @@
  "checking…": "確認中…",
  "last seen {time} ago": "最終確認: {time}前",
  "last seen just now": "最終確認: たった今",
- "just now": "たった今"
+ "just now": "たった今",
+ "Save time": "時間の節約",
+ "Risk": "リスク",
+ "Save usage": "使用量の節約",
+ "Do it": "実行する"
 }

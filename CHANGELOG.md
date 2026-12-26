@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Agents suggest things as they finish, sorted by type.** Save time, Bug, Risk, Save usage, Clean up or Idea, each with its own icon, under Suggestions in the Inbox. They make no sound, the same one from several threads is one card, and one you dismiss doesn't come back. **Later** hides one until tomorrow, and **Do it** starts the work.
 - **One search for everything.** Cmd+K (Ctrl+K on Windows and Linux) finds chats by their name or by what was said in them, and your projects, files, Inbox, commands, settings and saved prompts, on every connected computer. Press Space to preview a chat. It lists your own chats and top-level coordinators, never the workers they start. The phone's search works the same way.
 - **Hey Ghostex sends in 5 seconds and gets out of your way.** It waits as long as your Unsend setting, counted from your last word. It took about 15 seconds before. Click the countdown to send at once. The card is gone as soon as the message is sent, and comes back only if it couldn't be. The button that picks another chat before it is sent is now called Change. To get a sent message back, say "Hey Ghostex, undo".
 - **Hey Ghostex never sends to a worker.** Its list shows only the chats you started and your coordinators. What you say to a worker goes to its coordinator.
@@ -23,6 +24,8 @@
 - **Nothing in Ghostex Flow sends you to Classic any more.** Agents Hub, All Automations, Usage, Storage and Media Gen open in its window, and Claude, Grok, Codex, Hermes, your pinned links and Claude cloud chats open beside your chats.
 - **A chat you move to another project stays open in Ghostex Flow** and goes to that project's strip.
 - **A commit message you typed stays with its project** when Changes turns to another one.
+- **Dev servers opens the right computer in Ghostex Flow.** A site of another computer could open as this computer's own localhost, and so could a new window of such a page or a visit from History. Opening a site from the panel no longer quits Ghostex; that also happened in Ghostex Classic with Draw web pages in the window on.
+- **Closing a chat in the Resources panel works in Ghostex Flow.** Nothing happened before, also in Ghostex Classic with Draw web pages in the window on.
 - **Ghostex Flow's pill names the project.** Above the chat box it shows the computer and the project the chat works in, or its worktree.
 - **Hiding a project or a group closes nothing in Ghostex Flow.** What you have open of it keeps its strip.
 - **Project icons look nicer, and you can pick your own.** A project without a logo shows its first letter on clear glass. Ghostex now also finds the icons of Mac, iPhone, Tauri, Electron and Expo apps. **Edit Project** in a project's menu takes the place of Rename Project: change the name, and pick a letter, one of 59 icons or your own picture. It shows on every computer and the phone.
@@ -33,6 +36,7 @@
 - **The sidebar marks the right chat after a restart.** With a page or a view in front in Ghostex Flow, it marked a chat of another project.
 - **Notes in Ghostex Flow go to the chat beside them.** Notes on files, changes and web pages, and Reference in Session, went to the chat you last used in Ghostex Classic, also one of another project. With no chat of the project open, Ghostex says so.
 - **Shortcuts pressed in a popup are for its own chat.** Close After Done, Full Reload, Park, Rename, Dictate, Stash Prompt, Attach and the other chat shortcuts went to the chat in the main window.
+- **A popup comes back to the front after Rename, Delayed Send and Note.** Closing one of these windows, opened from a popup, left the popup behind the main window.
 - **The sidebar gets its width back.** After the window was small with a view open, the sidebar stayed narrow when the window grew again. It returns to the width you chose.
 - **An open VS Code follows Ghostex's light or dark theme.** It stayed dark when you switched. It changes right away now and keeps your open files and unsaved text. A theme you picked in VS Code before stays.
 - **Ghostex in the browser fits a narrow window.** The sidebar closes by itself there, and the sidebar button opens it over the chat until you pick one. The side panel takes only the room beside the chat. If there isn't enough for both, it covers the chat until you open one.
@@ -67,6 +71,9 @@
 - **Two messages in the browser speak your language.** What isn't available in the browser is now said in all ten languages.
 - **Screen readers say every button in the header by its name.** Open, Commit, the panel buttons and others had none.
 - **`ghostex rename` works,** the same as `ghostex rename-session`. When you mistype a setting's name, Ghostex suggests only names that look alike.
+- **Catch up stays where you are.** After Seen, Approve, Later or an answer, the next item is the one below it in the list, in a chat's Catch up and in the full Inbox. It used to go back to the top when you had opened an item further down. At the end of the list it says what still waits above.
+- **Live pages in the Inbox open at full size.** A page you click is there at once, with no small card first. It still grows out of its card when it comes after a question or another card.
+- On Linux, a Live page in a chat’s Catch up is the page itself again, to scroll and answer, not a picture of it.
 
 ## 14.2.0 - 2026-12-25
 
