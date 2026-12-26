@@ -41,6 +41,9 @@ impl GhostexGpuiApp {
         window: &Window,
         cx: &mut gpui::Context<Self>,
     ) {
+        if self.gx_air_keeps_out(cx) {
+            return;
+        }
         /*
         Open Commands Panel and F12 expand a hidden pane, focus a visible pane
         that is not already active, and minimize when the command pane already

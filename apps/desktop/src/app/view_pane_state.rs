@@ -37,7 +37,8 @@ impl GhostexGpuiApp {
         mode: TitlebarMode,
         cx: &mut gpui::Context<Self>,
     ) {
-        if mode == self.active_mode {
+        // Gx Air opens no view (`gx_air_keeps_out`); what an agent opens waits in Gx Max.
+        if mode == self.active_mode || (mode != TitlebarMode::Agents && self.gx_air_on()) {
             return;
         }
         self.capture_view_pane_layout();

@@ -57,6 +57,16 @@ impl PanelMotions {
     pub(crate) fn animating(&self) -> bool {
         self.was_animating
     }
+
+    /// The next frame shows every panel where it belongs, without a slide: the window switched
+    /// between Gx Air and Gx Max.
+    pub(crate) fn settle(&mut self) {
+        self.sidebar.reset();
+        self.view_panel.reset();
+        self.agents_column.reset();
+        self.command_pane.reset();
+        self.was_animating = true;
+    }
 }
 
 impl GhostexGpuiApp {

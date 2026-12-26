@@ -116,7 +116,8 @@ impl GhostexGpuiApp {
     /// Gx Air in the window's saved layout; `null` in a window that never used it.
     pub(crate) fn gx_air_saved_json(&self) -> Value {
         let air = &self.gx_air;
-        if !air.on && air.max == MaxWindow::default() && air.sidebar_width == SIDEBAR_WIDTH {
+        let untouched = air.sidebar_width == SIDEBAR_WIDTH && air.sidebar.untouched();
+        if !air.on && untouched {
             return Value::Null;
         }
         json!({
@@ -158,6 +159,7 @@ impl GhostexGpuiApp {
         } else {
             self.leave_gx_air(cx);
         }
+        self.panel_motion.settle();
         if matches!(focus, ShellFocusTarget::AgentsPane(_)) {
             self.set_shell_focus(ShellFocusTarget::AgentsPane(
                 self.agents_workspace.focused_pane,
@@ -240,6 +242,22 @@ impl GhostexGpuiApp {
         if self.gx_air.on {
             cef::note_gx_air();
         }
+    }
+
+    /// Whether what was asked for is only in Gx Max; it says so when it is.
+    ///
+    /// CDXC:GxAir 2026-12-26 DECISION: User: no internal browser, files or Git in Gx Air ("the advanced stuff" stays in Gx Max). A shortcut, the search or a link can still ask for one of them: links and files open in the computer's own apps, and the rest answers with this notice instead of nothing.
+    pub(crate) fn gx_air_keeps_out(&mut self, cx: &mut Context<Self>) -> bool {
+        if !self.gx_air.on {
+            return false;
+        }
+        self.dispatch_gpui_workspace_action_toast(
+            "info",
+            ghostex_i18n::tr("That is in Gx Max"),
+            ghostex_i18n::tr("To use it, pick Settings and more > Switch to Gx Max."),
+            cx,
+        );
+        true
     }
 
     fn close_floating_windows_for_switch(&mut self, window: &mut Window, cx: &mut Context<Self>) {

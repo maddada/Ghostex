@@ -45,6 +45,10 @@ impl AirSidebar {
         }
     }
 
+    pub(super) fn untouched(&self) -> bool {
+        self.open.is_empty() && !self.archived_open
+    }
+
     pub(super) fn json(&self) -> Value {
         let mut open: Vec<&String> = self.open.iter().collect();
         open.sort();
