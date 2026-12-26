@@ -7466,6 +7466,7 @@
  "Sugarplum",
  "Suggested",
  "Suggested prompts",
+ "Suggestion",
  "Summarize",
  "Summarize: the agent describes code in a few words and never reads it out. Omit: it only says there is code. The provider still gets the text the code is in.",
  "Summarize: the agent names files and folders in a few words and never reads a path out. Omit: it leaves them out. The provider still gets the text the paths are in.",
