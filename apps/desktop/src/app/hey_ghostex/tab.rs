@@ -18,7 +18,7 @@ use super::tab_look::{self, TabView};
 use crate::GhostexGpuiApp;
 use crate::app::ghostex_capture::placement::Screen;
 use crate::app::ghostex_capture::platform::NativeWindow;
-use crate::app::ghostex_capture::{grab, platform};
+use crate::app::ghostex_capture::{grab, own_window, platform};
 use crate::app::helpers::{
     FrozenGlass, chrome_uses_light_appearance, frosted_surface_blur, window_glass_active,
 };
@@ -110,6 +110,11 @@ pub(super) struct Says {
 struct Press {
     pointer: Point<Pixels>,
     dragging: bool,
+}
+
+/// Without a compositor its window is black where the pill has not come yet, so it opens at once.
+fn stands_still(cx: &App) -> bool {
+    cx.reduce_motion() || !own_window::see_through_windows()
 }
 
 impl GhostexGpuiApp {
@@ -511,7 +516,7 @@ impl GhostexGpuiApp {
     }
 
     fn grow_hey_ghostex_tab(&mut self, cx: &mut Context<Self>) {
-        let still = cx.reduce_motion();
+        let still = stands_still(cx);
         let tab = &mut self.hey_ghostex.tab;
         if tab.press.is_some() || !(tab.hovered || tab.note) {
             return;
@@ -523,7 +528,7 @@ impl GhostexGpuiApp {
 
     /// It slides shut, and its glass goes once it has.
     fn shut_hey_ghostex_tab(&mut self, cx: &mut Context<Self>) {
-        let still = cx.reduce_motion();
+        let still = stands_still(cx);
         let tab = &mut self.hey_ghostex.tab;
         if tab.hovered || tab.note {
             return;

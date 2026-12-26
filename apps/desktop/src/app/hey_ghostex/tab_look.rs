@@ -179,6 +179,7 @@ impl TabView {
     fn takes_clicks(
         &mut self,
         pill: Bounds<Pixels>,
+        on_left: bool,
         own: Option<(NativeWindow, f32)>,
         cx: &mut gpui::App,
     ) {
@@ -189,13 +190,17 @@ impl TabView {
             return;
         };
         self.clicked = Some(pill);
-        let region = platform::Region {
-            bounds: pill,
-            radius: px(RADIUS),
-            around: px(0.0),
-            see_through: self.see_through,
-        };
-        cx.defer(move |_| platform::set_window_regions(native, &[region], scale));
+        let see_through = self.see_through;
+        let regions: Vec<_> = one_side_rounded(pill, px(RADIUS), on_left)
+            .into_iter()
+            .map(|(bounds, radius)| platform::Region {
+                bounds,
+                radius,
+                around: px(0.0),
+                see_through,
+            })
+            .collect();
+        cx.defer(move |_| platform::set_window_regions(native, &regions, scale));
     }
 
     fn button(
@@ -467,7 +472,7 @@ impl Render for TabView {
             .children(inside)
             .child(microphone);
         self.blur(pill, left, window);
-        self.takes_clicks(clicked, own, cx);
+        self.takes_clicks(clicked, left, own, cx);
         div().size_full().relative().child(tab).into_any_element()
     }
 }
