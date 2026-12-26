@@ -1,7 +1,7 @@
 //! A theme's preview, drawn from its own settings: a little Ghostex window (sidebar with session
 //! rows, a reply, your message in the accent and the chat box) in the theme's colours, over its
 //! artwork when it has one and over nothing when it doesn't. The Built-in themes and Your themes
-//! cards (library.rs) and the floating Theme editor's tiles (theme_editor.rs) all draw it, so every
+//! cards (library.rs) and the floating Theme editor's tiles (theme_editor/) all draw it, so every
 //! theme is shown in the same layout.
 //!
 //! CDXC:Theming 2026-12-10 DECISION:

@@ -590,7 +590,7 @@ impl GpuiAppModalKind {
             Self::MermaidDiagram => size(px(1248.0), px(912.0)),
             Self::MarkdownTable => size(px(1248.0), px(912.0)),
             Self::VisualPage => size(px(1120.0), px(820.0)),
-            // `THEME_EDITOR_WIDTH` / `THEME_EDITOR_HEIGHT` in window/settings_modal/theme_editor.rs.
+            // `THEME_EDITOR_WIDTH` / `THEME_EDITOR_HEIGHT` in window/settings_modal/theme_editor/sizes.rs.
             Self::ThemeEditor => size(px(320.0), px(640.0)),
         }
     }
