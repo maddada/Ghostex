@@ -166,7 +166,7 @@ pub(super) fn device_rows(
                                     "Remove {name} from all your computers?",
                                     &[("name", &shown_name)],
                                 );
-                                match device.over_ssh {
+                                match device.over_ssh || device.keeps_own_ssh {
                                     true => format!(
                                         "{asks} {}",
                                         ghostex_i18n::tr("Its own SSH login stays.")

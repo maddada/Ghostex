@@ -432,6 +432,10 @@ pub struct Followed {
     pub paired: BTreeSet<String>,
     /// Those that are out while their SSH key is still there.
     pub lines: BTreeSet<String>,
+    /// Those of `paired` that sign in there with an SSH login of their own, which stays when they
+    /// are out.
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub own_login: BTreeSet<String>,
     pub n: u64,
 }
 
@@ -447,7 +451,7 @@ impl Note for Followed {
 
     fn check(&self) -> Result<()> {
         let id = |id: &String| id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit());
-        for ids in [&self.outs, &self.paired, &self.lines] {
+        for ids in [&self.outs, &self.paired, &self.lines, &self.own_login] {
             ensure!(
                 ids.len() <= Self::MOST && ids.iter().all(id),
                 "Invalid computer details."

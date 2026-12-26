@@ -42,6 +42,16 @@ pub struct RemotePairedDeviceRecord {
     pub legacy_key_line_removed: bool,
 }
 
+impl RemotePairedDeviceRecord {
+    /// Paired through its own SSH login (`/api/pairOverSsh`): a token, but neither an SSH key line
+    /// nor an Easy Connect key.
+    pub(crate) fn is_over_ssh(&self) -> bool {
+        self.api_token_hash.is_some()
+            && self.ssh_key_fingerprint.is_empty()
+            && self.tailcat_client_key.is_none()
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum PairedDeviceStatus {
     #[default]

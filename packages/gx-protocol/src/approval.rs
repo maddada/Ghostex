@@ -188,9 +188,29 @@ pub struct MeshChange {
     /// signs from the card that phone signed with it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub phone_key: Option<String>,
+    /// How far the PIN of that phone's ask is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub check: Option<PhoneCheck>,
     /// The mesh, and the version of it the phone saw (hex). Any change since ends the request.
     pub mesh: String,
     pub version: String,
+}
+
+/// The values the phone and one app pass each other for the PIN of a [`MeshChangeKind::Phone`]
+/// (CDXC:RemotePairing 2026-12-26 at [`crate::pairing::phone_ask_commit_input`]), in this order.
+/// gxserver only passes them on: neither side takes a PIN from it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PhoneCheck {
+    /// The hash the phone sent with its ask.
+    pub commit: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app_random: Option<String>,
+    /// The computer of the app that gave it, for the phone to name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub phone_random: Option<String>,
 }
 
 /// Who an action in [`STILL_ASKS`] asks for: anyone, or only an agent (your own click is the

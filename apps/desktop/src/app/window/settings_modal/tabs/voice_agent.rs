@@ -132,6 +132,8 @@ pub(crate) struct VoiceAgentTab {
     /// Dictate's half of the page (`voice_dictate.rs`).
     pub(super) dictate: super::voice_dictate::DictateState,
     fields: FieldStates,
+    /// Hey Ghostex's shortcut (`hey_ghostex.rs`).
+    pub(super) recorder: super::super::fields::HotkeyRecorder,
     xai: KeyField,
     openai: KeyField,
     /// Codex is signed in with ChatGPT on the shown computer (`chatgptSignInAvailable`), so
@@ -236,6 +238,7 @@ impl VoiceAgentTab {
             dictate,
             store,
             fields: FieldStates::default(),
+            recorder: Default::default(),
             xai: key_field("Paste your xAI API key or an op:// reference", window, cx),
             openai: key_field(
                 "Paste your OpenAI API key or an op:// reference",

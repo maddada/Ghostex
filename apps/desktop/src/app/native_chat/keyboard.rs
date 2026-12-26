@@ -288,6 +288,8 @@ impl NativeChatView {
                 && self
                     .secret_fields()
                     .any(|input| input.focus_handle(cx).is_focused(window));
+        // A notice opened from its row has the keys, whatever waits in the chat box behind it.
+        let draft_typed = draft_typed && self.inbox_catch_up()["solo"] != true;
         if !draft_typed && !other_field_focused && self.inbox_catch_up_key_down(event, window, cx) {
             cx.stop_propagation();
             window.prevent_default();
@@ -484,6 +486,21 @@ impl NativeChatView {
                 window.prevent_default();
                 return;
             }
+        }
+        // A thread's approval on screen here answers to its rows' numbers (relayed_answers.rs).
+        if !key.modifiers.platform
+            && !key.modifiers.control
+            && !key.modifiers.alt
+            && let Ok(digit @ 1..=9) = key.key.parse::<usize>()
+            && this.number_keys_answer(window, cx)
+            && let Some(answer) = this.relayed_key_answer(digit)
+        {
+            if !event.is_held {
+                this.invoke(answer, cx);
+            }
+            cx.stop_propagation();
+            window.prevent_default();
+            return;
         }
         if (this.input.is_none() || this.input_needs_sync) && this.maximized_window.is_none() {
             this.ensure_input(window, cx);
@@ -910,7 +927,7 @@ impl NativeChatView {
             cx.notify();
             return false;
         }
-        let limit = super::work_cards::dock_limit(dock, &rows);
+        let limit = super::work_cards::dock_limit(dock);
         let visible_count = if self.expanded.contains("dock-rows:all") {
             rows.len()
         } else {
@@ -951,7 +968,7 @@ impl NativeChatView {
         // The rows as drawn, held in place while the pointer is over the list (inbox_hold.rs).
         let rows = self.inbox_rows_shown().0;
         let dock = &self.snapshot["workDock"];
-        let limit = super::work_cards::dock_limit(dock, &rows);
+        let limit = super::work_cards::dock_limit(dock);
         let visible_count = if self.expanded.contains("dock-rows:all") {
             rows.len()
         } else {
@@ -973,11 +990,8 @@ impl NativeChatView {
         }
         let row = &rows[index];
         if action_id == "inboxOpenItem" {
-            if self.focus_secret_row(row, window, cx) {
-                return true;
-            }
             let key = row["key"].as_str().unwrap_or_default().to_string();
-            if row["open"].is_object() {
+            if row["open"].is_object() && !row["notice"].is_object() {
                 self.open_work_target(row["open"].clone(), window, cx);
             } else if row["settled"] != true && !key.is_empty() {
                 self.open_dock_ask_modal(&key, window, cx);

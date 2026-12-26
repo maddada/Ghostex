@@ -25,6 +25,9 @@ pub(crate) fn take_in(state: &mut ChatState, dock: &Value) -> bool {
         return false;
     }
     let (rows, statuses) = &super::rows_of(dock);
+    if state.extras.panels.inbox_catch_up.solo {
+        return super::solo::close_when_over(state, rows);
+    }
     let retired = retired_ids(state);
     let run = &mut state.extras.panels.inbox_catch_up;
     let back = run.back;

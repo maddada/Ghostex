@@ -116,8 +116,8 @@ impl NativeChatView {
         }
         let s = p.scale;
         let accent: gpui::Hsla = gpui::rgb(if p.light { 0xe17100 } else { 0xfe9a00 }).into();
-        let words = if self.secret_request_open() {
-            "This looks like a key or token. Paste it into the secret request above to keep it out of the chat, or send again to post it here."
+        let words = if self.secret_request_waits() {
+            "This looks like a key or token. Paste it into the secret request in your Inbox to keep it out of the chat, or send again to post it here."
         } else {
             "This looks like a key or token, and anyone who can read this chat would see it. Send again to post it anyway."
         };

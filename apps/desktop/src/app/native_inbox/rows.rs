@@ -1,9 +1,9 @@
 //! One item of the Inbox: its mark, title, what an approval would allow, and the buttons that
 //! answer it without opening its chat.
 //!
-//! CDXC:Inbox 2026-12-23 WHY:
-//! An approval's row always shows the command or path it allows, and says when some of it is cut:
-//! Allow is one click here, far from the chat that explains it, so it is never offered blind.
+//! CDXC:Inbox 2026-12-26 WHY:
+//! An approval is never answered blind: its row says what is asked and has no Allow, and the card it
+//! opens shows the command or path it allows, and says when some of it is cut.
 
 use ghostex_gx_core::{InboxProject, InboxStepId};
 use gpui::prelude::FluentBuilder as _;
@@ -43,6 +43,13 @@ pub(super) fn text<'a>(value: &'a Value, key: &str) -> &'a str {
     } else {
         words
     }
+}
+
+/// Whether `row` is a notice: a secret request, an approval, a pairing or another ask with a card of
+/// its own. It is one line that says what is asked, and opens its card floating over the list
+/// (CDXC:Inbox 2026-12-26 in gx-chat-core `notice_rows.rs`).
+pub(crate) fn is_notice(row: &Value) -> bool {
+    matches!(text(row, "kind"), "secret" | "approval") || !text(row, "notice").is_empty()
 }
 
 /// The icon of a row, by its name in the titlebar's set, for the search.
@@ -147,16 +154,20 @@ impl InboxPage {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let key = row_key(project, row);
-        // One gxserver itself carries out says what it is about in plain words, not as a command.
-        let plain = row["approvalRequest"].is_object();
-        let extra = plain || row["allows"].is_object() || !text(row, "refused").is_empty();
+        // Why an answer did not go through is on a notice's card.
+        let notice = is_notice(row);
+        let refused = if notice { "" } else { text(row, "refused") }.to_string();
+        let extra = !refused.is_empty();
         let height = (!extra).then_some(36.0);
         if let Some(space) = rows.space(row_name(&key), TITLE_AT, height) {
             return space;
         }
         let session = session_of(project, row);
         let (icon, color) = mark(row, p);
-        let title = masked_string(text(row, "title"));
+        let title = masked_string(match text(row, "notice") {
+            "" => text(row, "title"),
+            asked => asked,
+        });
         let finished = row["finished"] == true;
         let review = &row["review"];
         // For review reads like a ping until it was opened; the rest of what is finished is quiet,
@@ -195,7 +206,6 @@ impl InboxPage {
         let more = menu.clone();
         let menu_name = format!("inbox-row-menu-{key}");
         let (press_name, press_menu) = (menu_name.clone(), menu.clone());
-        let refused = text(row, "refused").to_string();
         let group = SharedString::from(format!("inbox-row-group-{key}"));
         let line = v_flex()
             .id(SharedString::from(format!("inbox-row-{key}")))
@@ -336,26 +346,6 @@ impl InboxPage {
                             ),
                     ),
             )
-            .children(self.allows(row, &key, false, p, cx))
-            .when(plain, |line| {
-                let words = match short(text(row, "command")).0 {
-                    // Several threads can wait for one answer, so it says which.
-                    preview if preview.is_empty() && row["approvalRequest"].is_object() => {
-                        format!("{}. {detail}", text(row, "from"))
-                    }
-                    preview if preview.is_empty() => detail.to_string(),
-                    preview => format!("{detail}\n{preview}"),
-                };
-                line.child(
-                    div()
-                        .pl(at(55.0))
-                        .pr(at(8.0))
-                        .pb(at(8.0))
-                        .text_size(at(COMMAND_TEXT))
-                        .text_color(hsla(p.muted))
-                        .child(masked_string(words)),
-                )
-            })
             .when(!refused.is_empty(), |row| {
                 row.child(
                     div()
@@ -370,13 +360,11 @@ impl InboxPage {
         rows.row(row_name(&key), TITLE_AT, line)
     }
 
-    /// What an approval lets the agent do, whole or with its cut said; `alone` when it is the one
-    /// item on screen and not a row of the list.
+    /// What an approval lets the agent do on its card, whole or with its cut said.
     pub(super) fn allows(
         &self,
         row: &Value,
         key: &str,
-        alone: bool,
         p: &ModalPalette,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
@@ -398,7 +386,6 @@ impl InboxPage {
         let toggle_key = key.to_string();
         Some(
             v_flex()
-                .when(!alone, |column| column.ml(at(55.0)).mr(at(8.0)).mb(at(8.0)))
                 .gap(at(4.0))
                 .when(!text(allows, "path").is_empty(), |column| {
                     column.child(line(text(allows, "path")))
@@ -523,10 +510,14 @@ impl InboxPage {
             }
             return buttons;
         }
-        if row["kind"] == "secret" {
+        if is_notice(row) {
             let open_key = key.to_string();
+            let label = match text(row, "kind") {
+                "secret" => "Enter secret",
+                _ => "Answer",
+            };
             return vec![
-                small_button(id("secret"), None, "Enter secret", false, p)
+                small_button(id("notice"), None, label, false, p)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         let id = InboxStepId(open_key.clone());
                         this.with_app(cx, move |app, cx| app.open_in_inbox_run(id, cx));
@@ -538,14 +529,9 @@ impl InboxPage {
             .as_array()
             .filter(|_| row["multiple"] != true);
         match answers.map(Vec::as_slice) {
-            // Few enough to stand on the row: Done, or Deny and Allow, with another way to allow.
-            Some(few @ ([_] | [_, _] | [_, _, _]))
-                if few.len() == 1
-                    || (text(row, "kind") == "approval"
-                        && (few.len() == 2 || row["approvalRequest"].is_object())) =>
-            {
-                // Allow ends the row, where the other rows' one button is.
-                for (index, answer) in few.iter().enumerate().rev() {
+            // Few enough to stand on the row: Done.
+            Some(few @ [_]) => {
+                for (index, answer) in few.iter().enumerate() {
                     let (session, row) = (session.clone(), row.clone());
                     let (label, command) =
                         (text(answer, "label").to_string(), answer["command"].clone());

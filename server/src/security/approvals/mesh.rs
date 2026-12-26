@@ -3,7 +3,7 @@
 //! already signed by the owner's app and checked (connected_computers/mesh/requests.rs).
 use super::{lapsed, ApprovalError, ApprovalStore, StoredRequest};
 use crate::security::Principal;
-use ghostex_gx_protocol::approval::{ApprovalRequest, ApprovalStatus, SensitiveAction};
+use ghostex_gx_protocol::approval::{ApprovalRequest, ApprovalStatus, PhoneCheck, SensitiveAction};
 
 /// What `/api/approveApprovalRequest` answers for one: an older app, a phone, the terminal.
 pub(super) const SIGNED_ONLY: &str =
@@ -38,6 +38,32 @@ impl ApprovalStore {
             .filter(|stored| is_mesh(stored) && stored.requester == *requester)
             .max_by_key(|stored| stored.request.created_at_ms)
             .map(|stored| (stored.request.clone(), stored.ended.clone()))
+    }
+
+    /// Changes how far the PIN of the ask `id` is, while it waits: only for `requester` when one is
+    /// given. Returns the ask as it is then.
+    pub(crate) fn check_for_mesh(
+        &self,
+        id: &str,
+        requester: Option<&Principal>,
+        now_ms: u64,
+        change: impl FnOnce(&mut PhoneCheck),
+    ) -> Option<ApprovalRequest> {
+        let mut requests = self.lock();
+        self.sweep_and_save(&mut requests, now_ms);
+        let stored = requests
+            .get_mut(id)
+            .filter(|stored| is_mesh(stored) && stored.request.status == ApprovalStatus::Pending)
+            .filter(|stored| requester.is_none_or(|by| stored.requester == *by))?;
+        let check = stored.request.mesh_change.as_mut()?.check.as_mut()?;
+        let was = check.clone();
+        change(check);
+        let changed = *check != was;
+        let request = stored.request.clone();
+        if changed {
+            self.save(&requests);
+        }
+        Some(request)
     }
 
     /// Ends the ask `id` if it still waits: only for `requester` when one is given.

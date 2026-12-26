@@ -33,7 +33,8 @@ pub(super) use links::{
 pub(crate) use manage::manage;
 pub(crate) use phone_page::{phone_page, ENDPOINT as PHONES_ENDPOINT};
 pub(crate) use phone_removal::{
-    has_others, phone_paired, phone_removed, still_open as phones_still_open, wait_for_the_others,
+    has_others, has_own_login_elsewhere, phone_paired, phone_removed,
+    still_open as phones_still_open, wait_for_the_others,
 };
 pub(crate) use phone_rows::{phones_everywhere, use_phones};
 pub(crate) use requests::{

@@ -36,6 +36,8 @@ pub(crate) mod mesh_join;
 pub(crate) mod mesh_phones;
 #[cfg(not(ghostex_web))]
 pub(crate) mod mesh_saved;
+#[cfg(not(ghostex_web))]
+pub(crate) mod phone_check;
 mod picker;
 mod removal;
 mod selected;

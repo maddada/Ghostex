@@ -155,7 +155,10 @@ impl NativeChatView {
         let landed_label = text(row, "landedLabel");
         let awaiting_rebuild = row["awaitingRebuild"] == true;
         if let Some(relayed) = &relayed {
-            chips = chips.child(self.board_relay_buttons(relayed, CHIP_SIZE, false, p, cx));
+            chips = chips.child(match self.notice_of_thread(&text(relayed, "sessionId")) {
+                Some(notice) => self.board_notice_button(&key, notice, p, cx),
+                None => self.board_relay_buttons(relayed, CHIP_SIZE, false, p, cx),
+            });
         } else if !answers.is_empty() && !expanded {
             // A Work panel ask names the work it belongs to before its answers (gx-chat-core
             // work_panel.rs). Opened, its answers are the dock's buttons below (work_actions.rs).
@@ -828,6 +831,16 @@ impl NativeChatView {
                 Some(text(&row["dock"]["open"], "sessionId")).filter(|session| !session.is_empty())
             })
             .and_then(|session| self.relayed_card_for_thread(&session));
+        // What the thread waits on is one plain line here too, answered on its floating card
+        // (CDXC:Inbox 2026-12-26 on `plain_notice`). What follows is for a row without a notice.
+        if let Some(notice) = self.notice_of_card(row) {
+            let mut dock = row["dock"].clone();
+            dock["notice"] = notice;
+            let mut dock = Self::plain_notice(&dock).unwrap_or(dock);
+            // The card has an Answer button, so no Details one.
+            dock["details"] = json!(false);
+            return (dock, None);
+        }
         // A thread's approval is decided from what it would run: its whole command shows on the
         // card as the chat's own approval row draws it (work_cards/command.rs `dock_command_block`: its
         // first lines, "Show N more lines", a click copies it), with the agent's warning under the
@@ -869,6 +882,58 @@ impl NativeChatView {
         (dock, relayed)
     }
 
+    /// The Inbox notice of what a Needs you card's thread waits on (`title`, `open`).
+    fn notice_of_card(&self, row: &Value) -> Option<Value> {
+        let session = [&row["openThread"], &row["dock"]["open"]]
+            .into_iter()
+            .map(|target| text(target, "sessionId"))
+            .find(|session| !session.is_empty())?;
+        let key = self.notice_of_thread(&session)?;
+        self.snapshot["workDock"]["rows"]
+            .as_array()?
+            .iter()
+            .find(|row| text(row, "key") == key)
+            .map(|row| row["notice"].clone())
+    }
+
+    /// The Inbox row of the approval the thread `session` waits on, by its key.
+    fn notice_of_thread(&self, session: &str) -> Option<String> {
+        self.snapshot["workDock"]["rows"]
+            .as_array()?
+            .iter()
+            .find(|row| {
+                row["notice"]["open"].is_object()
+                    && row["open"]["sessionId"].as_str() == Some(session)
+            })
+            .map(|row| text(row, "key"))
+    }
+
+    /// A card whose thread waits on an approval says so with one button: what is asked and its
+    /// answers are on the floating card, as from the Inbox (CDXC:Inbox 2026-12-26 on
+    /// `plain_notice`).
+    fn board_notice_button(
+        &self,
+        key: &str,
+        notice: String,
+        p: &ChatAppearance,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        self.dock_tone_button(
+            gpui::SharedString::from(format!("chat-board-notice:{key}")),
+            "Answer",
+            None,
+            super::super::tone_card::ToneButton::Secondary,
+            None,
+            false,
+            p,
+        )
+        .on_click(cx.listener(move |this, _, _, cx| {
+            cx.stop_propagation();
+            this.open_dock_ask_modal_cx(&notice, cx);
+        }))
+        .into_any_element()
+    }
+
     fn board_dock_card(
         &self,
         row: &Value,
@@ -889,7 +954,13 @@ impl NativeChatView {
         let has_menu = !board_menu_entries(row).is_empty();
         let hover_group = gpui::SharedString::from(format!("chat-board-card-hover:{key}"));
         let (dock, relayed) = self.enrich_board_dock(row);
-        let go = Some(row["go"].clone()).filter(Value::is_object);
+        let notice = self
+            .notice_of_card(row)
+            .map(|notice| notice["open"].clone());
+        let go = notice
+            .clone()
+            .or_else(|| Some(row["go"].clone()))
+            .filter(Value::is_object);
         // A page's count follows its draft while the card is drawn, as the dock's row's
         // does (work_cards/ `dock_row`).
         if row["dock"]["page"] == true {
@@ -907,9 +978,12 @@ impl NativeChatView {
                     .into_any_element(),
             ),
             click: go,
-            buttons: relayed
-                .as_ref()
-                .map(|relayed| self.board_relay_buttons(relayed, CHIP_SIZE, true, p, cx)),
+            buttons: match &notice {
+                Some(open) => Some(self.board_notice_button(&key, text(open, "key"), p, cx)),
+                None => relayed
+                    .as_ref()
+                    .map(|relayed| self.board_relay_buttons(relayed, CHIP_SIZE, true, p, cx)),
+            },
             reference: text(row, "reference"),
             focused: false,
             quiet: false,

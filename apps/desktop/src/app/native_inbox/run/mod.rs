@@ -7,6 +7,7 @@
 mod bar;
 mod deck;
 mod ends;
+mod floating;
 mod item;
 mod list;
 #[cfg(not(ghostex_web))]
@@ -85,6 +86,8 @@ pub(in crate::app::native_inbox) struct RunView {
     reply: Option<ReplyBox>,
     /// The private field of the secret request on screen.
     secret: Option<secret::SecretBox>,
+    /// The fields of the requests that were closed without an answer, with what was typed in them.
+    secrets_aside: Vec<secret::SecretBox>,
     /// The words of a reply that was put aside, by its item.
     drafts: HashMap<String, String>,
     /// The answers ticked where several can be.
@@ -353,7 +356,7 @@ impl InboxPage {
         self.run_view.came = Some(Instant::now());
         self.run_view.ticks.clear();
         self.run_view.reveal.set(true);
-        self.run_view.secret = None;
+        self.put_secret_aside(cx);
         self.take_keyboard_after_draw(window, cx);
         cx.defer_in(window, |this, window, cx| {
             this.open_run_secret(window, cx);
@@ -383,20 +386,23 @@ impl InboxPage {
     /// The run is over or was stopped: the keys are the list's again at once, and what was beside
     /// it is put away when it is `gone` from the screen.
     pub(super) fn note_no_run(&mut self, gone: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if self.run_view.shown.take().is_some() {
+        if self.run_view.shown.is_some() {
             self.close_run_reply(cx);
+            self.run_view.shown = None;
+            self.put_secret_aside(cx);
             self.take_keyboard_after_draw(window, cx);
         }
         if gone && self.run_view.came.is_some() {
             self.hide_live_page(cx);
-            // The next Catch up starts with the pages that are open.
-            #[cfg(not(ghostex_web))]
-            let live = std::mem::take(&mut self.run_view.live);
-            self.run_view = RunView::default();
-            #[cfg(not(ghostex_web))]
-            {
-                self.run_view.live = live;
-            }
+            // What was written and not sent is there when its item is opened again, and the next
+            // Catch up starts with the pages that are open.
+            self.run_view = RunView {
+                drafts: std::mem::take(&mut self.run_view.drafts),
+                secrets_aside: std::mem::take(&mut self.run_view.secrets_aside),
+                #[cfg(not(ghostex_web))]
+                live: std::mem::take(&mut self.run_view.live),
+                ..RunView::default()
+            };
         }
     }
 
@@ -628,9 +634,14 @@ impl InboxPage {
             }
             return false;
         }
-        // Everything typed in the private field is the secret's. Escape gives the keys back.
+        // Everything typed in the private field is the secret's. Escape gives the keys back, and
+        // closes a card that floats alone.
         if self.secret_has_keyboard(window, cx) {
             if keys.key == "escape" && plain {
+                if self.run_floats(cx) {
+                    self.stop_run(cx);
+                    return true;
+                }
                 self.take_keyboard(window, cx);
                 cx.notify();
                 return true;
@@ -728,7 +739,7 @@ impl InboxPage {
             self.run_next(run, cx);
             return true;
         }
-        if bound("catchUpLater", keys) {
+        if bound("catchUpLater", keys) && !self.run_floats(cx) {
             if let Some(on) = run.current().cloned() {
                 self.run_later(on, cx);
             }

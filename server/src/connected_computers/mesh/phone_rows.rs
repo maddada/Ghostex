@@ -166,6 +166,11 @@ fn follow(prompt: Option<&str>) -> Result<()> {
         .filter(|(_, device)| !gone.contains(device.id.as_str()))
         .map(|(key, _)| key.clone())
         .collect();
+    let own_login: Vec<&String> = own
+        .iter()
+        .filter(|(key, device)| still_own.contains(*key) && device.is_over_ssh())
+        .map(|(key, _)| key)
+        .collect();
     let (mut failed, mut still_here) = (None, BTreeSet::new());
     for device in &over {
         // One that can't go now doesn't hold up the others.
@@ -270,6 +275,8 @@ fn follow(prompt: Option<&str>) -> Result<()> {
                 .collect(),
             paired: short(&mut here.iter()),
             lines: short(&mut lines.values().map(|line| &line.key)),
+            // Fewer, so the four of them fit.
+            own_login: short(&mut own_login.into_iter().take(Followed::MOST / 2)),
             n: 0,
         });
         // Only while this is still what it says.
