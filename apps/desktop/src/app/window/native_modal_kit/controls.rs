@@ -407,7 +407,31 @@ pub(crate) fn modal_action_button<V: 'static>(
         disabled,
         bind_press(cx, on_click),
         None,
+        ButtonFit::Share,
+    )
+}
+
+/// [`modal_action_button`] on a row of its own, for a label with a name in it that can be long: it
+/// takes the dialog's width, and the words go on under themselves while the button grows. The
+/// dialog has to measure its footer.
+pub(crate) fn modal_wide_action_button<V: 'static>(
+    p: &ModalPalette,
+    id: &'static str,
+    label: impl Into<SharedString>,
+    tone: ModalButtonTone,
+    on_click: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
+    cx: &mut Context<V>,
+) -> AnyElement {
+    modal_action_button_bound(
+        p,
+        id,
+        tr_text(label),
+        None,
+        tone,
         false,
+        bind_press(cx, on_click),
+        None,
+        ButtonFit::Row,
     )
 }
 
@@ -441,13 +465,28 @@ pub(crate) fn modal_focusable_action_button<V: 'static>(
         false,
         bind_press(cx, on_click),
         Some((focus.clone(), keys_press)),
-        natural_width,
+        if natural_width {
+            ButtonFit::Natural
+        } else {
+            ButtonFit::Share
+        },
     )
 }
 
 /// The narrowest a natural-width footer button gets ([`modal_focusable_action_button`] with
 /// `natural_width`), so Deny and Approve still read as a pair of real buttons.
 pub(crate) const MODAL_FOOTER_NATURAL_BUTTON_MIN_WIDTH: f32 = 112.0;
+
+/// How wide a footer button is.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ButtonFit {
+    /// An equal share of its row; a label that needs more is cut with "…".
+    Share,
+    /// Its label's width.
+    Natural,
+    /// The whole row, and as many lines as its label needs.
+    Row,
+}
 
 #[allow(clippy::too_many_arguments)]
 fn modal_action_button_bound(
@@ -459,7 +498,7 @@ fn modal_action_button_bound(
     disabled: bool,
     on_click: BoundPress,
     focus: Option<(gpui::FocusHandle, bool)>,
-    natural_width: bool,
+    fit: ButtonFit,
 ) -> AnyElement {
     let p = *p;
     let (fills, text) = match tone {
@@ -472,15 +511,21 @@ fn modal_action_button_bound(
         .role(gpui::Role::Button)
         .aria_label(label.clone())
         .accessibility_id(id)
-        .map(|this| {
-            if natural_width {
-                this.flex_none()
-                    .min_w(px(MODAL_FOOTER_NATURAL_BUTTON_MIN_WIDTH))
-            } else {
-                this.flex_1().flex_basis(px(0.0)).min_w_0()
-            }
+        .map(|this| match fit {
+            ButtonFit::Natural => this
+                .flex_none()
+                .min_w(px(MODAL_FOOTER_NATURAL_BUTTON_MIN_WIDTH))
+                .h(px(MODAL_FOOTER_BUTTON_HEIGHT)),
+            ButtonFit::Share => this
+                .flex_1()
+                .flex_basis(px(0.0))
+                .min_w_0()
+                .h(px(MODAL_FOOTER_BUTTON_HEIGHT)),
+            ButtonFit::Row => this
+                .w_full()
+                .min_h(px(MODAL_FOOTER_BUTTON_HEIGHT))
+                .py(px(5.0)),
         })
-        .h(px(MODAL_FOOTER_BUTTON_HEIGHT))
         .px(px(12.0))
         .gap(px(6.0))
         .items_center()
@@ -492,7 +537,7 @@ fn modal_action_button_bound(
         .text_size(px(14.0))
         .line_height(px(20.0))
         .text_color(hsla(text))
-        .whitespace_nowrap()
+        .when(fit != ButtonFit::Row, |this| this.whitespace_nowrap())
         .when(disabled, |this| this.opacity(0.5).cursor_default())
         .when(!disabled, |this| {
             let this = this
@@ -528,7 +573,11 @@ fn modal_action_button_bound(
             })
         })
         .children(leading)
-        .child(label)
+        .child(div().min_w_0().map(|text| match fit {
+            ButtonFit::Row => text.text_center().child(label),
+            ButtonFit::Natural => text.child(label),
+            ButtonFit::Share => text.truncate().child(label),
+        }))
         .into_any_element()
 }
 

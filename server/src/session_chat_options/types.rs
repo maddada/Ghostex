@@ -4,11 +4,6 @@ use super::*;
 /// within the last ~6 lines; 15 leaves headroom for an on-screen picker.
 pub const SESSION_CHAT_OPTION_SCAN_LINES: usize = 15;
 
-/// Bounded transcript tail used to find the latest structured model record.
-/// Two maximum-sized chat records still leave room for the preceding
-/// assistant/turn-context metadata row.
-pub(super) const SESSION_CHAT_OPTION_TRANSCRIPT_SCAN_BYTES: u64 = 6 * 1024 * 1024;
-
 /// Detection spawns a process, so every trigger goes through a short cache.
 pub const SESSION_CHAT_OPTION_CACHE_TTL: Duration = Duration::from_secs(5);
 

@@ -27,8 +27,9 @@ pub(crate) const CARD_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 const RESHOW_EVERY: Duration = Duration::from_secs(10);
 const TOOL_USE_PREFIX: &str = "connectorcard:";
 const CARD_TOOL_NAME: &str = "ghostex_connector_approval";
-const HEADER: &str = "Needs your approval";
-const APPROVE_LABEL: &str = "Approve";
+/// The most of its short title a card carries.
+const TITLE_LIMIT: usize = 80;
+const APPROVE_LABEL: &str = "Allow";
 const ALWAYS_LABEL: &str = "Always allow";
 const ALWAYS_APP_LABEL: &str = "Always allow everything in this app";
 const DENY_LABEL: &str = "Deny";
@@ -57,6 +58,8 @@ struct Card {
     id: String,
     project_id: String,
     session_id: String,
+    /// What it asks for in a few words ("Doop: create components"), which names it in the Inbox.
+    title: String,
     question: String,
     look: CardLook,
     /// The app the card offers to allow as a whole, by name.
@@ -238,6 +241,7 @@ pub(crate) fn time_left(tool_use_id: &str) -> Option<Duration> {
 
 fn chat_prompt(
     card_id: &str,
+    title: &str,
     question: &str,
     look: CardLook,
     app: Option<&str>,
@@ -245,7 +249,7 @@ fn chat_prompt(
     SessionChatInteractivePrompt::Question {
         questions: vec![SessionChatQuestion {
             question: question.to_string(),
-            header: Some(HEADER.to_string()),
+            header: Some(title.to_string()),
             multi_select: false,
             allow_custom: Some(false),
             tool_name: Some(look.tool_name.to_string()),
@@ -375,18 +379,19 @@ fn show_next(state: &AppState, project_id: &str, session_id: &str) {
             .map(|card| {
                 (
                     card.id.clone(),
+                    card.title.clone(),
                     card.question.clone(),
                     card.look,
                     card.app.clone(),
                 )
             })
     });
-    if let Some((id, question, look, app)) = next {
+    if let Some((id, title, question, look, app)) = next {
         set_session_prompt(
             state,
             project_id,
             session_id,
-            Some(&chat_prompt(&id, &question, look, app.as_deref())),
+            Some(&chat_prompt(&id, &title, &question, look, app.as_deref())),
             None,
         );
     }
@@ -447,6 +452,7 @@ pub(crate) async fn ask(
     project_id: &str,
     session_id: &str,
     call_id: Option<&str>,
+    title: String,
     question: String,
     look: CardLook,
     app: Option<String>,
@@ -472,6 +478,7 @@ pub(crate) async fn ask(
             id: id.clone(),
             project_id: project_id.to_string(),
             session_id: session_id.to_string(),
+            title: title.chars().take(TITLE_LIMIT).collect(),
             question,
             look,
             app,
@@ -539,13 +546,20 @@ pub(crate) fn waiting_card(session: &Value) -> Option<String> {
 #[cfg(test)]
 pub(crate) fn hold_waiting_card(project_id: &str, session_id: &str) -> (String, String) {
     let id = uuid::Uuid::new_v4().to_string();
-    let prompt = serde_json::to_string(&chat_prompt(&id, "Send the email?", CONNECTOR_CARD, None))
-        .expect("card prompt");
+    let prompt = serde_json::to_string(&chat_prompt(
+        &id,
+        "Mail: send_email",
+        "Send the email?",
+        CONNECTOR_CARD,
+        None,
+    ))
+    .expect("card prompt");
     with_cards(|cards| {
         cards.push(Card {
             id: id.clone(),
             project_id: project_id.to_string(),
             session_id: session_id.to_string(),
+            title: "Mail: send_email".to_string(),
             question: "Send the email?".to_string(),
             look: CONNECTOR_CARD,
             app: None,
@@ -668,7 +682,13 @@ mod tests {
     #[test]
     fn the_deny_position_never_allows_with_or_without_an_app_button() {
         for app in [None, Some("Doop")] {
-            let prompt = chat_prompt("card", "Delete the drawing?", CONNECTOR_CARD, app);
+            let prompt = chat_prompt(
+                "card",
+                "Doop: delete_drawing",
+                "Delete the drawing?",
+                CONNECTOR_CARD,
+                app,
+            );
             let SessionChatInteractivePrompt::Question { questions, .. } = &prompt else {
                 panic!("a card is a question");
             };

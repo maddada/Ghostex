@@ -19,6 +19,9 @@
 //! CDXC:SessionChat 2026-12-26 DECISION:
 //! User, of the "⌥↵ to compact then send (saves tokens)" pill an idle Codex chat showed here, over the Boost pill's edge: "please don't show this pill for compaction, it' shuouldn't be shown here fam". The strip carries no shortcut hints; Send's menu names Compact & Send's key (send_popup.rs). Supersedes the 2026-11-14 hint.
 //!
+//! CDXC:SessionChat 2026-12-26 DECISION:
+//! User, of the Resources, Workers and Autopilot pills here: "let's please keep all these pills always without the title of each one". A panel pill is its icon with its count and dots at every width; its name is in its tooltip, its screen reader name and the "+N" list. The where pill, Boost, a hidden page's pill (its title says which page) and the chips at the left keep their words. Supersedes the 2026-11-17 rule that these pills dropped their labels only when the row was tight, and the word on the Stashed pill (2026-11-02). The phone's PillsStrip.tsx matches.
+//!
 //! No pill covers or cuts another: in a band too narrow for what never folds, the pinned chips
 //! drop their labels, then Boost, then the where pill keeps its icons alone, then the
 //! chips step aside (`plan_band`).
@@ -98,16 +101,16 @@ pub(super) struct PillsStripCells {
     pill_bounds: Rc<RefCell<Vec<Bounds<Pixels>>>>,
     /// What each drawn pill is, in row order (`pill_bounds`'s kinds).
     items: Rc<RefCell<Vec<StripItem>>>,
-    /// Every panel pill in row order with its label's width (unscaled), the hidden ones too.
-    order: Rc<RefCell<Vec<(String, f32)>>>,
-    /// Each panel pill's width (unscaled) with its label and without, as last drawn each way.
-    widths: Rc<RefCell<HashMap<String, (Option<f32>, Option<f32>)>>>,
+    /// Every panel pill in row order, the hidden ones too.
+    order: Rc<RefCell<Vec<String>>>,
+    /// Each panel pill's width (unscaled) as last drawn.
+    widths: Rc<RefCell<HashMap<String, f32>>>,
     /// A hidden page's pill's widths (unscaled) at its three tiers, known before it is drawn
     /// (minimized_pages.rs).
     presets: Rc<RefCell<HashMap<String, (f32, f32, f32)>>>,
     /// Room (unscaled) kept at the row's end for a page pill's floating x when that pill is last.
     end_room: Rc<Cell<f32>>,
-    /// Which pills drop their label and how many of the last ones wait in the "+N" pill.
+    /// Which page pills drop their title and how many of the last pills wait in the "+N" pill.
     plan: Rc<RefCell<StripPlan>>,
     /// The where pill's width at each of its tiers (unscaled), known before it is drawn.
     where_widths: Rc<Cell<Option<[f32; 4]>>>,
@@ -135,24 +138,20 @@ pub(super) struct PillsStripCells {
     settle_booked: Cell<Option<u64>>,
 }
 
-/// What a drawn pill is: a fixed one (timers, ?, ↓, Links) always shows; a panel pill can drop its
-/// label or go into the "+N" pill (`plan_strip`).
+/// What a drawn pill is: a fixed one (timers, ?, ↓, Links) always shows; a panel pill can go into
+/// the "+N" pill (`plan_strip`).
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum StripItem {
     Fixed,
     Panel {
         id: String,
-        collapsed: bool,
-        /// The label's width (unscaled), which dropping it frees.
-        label: f32,
     },
     /// A hidden page's pill (minimized_pages.rs), at a width known before it is drawn.
     Page,
     Overflow,
 }
 
-/// How the row fits: the panel pills that drop their label, the page pills that drop their count
-/// too, and how many of the last panel pills wait in the "+N" pill.
+/// How the row fits: the page pills that drop their title, those that drop their count too, and how many of the last panel pills wait in the "+N" pill.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct StripPlan {
     collapsed: HashSet<String>,
@@ -182,19 +181,6 @@ const SQUEEZE_SLACK: f32 = 12.0;
 pub(super) const PILL_GAP: f32 = 6.0;
 const OVERFLOW_ESTIMATE: f32 = 56.0;
 
-/// What a panel pill measures with its label (`full`) and without (`icon`): the other from the one
-/// drawn when only that is known (the label, its 5px gap and the 1px of padding a label-less pill
-/// takes less on each side).
-fn pill_widths(full: Option<f32>, icon: Option<f32>, label: f32) -> Option<(f32, f32)> {
-    let freed = if label > 0.0 { label + 7.0 } else { 0.0 };
-    match (full, icon) {
-        (Some(full), Some(icon)) => Some((full, icon)),
-        (Some(full), None) => Some((full, (full - freed).max(0.0))),
-        (None, Some(icon)) => Some((icon + freed, icon)),
-        (None, None) => None,
-    }
-}
-
 /// How the row of pills fits `avail`: how many of the last panel pills go into the "+N" pill and how
 /// many of the last ones left drop their label, as few as can be, labels before pills. `fixed` are
 /// the widths of the pills that always show and `pills` the panel pills' (with label, without).
@@ -214,7 +200,7 @@ pub(super) fn plan_strip(
 }
 
 /// `plan_strip` for pills with a third, narrowest width (a hidden page's pill, minimized_pages.rs:
-/// full, icon and count, icon and dot; a panel pill's last two are the same). The last pills shown
+/// full, icon and count, icon and dot; a panel pill's three are the same). The last pills shown
 /// take their narrowest width only once every pill shown has dropped its label, and before any
 /// goes into the "+N" pill: `(hidden, collapsed, tiny)`, `tiny` of the last `collapsed`.
 pub(super) fn plan_strip_tiers(
@@ -539,8 +525,7 @@ impl NativeChatView {
     }
 
     /// The panel pills, the ? and the armed timers that call for the strip; the ↓ only joins them.
-    /// A panel pill the row has no room for drops its label, or goes into the "+N" pill
-    /// (`StripPlan`).
+    /// A panel pill the row has no room for goes into the "+N" pill (`StripPlan`).
     fn strip_pills(
         &self,
         p: &ChatAppearance,
@@ -581,7 +566,7 @@ impl NativeChatView {
         }
         // CDXC:CoordinatorControl 2026-12-12 DECISION: Q30 F puts Control panel
         // immediately before Boost. It keeps its place when Boost is off, and uses
-        // the strip's normal icon and +N tiers as the box narrows.
+        // the strip's normal icon and "+N" pill as the box narrows.
         let control = self.control_panel_pill();
         if let Some(pill) = &control {
             panel.push(PanelPill::Snapshot(pill));
@@ -590,24 +575,9 @@ impl NativeChatView {
         let plan = self.pills_strip.plan.borrow().clone();
         let hidden = plan.hidden.min(panel.len());
         let visible = panel.len() - hidden;
-        let labels: Vec<f32> = panel
-            .iter()
-            .map(|pill| {
-                let pill = pill.value();
-                if self
-                    .minimized_page(&super::transcript::text(pill, "id"))
-                    .is_some()
-                {
-                    0.0
-                } else {
-                    self.pill_label_width(&super::transcript::text(pill, "label"), p, cx)
-                }
-            })
-            .collect();
         *self.pills_strip.order.borrow_mut() = panel
             .iter()
-            .zip(&labels)
-            .map(|(pill, label)| (super::transcript::text(pill.value(), "id"), *label))
+            .map(|pill| super::transcript::text(pill.value(), "id"))
             .collect();
         {
             let mut hidden_slot = self.pills_strip.hidden.borrow_mut();
@@ -622,14 +592,13 @@ impl NativeChatView {
             .chain(self.previous_question_icon_pill(p, cx))
             .map(|pill| (StripItem::Fixed, pill))
             .collect();
-        for (pill, label) in panel[..visible].iter().zip(&labels) {
+        for pill in &panel[..visible] {
             let pill = pill.value();
             let id = super::transcript::text(pill, "id");
-            let collapsed = plan.collapsed.contains(&id);
             if let Some(page) = self.minimized_page(&id) {
                 let tier = if plan.tiny.contains(&id) {
                     super::minimized_pages::PageTier::Icon
-                } else if collapsed {
+                } else if plan.collapsed.contains(&id) {
                     super::minimized_pages::PageTier::Count
                 } else {
                     super::minimized_pages::PageTier::Full
@@ -637,14 +606,7 @@ impl NativeChatView {
                 pills.push((StripItem::Page, self.minimized_page_pill(page, tier, p, cx)));
                 continue;
             }
-            pills.push((
-                StripItem::Panel {
-                    id,
-                    collapsed,
-                    label: *label,
-                },
-                self.chat_pill(pill, collapsed, p, cx),
-            ));
+            pills.push((StripItem::Panel { id }, self.chat_pill(pill, p, cx)));
         }
         if hidden > 0 {
             pills.push((StripItem::Overflow, self.strip_overflow_pill(hidden, p, cx)));
@@ -658,12 +620,6 @@ impl NativeChatView {
             pills.push((StripItem::Fixed, self.links_pill_element(links, p, cx)));
         }
         pills
-    }
-
-    /// How wide `label` is in a pill (unscaled), which dropping it frees.
-    fn pill_label_width(&self, label: &str, p: &ChatAppearance, cx: &gpui::App) -> f32 {
-        super::fonts::label_width(label, &p.font, gpui::FontWeight::NORMAL, 13.0 * p.scale, cx)
-            / p.scale
     }
 
     /// The view status chip at the strip's left: a click goes back to Normal view, and it shows an X
@@ -1112,7 +1068,7 @@ impl NativeChatView {
     }
 
     /// The pills, each measured: its border box for the "+N" and menus, and a panel pill's width for
-    /// the fit (`pills_strip_fit`), with its label or without as it was drawn.
+    /// the fit (`band_fit`).
     fn measured_strip_pills(&self, pills: Vec<(StripItem, AnyElement)>, s: f32) -> Vec<AnyElement> {
         let measured = self.pills_strip.pill_bounds.clone();
         {
@@ -1146,20 +1102,8 @@ impl NativeChatView {
                                     return;
                                 }
                                 match &item {
-                                    StripItem::Panel {
-                                        id,
-                                        collapsed,
-                                        label,
-                                    } => {
-                                        let mut widths = widths.borrow_mut();
-                                        let entry = widths.entry(id.clone()).or_default();
-                                        if *label <= 0.0 {
-                                            *entry = (Some(width), Some(width));
-                                        } else if *collapsed {
-                                            entry.1 = Some(width);
-                                        } else {
-                                            entry.0 = Some(width);
-                                        }
+                                    StripItem::Panel { id } => {
+                                        widths.borrow_mut().insert(id.clone(), width);
                                     }
                                     StripItem::Overflow => overflow_width.set(Some(width)),
                                     StripItem::Fixed | StripItem::Page => {}
@@ -1255,12 +1199,12 @@ impl NativeChatView {
                 let current = plan.borrow().clone();
                 let measured: Option<Vec<(f32, f32, f32)>> = order
                     .iter()
-                    .map(|(id, label)| {
+                    .map(|id| {
                         if let Some(preset) = presets.borrow().get(id) {
                             return Some(*preset);
                         }
-                        let (full, icon) = widths.borrow().get(id).copied().unwrap_or_default();
-                        pill_widths(full, icon, *label).map(|(full, icon)| (full, icon, icon))
+                        let width = widths.borrow().get(id).copied()?;
+                        Some((width, width, width))
                     })
                     .collect();
                 let next = match measured {
@@ -1278,12 +1222,8 @@ impl NativeChatView {
                         );
                         let (hidden, collapsed, tiny) = fit.pills;
                         let visible = order.len() - hidden;
-                        let ids = |from: usize| {
-                            order[visible - from..visible]
-                                .iter()
-                                .map(|(id, _)| id.clone())
-                                .collect()
-                        };
+                        let ids =
+                            |from: usize| order[visible - from..visible].iter().cloned().collect();
                         StripPlan {
                             collapsed: ids(collapsed),
                             tiny: ids(tiny),

@@ -356,6 +356,7 @@ impl Role {
     pub(crate) fn settle_thread(
         &self,
         db: &Connection,
+        session: &Value,
         from: &str,
         to: &str,
         stopped: bool,
@@ -363,6 +364,17 @@ impl Role {
         told: bool,
     ) {
         let Some(thread) = &self.thread else {
+            if self.remote_thread && !told {
+                // Its coordinator's computer knows whether the old agent's turn was reported.
+                let id = |key: &str| read_session_text(session, key).unwrap_or_default();
+                coordinators::note_agent_change(
+                    (id("projectId"), id("sessionId")),
+                    from,
+                    to,
+                    stopped,
+                    last_words,
+                );
+            }
             return;
         };
         let now = coordinators::read_thread(db, &thread.project_id, &thread.session_id)

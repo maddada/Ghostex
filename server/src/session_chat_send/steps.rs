@@ -282,6 +282,12 @@ pub enum SessionChatSendStep {
     /// Lets this job's verified clear, paste check and submit check keep waiting while the agent
     /// is in the middle of a turn (session_chat_send/busy_input_wait.rs). Writes nothing.
     WaitOutBusyAgent(AgentMidTurnProbe),
+    /// The message this job sends, so a Claude input box that already holds it is submitted
+    /// instead of cleared and typed again (session_chat_send/message_in_box.rs). First in the job,
+    /// before its `ClearComposer`.
+    OutgoingMessage(Box<OutgoingMessage>),
+    /// Submit the `OutgoingMessage` already in the input box, and type nothing.
+    SubmitMessageInBox,
     /*
     CDXC:SessionChat 2026-09-02:
     Hand the input line to the agent rewind driver for its whole terminal

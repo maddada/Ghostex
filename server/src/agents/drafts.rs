@@ -352,7 +352,8 @@ pub(crate) fn available_draft_agents(project: &Value) -> Value {
             let agent_id = read_text_from_map(agent, "agentId")?;
             let icon = read_text_from_map(agent, "icon")?;
             let base_agent_id = chat_supported_base_agent_id(Some(&agent_id))
-                .or_else(|| chat_supported_base_agent_id(Some(&icon)))?;
+                .or_else(|| chat_supported_base_agent_id(Some(&icon)))
+                .or_else(|| ghostex_gx_protocol::session_chat_icon_family(&icon))?;
             Some(AvailableDraftAgent {
                 agent_id,
                 base_agent_id: base_agent_id.to_string(),
@@ -384,6 +385,16 @@ pub(crate) fn enabled_agent_icons(project: &Value) -> Vec<String> {
         };
         let icon =
             read_text_from_map(agent, "icon").or_else(|| read_text_from_map(agent, "agentId"));
+        // A custom agent with Neon Hub's logo runs plain OpenCode: `neon` here is Neon Hub alone.
+        let plain_opencode = icon.as_deref()
+            == Some(ghostex_gx_protocol::agent_presets::NEON_HUB_ICON)
+            && !read_text_from_map(agent, "agentId")
+                .is_some_and(|id| ghostex_gx_protocol::agent_presets::is_neon_hub(&id));
+        let icon = if plain_opencode {
+            Some(ghostex_gx_protocol::agent_presets::NEON_HUB_FAMILY.to_string())
+        } else {
+            icon
+        };
         if let Some(icon) = icon.filter(|icon| !icons.contains(icon)) {
             icons.push(icon);
         }
@@ -702,7 +713,7 @@ pub(crate) fn switch_draft_agent(
             &lifecycle.project_id,
             &lifecycle.session_id,
         );
-        let (typed_command, mut cleanup_paths) =
+        let (typed_command, cleanup_paths) =
             if crate::acp::session_is_acp(&updated) || command.trim().contains(" acp-host ") {
                 let paths = crate::paths::get_gxserver_paths(None);
                 let auth_token = std::fs::read_to_string(&context.auth_token_file)
@@ -724,16 +735,16 @@ pub(crate) fn switch_draft_agent(
                     crate::accounts::restart::TempFilesGuard(Vec::new()),
                 )
             };
+        let (launch, on_step) = DraftLaunchWatch::new();
         let completion = crate::session_chat_send::enqueue_session_write_sequence_with_completion(
             &updated,
             &lifecycle.project_id,
             &lifecycle.session_id,
             DRAFT_AGENT_SWITCH_SEND_SOURCE,
             build_draft_agent_switch_steps(&typed_command),
-            None,
+            Some(on_step),
         )?;
-        cleanup_paths.disarm();
-        switch_guard.finish_after(completion);
+        switch_guard.finish_or_restart(&updated, completion, launch, cleanup_paths);
         return Ok(AgentEndpointOutput {
             presentation_session: Some((
                 lifecycle.project_id.clone(),

@@ -10,6 +10,7 @@ mod chat_linked_files;
 mod computer_link_from_phone;
 mod computer_mesh;
 mod connected_computers_routes;
+mod coordinator_handoff_locking;
 mod coordinator_panel_switches;
 mod draft_worktree_routes;
 mod easy_connect_addresses_routes;

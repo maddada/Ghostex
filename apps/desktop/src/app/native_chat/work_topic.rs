@@ -400,6 +400,24 @@ impl NativeChatView {
             || (self.board.open && self.work_panel_available())
     }
 
+    /// The Work panel's list is open beside this chat, or would be with room for it.
+    pub(crate) fn work_panel_open(&self) -> bool {
+        self.board.open
+    }
+
+    /// The app has said how this chat's panel was left, so `work_panel_open` is the user's say.
+    pub(crate) fn work_panel_restored(&self) -> bool {
+        self.board.restored
+    }
+
+    /// The app's say, once for a chat view: how the user left this chat's Work panel. The view goes
+    /// away when Ghostex closes and while its chat is not looked at for long.
+    pub(crate) fn restore_work_panel(&mut self, open: bool) {
+        if !std::mem::replace(&mut self.board.restored, true) && open {
+            self.board.open = true;
+        }
+    }
+
     /// The header's Work button: the panel opens beside the chat where there is room (else as a
     /// card under the button, as Session details' does), or closes. `details_put_away`: Session
     /// details was just put away for it, so its width no longer counts against docking.

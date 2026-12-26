@@ -143,6 +143,7 @@ impl NativeChatView {
 pub(super) fn dock_header_all(
     id: impl Into<gpui::SharedString>,
     menu_icon: Option<&'static str>,
+    queue_all: &Value,
     all: &Value,
     p: &ChatAppearance,
     cx: &mut Context<NativeChatView>,
@@ -152,13 +153,18 @@ pub(super) fn dock_header_all(
         let command = all["command"].clone();
         return dock_header_clear_button(id, label, &text(all, "hint"), command, p, cx);
     };
-    let row = json!({
-        "label": label,
-        "tooltip": text(all, "hint"),
-        "iconPath": icon,
-        "command": all["command"],
-    });
-    dock_header_more_button(id, "More", vec![row], 200.0, p, cx)
+    let rows = [(queue_all, "titlebar/playlist-add.svg"), (all, icon)]
+        .into_iter()
+        .filter(|(all, _)| all["command"].is_object())
+        .map(|(all, icon)| {
+            json!({
+                "label": text(all, "label"),
+                "tooltip": text(all, "hint"),
+                "iconPath": icon,
+                "command": all["command"],
+            })
+        });
+    dock_header_more_button(id, "More", rows.collect(), 200.0, p, cx)
 }
 
 /// Clears a header's rows with one press: two check marks, with its words and what it does (`hint`,

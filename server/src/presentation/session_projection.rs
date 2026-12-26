@@ -267,6 +267,17 @@ pub(crate) fn is_presentation_git_action(value: &str) -> bool {
     )
 }
 
+/// What a stored session row asks of the user, in any lifecycle state: its open questions and its
+/// open Needs you to-dos (session_needs_you/, CDXC:Notifications 2026-11-16). The questions are the
+/// open ```questions forms and question pages, counted while the agent works as well
+/// (CDXC:SessionStatus 2026-10-20 in server/src/session_chat_open_questions.rs), and Codex's
+/// asynchronous ones. The pink dot and the voice call (voice_agent/sessions.rs) both count here.
+pub(crate) fn unanswered_asks(session: &Value) -> (usize, usize) {
+    let questions = crate::session_chat_async_questions::pending_question_count(session)
+        + crate::session_chat_open_questions::open_question_count(session);
+    (questions, crate::session_needs_you::open_count(session))
+}
+
 pub(crate) fn project_presentation_session(
     project: &Value,
     group_id: &str,
@@ -307,14 +318,8 @@ pub(crate) fn project_presentation_session_with_local_lookups(
         // A GBot's chat: its bot and who opened it (server/src/gbots/presentation.rs).
         crate::gbots::insert_gbots_session_presentation(session, &mut output);
     }
-    // The open ```questions forms and question pages count too, while the agent works as well
-    // (CDXC:SessionStatus 2026-10-20 in server/src/session_chat_open_questions.rs). Only a running
-    // session publishes them; `attention.kind` reads them in every lifecycle state.
-    // Open Needs you to-dos count too (session_needs_you/, CDXC:Notifications 2026-11-16).
-    let unanswered_question_count =
-        crate::session_chat_async_questions::pending_question_count(session)
-            + crate::session_chat_open_questions::open_question_count(session)
-            + crate::session_needs_you::open_count(session);
+    // Only a running session publishes them; `attention.kind` reads them in every lifecycle state.
+    let (questions, needs_you) = unanswered_asks(session);
     // What only the user may allow (owner_asks/), whether or not the agent runs: work stopped on it.
     let owner_asks = if allow_local_lookups {
         crate::owner_asks::count_in(&(
@@ -327,14 +332,16 @@ pub(crate) fn project_presentation_session_with_local_lookups(
     output.insert(
         "pendingQuestionCount".to_string(),
         Value::from(match lifecycle_state.as_str() {
-            "running" => unanswered_question_count + owner_asks,
-            "sleeping" => owner_asks,
+            // What only the user may allow is `awaitingApproval` below, not a question too.
+            "running" => questions + needs_you,
             _ => 0,
         }),
     );
     // Present only while true, like a daemon that predates it (CDXC:SessionStatus 2026-10-27 in
     // server/src/session_approval.rs).
-    let awaiting_approval = crate::session_approval::session_awaits_approval(session, generated_at);
+    // What only the user may allow asks for permission too, such as a step Autopilot held.
+    let awaiting_approval = crate::session_approval::session_asks_permission(session, generated_at)
+        || (owner_asks > 0 && matches!(lifecycle_state.as_str(), "running" | "sleeping"));
     if awaiting_approval {
         output.insert("awaitingApproval".to_string(), Value::Bool(true));
     }
@@ -391,6 +398,7 @@ pub(crate) fn project_presentation_session_with_local_lookups(
     }
     // Present only while true (CDXC:SessionStatus 2026-10-31 in server/src/session_approval.rs).
     if crate::session_approval::session_awaits_answer(session)
+        && !crate::session_approval::session_holds_permission_card(session)
         && !crate::model_switch_question::writes_summary(session)
     {
         output.insert("awaitingAnswer".to_string(), Value::Bool(true));
@@ -750,7 +758,7 @@ pub(crate) fn project_presentation_session_with_local_lookups(
                 &activity,
                 attention_kind.as_deref(),
                 awaiting_approval,
-                unanswered_question_count,
+                questions + needs_you,
             )
         });
         if let Some(program_status) = program_status {

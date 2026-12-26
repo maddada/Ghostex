@@ -8,6 +8,7 @@
 //! row, so the boundary falls back to the send time.
 
 use crate::state::ChatRow;
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 use ghostex_gx_protocol::{ChatBlock, ChatMessage, ChatRole, ChatSource, StartupDelivery};
@@ -51,8 +52,31 @@ pub fn match_key(entry: &PendingSend) -> String {
     format!(
         "{}\0{}",
         entry.after_message_id.clone().unwrap_or("null".to_string()),
-        content_key(&entry.text, &entry.image_paths)
+        content_key(&echo_words(entry), &entry.image_paths)
     )
+}
+
+/// An echo's words as the chat draws them: Ghostex's own instructions in a message gxserver queued
+/// go, as they do from the recorded row (`shown_message`). What the user typed here stays whole,
+/// also where it quotes Ghostex.
+///
+/// CDXC:SessionChat 2026-12-26 WHY: the recorded rows are cut when they arrive (`merge.rs`), so an
+/// echo compared by its whole text never matched: a coordinator started on a request showed that
+/// request twice, the second with a spinner, until its queue row had been gone for 30 seconds.
+fn echo_words(entry: &PendingSend) -> Cow<'_, str> {
+    match crate::transcript::internal_wake::read(&entry.text) {
+        crate::transcript::ghostex_words::Words::Mixed(kept) if !quotes_ghostex(entry) => {
+            Cow::Owned(kept)
+        }
+        _ => Cow::Borrowed(&entry.text),
+    }
+}
+
+/// Whether the user typed `entry` here in words that are also Ghostex's.
+fn quotes_ghostex(entry: &PendingSend) -> bool {
+    entry.queued_prompt_id.is_none()
+        && entry.startup_delivery.is_none()
+        && crate::transcript::ghostex_words::is_the_users(&entry.text)
 }
 
 pub(crate) fn message_is_after_pending_timestamp(
@@ -397,7 +421,7 @@ pub fn select_pending_indices_represented(
     let mut remaining: Vec<(usize, String)> = pending
         .iter()
         .enumerate()
-        .map(|(index, entry)| (index, normalize_pending_text(&entry.text)))
+        .map(|(index, entry)| (index, normalize_pending_text(&echo_words(entry))))
         .collect();
     for user_text in user_text_list {
         let texts: Vec<String> = remaining.iter().map(|(_, text)| text.clone()).collect();
@@ -477,7 +501,7 @@ fn filter_sent_pending_sends(
     let exact_keep: Vec<bool> = pending
         .iter()
         .map(|entry| {
-            let content = content_key(&entry.text, &entry.image_paths);
+            let content = content_key(&echo_words(entry), &entry.image_paths);
             let key = match_key(entry);
             let available = counts(&messages_after_boundary(messages, entry))
                 .get(&content)
@@ -516,7 +540,7 @@ fn filter_sent_pending_sends(
 
     let mut embedded: Vec<usize> = Vec::new();
     for (index, entry) in still_open.iter().enumerate() {
-        let pending_text = shell_command_key(normalize_pending_text(&entry.text));
+        let pending_text = shell_command_key(normalize_pending_text(&echo_words(entry)));
         if pending_text.is_empty() {
             continue;
         }
@@ -552,7 +576,7 @@ fn filter_sent_pending_sends(
     */
     let pending_texts: Vec<String> = pending
         .iter()
-        .map(|entry| shell_command_key(normalize_pending_text(&entry.text)))
+        .map(|entry| shell_command_key(normalize_pending_text(&echo_words(entry))))
         .collect();
     let mut claimed: Vec<&str> = Vec::new();
     let mut superseded: Vec<usize> = Vec::new();
@@ -660,13 +684,9 @@ pub fn pending_sends_as_messages(pending: &[PendingSend]) -> Vec<ChatRow> {
             if plain.as_deref() == Some("") && blocks.is_empty() {
                 return None;
             }
-            // What the user typed here shows whole, also where it quotes Ghostex.
-            let typed_here = entry.queued_prompt_id.is_none() && entry.startup_delivery.is_none();
-            let user_wrote =
-                typed_here && crate::transcript::ghostex_words::is_the_users(&entry.text);
-            let plain = match crate::transcript::internal_wake::read(&entry.text) {
-                crate::transcript::ghostex_words::Words::Mixed(kept) if !user_wrote => Some(kept),
-                _ => plain,
+            let plain = match echo_words(entry) {
+                Cow::Owned(kept) => Some(kept),
+                Cow::Borrowed(_) => plain,
             };
             let text = plain.as_deref().unwrap_or(&entry.text);
             if !text.trim().is_empty() {
@@ -712,7 +732,7 @@ pub fn pending_sends_as_messages(pending: &[PendingSend]) -> Vec<ChatRow> {
                 message_number: None,
                 message_ref: None,
                 held_notes: None,
-                user_wrote,
+                user_wrote: quotes_ghostex(entry),
                 compaction: None,
             };
             let command = entry

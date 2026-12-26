@@ -1,18 +1,19 @@
-//! The workspaces document: the list of workspaces (name, color, letter, icon, kind, Claude account) in
+//! The workspaces document: the list of workspaces (name, color, letter, icon, kind, Claude and Codex accounts) in
 //! the metadata table, normalized on every read and write like the Spaces document.
 
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::{json, Map, Value};
 
+use crate::accounts::model::Provider;
 use crate::domain::DomainStateError;
 
-const SIDEBAR_WORKSPACES_METADATA_KEY: &str = "sidebarWorkspaces";
+pub(crate) const SIDEBAR_WORKSPACES_METADATA_KEY: &str = "sidebarWorkspaces";
 const MAX_WORKSPACES: usize = 64;
 const MAX_ID_CHARS: usize = 256;
 const MAX_NAME_CHARS: usize = 128;
 const MAX_MACHINE_ASSIGNMENTS: usize = 256;
 const MAX_REMOTE_PROJECT_ASSIGNMENTS: usize = 2048;
-const MAX_WORKSPACE_CLAUDE_ACCOUNTS: usize = 32;
+const MAX_WORKSPACE_ACCOUNTS: usize = 32;
 /// How many Spaces one workspace may hide from its row with Hide Here.
 const MAX_HIDDEN_SPACE_IDS: usize = 256;
 
@@ -111,25 +112,44 @@ pub fn workspace_exists(state: &Value, workspace_id: &str) -> bool {
 /// The Claude account(s) a workspace's agents use, in the user's chosen order. Reads
 /// `claudeAccountIds` when present, falling back to legacy single `claudeAccountId`.
 pub fn workspace_claude_account_ids(state: &Value, workspace_id: &str) -> Vec<String> {
-    let Some(workspace) = state.get("workspaces").and_then(|ws| ws.get(workspace_id)) else {
-        return Vec::new();
+    workspace_account_ids(state, workspace_id, Provider::Claude)
+}
+
+/// The account(s) of `provider` a workspace's agents use, in the user's chosen order.
+pub(crate) fn workspace_account_ids(
+    state: &Value,
+    workspace_id: &str,
+    provider: Provider,
+) -> Vec<String> {
+    state
+        .get("workspaces")
+        .and_then(|workspaces| workspaces.get(workspace_id))
+        .map(|workspace| account_ids_of(workspace, provider))
+        .unwrap_or_default()
+}
+
+fn account_ids_of(workspace: &Value, provider: Provider) -> Vec<String> {
+    let (list, single) = match provider {
+        Provider::Claude => ("claudeAccountIds", Some("claudeAccountId")),
+        Provider::Codex => ("codexAccountIds", None),
     };
-    let mut ids = Vec::new();
-    if let Some(list) = workspace.get("claudeAccountIds").and_then(Value::as_array) {
-        for item in list {
-            if let Some(id) = bounded_text(Some(item), MAX_ID_CHARS) {
-                if !ids.iter().any(|existing| existing == &id) {
-                    ids.push(id);
-                }
+    let mut ids: Vec<String> = Vec::new();
+    for item in workspace
+        .get(list)
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        if let Some(id) = bounded_text(Some(item), MAX_ID_CHARS) {
+            if !ids.contains(&id) {
+                ids.push(id);
             }
         }
     }
     if ids.is_empty() {
-        if let Some(id) = bounded_text(workspace.get("claudeAccountId"), MAX_ID_CHARS) {
-            ids.push(id);
-        }
+        ids.extend(single.and_then(|key| bounded_text(workspace.get(key), MAX_ID_CHARS)));
     }
-    ids.truncate(MAX_WORKSPACE_CLAUDE_ACCOUNTS);
+    ids.truncate(MAX_WORKSPACE_ACCOUNTS);
     ids
 }
 
@@ -153,8 +173,8 @@ pub fn workspace_name(state: &Value, workspace_id: &str) -> String {
         .unwrap_or_else(|| workspace_id.to_string())
 }
 
-/// The remote computer id where a workspace's instructions, Claude accounts and claude.ai
-/// connectors live, when the workspace is tied to another computer rather than this one.
+/// The remote computer id where a workspace's instructions, Claude and Codex accounts and
+/// claude.ai connectors live, when the workspace is tied to another computer rather than this one.
 pub fn workspace_home_machine_id(state: &Value, workspace_id: &str) -> Option<String> {
     bounded_text(
         state
@@ -165,7 +185,7 @@ pub fn workspace_home_machine_id(state: &Value, workspace_id: &str) -> Option<St
     )
 }
 
-/// Whether `workspace_id` lives on this computer (its instructions file, Claude accounts and
+/// Whether `workspace_id` lives on this computer (its instructions file, accounts and
 /// connector status are owned by this gxserver rather than delegated to another computer).
 pub fn workspace_is_local(state: &Value, workspace_id: &str) -> bool {
     workspace_home_machine_id(state, workspace_id).is_none()
@@ -312,6 +332,7 @@ pub(crate) fn create_workspace_in(
         "kind",
         "claudeAccountId",
         "claudeAccountIds",
+        "codexAccountIds",
         "homeMachineId",
         "homeMachineName",
         "tracker",
@@ -339,7 +360,7 @@ pub(crate) fn create_workspace_in(
 }
 
 /// Applies `params` (`name`, `color`, `letter`, `icon`, `kind`, `claudeAccountId`,
-/// `claudeAccountIds`, `tracker`, `showSpacesFrom`, `hiddenSpaceIds`; `null` clears the icon, the
+/// `claudeAccountIds`, `codexAccountIds`, `tracker`, `showSpacesFrom`, `hiddenSpaceIds`; `null` clears the icon, the
 /// account(s), the tracker or a list) to one workspace.
 pub(crate) fn update_workspace_in(
     state: &Value,
@@ -368,6 +389,7 @@ pub(crate) fn update_workspace_in(
         "letter",
         "icon",
         "kind",
+        "codexAccountIds",
         "homeMachineId",
         "homeMachineName",
         "tracker",
@@ -552,25 +574,14 @@ pub fn normalize_sidebar_workspaces_state(state: &Value) -> Value {
             workspace.insert("icon".into(), json!(icon));
         }
         workspace.insert("kind".into(), json!(kind.as_wire()));
-        let mut account_ids: Vec<String> = Vec::new();
-        if let Some(list) = source.get("claudeAccountIds").and_then(Value::as_array) {
-            for item in list {
-                if let Some(id) = bounded_text(Some(item), MAX_ID_CHARS) {
-                    if !account_ids.iter().any(|existing| existing == &id) {
-                        account_ids.push(id);
-                    }
-                }
-            }
-        }
-        if account_ids.is_empty() {
-            if let Some(account_id) = bounded_text(source.get("claudeAccountId"), MAX_ID_CHARS) {
-                account_ids.push(account_id);
-            }
-        }
-        account_ids.truncate(MAX_WORKSPACE_CLAUDE_ACCOUNTS);
+        let account_ids = account_ids_of(&source, Provider::Claude);
         if let Some(first_account_id) = account_ids.first() {
             workspace.insert("claudeAccountId".into(), json!(first_account_id));
             workspace.insert("claudeAccountIds".into(), json!(account_ids));
+        }
+        let codex_account_ids = account_ids_of(&source, Provider::Codex);
+        if !codex_account_ids.is_empty() {
+            workspace.insert("codexAccountIds".into(), json!(codex_account_ids));
         }
         if let Some(home_machine_id) = bounded_text(source.get("homeMachineId"), MAX_ID_CHARS) {
             workspace.insert("homeMachineId".into(), json!(home_machine_id));

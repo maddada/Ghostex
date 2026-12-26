@@ -469,7 +469,7 @@ fn handle_sse_event(
             let msg = if msg.is_empty() {
                 "OpenCode failed to complete the turn.".to_string()
             } else {
-                msg
+                crate::session_chat_opencode::with_neon_setup_help(msg)
             };
             {
                 let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
@@ -649,6 +649,7 @@ fn handle_sse_event(
             if let Some(err) = data.get("error").filter(|v| !v.is_null()) {
                 let (code, msg) = readable_provider_error_message(err);
                 let is_abort = is_opencode_abort_error(code.as_deref());
+                let msg = crate::session_chat_opencode::with_neon_setup_help(msg);
                 if !msg.is_empty() && !is_abort {
                     let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
                     if !s.last_turn_interrupted {

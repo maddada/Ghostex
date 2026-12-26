@@ -71,6 +71,12 @@ impl ModalFit {
         self.requested.set(None);
     }
 
+    /// [`Self::refit`] for a paint listener, which can't borrow the dialog.
+    pub(crate) fn refitter(&self) -> impl Fn() + 'static {
+        let requested = self.requested.clone();
+        move || requested.set(None)
+    }
+
     /// A prepaint listener for the column that holds the header and body.
     pub(crate) fn listener(
         &self,

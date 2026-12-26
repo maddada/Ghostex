@@ -49,7 +49,7 @@ pub(crate) mod custom_command;
 pub(crate) mod delete_check;
 mod driver_claude;
 mod driver_codex;
-mod driver_grok;
+pub(crate) mod driver_grok;
 pub(crate) mod driver_muse;
 pub(crate) mod driver_opencode;
 mod driver_pi;

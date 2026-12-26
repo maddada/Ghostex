@@ -420,18 +420,11 @@ impl GhostexGpuiApp {
         if SWEEP_STARTED.with(|started| started.replace(true)) {
             return;
         }
-        cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor().timer(SWEEP_INTERVAL).await;
-                if this
-                    .update(cx, |this, cx| this.sweep_claude_cloud_pages(cx))
-                    .is_err()
-                {
-                    break;
-                }
-            }
-        })
-        .detach();
+        crate::app::web_page_sleep::start_sweep_timer(
+            cx,
+            SWEEP_INTERVAL,
+            Self::sweep_claude_cloud_pages,
+        );
     }
 
     fn expected_claude_account(&self, tab_id: BrowserTabId, url: &str) -> Option<ExpectedAccount> {

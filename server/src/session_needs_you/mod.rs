@@ -24,6 +24,11 @@ mod review_old;
 mod runner;
 mod store;
 mod suggestion_answers;
+mod suggestion_cards;
+mod suggestion_likeness;
+mod suggestion_lines;
+mod suggestion_pool;
+mod suggestion_queue;
 mod suggestions;
 mod thread;
 pub(crate) mod window;
@@ -37,12 +42,13 @@ pub(crate) use answer_details::checked_answer_details;
 pub use api::SESSION_NEEDS_YOU_ENDPOINT;
 pub(crate) use api::{
     add_auto_status_note, add_auto_status_note_with_extras, add_ghostex_item, add_ghostex_question,
-    add_ghostex_question_item, add_question_item, changed as notify_changed, drop_ghostex_item,
-    ghostex_item_open, handle_needs_you_request_with_window, highest_tag, hold_tags,
-    insert_needs_you, needs_you_identity, remind_of, require_writer, reserve_tag,
-    route_board_answer, settle_chat_answers, settle_done_statuses_for_page, todo_pill_answers,
-    todo_question, todo_tag_state, todo_tags, turn_ended, update_ghostex_item,
-    update_ghostex_question, withdraw_todos_with, GhostexQuestion, StatusNoteExtras,
+    add_ghostex_question_item, add_question_item, changed as notify_changed,
+    changed_without_delta as notify_changed_without_delta, drop_ghostex_item, ghostex_item_open,
+    handle_needs_you_request_with_window, highest_tag, hold_tags, insert_needs_you,
+    needs_you_identity, remind_of, require_writer, reserve_tag, route_board_answer,
+    settle_chat_answers, settle_done_statuses_for_page, todo_pill_answers, todo_question,
+    todo_tag_state, todo_tags, turn_ended, update_ghostex_item, update_ghostex_question,
+    withdraw_todos_with, GhostexQuestion, StatusNoteExtras,
 };
 pub use review::what_to_check as review_what_to_check;
 pub(crate) use review::{
@@ -54,10 +60,14 @@ pub(crate) use runner::handle_board_command_op;
 pub(crate) use store::NewItem;
 pub(crate) use store::{
     had_open_since as had_open_todo_since, has_any, is_snooze_active, open_count,
-    open_or_recent_todo_tags, paste_refusal, snooze_end_iso, snooze_ended, write as write_record,
-    write_lock, NeedsYouItem, NeedsYouRecord, StatusAction, StatusNote, RUNTIME_KEY,
+    open_or_recent_todo_tags, paste_refusal, snooze_end_iso, snooze_ended,
+    waiting_items as waiting_todos, write as write_record, write_lock, NeedsYouItem,
+    NeedsYouRecord, StatusAction, StatusNote, RUNTIME_KEY,
 };
 pub(crate) use suggestion_answers::resume as resume_suggestion_answers;
+pub(crate) use suggestion_cards::Report as SuggestionReport;
+pub(crate) use suggestion_lines::note_report as note_report_suggestions;
+pub(crate) use suggestion_queue::queued_request;
 pub(crate) use thread::{
     add_for_thread_with, coordinator_of, forward_answer, thread_ask_of, ThreadAsk, ThreadAskOptions,
 };

@@ -682,6 +682,9 @@ pub(super) fn acp_family_for_session(agent_id: Option<&str>, session: Option<&Va
         .filter(|s| !s.trim().is_empty())
         .or_else(|| agent_id.filter(|s| !s.trim().is_empty()))
         .unwrap_or("antigravity");
+    if let Some(family) = ghostex_gx_protocol::agent_presets::preset_agent_family(raw) {
+        return family.to_string();
+    }
     let lower = raw.trim().to_ascii_lowercase();
     if lower.contains("claude") {
         return "claude".to_string();
@@ -1011,6 +1014,17 @@ pub fn detect_session_chat_terminal_state(
             let status = pi_sel.as_ref().and_then(|s| s.pi_status.clone());
             let ctx = pi_sel.and_then(|s| s.context_usage);
             (catalog, status, ctx)
+        } else if family == "grok" {
+            (
+                acp_state
+                    .get("availableModels")
+                    .and_then(Value::as_array)
+                    .and_then(|models| {
+                        crate::acp::driver_grok::grok_catalog_with_context_windows(models)
+                    }),
+                None,
+                None,
+            )
         } else {
             (
                 acp_state
@@ -2034,4 +2048,16 @@ fn with_checkout_status(
     });
     options.selection.checkout_status = Some(status);
     Some(options)
+}
+
+#[cfg(test)]
+mod neon_hub_tests {
+    use super::*;
+
+    #[test]
+    fn a_native_neon_hub_that_is_still_starting_reads_as_opencode() {
+        // Its host has not written `acpFamily` yet.
+        let session = json!({ "agentId": "neon-hub" });
+        assert_eq!(acp_family_for_session(None, Some(&session)), "opencode");
+    }
 }

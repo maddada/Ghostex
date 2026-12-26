@@ -45,26 +45,39 @@ pub(super) fn ask_color(p: &ChatAppearance) -> Hsla {
     .into()
 }
 
+/// The colour of a card that asks for permission, as its dot and its Inbox row have it.
+pub(super) fn permission_color() -> Hsla {
+    rgb(crate::app::native_sidebar::status::APPROVAL_COLOR).into()
+}
+
 /// The question bubble the answered question cards' tile shows.
 pub(super) const QUESTION_GLYPH: &str = "titlebar/chat-card-question.svg";
 /// The tile glyph of a question still waiting on the reader: the live question card and an open
 /// questions form (the SessionChat 2026-10-18 DECISION on `SINGLE_LINE_CARD`).
 pub(super) const CHECKLIST_GLYPH: &str = "titlebar/chat-card-checklist.svg";
 
-/// What the question tile's badge says: nothing, or a question waiting on the reader.
+/// What the question tile's badge says: nothing, or a question waiting on the reader. An agent that
+/// asks for permission has the approvals' red shield instead (CDXC:SessionStatus 2026-12-26 in
+/// server/src/session_approval.rs).
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum QuestionBadge {
     None,
     Asking,
+    Permission,
 }
 
 /// The one-line cards' question tile on a question card's panel, the badge's ring in that panel.
 fn question_tile(glyph: &'static str, badge: QuestionBadge, p: &ChatAppearance) -> AnyElement {
     let shape = &*SINGLE_LINE_CARD;
+    if badge == QuestionBadge::Permission {
+        return shape
+            .tile_in("titlebar/shield-alert.svg", permission_color(), p)
+            .into_any_element();
+    }
     let ring = p.background.blend(p.card_panel);
     let tile = shape.tile(glyph, p);
     match badge {
-        QuestionBadge::None => tile,
+        QuestionBadge::None | QuestionBadge::Permission => tile,
         QuestionBadge::Asking => tile.child(shape.ask_badge(p).border_color(ring)),
     }
     .into_any_element()
@@ -390,6 +403,8 @@ pub(super) struct AskOption {
     /// The answer the question keys have in focus (question_steps.rs): a stronger edge, an outline
     /// that moves, never a fill.
     pub stepped: bool,
+    /// It answers a card that asks for permission: a pick takes the approvals' red.
+    pub permission: bool,
     pub action: Value,
 }
 
@@ -574,7 +589,12 @@ impl NativeChatView {
         let (hue, edge, wash, ink) = if option.answered {
             (p.success(), 0.55, 0.08, 1.0)
         } else {
-            (ask_color(p), 0.32, 0.04, 0.85)
+            let hue = if option.permission {
+                permission_color()
+            } else {
+                ask_color(p)
+            };
+            (hue, 0.32, 0.04, 0.85)
         };
         let mark_hue = hue.opacity(ink);
         let AskOption {

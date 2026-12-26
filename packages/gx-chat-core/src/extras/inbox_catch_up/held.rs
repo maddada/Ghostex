@@ -119,7 +119,7 @@ fn is_answer_call(method: &ChatRpcMethod) -> bool {
 }
 
 /// The words the Undo line starts with: what was pressed or written.
-fn said(action: &UserAction, how: &str) -> String {
+fn said(state: &ChatState, action: &UserAction, how: &str) -> String {
     let field = |name: &str| {
         action
             .param(name)
@@ -131,7 +131,9 @@ fn said(action: &UserAction, how: &str) -> String {
         "snoozed" => "Snoozed".to_string(),
         "dismissed" => "Dismissed".to_string(),
         _ => match action.kind {
-            ActionKind::InboxStatuses if field("answer") == Some("do") => "Do it".to_string(),
+            ActionKind::InboxStatuses if field("answer") == Some("do") => {
+                crate::extras::suggestion_queue::said(state).to_string()
+            }
             ActionKind::QuestionsReply
             | ActionKind::InlineAnswerText
             | ActionKind::InboxStatuses => "Replied".to_string(),
@@ -231,12 +233,8 @@ pub(super) fn hold(
         read_after,
         until_ms: now + UNDO_MS,
     });
-    let mut step = Step::new(
-        Took::Held,
-        vec![item.to_string()],
-        &said(action, how),
-        title,
-    );
+    let words = said(state, action, how);
+    let mut step = Step::new(Took::Held, vec![item.to_string()], &words, title);
     step.until_ms = Some(now + UNDO_MS);
     steps::note(state, context, step.from(Some(item.to_string())));
     state.core.timers.arm(TIMER, context.now_ms, UNDO_MS as f64);

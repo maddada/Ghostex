@@ -50,6 +50,10 @@ impl Render for ChangesView {
             .min_w_0()
             .min_h_0()
             .relative()
+            .when_some(
+                crate::app::helpers::art_reading_wash().filter(|_| s.p.glass),
+                |this, wash| this.bg(wash),
+            )
             .font_family(MODAL_UI_FONT)
             .text_color(hsla(s.text))
             .on_key_down(cx.listener(Self::on_key))
