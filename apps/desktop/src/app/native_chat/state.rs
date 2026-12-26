@@ -1472,7 +1472,8 @@ impl NativeChatView {
                 self.focus_private_field(field, window, cx);
             }
         }
-        if self.focus_requested {
+        // Catch up covers the chat box, which gets the keyboard once it closes.
+        if self.focus_requested && !self.inbox_catch_up().is_object() {
             self.focus_requested = false;
             if let Some(input) = &self.input {
                 let composer = input.read(cx).focus_handle(cx);

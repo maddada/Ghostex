@@ -540,6 +540,17 @@ impl NativeChatView {
         true
     }
 
+    /// Whether the page itself has the keyboard: the reader clicked into it.
+    pub(super) fn catch_up_page_has_keyboard(&self, cx: &gpui::App) -> bool {
+        (self.board.catch_up_page.surface.as_ref()).is_some_and(|page| page.read(cx).has_keyboard())
+    }
+
+    /// Whether the find bar or the "Ask for changes" box over the page is being typed in.
+    pub(super) fn catch_up_page_writes(&self, window: &Window, cx: &gpui::App) -> bool {
+        let page = &self.board.catch_up_page;
+        page.find.input_focused(window, cx) || page.change_box.has_keyboard(window, cx)
+    }
+
     /// Makes the find bar's field and gives it the keyboard when Cmd+F asked (from the chat's
     /// draw, which has the window).
     pub(super) fn sync_catch_up_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {

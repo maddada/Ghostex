@@ -263,12 +263,14 @@ impl NativeChatView {
             }
             return;
         }
-        // Catch up's card takes its keys (Settings > Hotkeys' Catch up rows), Enter and Escape while it shows and the chat box is empty
+        // Catch up's card takes its keys (Settings > Hotkeys' Catch up rows), Enter and Escape while it has the keyboard, or shows and the chat box is empty
         // (inbox_catch_up.rs), so typing is never taken.
-        let draft_typed = self
-            .input
-            .as_ref()
-            .is_some_and(|input| !input.read(cx).value().is_empty());
+        let catch_up_has_keys = self.catch_up_has_keys(window, cx);
+        let draft_typed = !catch_up_has_keys
+            && self
+                .input
+                .as_ref()
+                .is_some_and(|input| !input.read(cx).value().is_empty());
         // The transcript's find field and the chat's other fields keep their own typing.
         let other_field_focused = self
             .search_input
@@ -289,6 +291,15 @@ impl NativeChatView {
                     .secret_fields()
                     .any(|input| input.focus_handle(cx).is_focused(window));
         if !draft_typed && !other_field_focused && self.inbox_catch_up_key_down(event, window, cx) {
+            cx.stop_propagation();
+            window.prevent_default();
+            return;
+        }
+        // A letter that is none of its keys stays out of the chat box, which it covers.
+        if catch_up_has_keys
+            && !other_field_focused
+            && super::edit_shortcuts::typed_text(&event.keystroke).is_some()
+        {
             cx.stop_propagation();
             window.prevent_default();
             return;
