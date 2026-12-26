@@ -674,6 +674,7 @@ gx-question.gx-outside-preview .gx-choice[aria-checked=true] .gx-mark{border-col
     include_str!("kit/send_one.css"),
     include_str!("kit/people.css"),
     include_str!("kit/section_numbers.css"),
+    include_str!("kit/question_list.css"),
     "</style>",
 );
 
@@ -1405,6 +1406,7 @@ function tidyCards(questions,ties){
     include_str!("kit/steady.js"),
     include_str!("kit/send_one.js"),
     include_str!("kit/people.js"),
+    include_str!("kit/question_list.js"),
     include_str!("kit/setup.js"),
     r#"/* The page's theme: the attribute PAGE_BOOTSTRAP set (Ghostex's theme, else the system's). A page that paints its own background in the other theme decides instead ("follow paint"), so the kit's cards always match what the page shows; the reader's Dark / Light switch, which a v2 page gets, wins over both. */
 var html=document.documentElement,picked=false,themeSwitch=null;

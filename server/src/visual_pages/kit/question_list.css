@@ -1,0 +1,46 @@
+/* The list of all questions at the page's right edge (kit/question_list.js). At rest a mark for each question in the page's empty margin: filled once answered, an outline while open, longer for the one the reader is at. */
+#gx-ql{position:fixed;z-index:38;top:50%;right:0;transform:translateY(-50%);font-family:var(--font-sans)}
+#gx-ql[hidden]{display:none}
+.gx-ql-rail{display:flex;flex-direction:column;align-items:flex-end;justify-content:space-between;box-sizing:border-box;width:calc(16px + var(--gx-ql-right,4px));height:min(var(--gx-ql-count,1)*13px + 12px,100vh - 220px);margin:0;padding:8px var(--gx-ql-right,4px) 8px 0;border:0;background:none;cursor:pointer;outline:none}
+.gx-ql-mark{flex:0 1 4px;min-height:1px;box-sizing:border-box;width:10px;border-radius:2px;background:color-mix(in srgb,var(--gx-fg) 62%,transparent);transition:width .16s ease,background-color .16s ease}
+.gx-ql-mark[data-state=suggested]{background:color-mix(in srgb,var(--gx-fg) 27%,transparent)}
+.gx-ql-mark[data-state=open]{background:none;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--gx-fg) 46%,transparent)}
+.gx-ql-mark.gx-on{width:16px}
+.gx-ql-rail:focus-visible{box-shadow:inset 0 0 0 2px var(--gx-muted);border-radius:8px}
+.gx-ql-list{display:flex;flex-direction:column;gap:1px;box-sizing:border-box;padding:6px;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:color-mix(in srgb,var(--gx-fg) 28%,transparent) transparent;opacity:0;visibility:hidden;font:13px/1.4 var(--font-sans);text-align:left;transition:opacity .14s ease,transform .14s ease,visibility 0s .14s}
+.gx-ql-list.gx-on{opacity:1;visibility:visible;transform:none;transition:opacity .14s ease,transform .14s ease}
+#gx-ql>.gx-ql-list{position:absolute;top:50%;right:8px;width:min(340px,100vw - 32px);max-height:calc(100vh - 132px);transform:translate(8px,-50%);border:1px solid var(--gx-line-strong);border-radius:14px;background:color-mix(in srgb,var(--gx-fg) 5%,var(--gx-bg));box-shadow:var(--gx-glass-shadow);color:var(--gx-text)}
+#gx-ql>.gx-ql-list.gx-on{transform:translate(0,-50%)}
+/* Opened from the bar's count. */
+.gx-bar-panels>.gx-ql-list{max-height:min(520px,100vh - 120px)}
+.gx-bar-panels>.gx-ql-list:not(.gx-on){position:absolute;pointer-events:none}
+.gx-ql-row{display:flex;flex:none;align-items:flex-start;gap:9px;width:100%;box-sizing:border-box;margin:0;padding:7px 9px;border:0;border-radius:9px;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}
+.gx-ql-row[aria-current]{background:color-mix(in srgb,var(--gx-fg) 7%,transparent)}
+.gx-ql-row:hover{background:color-mix(in srgb,var(--gx-fg) 11%,transparent)}
+.gx-ql-row:focus-visible{outline:2px solid var(--gx-muted);outline-offset:-2px}
+/* The check is the one a question's own title gets; an open question has a ring. */
+.gx-ql-dot{display:grid;flex:none;place-items:center;width:13px;height:18px;color:var(--success);font-weight:650}
+.gx-ql-row[data-state=answered] .gx-ql-dot::before{content:"\2713"}
+.gx-ql-row:not([data-state=answered]) .gx-ql-dot::before{content:"";box-sizing:border-box;width:10px;height:10px;border:1.5px solid color-mix(in srgb,var(--gx-muted) 75%,transparent);border-radius:50%}
+.gx-ql-row[data-state=suggested] .gx-ql-dot::before{background:color-mix(in srgb,var(--gx-muted) 75%,transparent);background-clip:content-box;padding:1.5px}
+.gx-ql-text{display:block;flex:1;min-width:0}
+.gx-ql-title{display:-webkit-box;overflow:hidden;-webkit-box-orient:vertical;-webkit-line-clamp:2;color:var(--gx-fg);font-weight:500;overflow-wrap:anywhere}
+.gx-ql-n{color:var(--gx-muted);font-variant-numeric:tabular-nums}
+.gx-ql-answer{display:block;overflow:hidden;color:var(--gx-muted);font-size:12px;line-height:17px;text-overflow:ellipsis;white-space:nowrap}
+.gx-ql-row[data-state=answered] .gx-ql-answer{color:var(--gx-text)}
+/* The question a click went to, for a moment: an outline, never a fill. */
+.gx-ql-here{animation:gx-ql-here 2.3s ease both;outline:2px solid transparent;outline-offset:3px}
+@keyframes gx-ql-here{0%,60%{outline-color:color-mix(in srgb,var(--gx-fg) 60%,transparent)}100%{outline-color:transparent}}
+/* The bar's count while it opens the list. */
+html[data-gx-bar] body>.gx-send>.gx-send-count.gx-opens{height:26px;box-sizing:border-box;padding:0 11px;border-radius:13px;background:color-mix(in srgb,var(--gx-fg) 10%,transparent);color:var(--gx-text);font-size:12px;font-weight:500;line-height:26px;cursor:pointer}
+html[data-gx-bar] body>.gx-send>.gx-send-count.gx-opens.gx-all{color:var(--success)}
+html[data-gx-bar] body>.gx-send>.gx-send-count.gx-opens:hover{background:color-mix(in srgb,var(--gx-fg) 16%,transparent)}
+html[data-gx-bar] body>.gx-send>.gx-send-count.gx-opens:focus-visible{outline:2px solid var(--gx-muted);outline-offset:1px}
+html[data-gx-bar=bottom] body>.gx-send>.gx-send-count.gx-opens{height:40px;padding:0 14px;border-radius:12px;font-size:13px;line-height:40px}
+html[data-gx-bar=bottom][data-gx-tight] body>.gx-send>.gx-send-count.gx-opens{height:30px;line-height:30px}
+html[data-gx-bar=bottom] .gx-ql-row{padding:10px 12px;font-size:15px}
+html[data-gx-bar=bottom] .gx-ql-dot{height:21px}
+html[data-gx-bar=bottom] .gx-ql-answer{font-size:13px;line-height:19px}
+html[data-gx-thumbnail] #gx-ql{display:none}
+@media (prefers-reduced-motion:reduce){.gx-ql-list,.gx-ql-list.gx-on,.gx-ql-mark{transition:none}.gx-ql-here{animation:none;outline-color:color-mix(in srgb,var(--gx-fg) 60%,transparent)}}
+@media print{#gx-ql,.gx-ql-list{display:none!important}}
