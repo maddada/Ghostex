@@ -79,6 +79,7 @@ mod looking;
 mod steps;
 mod why;
 
+pub(super) use looking::reopens;
 pub use looking::Past;
 use steps::Step;
 

@@ -50,16 +50,21 @@ impl<'a> Past<'a> {
         if let Some(row) = snoozed {
             return Some(row["unsnooze"].clone()).filter(Value::is_object);
         }
-        let row = self.recent_of(id)?;
-        let back = &row["markUnread"];
-        let settled = text(row, "settledWord");
-        let answered = if back["todoTag"].is_string() {
-            settled != "Dismissed"
-        } else {
-            settled == "Answered"
-        };
-        (back.is_object() && !answered && row["outcome"] != "Approved").then(|| back.clone())
+        reopens(self.recent_of(id)?)
     }
+}
+
+/// The command that makes the Recent row open again, for its Restore: none for an answer or an
+/// approval, which has reached its agent.
+pub(in crate::extras) fn reopens(row: &Value) -> Option<Value> {
+    let back = &row["markUnread"];
+    let settled = text(row, "settledWord");
+    let answered = if back["todoTag"].is_string() {
+        settled != "Dismissed"
+    } else {
+        settled == "Answered"
+    };
+    (back.is_object() && !answered && row["outcome"] != "Approved").then(|| back.clone())
 }
 
 /// The done item on the card, if one was opened again and is still done.

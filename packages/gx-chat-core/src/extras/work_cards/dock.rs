@@ -764,6 +764,10 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
     ] {
         crate::extras::inbox_menu::add(rows);
     }
+    // The Restore a Recent row shows under the pointer, `null` for what can't be open again.
+    for row in &mut recent_rows {
+        row["restore"] = json!(super::inbox_catch_up::reopens(row));
+    }
     let done_rows: Vec<Value> = done_entries.into_iter().map(|(_, row)| row).collect();
     // The last Clear Inbox or Withdraw page action while it can be undone: each renderer shows
     // one small toast per `id` at the bottom of the window, for the time left, with Undo.

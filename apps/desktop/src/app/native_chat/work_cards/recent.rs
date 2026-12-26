@@ -99,7 +99,7 @@ impl NativeChatView {
                     || row["readOnly"].is_object();
                 let (icon_path, icon_color) = super::recent_panel::recent_row_mark(row, p);
                 // As a done row in Catch up's list (gx-chat-core `inbox_catch_up/looking.rs`).
-                let restore = row["markUnread"].clone();
+                let restore = row["restore"].clone();
                 let over = format!("recent:{key}");
                 let restores =
                     restore.is_object() && self.board.done_hovered.as_ref() == Some(&over);

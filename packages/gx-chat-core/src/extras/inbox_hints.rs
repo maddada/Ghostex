@@ -25,9 +25,9 @@ pub const FINISHED_CLEAR: &str =
 /// Restore on a done item of Catch up's list (W1073), and why one has none.
 pub const RESTORE: &str = "Put it back in your Inbox, unread";
 pub const DONE: &str = "It is done. Restore puts it back in your Inbox, unread.";
-pub const STAYS_APPROVED: &str = "You approved it and the agent was told, so it can't be restored.";
-pub const STAYS_ANSWERED: &str = "Your answer was sent, so it can't be restored.";
-pub const STAYS_CLOSED: &str = "It is closed, so it can't be restored.";
+pub const STAYS_APPROVED: &str = "You approved it and the agent was told, so it stays done.";
+pub const STAYS_ANSWERED: &str = "Your answer was sent, so it stays done.";
+pub const STAYS_CLOSED: &str = "It is closed, so it stays done.";
 
 /// Dismiss all on Suggestions (server/src/session_needs_you/suggestions.rs keeps them away).
 pub const SUGGESTIONS_DISMISS: &str =
