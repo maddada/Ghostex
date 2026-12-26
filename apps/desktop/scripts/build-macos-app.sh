@@ -1039,8 +1039,51 @@ resolve_gpui_sparkle_framework_source() {
 	printf '%s\n' "$GHOSTEX_GPUI_SPARKLE_FRAMEWORK"
 }
 
+# Keep only the target CPU slice and Ghostex's supported UI locales in the staged
+# Sparkle.framework (never mutate the shared prepare-sparkle.sh cache).
+trim_staged_sparkle_framework() {
+	local framework_dir="$1"
+	local version_dir="$framework_dir/Versions/B"
+	local resources_dir="$version_dir/Resources"
+	local bin archs tmp_bin mode lproj lproj_name
+
+	if [[ ! -d "$version_dir" ]]; then
+		return 0
+	fi
+
+	# Thin every universal Mach-O binary in Sparkle.framework to GHOSTEX_MACOS_ARCH.
+	# Each slice in a fat Mach-O carries its own LC_CODE_SIGNATURE and entitlements, so
+	# codesign-gpui-app.sh's --preserve-metadata=entitlements on Downloader.xpc/Installer.xpc
+	# continues to see the target slice's entitlements.
+	while IFS= read -r -d '' bin; do
+		archs="$(/usr/bin/lipo -archs "$bin" 2>/dev/null || true)"
+		if [[ "$archs" == *" "* ]] && tr ' ' '\n' <<<"$archs" | grep -Fxq "$GHOSTEX_MACOS_ARCH"; then
+			mode="$(stat -f '%OLp' "$bin")"
+			tmp_bin="$bin.thin.$$"
+			/usr/bin/lipo -thin "$GHOSTEX_MACOS_ARCH" "$bin" -output "$tmp_bin"
+			chmod "$mode" "$tmp_bin"
+			mv -f "$tmp_bin" "$bin"
+		fi
+	done < <(find "$version_dir" -type f -print0)
+
+	# Drop .lproj locale folders outside Ghostex's supported languages (packages/i18n/locales + English).
+	if [[ -d "$resources_dir" ]]; then
+		for lproj in "$resources_dir"/*.lproj; do
+			[[ -d "$lproj" ]] || continue
+			lproj_name="$(basename "$lproj")"
+			case "$lproj_name" in
+			Base.lproj | en.lproj | de.lproj | es.lproj | fr.lproj | id.lproj | ja.lproj | pl.lproj | pt-BR.lproj | pt_BR.lproj | ru.lproj | tr.lproj | zh_CN.lproj | zh-Hans.lproj | zh_Hans.lproj)
+				;;
+			*)
+				rm -rf "$lproj"
+				;;
+			esac
+		done
+	fi
+}
+
 stage_gpui_sparkle_framework_if_available() {
-	local source_dir
+	local source_dir target_dir
 	source_dir="$(resolve_gpui_sparkle_framework_source)"
 	if [[ -z "$source_dir" || ! -d "$source_dir" ]]; then
 		if [[ "$GHOSTEX_REQUIRE_SPARKLE" == "1" ]]; then
@@ -1056,7 +1099,9 @@ stage_gpui_sparkle_framework_if_available() {
 		echo "Configured Sparkle framework source does not look like Sparkle.framework: $source_dir" >&2
 		exit 1
 	fi
-	stage_framework_directory "$source_dir" "$APP_PATH/Contents/Frameworks/$(basename "$source_dir")"
+	target_dir="$APP_PATH/Contents/Frameworks/$(basename "$source_dir")"
+	stage_framework_directory "$source_dir" "$target_dir"
+	trim_staged_sparkle_framework "$target_dir"
 }
 
 stage_gpui_app_icon() {
