@@ -419,7 +419,9 @@ mod agent_menu_tests {
             {"serverId":"c","state":"linked","agentAccess":true,"incoming":true,"outgoing":true}
         ]}));
         assert_eq!(row_detail(&rows[0]), "Agents off");
-        assert!(row_detail(&rows[1]).contains("1234"));
+        // The PIN is in the boxes under this line.
+        assert!(row_detail(&rows[1]).ends_with("if it shows this PIN."));
+        assert_eq!(rows[1].pin.as_deref(), Some("1234"));
         assert!(row_detail(&rows[2]).contains("Linked both ways"));
     }
 }
