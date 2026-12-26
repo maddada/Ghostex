@@ -120,6 +120,7 @@ pub(super) fn failed_open_needs_notice(chat_open: bool, message: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::helpers::project::attach_terminal::gpui_workspace_attach_title;
 
     fn row(agent_icon: Option<&str>) -> PresentationSession {
         serde_json::from_value(json!({
