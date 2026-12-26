@@ -12,6 +12,7 @@ use gpui_component::{ElementExt as _, h_flex, v_flex};
 use serde_json::Value;
 
 use super::ANSWER_KEYS;
+use super::bar::run_item_answers;
 use super::deck::{GONE, deck_colors, gone_note};
 use super::kind_label;
 use super::parts::{Look, RunButton, key_cap, key_of, tick_box};
@@ -59,7 +60,12 @@ impl InboxPage {
         let gone = note.is_some();
         let entry = step.entry;
         let (body, answers) = match entry.row["page"].is_object() {
-            true => (self.run_page(run, &step, note, p, window, cx), None),
+            true => {
+                let body = self.run_page(run, &step, note, p, window, cx);
+                // A page has its own Submit; one for review is approved here.
+                let approves = !gone && entry.row["review"]["approve"]["command"].is_object();
+                (body, approves.then(|| self.run_answers(entry, p, cx)))
+            }
             false => {
                 let words = self.run_words(entry, p, cx);
                 let card = v_flex()
@@ -92,10 +98,23 @@ impl InboxPage {
         v_flex()
             .size_full()
             .child(body)
-            .children(answers)
-            .child(self.render_run_done(run, p, window, cx))
-            .child(self.render_run_bar(run, &step, gone, p, window, cx))
+            .child(
+                self.run_under()
+                    .children(answers)
+                    .child(self.render_run_done(run, p, window, cx))
+                    .child(self.render_run_bar(run, &step, gone, p, window, cx)),
+            )
             .into_any_element()
+    }
+
+    /// What stands under the card. Under a page that has the list's room too it stays where it is on
+    /// the other cards.
+    pub(super) fn run_under(&self) -> gpui::Div {
+        let list = match self.has_run_list() {
+            true => self.run_list_width() * (1.0 - self.look().list_share()),
+            false => 0.0,
+        };
+        v_flex().w_full().flex_shrink_0().pl(at(list))
     }
 
     /// What is said over an item that is not to be answered any more: what was done with it here,
@@ -283,6 +302,8 @@ impl InboxPage {
             Some(note) => Some(gone_note(note, p)),
             None => self.run_refused(&entry.row, gone, p),
         };
+        #[cfg(not(ghostex_web))]
+        self.bring_page(&session, url, p.light, notice.is_none(), cx);
         let card = PageCard {
             url,
             page_id: String::new(),
@@ -456,10 +477,11 @@ impl InboxPage {
         let row = &entry.row;
         let on = InboxStepId(entry.key.clone());
         let several = row["choices"].as_array().filter(|list| !list.is_empty());
+        let own = run_item_answers(row);
         let answers = match several {
             Some(choices) => Some(choices),
             None if row["multiple"] == true => None,
-            None => row["answers"].as_array().filter(|list| !list.is_empty()),
+            None => Some(&own).filter(|list| !list.is_empty()),
         };
         let words = |answer: &Value| {
             let label = masked_string(text(answer, "label"));
@@ -610,7 +632,7 @@ impl InboxPage {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn run_answer_line(
+    pub(super) fn run_answer_line(
         &self,
         place: usize,
         key: String,
@@ -679,7 +701,7 @@ impl InboxPage {
 }
 
 /// The key an answer's place has: one of the four hotkeys, then its number.
-fn answer_key(place: usize) -> String {
+pub(super) fn answer_key(place: usize) -> String {
     match ANSWER_KEYS.get(place) {
         Some(id) => key_of(id),
         None if place < 9 => (place + 1).to_string(),

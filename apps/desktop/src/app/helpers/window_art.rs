@@ -372,13 +372,7 @@ pub(crate) fn window_art_floating_frost() -> Option<(FrostedArt, gpui::Hsla)> {
     let choice = (*WINDOW_ART.lock().ok()?)?;
     let decoded = DECODED.lock().ok()?;
     let ready = on_screen(&decoded, choice.key())?;
-    let wash = match choice.tone.style {
-        ArtStyle::Picture if choice.light => gpui::white(),
-        ArtStyle::Picture => gpui::black(),
-        ArtStyle::Ascii | ArtStyle::Dither => {
-            crate::app::helpers::workspace_background_color().opacity(1.0)
-        }
-    };
+    let wash = art_wash(choice);
     Some((
         FrostedArt {
             image: ready.frosted.clone()?,
@@ -386,6 +380,31 @@ pub(crate) fn window_art_floating_frost() -> Option<(FrostedArt, gpui::Hsla)> {
         },
         wash,
     ))
+}
+
+/// What an artwork is dimmed toward (`window_art_backdrop`).
+fn art_wash(choice: ArtChoice) -> gpui::Hsla {
+    match choice.tone.style {
+        ArtStyle::Picture if choice.light => gpui::white(),
+        ArtStyle::Picture => gpui::black(),
+        ArtStyle::Ascii | ArtStyle::Dither => {
+            crate::app::helpers::workspace_background_color().opacity(1.0)
+        }
+    }
+}
+
+/// The artwork as the window shows it, and the dimming over it, for a piece that has to look like the
+/// bare window (Gx Air's fade under its header).
+#[cfg(not(ghostex_web))]
+pub(crate) fn window_art_on_screen() -> Option<(Arc<RenderImage>, gpui::Hsla)> {
+    if !window_art_active() {
+        return None;
+    }
+    let choice = (*WINDOW_ART.lock().ok()?)?;
+    let decoded = DECODED.lock().ok()?;
+    let image = on_screen(&decoded, choice.key())?.image.clone();
+    let wash = art_wash(choice);
+    Some((image, wash.opacity(f32::from(choice.dim) / 100.0)))
 }
 
 /// A dark, blurred glass backdrop for a window of its own laid over the artwork (Settings, GBot

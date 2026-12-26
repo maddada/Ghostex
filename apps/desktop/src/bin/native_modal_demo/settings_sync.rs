@@ -51,6 +51,28 @@ pub(super) fn collab_stand_in(path: &str, params: &Value) -> Option<Value> {
     }
 }
 
+/// Two computers and a phone, for the Main computer row of Gx Air's settings.
+pub(super) fn main_computer_stand_in(path: &str, params: &Value) -> Option<Value> {
+    let main = match path {
+        "/api/readSettingsSync" => "S1",
+        "/api/setSettingsSyncPrimary" => params["serverId"].as_str()?,
+        _ => return None,
+    };
+    let name = if main == "S1" {
+        "Living room PC"
+    } else {
+        "Sam's laptop"
+    };
+    Some(json!({
+        "primary": { "serverId": main, "name": name, "thisComputer": main == "S1", "connected": true },
+        "computers": [
+            { "serverId": "S1", "name": "Living room PC", "thisComputer": true },
+            { "serverId": "S2", "name": "Sam's laptop", "connected": true },
+            { "serverId": "P1", "name": "Sam's phone", "phone": true },
+        ],
+    }))
+}
+
 pub(super) fn gxserver_rpc_available() -> bool {
     !super::super::env("GHOSTEX_NATIVE_MODAL_DEMO_GXSERVER_URL").is_empty()
 }

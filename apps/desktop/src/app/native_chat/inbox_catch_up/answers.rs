@@ -22,6 +22,17 @@ const HOTKEYS: [&str; 4] = [
     "catchUpAnswer4",
 ];
 
+/// The numbered answers of what is on screen: an ask's, Approve on what is for review, and on the
+/// last card the Catch up that is left.
+pub(super) fn of(value: &Value) -> &Value {
+    match value["phase"].as_str() {
+        Some("status") => &value["card"]["answers"],
+        Some("ask") => &value["ask"]["answers"],
+        Some("end") => &value["end"]["answers"],
+        _ => &Value::Null,
+    }
+}
+
 /// The answer the pressed number key stands for.
 pub(super) fn by_hotkey(answers: &Value, hotkey: &str) -> Option<Value> {
     let place = HOTKEYS.iter().position(|id| *id == hotkey)?;
@@ -88,12 +99,12 @@ impl NativeChatView {
     /// picking it means. `room` is what they have together with the card.
     pub(super) fn catch_up_answers(
         &self,
-        ask: &Value,
+        answers: &Value,
         room: gpui::Size<gpui::Pixels>,
         p: &ChatAppearance,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let answers = ask["answers"].as_array()?;
+        let answers = answers.as_array()?;
         if answers.is_empty() {
             return None;
         }
@@ -199,7 +210,7 @@ impl NativeChatView {
                     .when(recommended && !beside, |row| row.child(mark()))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
-                        if !busy {
+                        if !busy && this.look().settled() {
                             this.invoke(command.clone(), cx);
                         }
                     }))

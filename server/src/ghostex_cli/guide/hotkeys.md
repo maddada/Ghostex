@@ -24,7 +24,7 @@ While a terminal has the keyboard, the Terminal focused binding applies instead 
 | Inbox: Mark Seen | `right` |  | none |  | While the Session Inbox has keyboard focus, mark the highlighted item seen. | `inboxMarkRead` |
 | Open Catch up | `ctrl+alt+u` | `cmd+alt+shift+u` | none |  | Go through everything waiting in the focused chat's Session Inbox, one at a time. | `openCatchUp` |
 | Catch up: Later | `left` |  | none |  | While Catch up is open, keep the current item in your Inbox for later and go on. | `catchUpLater` |
-| Catch up: Seen | `right` |  | none |  | While Catch up is open, mark the current item seen and go on. | `catchUpRead` |
+| Catch up: Seen or Next | `right` |  | none |  | While Catch up is open, mark a finished item seen, or go on from anything else and leave it in your Inbox. It never approves or answers. | `catchUpRead` |
 | Catch up: Open Link | `o` |  | none |  | While Catch up is open, open the current item's link (an issue, a pull request or a page). | `catchUpOpenLink` |
 | Catch up: Reply | `r` |  | none |  | While Catch up is open, reply to the current item. | `catchUpReply` |
 | Catch up: For agents | `d` |  | none |  | While Catch up is open, show or hide the links and numbers agents use on the current item. | `catchUpDetails` |

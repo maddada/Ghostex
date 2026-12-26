@@ -62,16 +62,14 @@ pub(super) fn status(
     let pass = json!({ "type": "inboxCatchUp", "op": "pass", "key": id, "how": "read" });
     let (read, read_label, later, later_label) = match stand {
         Stand::Elsewhere => (pass.clone(), "Next", pass, "Later"),
+        // Approve stands above the bar (`answers`): the bar only goes on (seats.rs).
+        Stand::Open if for_review => (own("later"), "Next", own("later"), "Later"),
+        Stand::TakenBack if for_review => (pass.clone(), "Next", pass, "Later"),
         Stand::Done { restore, label, .. } if restore.is_object() => {
             (restore.clone(), *label, own("back"), "Back")
         }
         Stand::Done { .. } => (own("back"), "Back", own("back"), "Back"),
-        _ => (
-            own("read"),
-            if for_review { "Approve" } else { "Seen" },
-            own("later"),
-            "Later",
-        ),
+        _ => (own("read"), "Seen", own("later"), "Later"),
     };
     let review = &row["review"];
     let thread = (run.statuses.iter())
@@ -118,9 +116,15 @@ pub(super) fn status(
         },
         // What the agent asked to check, over the item's own words (`inbox_review`).
         "review": review,
+        // Numbered above the bar, as an ask's.
+        "answers": if for_review && matches!(stand, Stand::Open) {
+            answers::numbered([json!({ "label": "Approve", "command": own("read") })].into_iter())
+        } else {
+            Value::Null
+        },
         "laterLabel": later_label,
         "openLabel": "Pop out",
-        "hint": if matches!(stand, Stand::Done { .. }) { "" } else if for_review { "Swipe right to approve, left for later" } else { "Swipe right for Seen, left for later" },
+        "hint": if matches!(stand, Stand::Done { .. }) { "" } else if for_review { "Swipe to go on. It stays in your Inbox." } else { "Swipe right for Seen, left for later" },
         // Its agent retired or replaced it while it was open here (#1549), or it was seen
         // somewhere else.
         "gone": stand.notice(state, id),

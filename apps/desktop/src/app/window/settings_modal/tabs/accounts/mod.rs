@@ -11,6 +11,7 @@
 //! (`getAccountsConnections()` had one connection there).
 mod add_wizard;
 mod agent_reads;
+mod air;
 mod antigravity_sign_in;
 mod claude_ai_wait;
 pub(crate) mod client;
@@ -948,6 +949,9 @@ impl Render for AccountsTab {
         self.apply_preview_state(window, cx);
         self.start_pending_reconnect(cx);
         self.drive_pending_hub_sign_in(cx);
+        if self.store.read(cx).request().air {
+            return self.render_air(&shown, window, cx).into_any_element();
+        }
         let (p, search, searching) = {
             let store = self.store.read(cx);
             (

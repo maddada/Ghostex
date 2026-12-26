@@ -412,7 +412,7 @@ impl GhostexGpuiApp {
         }
         let locked = !may_change || (member.off_by_itself && !me);
         let mut row = row_body(gpui::ElementId::Name(format!("mesh-member-{id}").into()));
-        if !locked {
+        if !locked && !c.air {
             let who = id.clone();
             row = Self::agent_switch_row(
                 row,
@@ -425,8 +425,11 @@ impl GhostexGpuiApp {
         row_frame()
             .child(
                 row.child(self.name_and_use(c, Some(server), &name, line, cx))
-                    .when(main, |row| row.child(main_tag()))
-                    .child(Self::agent_switch(on, locked))
+                    // Gx Air has one main computer: the one its settings page names.
+                    .when(!c.air, |row| {
+                        row.when(main, |row| row.child(main_tag()))
+                            .child(Self::agent_switch(on, locked))
+                    })
                     .child(self.dots_menu(
                         format!("member-{id}"),
                         format!("More for {name}"),
@@ -479,7 +482,7 @@ impl GhostexGpuiApp {
             return vec![];
         };
         let mut rows = self.computer_menu(machine);
-        if computers(c).len() >= 2 {
+        if computers(c).len() >= 2 && !c.air {
             let id = machine.to_owned();
             rows.push(item("Connections…", move |app, _, cx| {
                 app.show_connections(&id, cx)
@@ -534,17 +537,22 @@ impl GhostexGpuiApp {
         let hub = shown
             .filter(|shown| members.len() > 1 && shown.may_change())
             .and_then(|shown| Some(shown.mesh.as_ref()?.hub().to_owned()));
-        let mut card = v_flex()
+        let frame = v_flex()
             .id("your-computers")
             .relative()
             .w_full()
             .flex_none()
-            .rounded(px(12.))
-            .border_1()
-            .border_color(titlebar_popup_menu_border_color())
-            .bg(card_fill())
             .px(px(20.))
-            .child(
+            .when(!c.air, |frame| {
+                frame
+                    .rounded(px(12.))
+                    .border_1()
+                    .border_color(titlebar_popup_menu_border_color())
+            });
+        let mut card = if c.air {
+            frame
+        } else {
+            frame.bg(card_fill()).child(
                 h_flex()
                     .h(px(56.))
                     .items_center()
@@ -572,7 +580,8 @@ impl GhostexGpuiApp {
                             })
                             .children(about),
                     ),
-            );
+            )
+        };
         // While a dialog is open, what it has to say shows there.
         if !c.mesh.notice.is_empty() && self.mesh_question().is_none() {
             card = card.child(warning(c.mesh.notice.clone(), "", None));
@@ -721,8 +730,19 @@ impl GhostexGpuiApp {
                 card = card.child(gone(server, text(block, "name"), line, row, cx));
             }
         }
-        if let Some(shown) = shown.filter(|_| members.len() > 1) {
+        if let Some(shown) = shown.filter(|_| members.len() > 1 && !c.air) {
             card = card.child(self.easy_row(shown, cx));
+        }
+        if c.air {
+            // The first row's line lies on the card's edge.
+            return div()
+                .w_full()
+                .flex_none()
+                .rounded(px(18.))
+                .border_1()
+                .border_color(titlebar_popup_menu_border_color())
+                .child(card.mt(px(-1.)))
+                .into_any_element();
         }
         let (flashed, count) = c.search_flash;
         card.children((flashed == Some(YOUR_COMPUTERS)).then(|| controls::search_flash(count)))

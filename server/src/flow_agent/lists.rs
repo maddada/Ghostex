@@ -1,6 +1,6 @@
 //! The lanes as they are now, with the chats of this computer and of the connected ones.
 
-use ghostex_gx_core::flow_lanes::{FlowDocument, FlowList};
+use ghostex_gx_core::flow_lanes::FlowList;
 use ghostex_gx_core::protocol::PresentationSnapshot;
 use rusqlite::Connection;
 use serde::Deserialize;
@@ -12,14 +12,9 @@ use crate::flow_lanes::{list_from_sidebars, read_flow_document, ComputerSidebar}
 use crate::server::{read_cached_full_presentation_snapshot_in_sequence, AppState};
 use crate::shared_settings_file::read_shared_settings;
 
-pub(super) struct Lanes {
-    pub(super) document: FlowDocument,
-    pub(super) list: FlowList,
-}
-
 /// Reads every connected computer's chats, so only for a question that is about to be asked. A
 /// computer that doesn't answer is left out: its lanes are then no choice this time.
-pub(super) fn read_lanes(state: &AppState, db: &Connection) -> Result<Lanes, DomainStateError> {
+pub(super) fn read_lanes(state: &AppState, db: &Connection) -> Result<FlowList, DomainStateError> {
     let document = read_flow_document(db)?;
     let server_id = &state.metadata.server_id;
     let own = read_cached_full_presentation_snapshot_in_sequence(state, db, server_id)?
@@ -42,14 +37,13 @@ pub(super) fn read_lanes(state: &AppState, db: &Connection) -> Result<Lanes, Dom
             sidebars.extend(answer.join().ok().flatten());
         }
     });
-    let list = list_from_sidebars(
+    Ok(list_from_sidebars(
         &document,
         sidebars,
         &read_shared_settings(&state.paths).unwrap_or_default(),
         &state.paths.app_state_dir.join("client-storage.sqlite3"),
-        super::organizer::now_ms(),
-    );
-    Ok(Lanes { document, list })
+        super::store::now_ms(),
+    ))
 }
 
 fn read_computer(computer: &ConnectedComputer) -> Option<ComputerSidebar> {

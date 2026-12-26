@@ -41,7 +41,7 @@ impl GhostexGpuiApp {
 
     pub(crate) fn agents_column_flows_under_workarea_header(&self, cx: &gpui::App) -> bool {
         // Under window glass the header is see-through, so nothing passes beneath it (shell.rs).
-        !window_glass_active()
+        (!window_glass_active() || self.gx_air_chat_fades())
             && self
                 .agents_column_solo_gpui_chat()
                 .is_some_and(|chat| !chat.read(cx).renders_region_above_transcript())
@@ -128,6 +128,10 @@ impl GhostexGpuiApp {
     /// row or starts below it, and the workspace background everywhere else. The fade ramp reads
     /// the same answer, so it always ramps one surface out instead of crossfading two.
     pub(crate) fn workarea_header_surface_color(&self) -> gpui::Hsla {
+        // Gx Air's own ground shows there (gx_air/ground.rs).
+        if self.gx_air_on() {
+            return gpui::transparent_black();
+        }
         // Claude's page in the sessions column's place is not the chat (app/claude_web/column.rs).
         let surface = if !window_glass_active()
             && !self.claude_on()
@@ -147,7 +151,7 @@ impl GhostexGpuiApp {
         if flows_under_header {
             0.0
         } else {
-            WORKAREA_HEADER_HEIGHT
+            self.workarea_header_height()
         }
     }
 
@@ -164,11 +168,17 @@ impl GhostexGpuiApp {
     /// across them dimmed their top row (the user, of Session details' Overview / Limits tabs: "i
     /// see the tabs are faded from the top pls fix without moving them lower"). It stops at their
     /// left edge, following their slide.
-    pub(crate) fn render_workarea_header_content_fade(&self, cx: &gpui::App) -> impl IntoElement {
+    pub(crate) fn render_workarea_header_content_fade(&self, cx: &gpui::App) -> gpui::AnyElement {
         let background = gpui_session_chat_background_color();
         let docked = self
             .agents_column_solo_gpui_chat()
             .map_or(0.0, |chat| chat.read(cx).docked_columns_width());
+        if self.gx_air_on() {
+            let panel = self
+                .agents_column_solo_gpui_chat()
+                .and_then(|chat| chat.read(cx).art_panel.get());
+            return self.render_gx_air_header_fade(docked, panel);
+        }
         let fade = div()
             .absolute()
             .top(px(WORKAREA_HEADER_HEIGHT))
@@ -179,7 +189,7 @@ impl GhostexGpuiApp {
         // chat is clear over the work area's tint), so the ramp would paint an opaque dark band
         // under the header; it is left out, as the composer's fade is (native_chat/composer_scroll.rs).
         if window_glass_active() {
-            return fade;
+            return fade.into_any_element();
         }
         // It starts from the header's tinted colour and fades to the chat beneath.
         let top = space_tinted(background, SpaceTintPart::Header);
@@ -188,5 +198,6 @@ impl GhostexGpuiApp {
             gpui::linear_color_stop(top, 0.0),
             gpui::linear_color_stop(background.opacity(0.0), 1.0),
         ))
+        .into_any_element()
     }
 }

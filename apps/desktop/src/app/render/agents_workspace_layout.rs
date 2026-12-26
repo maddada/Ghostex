@@ -129,7 +129,7 @@ impl GhostexGpuiApp {
             .bg(if lights_band {
                 self.workarea_header_surface_color()
             } else {
-                workspace_nested_background()
+                self.pane_fill(workspace_nested_background())
             });
         let root = match layout {
             AgentsWorkspaceLayout::FullWidth | AgentsWorkspaceLayout::Floating => {
@@ -411,7 +411,7 @@ impl GhostexGpuiApp {
                     header_reach,
                 )
             })
-            .bg(glass_clear(workspace_terminal_placeholder_color()))
+            .bg(self.pane_fill(workspace_terminal_placeholder_color()))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, _event: &MouseDownEvent, window, cx| {

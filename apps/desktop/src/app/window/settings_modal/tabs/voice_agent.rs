@@ -23,7 +23,9 @@ use super::super::fields::{
 use super::super::model::SettingsTabId;
 use super::super::page::{PageBlock, settings_page};
 use super::super::rail::{rail_pages, render_no_matches};
-use super::super::store::{SettingsStore, store_gxserver_rpc, store_machine_gxserver_rpc};
+use super::super::store::{
+    SettingsStore, SettingsValues, store_gxserver_rpc, store_machine_gxserver_rpc,
+};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, AnyView, App, AppContext as _, Context, Entity, IntoElement, ParentElement as _,
@@ -84,6 +86,16 @@ pub(crate) fn dictation_tab_view(
 pub(super) enum Provider {
     Xai,
     OpenAi,
+}
+
+/// The setting of the voice that Talk speaks with now, and the voices to pick from.
+pub(crate) fn voice_choice(values: &SettingsValues) -> Option<(&'static str, Vec<SettingOption>)> {
+    let key = match values.string(PROVIDER) == Provider::OpenAi.id() {
+        true => OPENAI_VOICE,
+        false => XAI_VOICE,
+    };
+    let (.., voices) = VoiceAgentTab::catalog_row(key)?;
+    Some((key, voices))
 }
 
 impl Provider {
@@ -935,7 +947,7 @@ impl VoiceAgentTab {
     fn voice_agent_blocks(
         &mut self,
         p: &super::super::palette::SettingsPalette,
-        values: &super::super::store::SettingsValues,
+        values: &SettingsValues,
         search: &super::super::search::TabSearch,
         window: &mut Window,
         cx: &mut Context<Self>,

@@ -165,8 +165,13 @@ impl GhostexGpuiApp {
             .cloned()
             .unwrap_or_else(|| self.gpui_app_modal_sidebar_state_message_for_open(kind, cx));
         let mut request = SettingsOpenRequest::from_open_message(kind.modal_id(), open_message);
+        // Words to look for are looked for in Gx Max's settings, which have them all.
+        if self.gx_air_on() && request.initial_search_query.is_none() {
+            request.show_air();
+        }
         // A new Settings window starts Devices fresh: its graph reloads when it shows.
         self.close_device_checks(cx);
+        self.native_sidebar.checks.air = request.air;
         if request.preview_state.is_none()
             && let Some(page) = request.devices_page()
         {
@@ -204,6 +209,7 @@ impl GhostexGpuiApp {
             .flatten()
             .and_then(|raw| serde_json::from_str(&raw).ok())
             .unwrap_or_default();
+        let air = request.air;
         let config = SettingsModalConfig {
             palette: self.gpui_native_panel_palette(),
             request,
@@ -216,10 +222,15 @@ impl GhostexGpuiApp {
             app.handle_gpui_settings_modal_command(kind, command, &bridge, cx);
         });
         crate::app::settings_open_timing::mark("openWindow");
+        let (width, height) = if air {
+            crate::app::window::simple_settings_base_size()
+        } else {
+            (SETTINGS_MODAL_WIDTH, SETTINGS_MODAL_HEIGHT)
+        };
         self.open_native_app_modal(
             kind,
-            SETTINGS_MODAL_WIDTH,
-            SETTINGS_MODAL_HEIGHT,
+            width,
+            height,
             move |window, cx| cx.new(|cx| GpuiSettingsModalWindow::new(config, host, window, cx)),
             cx,
         );
@@ -500,6 +511,11 @@ impl GhostexGpuiApp {
             }
             SettingsModalCommand::OpenThemeEditor => {
                 self.open_gpui_theme_editor_modal(&serde_json::Value::Null, cx);
+            }
+            SettingsModalCommand::SwitchToGxMax => {
+                self.defer_in_main_window(cx, |app, window, cx| {
+                    app.set_gx_air_on(false, window, cx);
+                });
             }
             SettingsModalCommand::OpenThemeSettings => {
                 self.open_gpui_settings_modal(

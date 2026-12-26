@@ -627,7 +627,6 @@ impl NativeChatView {
                 self.status_action_button(
                     &format!("recent-answer:{key}:action"),
                     &row["statusAction"],
-                    None,
                     p,
                     cx,
                 )

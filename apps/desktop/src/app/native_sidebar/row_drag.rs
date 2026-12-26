@@ -5,8 +5,6 @@ use gpui::{
     AnyElement, FontWeight, Hsla, IntoElement, ParentElement, Pixels, Styled, Window, div, px,
 };
 
-use ghostex_gx_core::flow_lanes::LaneTile;
-
 use super::{appearance::SidebarAppearance, model::NativeSidebarSession};
 use crate::app::{consts::*, helpers::*};
 
@@ -30,10 +28,7 @@ pub(crate) enum RowDragIdentity {
     },
     /// A line of its own in the list (own_line.rs).
     #[cfg_attr(ghostex_web, allow(dead_code))]
-    Lane {
-        /// `None` for a chat on a line of its own in Ghostex Classic (own_line.rs).
-        tile: Option<LaneTile>,
-    },
+    Lane,
 }
 
 #[derive(Clone)]
@@ -145,7 +140,7 @@ impl RowDragPreview {
                         .justify_center()
                         .child(super::icons::session_drag_icon(session, appearance)),
                 ),
-            RowDragIdentity::Lane { tile } => row
+            RowDragIdentity::Lane => row
                 .h(px(super::session_list::SESSION_HEIGHT * scale))
                 .pl(px(5.0 * scale))
                 .pr(px(6.0 * scale))
@@ -154,15 +149,11 @@ impl RowDragPreview {
                 .bg(session_backing)
                 .opacity(opacity)
                 .text_color(chrome_color(0xd8d8d8, 0x292929))
-                .child(match tile {
-                    Some(tile) => super::own_line::lane_tile(tile, scale),
-                    None => titlebar_svg_icon(
-                        super::threads::COORDINATOR_ROW_ICON,
-                        15.0 * scale,
-                        appearance.muted,
-                    )
-                    .into_any_element(),
-                }),
+                .child(titlebar_svg_icon(
+                    super::threads::COORDINATOR_ROW_ICON,
+                    15.0 * scale,
+                    appearance.muted,
+                )),
         };
         // GPUI draws the preview with its origin at the pointer minus the grab offset, so a row with
         // no padding around it sits exactly where it was grabbed.

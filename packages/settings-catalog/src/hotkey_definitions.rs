@@ -180,8 +180,8 @@ pub const HOTKEY_DEFINITIONS: &[HotkeyDefinition] = &[
     },
     HotkeyDefinition {
         id: "catchUpRead",
-        title: "Catch up: Seen",
-        description: "While Catch up is open, mark the current item seen and go on.",
+        title: "Catch up: Seen or Next",
+        description: "While Catch up is open, mark a finished item seen, or go on from anything else and leave it in your Inbox. It never approves or answers.",
         default_key: "right",
         windows_linux_default_key: None,
         alternate_default_keys: &[],

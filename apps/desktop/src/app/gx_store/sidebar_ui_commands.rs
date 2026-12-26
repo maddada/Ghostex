@@ -55,8 +55,10 @@ impl GhostexGpuiApp {
             }),
             "toggleSection" => {
                 let section = command.get("section").and_then(Value::as_str)?;
-                let list = self.gx_store.sidebar_list.model();
-                Some(list.section_toggle(&text("groupId")?, SectionId::from_id(section)?))
+                Some(SidebarUiIntent::ToggleSection {
+                    storage_id: text("groupId")?,
+                    section: SectionId::from_id(section)?,
+                })
             }
             "toggleCoordinator" => Some(SidebarUiIntent::ToggleCoordinatorCollapsed {
                 sidebar_session_id: text("sessionId")?,

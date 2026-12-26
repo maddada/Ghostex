@@ -1,10 +1,11 @@
 //! Gx Air's own settings, right under its card (Settings > Extensions > Beta) while it is on.
 
-use gpui::{AnyElement, Context, IntoElement as _};
+use gpui::{AnyElement, Context, IntoElement as _, Window};
 use serde_json::{Value, json};
 
+use super::super::super::air::ARCHIVE_CHOICES;
 use super::super::super::catalog::SettingOption;
-use super::super::super::fields::{RowSpec, segmented_field, settings_section};
+use super::super::super::fields::{RowSpec, segmented_field, select_field, settings_section};
 use super::super::super::palette::SettingsPalette;
 use super::super::super::store::SettingsValues;
 use super::ExtensionsTab;
@@ -33,11 +34,13 @@ const CHOICES: [Choice; 2] = [
 ];
 
 pub(super) fn gx_air_choices(
+    page: &mut ExtensionsTab,
     p: &SettingsPalette,
     values: &SettingsValues,
+    window: &mut Window,
     cx: &mut Context<ExtensionsTab>,
 ) -> Option<AnyElement> {
-    let rows = CHOICES.map(|choice| {
+    let mut rows = Vec::from(CHOICES.map(|choice| {
         let key = choice.key;
         let options = choice.options.map(|(label, value)| SettingOption {
             label: label.to_string(),
@@ -62,6 +65,31 @@ pub(super) fn gx_air_choices(
             },
             cx,
         )
+    }));
+    let archive = "gxAirArchiveAfter";
+    let days = ARCHIVE_CHOICES.map(|(label, value)| SettingOption {
+        label: label.to_string(),
+        value: value.to_string(),
     });
-    settings_section(p, "", None, None, rows.into()).map(|rows| rows.into_any_element())
+    let saved = values.map().get(archive).and_then(Value::as_str);
+    rows.push(select_field(
+        page,
+        p,
+        archive,
+        RowSpec::new("Archive quiet projects")
+            .subtitle("How long after your last message a project goes under Archived.")
+            .dependent(),
+        None,
+        &days,
+        saved.unwrap_or("3"),
+        None,
+        move |page, value, _, cx| {
+            page.store.update(cx, |store, cx| {
+                store.update_setting(archive, json!(value), cx)
+            });
+        },
+        window,
+        cx,
+    ));
+    settings_section(p, "", None, None, rows).map(|rows| rows.into_any_element())
 }

@@ -41,6 +41,7 @@ mod keys;
 mod list;
 pub(crate) mod look;
 pub(crate) mod low_room;
+pub(crate) mod seats;
 mod solo;
 
 pub(super) use keys::CatchUpKeys;
@@ -246,6 +247,7 @@ impl NativeChatView {
         if phase != "ask" {
             if !value.is_object() {
                 self.board.catch_up_seq = None;
+                self.board.catch_up_snooze = None;
             }
         } else {
             let ask = &value["ask"];
@@ -325,11 +327,13 @@ impl NativeChatView {
         .into_iter()
         .find(|id| bound(id, keys));
         let command = match (phase.as_str(), pressed) {
-            ("status", Some("catchUpRead")) => card["read"].clone(),
+            // The bar's last seat, which goes on and never approves or answers.
+            ("status" | "ask" | "pause", Some("catchUpRead")) => {
+                value["seats"]["next"]["command"].clone()
+            }
             ("status", Some("catchUpLater")) => card["later"].clone(),
             (_, Some("catchUpUndo")) => value["undo"]["command"].clone(),
             ("ask", Some("catchUpLater")) => ask["later"]["command"].clone(),
-            ("ask", Some("catchUpRead")) => ask["restore"]["command"].clone(),
             ("status", Some("inboxSnooze")) if card["snooze"].is_array() => {
                 self.board.catch_up_snooze = Some(text(card, "key"));
                 cx.notify();
@@ -340,17 +344,16 @@ impl NativeChatView {
                 cx.notify();
                 return true;
             }
-            ("ask", Some(answer)) if answer.starts_with("catchUpAnswer") => {
-                let Some(answer) = answers::by_hotkey(&ask["answers"], answer) else {
+            (_, Some(answer)) if answer.starts_with("catchUpAnswer") => {
+                let Some(answer) = answers::by_hotkey(answers::of(&value), answer) else {
                     return true;
                 };
                 // Held down, the key would answer every ask that slides in.
-                if event.is_held {
+                if event.is_held || !self.look().settled() {
                     return true;
                 }
                 answer["command"].clone()
             }
-            ("pause", Some("catchUpRead")) => value["pause"]["go"]["command"].clone(),
             ("status" | "ask", Some("catchUpOpenLink")) => {
                 match row.and_then(super::dock_ask_modal::row_link_command) {
                     Some(command) => command,
@@ -657,17 +660,17 @@ impl NativeChatView {
             }
             _ => None,
         };
-        self.note_catch_up_card(
-            match phase.as_str() {
-                "status" => format!("status:{}", text(&value["card"], "key")),
-                "ask" => format!("ask:{}", text(&value["ask"], "key")),
-                other => other.to_string(),
-            },
-            !page_url.is_empty(),
-            true,
-            cx,
-        );
-        let mut foot = None;
+        let shown = match phase.as_str() {
+            "status" => format!("status:{}", text(&value["card"], "key")),
+            "ask" => format!("ask:{}", text(&value["ask"], "key")),
+            other => other.to_string(),
+        };
+        // Snooze's lengths left open are not there when the item comes back.
+        if !self.look().shows(&shown) {
+            self.board.catch_up_snooze = None;
+        }
+        self.note_catch_up_card(shown, !page_url.is_empty(), true, cx);
+        let mut beside = Vec::new();
         let secret = row_card
             .as_ref()
             .filter(|(row, ..)| row["kind"] == "secret")
@@ -684,7 +687,6 @@ impl NativeChatView {
                 ))
             });
         let body = if let Some(content) = secret {
-            foot = Some((Vec::new(), Vec::new()));
             self.catch_up_deck_card(content, p, cx)
         } else if let Some((row, from, age, answers, item)) = row_card {
             let parts = self.dock_row_card_parts(
@@ -715,7 +717,16 @@ impl NativeChatView {
                 approval.into_iter().chain(why).collect(),
                 p,
             );
-            foot = Some((parts.lead, parts.buttons));
+            // What no seat of the bar is for: its threads, and the answers no numbered list shows
+            // (a pick of several, Open for a thread that waits).
+            beside = parts.lead;
+            beside.extend(parts.buttons);
+            if beside.is_empty() && item["gone"].is_null() && answers && row["needs"] == true {
+                beside.push(quiet_text(
+                    "Press \u{21b5} to answer it in its own window",
+                    p,
+                ));
+            }
             self.catch_up_deck_card(content, p, cx)
         } else {
             match phase.as_str() {
@@ -740,17 +751,14 @@ impl NativeChatView {
                 done_toast(&value["done"], p, frosted, cx),
             )
         });
-        let answers = (phase == "ask")
-            .then(|| {
-                let list = if show_list { list::LIST_WIDTH * s } else { 0.0 };
-                let room = gpui::size(
-                    px(panel_width - list),
-                    px(panel_height - (HEADER_HEIGHT + bar::BAR_HEIGHT) * s),
-                );
-                self.catch_up_answers(&value["ask"], room, p, cx)
-            })
-            .flatten();
-        let bar = self.catch_up_bar(&value, &phase, !page_url.is_empty(), foot, p, cx);
+        // A page that has the whole window slides the list away; every other card shows it.
+        let list_share = self.look().list_share();
+        let list_width = if show_list { list::LIST_WIDTH * s } else { 0.0 };
+        let room = panel_width - list_width;
+        let height = panel_height - (HEADER_HEIGHT + bar::BAR_HEIGHT) * s;
+        let answers =
+            self.catch_up_answers(answers::of(&value), gpui::size(px(room), px(height)), p, cx);
+        let bar = self.catch_up_bar(&value, room, beside, p, cx);
         let card = div()
             .flex_1()
             .min_w_0()
@@ -758,11 +766,19 @@ impl NativeChatView {
             .flex()
             .flex_col()
             .child(body)
-            .children(answers)
-            .children(done)
-            .child(bar);
-        // A page that has the whole window slides the list away; every other card shows it.
-        let list_share = self.look().list_share();
+            // Under a page that has the list's room too, everything to press stays where it is on
+            // the other cards.
+            .child(
+                div()
+                    .w_full()
+                    .flex_shrink_0()
+                    .flex()
+                    .flex_col()
+                    .pl(px(list_width * (1.0 - list_share)))
+                    .children(answers)
+                    .children(done)
+                    .child(bar),
+            );
         let list = (show_list && list_share > 0.0).then(|| {
             let slid = px(-list::LIST_WIDTH * s * (1.0 - list_share));
             div()
@@ -1494,49 +1510,6 @@ fn key_cap(key: &str, p: &ChatAppearance) -> AnyElement {
         .into_any_element()
 }
 
-#[allow(clippy::too_many_arguments)]
-fn key_button(
-    id: &'static str,
-    label: &str,
-    tip: &str,
-    key: &str,
-    later: bool,
-    command: Value,
-    fills: super::appearance::ChatButtonFills,
-    p: &ChatAppearance,
-    cx: &mut Context<NativeChatView>,
-) -> AnyElement {
-    let s = p.scale;
-    div()
-        .id(id)
-        .role(gpui::Role::Button)
-        .h(px(BUTTON_HEIGHT * s))
-        .px(px(13.0 * s))
-        .flex()
-        .items_center()
-        .gap(px(8.0 * s))
-        .rounded(px(BUTTON_RADIUS * s))
-        .border_1()
-        .text_color(p.foreground)
-        .chat_filled(fills, true)
-        .chat_cursor_pointer()
-        // Later leads with a clock, as Inbox rows mark what waits; its key follows the label.
-        .when(later, |button| {
-            button.child(
-                svg()
-                    .path("titlebar/clock.svg")
-                    .size(px(13.0 * s))
-                    .flex_shrink_0()
-                    .text_color(p.card_muted),
-            )
-        })
-        .child(label.to_string())
-        .when(!key.is_empty(), |button| button.child(key_cap(key, p)))
-        .on_click(cx.listener(move |this, _, _, cx| this.invoke(command.clone(), cx)))
-        .with_tip(tip)
-        .into_any_element()
-}
-
 /// A round header control (⋯, the Keep open pin, ×): the Live page window's look
 /// (window/page_controls.rs `control_button`), the neutral filled button's fills and no border.
 fn round_control(
@@ -1603,12 +1576,4 @@ impl CatchUpTip for gpui::Stateful<gpui::Div> {
 /// The key cap Later and Seen wear: their key as Settings > Hotkeys sets it, none when unassigned.
 fn bound_key(hotkey: &str) -> String {
     super::composer::hotkey_chord(Some(hotkey))
-}
-
-/// What Dismiss or Seen does, by the label the ask's row gives it.
-fn dismiss_tip(label: &str) -> &'static str {
-    match label {
-        "Seen" => "Mark it seen and go on",
-        _ => "Drop it unanswered. Undo from Recent",
-    }
 }

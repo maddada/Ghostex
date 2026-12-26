@@ -480,7 +480,7 @@ impl ExtensionsTab {
         } else {
             let gx_air = ghostex_settings_catalog::built_in_extensions::GX_AIR;
             (enabled && extension.id == gx_air)
-                .then(|| gx_air_choices(p, values, cx))
+                .then(|| gx_air_choices(self, p, values, window, cx))
                 .flatten()
         };
         GridCell { card, wide }

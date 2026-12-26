@@ -155,6 +155,7 @@ impl GhostexGpuiApp {
     /// The settings were read again: Gx Air may have been turned on or off.
     pub(crate) fn gx_air_settings_changed(&mut self, cx: &mut Context<Self>) {
         self.gx_air.big_face = big_face_setting();
+        self.gx_air_list_changed(cx);
         let available = built_in_extension_enabled(GX_AIR);
         if self.gx_air.available == available {
             return;

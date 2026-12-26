@@ -6,8 +6,9 @@
 use ghostex_gx_core::{GroupCore, NeedsYou, SessionRow};
 use ghostex_gx_protocol::ProjectIconTile;
 
-/// How long after the user's last message a project goes under Archived.
-pub const ARCHIVE_AFTER_MS: i64 = 3 * 24 * 60 * 60 * 1000;
+/// How long after the user's last message a project goes under Archived, until they pick another time.
+pub const ARCHIVE_AFTER_DAYS: i64 = 3;
+const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 /// How soon after it was left a project that is due goes under Archived.
 const LEFT_AFTER_MS: i64 = 60 * 1000;
 
@@ -199,7 +200,14 @@ fn home_of(index: usize, sources: &[AirSource<'_>]) -> String {
 
 /// `sources`: every project of every computer, in the sidebar's order.
 /// `reading` is the project on screen: it doesn't go under Archived until the user leaves it.
-pub fn build(sources: &[AirSource<'_>], now_ms: i64, reading: Option<&str>) -> AirList {
+/// `archive_after_days`: `None` archives nothing.
+pub fn build(
+    sources: &[AirSource<'_>],
+    now_ms: i64,
+    reading: Option<&str>,
+    archive_after_days: Option<i64>,
+) -> AirList {
+    let archive_after = archive_after_days.unwrap_or(ARCHIVE_AFTER_DAYS) * DAY_MS;
     let mut projects: Vec<(AirProject, Vec<&SessionRow>)> = Vec::new();
     // Projects first, so a worktree that comes before its project still finds it.
     let homes = |own: bool| {
@@ -289,9 +297,9 @@ pub fn build(sources: &[AirSource<'_>], now_ms: i64, reading: Option<&str>) -> A
             .filter_map(|row| row.user_wrote_ms().or(row.timing.last_interaction_ms))
             .max();
         match wrote {
-            _ if held => list.projects.push(project),
-            Some(at) if at + ARCHIVE_AFTER_MS > now_ms => {
-                let ends = at + ARCHIVE_AFTER_MS;
+            _ if held || archive_after_days.is_none() => list.projects.push(project),
+            Some(at) if at + archive_after > now_ms => {
+                let ends = at + archive_after;
                 list.next_change_ms = Some(list.next_change_ms.map_or(ends, |next| next.min(ends)));
                 list.projects.push(project);
             }

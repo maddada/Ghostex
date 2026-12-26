@@ -49,7 +49,7 @@ fn homepage(id: &str) -> Option<&'static str> {
 
 const LOCAL_TOOLTIP: &str = "For development: a box is a Docker container on this computer running the same Ghostex server a cloud box runs. Free, and shown only with Show debug UI controls on.";
 
-fn plan_text(provider: &CloudProvider) -> Option<String> {
+pub(super) fn plan_text(provider: &CloudProvider) -> Option<String> {
     let mut parts = Vec::new();
     if let Some(account) = provider
         .account_label
@@ -323,13 +323,18 @@ impl CloudBoxesTab {
         )
     }
 
-    fn open_connect_form(&mut self, id: &str, form: ConnectForm, cx: &mut Context<Self>) {
+    pub(super) fn open_connect_form(
+        &mut self,
+        id: &str,
+        form: ConnectForm,
+        cx: &mut Context<Self>,
+    ) {
         self.cloud.connect = Some((id.to_string(), form));
         self.cloud.connect_error = None;
         cx.notify();
     }
 
-    fn close_connect_form(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn close_connect_form(&mut self, cx: &mut Context<Self>) {
         self.cloud.connect = None;
         self.cloud.connect_error = None;
         self.cloud.key_input = None;
@@ -339,7 +344,12 @@ impl CloudBoxesTab {
 
     /// `connect` with `extra` (`method`, `key` or `email`); a waiting browser sign-in keeps the
     /// form open with its code, and the page polls `connectStatus`.
-    fn connect_provider(&mut self, id: &'static str, extra: Value, cx: &mut Context<Self>) {
+    pub(super) fn connect_provider(
+        &mut self,
+        id: &'static str,
+        extra: Value,
+        cx: &mut Context<Self>,
+    ) {
         let mut params = json!({ "provider": id });
         if let (Some(params), Value::Object(extra)) = (params.as_object_mut(), extra) {
             params.extend(extra);
@@ -372,6 +382,7 @@ impl CloudBoxesTab {
         match answer {
             Ok(answer) if answer.state == CloudProviderConnectionState::Connected => {
                 self.close_connect_form(cx);
+                self.air_picking = false;
                 self.toast("success", &format!("{} connected", label_of(id)), "", cx);
                 self.load_cloud_providers(cx);
                 self.load_cloud_spend(true, cx);
@@ -474,7 +485,7 @@ impl CloudBoxesTab {
     }
 
     /// The form under a provider row: Paste Key, Boat's email, or the waiting browser sign-in.
-    fn connect_form(
+    pub(super) fn connect_form(
         &mut self,
         p: &SettingsPalette,
         id: &'static str,

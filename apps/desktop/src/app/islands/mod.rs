@@ -48,6 +48,7 @@ mod inbox;
 mod keys;
 mod lanes;
 mod menu;
+mod new_pane_menu;
 mod open;
 mod overview;
 mod page_bar;

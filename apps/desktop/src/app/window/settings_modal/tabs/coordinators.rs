@@ -557,7 +557,7 @@ impl CoordinatorsTab {
                 p,
                 row_id("coordinatorAwayAfter", "coordinatorAwayAfter-remote"),
                 RowSpec::new("I'm away after")
-                    .description("Without mouse or keyboard input. A locked or sleeping screen counts at once.")
+                    .description("Without mouse or keyboard input. After less than a minute of use, 2 minutes are enough. A locked or sleeping screen counts at once.")
                     .dependent(),
                 None,
                 &options,

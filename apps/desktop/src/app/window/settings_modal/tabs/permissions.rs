@@ -1406,6 +1406,12 @@ impl Render for PermissionsTab {
                 .child(settings_page(&self.store, tab, &p, blocks, cx));
         }
         self.follow_picked_machine(cx);
+        let ask_to_skip = self.store.update(cx, |store, _| {
+            std::mem::take(&mut store.request_mut().ask_to_skip)
+        });
+        if ask_to_skip {
+            self.pick_level(PermissionLevel::SkipPermissions, window, cx);
+        }
         let shown = |section: &str| {
             let result = search.section(section);
             !result.is_searching || result.has_visible()

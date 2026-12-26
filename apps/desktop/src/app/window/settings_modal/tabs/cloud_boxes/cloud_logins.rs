@@ -114,7 +114,7 @@ impl CloudBoxesTab {
             .map(IntoElement::into_any_element)
     }
 
-    fn cloud_login_row(
+    pub(super) fn cloud_login_row(
         &mut self,
         p: &SettingsPalette,
         login: &CloudAgentLogin,

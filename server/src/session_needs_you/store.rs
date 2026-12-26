@@ -26,8 +26,17 @@ const MAX_ANSWERS: usize = 6;
 /// every session save and every chat frame carries, so it is set where no one doing real work
 /// reaches it. Supersedes the 12 of 2026-11-16.
 const MAX_OPEN: usize = 100;
-/// Settled to-dos kept for `needs-you list --all`, newest last.
+/// Settled to-dos kept for `needs-you list --all`, newest last, whatever their age.
 const SETTLED_KEEP: usize = 20;
+/// What was settled or seen stays this long: a Catch up brings back any of its cards, and Recent
+/// shows a day (gx-chat-core extras/recent_answers.rs `RECENT_KEPT_MS`).
+///
+/// CDXC:Inbox 2026-12-26 DECISION:
+/// The user said Do it to "Undo in Catch up can't bring back a card older than your last 20 seen ones": every card of the open Catch up can be brought back until it closes. Only the newest 20 were kept here, so Undo found nothing to bring back past them, on every client, and Recent missed them too.
+const KEPT_FOR_MS: i64 = ghostex_gx_chat_core::extras::recent_answers::RECENT_KEPT_MS;
+/// As many of each as can wait in the Inbox at once, so a chat's updates never carry more read
+/// than they carried unread.
+const KEPT_MOST: usize = MAX_UNSEEN_CARDS;
 
 /// One thing only the user can do.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -319,9 +328,23 @@ fn is_zero(value: &u64) -> bool {
 const MAX_UNSEEN_STATUSES: usize = 50;
 /// Unseen statuses one session holds once Ghostex's own cards are counted too.
 const MAX_UNSEEN_CARDS: usize = 100;
-/// Seen statuses kept for Recent, newest last.
+/// Seen statuses kept for Recent, newest last, whatever their age.
 const SEEN_STATUSES_KEEP: usize = 20;
 const MAX_STATUS_DETAIL_CHARS: usize = 4_000;
+
+/// When `at` was, and never for what is no time.
+fn at_ms(at: &str) -> i64 {
+    chrono::DateTime::parse_from_rfc3339(at).map_or(i64::MIN, |at| at.timestamp_millis())
+}
+
+/// How many of these stay, newest first: at least `least`, and what is younger than
+/// [`KEPT_FOR_MS`] up to [`KEPT_MOST`].
+fn kept(newest_first: impl Iterator<Item = i64>, least: usize) -> usize {
+    let oldest = chrono::Utc::now().timestamp_millis() - KEPT_FOR_MS;
+    (newest_first.take(KEPT_MOST).enumerate())
+        .take_while(|(place, at)| *place < least || *at >= oldest)
+        .count()
+}
 
 /// Whether `reference` names a to-do style status (`S3`).
 pub(crate) fn is_status_reference(reference: &str) -> bool {
@@ -469,20 +492,18 @@ impl NeedsYouRecord {
     }
 
     fn prune_seen_statuses(&mut self) {
-        // The seen ones beyond what Recent keeps go, oldest first, but never one whose answer still
-        // has to reach the agent.
+        // The ones seen longest ago go, wherever they stand in the list: a card seen just now may
+        // well be the oldest one. Never one whose answer still has to reach the agent.
         let over = |note: &StatusNote| {
             !note.seen_at.is_empty() && !note.is_queued() && note.answer_delivery.is_none()
         };
-        let seen = self.statuses.iter().filter(|note| over(note)).count();
-        let mut extra = seen.saturating_sub(SEEN_STATUSES_KEEP);
-        self.statuses.retain(|note| {
-            if extra > 0 && over(note) {
-                extra -= 1;
-                return false;
-            }
-            true
-        });
+        let mut seen: Vec<(i64, String)> = (self.statuses.iter())
+            .filter(|note| over(note))
+            .map(|note| (at_ms(&note.seen_at), note.id.clone()))
+            .collect();
+        seen.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
+        let gone = seen.split_off(kept(seen.iter().map(|(at, _)| *at), SEEN_STATUSES_KEEP));
+        (self.statuses).retain(|note| !gone.iter().any(|(_, id)| *id == note.id));
     }
 
     /// Marks status `id` seen at `at` (`Some`) or unseen again (`None`, the Inbox's Undo). `why` is
@@ -563,8 +584,11 @@ impl NeedsYouRecord {
             holds: item.holds,
             screen_target: item.screen_target.clone(),
         });
-        let extra = self.settled.len().saturating_sub(SETTLED_KEEP);
-        self.settled.drain(..extra);
+        let keep = kept(
+            self.settled.iter().rev().map(|item| at_ms(&item.at)),
+            SETTLED_KEEP,
+        );
+        self.settled.drain(..self.settled.len() - keep);
         Some(item)
     }
 

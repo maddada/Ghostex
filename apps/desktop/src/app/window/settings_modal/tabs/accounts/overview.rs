@@ -1264,7 +1264,8 @@ impl AccountsTab {
                 h_flex()
                     .gap(px(6.))
                     .children(pin)
-                    .child(edit)
+                    // The rules are a page of Gx Max only.
+                    .when(!self.store.read(cx).request().air, |row| row.child(edit))
                     .into_any_element(),
             ),
         ));

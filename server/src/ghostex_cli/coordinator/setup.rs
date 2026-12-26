@@ -130,7 +130,7 @@ fn show(parsed: &ParsedArgs) -> CliResult<()> {
     }
     println!("  When agents may start work: {}.", ruled.join(", "));
     println!(
-        "  The user is away after {} minutes without input. Kept free: {} GB of memory, {} GB of storage.",
+        "  The user is away after {} minutes without input, or 2 after less than a minute of use. Kept free: {} GB of memory, {} GB of storage.",
         settings["awayAfterMinutes"], settings["keepFree"]["memoryGb"], settings["keepFree"]["storageGb"]
     );
     println!("  ghostex computers shows which are free now.");

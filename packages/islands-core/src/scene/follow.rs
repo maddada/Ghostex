@@ -80,8 +80,7 @@ fn together<'a>(
 impl Scene {
     /// Puts everything open where `rows` has it, and the lanes in their order, without the ones that
     /// are away. What no row has stays where it is. The view goes along with what has the focus,
-    /// or with `stays` it doesn't, unless that was all there was in its lane (`move_to` does the
-    /// same). Returns whether anything changed.
+    /// or with `stays` it doesn't, unless that was all there was in its lane. Returns whether anything changed.
     pub fn follow_lanes(&mut self, rows: &[Row], stays: bool) -> bool {
         let before = self.ids();
         let in_view = self.lanes.current().is_some();

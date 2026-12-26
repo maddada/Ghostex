@@ -270,6 +270,12 @@ pub(crate) fn settings_dialog_modal_size(width: f32, height: f32) -> (f32, f32) 
     ((width * 1.2).round(), (height * 1.2).round())
 }
 
+/// What [`settings_dialog_modal_size`] makes 900 x 640, the window of Gx Air's simple settings.
+pub(crate) fn simple_settings_base_size() -> (f32, f32) {
+    let (width, height) = settings_dialog_modal_size(1000.0, 1000.0);
+    (900.0 * 1000.0 / width, 640.0 * 1000.0 / height)
+}
+
 /// The window fit for a modal whose body scrolls (Remote Setup): the window is
 /// sized once, on open, to the header plus the body's own content and never
 /// past the display's visible bottom. Anything taller later (the Android

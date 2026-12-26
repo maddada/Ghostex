@@ -1,12 +1,10 @@
 //! What fits a lane somebody is about to make, by what the projects and chats are about.
-//! `suggest.rs` finds the ones that share the name's words at once; these join them a moment later.
 
 use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
 
 use super::super::list::{FlowChat, FlowLane, FlowList};
-use super::super::suggest::{FlowOffer, FlowOfferOf};
 use super::brief::{numbered, parts, plain};
 
 /// The most a box can use.
@@ -17,6 +15,28 @@ const UNGROUPED: usize = 80;
 const CHATS_PER_PROJECT: [usize; 5] = [8, 5, 3, 1, 0];
 const NAME_CHARS: usize = 80;
 const TITLE_CHARS: usize = 70;
+
+/// A project or a chat a new lane could take along.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FlowOffer {
+    pub title: String,
+    #[serde(flatten)]
+    pub of: FlowOfferOf,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum FlowOfferOf {
+    Project {
+        key: String,
+        chats: usize,
+    },
+    Chat {
+        id: String,
+        /// The name of the lane it is in now; `None` in Ungrouped.
+        lane: Option<String>,
+    },
+}
 
 /// Something Flow found for the new lane.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -42,8 +62,8 @@ struct Found {
 
 impl FlowFindAsk {
     /// The question for a lane called `name` in at most `chars` characters. `within` keeps it to
-    /// these lanes, the ones of the Space the lane is made in. As in `flow_offers`, what the user
-    /// has already grouped is not offered.
+    /// these lanes, the ones of the Space the lane is made in. What the user has already grouped is
+    /// not offered.
     pub fn new(
         list: &FlowList,
         within: Option<&HashSet<String>>,
@@ -176,46 +196,6 @@ impl FlowFindAsk {
         finds.sort_by_key(|find| !find.sure);
         finds.truncate(MOST_FINDS);
         finds
-    }
-}
-
-impl FlowList {
-    /// What the New lane box offers: the ones that share the name's words (`offers`), and then
-    /// what Flow found on top of them. A chat whose project is offered comes along with it.
-    pub fn with_finds(
-        &self,
-        offers: Vec<FlowOffer>,
-        finds: &[FlowFind],
-        most: usize,
-    ) -> Vec<FlowFind> {
-        let sure = |offer| FlowFind { offer, sure: true };
-        let mut all: Vec<FlowFind> = offers.into_iter().map(sure).collect();
-        for find in finds {
-            let along = match &find.offer.of {
-                FlowOfferOf::Chat { id, .. } => self.lane_with_chat(id),
-                FlowOfferOf::Project { .. } => None,
-            };
-            let known = all.iter().any(|known| {
-                known.offer.id() == find.offer.id()
-                    || along.is_some_and(|lane| {
-                        lane.projects
-                            .iter()
-                            .any(|project| project.key == known.offer.id())
-                    })
-            });
-            if !known {
-                all.push(find.clone());
-            }
-        }
-        all.truncate(most);
-        all
-    }
-
-    fn lane_with_chat(&self, chat: &str) -> Option<&FlowLane> {
-        self.lanes().find(|lane| {
-            let mut chats = lane.coordinator.iter().chain(&lane.chats);
-            chats.any(|known| known.id == chat)
-        })
     }
 }
 

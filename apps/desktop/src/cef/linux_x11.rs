@@ -47,11 +47,12 @@ use std::time::{Duration, Instant};
 use x11rb::connection::Connection as _;
 use x11rb::protocol::shape::{ConnectionExt as _, SK, SO};
 use x11rb::protocol::xproto::{
-    ChangeWindowAttributesAux, ClientMessageEvent, ClipOrdering, ColormapAlloc, ConfigureWindowAux,
-    ConnectionExt as _, CreateWindowAux, EventMask, InputFocus, Rectangle, StackMode,
-    Window as X11Window, WindowClass,
+    AtomEnum, ChangeWindowAttributesAux, ClientMessageEvent, ClipOrdering, ColormapAlloc,
+    ConfigureWindowAux, ConnectionExt as _, CreateWindowAux, EventMask, InputFocus, PropMode,
+    Rectangle, StackMode, Window as X11Window, WindowClass,
 };
 use x11rb::rust_connection::RustConnection;
+use x11rb::wrapper::ConnectionExt as _;
 
 #[path = "linux_x11_pointer_focus.rs"]
 mod pointer_focus;
@@ -1221,6 +1222,34 @@ pub(super) fn set_native_view_visible(native_view: *mut c_void, visible: bool) {
     if visible && PUMP_INSTALLED.load(Ordering::SeqCst) {
         // Mapping a windowed X11 host while the pump is sleeping on a dormant timer must wake
         // immediately so `dispatch_pending_glib_main_context_sources()` drains MapNotify/Expose.
+        schedule_message_pump_work(0);
+    }
+}
+
+/// Tells Chromium that a page is put away, or back.
+///
+/// CDXC:CefRuntime 2026-12-26 WHY:
+/// Chromium on X11 does not notice that the window around its page was unmapped: a hidden page went on drawing every frame and saw itself as visible, where macOS and Windows put it to sleep. It does follow its own window's `_NET_WM_STATE`, the way it sleeps while a window manager has it minimized, so the state is set on it here (as CEF's own sample app does). Only for a page that is put away (`CefBrowser::set_visible`), not for the few frames of a panel's slide.
+pub(super) fn set_native_view_asleep(native_view: *mut c_void, asleep: bool) {
+    static STATE_ATOMS: OnceLock<Option<(u32, u32)>> = OnceLock::new();
+    let Some(window) = x11_window(native_view) else {
+        return;
+    };
+    let (connection, _) = x11_connection();
+    let atom = |name: &[u8]| {
+        let atom = connection.intern_atom(false, name).ok()?.reply().ok()?.atom;
+        (atom != 0).then_some(atom)
+    };
+    let atoms =
+        STATE_ATOMS.get_or_init(|| Some((atom(b"_NET_WM_STATE")?, atom(b"_NET_WM_STATE_HIDDEN")?)));
+    let Some((state, hidden)) = *atoms else {
+        return;
+    };
+    let states: &[u32] = if asleep { &[hidden] } else { &[] };
+    let _ = connection.change_property32(PropMode::REPLACE, window, state, AtomEnum::ATOM, states);
+    let _ = connection.flush();
+    if PUMP_INSTALLED.load(Ordering::SeqCst) {
+        // Chromium reads its X events only while the pump runs.
         schedule_message_pump_work(0);
     }
 }

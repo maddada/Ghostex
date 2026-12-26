@@ -7,6 +7,6 @@ mod list;
 mod search;
 
 pub use list::{
-    ARCHIVE_AFTER_MS, AirChat, AirDot, AirList, AirProject, AirSource, SESSIONS_SHOWN, build,
+    ARCHIVE_AFTER_DAYS, AirChat, AirDot, AirList, AirProject, AirSource, SESSIONS_SHOWN, build,
 };
 pub use search::{AirFound, AirPage, AirSearch};

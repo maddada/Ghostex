@@ -996,7 +996,7 @@ impl CefBrowser {
             }
             self.last_visible.set(Some(visible));
             note_page_view_on_screen(self.identifier(), visible);
-            if visible {
+            if visible && !self.is_waiting() {
                 release_held_download(view_key);
             }
             drop(browser);
@@ -1005,10 +1005,12 @@ impl CefBrowser {
         }
         let native_view = platform::native_view_ptr(host.window_handle());
         set_cef_native_view_hidden(native_view, !visible);
+        #[cfg(target_os = "linux")]
+        platform::set_native_view_asleep(native_view, !visible);
         platform::set_native_view_visible(native_view, visible && !self.covered.get());
         self.last_visible.set(Some(visible));
         note_page_view_on_screen(self.identifier(), visible && !self.covered.get());
-        if visible {
+        if visible && !self.is_waiting() {
             release_held_download(native_view);
         }
         drop(browser);
@@ -1226,10 +1228,30 @@ impl CefBrowser {
         self.browser.borrow().go_forward();
     }
 
-    /// The page plays on without a sound.
+    /// The page plays on without a sound. Only a Browser page is still muted after it loads another
+    /// document (`PageSound::mute_new_document`).
+    /// The page was opened before the reader gets to it: until then it can ask nothing of the app
+    /// (`page_is_waiting`).
+    pub fn set_waiting(&self, waiting: bool) {
+        note_page_waiting(self.identifier(), waiting);
+        if !waiting
+            && self.last_visible.get() == Some(true)
+            && let Some(host) = self.browser.borrow().host()
+        {
+            release_held_download(host_view_key(&host));
+        }
+    }
+
+    pub fn is_waiting(&self) -> bool {
+        page_is_waiting(self.identifier())
+    }
+
     pub fn set_muted(&self, muted: bool) {
+        let browser = self.browser.borrow();
         if let Some(sound) = &self.page_sound {
-            sound.set_muted(&self.browser.borrow(), muted);
+            sound.set_muted(&browser, muted);
+        } else if let Some(host) = browser.host() {
+            host.set_audio_muted(c_int::from(muted));
         }
     }
 
@@ -1717,6 +1739,7 @@ pub(crate) fn unregister_native_view_browser(native_view: *mut c_void) {
         .with(|browsers| browsers.borrow_mut().remove(&(native_view as usize)));
     if let Some(closed) = closed {
         note_windowless_page_focus(closed.identifier(), false);
+        note_page_waiting(closed.identifier(), false);
         cef_devtools_relay_browser_closed(closed.identifier());
     }
     KEYBOARD_ZOOM_CEF_NATIVE_VIEWS.with(|views| {

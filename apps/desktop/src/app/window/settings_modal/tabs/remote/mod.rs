@@ -30,6 +30,8 @@ pub(crate) fn machine_with_easy_connect_code(
 }
 
 mod advanced;
+#[cfg(not(ghostex_web))]
+mod air_phone;
 mod app_update;
 mod computer_icon;
 mod computer_letters;
@@ -1043,6 +1045,10 @@ impl RemoteTab {
     }
 
     /// Opens the Connect a phone window (`device`: `phone` or `computer`), which closes Settings.
+    pub(super) fn open_url(&self, url: &str, cx: &mut App) {
+        self.post(json!({ "type": "openExternalUrl", "url": url }), cx);
+    }
+
     pub(super) fn open_connect_device(&self, device: &str, cx: &mut App) {
         self.post(json!({ "type": "openConnectDevice", "device": device }), cx);
     }
@@ -1271,8 +1277,12 @@ impl RemoteTab {
 impl Render for RemoteTab {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.apply_deep_links(window, cx);
-        let t = self.tokens(cx);
         let page = self.page;
+        #[cfg(not(ghostex_web))]
+        if page == SettingsTabId::DevicesPairing && self.store.read(cx).request().air {
+            return self.render_air_phone(cx);
+        }
+        let t = self.tokens(cx);
         // Matches on several pages: each block under its page's name (CDXC:RemoteMachines 2026-12-15
         // in native_sidebar/device_checks/controls.rs).
         let found = search_page_sections(self.store.read(cx));

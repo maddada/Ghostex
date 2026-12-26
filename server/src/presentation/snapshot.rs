@@ -106,6 +106,10 @@ impl CachedPresentationSnapshot {
         )
     }
 
+    pub(crate) fn revision(&self) -> i64 {
+        self.revision
+    }
+
     pub(crate) fn ws_event(
         &self,
         server_id: &str,

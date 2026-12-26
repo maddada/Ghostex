@@ -83,13 +83,11 @@ pub enum SectionId {
     Sessions,
     Parked,
     Snoozed,
-    /// Web pages without a lane.
-    Pages,
 }
 
 impl SectionId {
     /// Render order of the headings.
-    pub const ORDER: [SectionId; 10] = [
+    pub const ORDER: [SectionId; 9] = [
         SectionId::Browser,
         SectionId::Threads,
         SectionId::Pinned,
@@ -99,7 +97,6 @@ impl SectionId {
         SectionId::Sessions,
         SectionId::Parked,
         SectionId::Snoozed,
-        SectionId::Pages,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -113,7 +110,6 @@ impl SectionId {
             SectionId::Sessions => "sessions",
             SectionId::Parked => "parked",
             SectionId::Snoozed => "snoozed",
-            SectionId::Pages => "pages",
         }
     }
 
@@ -144,7 +140,6 @@ pub struct SectionCollapse {
     /// Not stored: the fold of the coordinator whose threads they are
     /// (`SidebarCollapseState::expanded_coordinators`).
     pub threads: bool,
-    pub pages: bool,
 }
 
 impl Default for SectionCollapse {
@@ -159,7 +154,6 @@ impl Default for SectionCollapse {
             parked: true,
             snoozed: true,
             threads: true,
-            pages: false,
         }
     }
 }
@@ -176,7 +170,6 @@ impl SectionCollapse {
             SectionId::Parked => self.parked,
             SectionId::Snoozed => self.snoozed,
             SectionId::Threads => self.threads,
-            SectionId::Pages => self.pages,
         }
     }
 
@@ -191,7 +184,6 @@ impl SectionCollapse {
             SectionId::Parked => self.parked = collapsed,
             SectionId::Snoozed => self.snoozed = collapsed,
             SectionId::Threads => self.threads = collapsed,
-            SectionId::Pages => self.pages = collapsed,
         }
     }
 }

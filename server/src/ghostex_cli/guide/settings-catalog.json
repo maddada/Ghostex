@@ -11835,7 +11835,7 @@
     {
       "key": "coordinatorAwayAfter",
       "title": "I'm away after",
-      "subtitle": "How long without mouse or keyboard input counts as away, 15 minutes unless you change it. A locked or sleeping screen counts at once.",
+      "subtitle": "How long without mouse or keyboard input counts as away, 15 minutes unless you change it. After less than a minute of use, 2 minutes are enough. A locked or sleeping screen counts at once.",
       "tab": "coordinators",
       "tabTitle": "Coordinators",
       "section": "computers",
@@ -15701,6 +15701,44 @@
       "agentWritable": true
     },
     {
+      "key": "gxAirArchiveAfter",
+      "title": "Gx Air: archive quiet projects",
+      "subtitle": "How long after your last message a project goes under Archived in Gx Air. It comes back when you write to it.",
+      "tab": "extensions",
+      "tabTitle": "Extensions",
+      "section": "official",
+      "sectionTitle": "Beta",
+      "type": "enum",
+      "default": "3",
+      "options": [
+        {
+          "label": "After 1 day",
+          "value": "1"
+        },
+        {
+          "label": "After 3 days",
+          "value": "3"
+        },
+        {
+          "label": "After 7 days",
+          "value": "7"
+        },
+        {
+          "label": "After 14 days",
+          "value": "14"
+        },
+        {
+          "label": "After 30 days",
+          "value": "30"
+        },
+        {
+          "label": "Never",
+          "value": "never"
+        }
+      ],
+      "agentWritable": true
+    },
+    {
       "key": "debuggingHidden",
       "title": "Turn off Debugging",
       "subtitle": "Leave the Debugging page out of Settings. On by default.",
@@ -19159,8 +19197,8 @@
     },
     {
       "id": "catchUpRead",
-      "title": "Catch up: Seen",
-      "description": "While Catch up is open, mark the current item seen and go on.",
+      "title": "Catch up: Seen or Next",
+      "description": "While Catch up is open, mark a finished item seen, or go on from anything else and leave it in your Inbox. It never approves or answers.",
       "defaultKey": "right",
       "noTerminalBinding": true
     },

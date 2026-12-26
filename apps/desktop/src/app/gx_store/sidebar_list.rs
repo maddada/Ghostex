@@ -767,7 +767,7 @@ impl GhostexGpuiApp {
             .gx_store
             .sidebar_list
             .model
-            .drawn_view()
+            .view()
             .groups
             .iter()
             .flat_map(|group| group.core.sessions.iter())

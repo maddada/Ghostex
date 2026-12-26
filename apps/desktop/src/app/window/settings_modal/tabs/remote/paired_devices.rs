@@ -274,7 +274,7 @@ pub(super) fn device_rows(
 CDXC:RemotePairing 2026-11-08 DECISION:
 User (GitHub #495, Q1721): a phone that scanned the QR is Pending until the owner compares three words shown on both screens and approves with Touch ID, Windows Hello or the system password. The row shows the words; Approve here (or on the approval card) runs Touch ID, Windows Hello or the system password and signs the approval (`owner_security`), so an agent driving the GUI can't click it through. Deny needs no approval: it only closes a door.
 */
-fn pending_device_row(
+pub(super) fn pending_device_row(
     tab: &RemoteTab,
     t: &RemoteTokens,
     rpc: bool,
@@ -431,7 +431,7 @@ fn pending_kind_label(platform: &str) -> &'static str {
 /// A paired or waiting device's name as the list draws it: in Broadcast mode its kind and place
 /// ("Phone 2"), since the name is the owner's ("Jordan's iPhone") and the screen mask can't tell
 /// (CDXC:ScreenshotMode 2026-12-16 in app/screenshot_mode.rs; the plan's inventory #6).
-fn shown_device_name(name: &str, platform: &str, index: Option<usize>) -> String {
+pub(super) fn shown_device_name(name: &str, platform: &str, index: Option<usize>) -> String {
     if !crate::app::screenshot_mode::screenshot_mode_on() {
         return name.to_string();
     }

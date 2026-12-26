@@ -110,7 +110,10 @@ impl GhostexGpuiApp {
             .relative()
             .size_full()
             .min_h_0()
-            .bg(sidebar_chrome_fill(appearance.glass, 180.0))
+            // A plain theme's ground is the window's (ground.rs).
+            .when(appearance.glass, |sidebar| {
+                sidebar.bg(sidebar_chrome_fill(true, 180.0))
+            })
             .text_color(appearance.foreground)
             .font_family(crate::ui_fonts::UI_FONT)
             // `on_children_prepainted` counts on these four coming first.

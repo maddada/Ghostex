@@ -814,6 +814,10 @@ pub(crate) struct SettingsOpenRequest {
     /// The store behind the page the app draws for Devices, not the Settings window's own: it
     /// never saves which page Settings reopens on.
     pub(crate) drawn_by_app: bool,
+    /// The simple settings of Gx Air (settings_modal/air/), set by the host.
+    pub(crate) air: bool,
+    /// Permissions asks for Skip permissions as it opens: Gx Air's "Ask me before anything big".
+    pub(crate) ask_to_skip: bool,
     /// The preview binary's state name, for page states no open message reaches (an open
     /// dialog, an expanded row, a scripted interaction). Always `None` in the app.
     pub(crate) preview_state: Option<String>,
@@ -910,6 +914,8 @@ impl SettingsOpenRequest {
             gxserver_rpc_available: false,
             read_aloud_voices: Vec::new(),
             drawn_by_app: false,
+            air: false,
+            ask_to_skip: false,
             preview_state: None,
         }
     }
@@ -937,6 +943,24 @@ impl SettingsOpenRequest {
                 .initial_remote_section
                 .as_ref()
                 .map(|_| SettingsTabId::Remote))
+    }
+
+    /// Opens Gx Air's simple settings, on General unless a page is named.
+    #[cfg(not(ghostex_web))]
+    pub(crate) fn show_air(&mut self) {
+        self.air = true;
+        let named = self.initial_tab.is_some()
+            || self.initial_section.is_some()
+            || self.initial_sidebar_tags_action.is_some()
+            || self.devices_page().is_some();
+        if !named {
+            self.initial_tab = Some(super::air::GENERAL);
+        }
+    }
+
+    /// Whether this Settings never changes where the next one opens.
+    pub(crate) fn leaves_no_memory(&self) -> bool {
+        self.drawn_by_app || self.air
     }
 
     /// `initialTab` as the React modal saw it (Chat, the old `settings` page, when nothing named one).
@@ -1051,6 +1075,8 @@ pub(crate) enum SettingsModalCommand {
     OpenThemeEditor,
     /// Closes the floating Theme Editor and opens Settings > Themes (Q4386).
     OpenThemeSettings,
+    /// From Gx Air's settings.
+    SwitchToGxMax,
     /// A sign-in the Accounts page started finished after the page closed: show Settings at
     /// Accounts (`tabs/accounts/sign_in_watch.rs`).
     OpenAccounts,

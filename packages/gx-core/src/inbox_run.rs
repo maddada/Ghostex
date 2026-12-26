@@ -852,6 +852,45 @@ impl InboxRun {
         }
     }
 
+    /// The items with a Live page that come after the one on screen, in the order [`Self::take`]
+    /// goes on to them; before the start, from the first on.
+    pub fn pages_to_come(&self, most: usize) -> Vec<InboxRunEntry> {
+        /// So many items are looked through for them.
+        const FAR: usize = 8;
+        let mut run = self.clone();
+        // A done item that is only looked at is not where the run goes on from.
+        let mut on_screen = !run.looking();
+        run.look_back();
+        if run.phase == InboxRunPhase::Start {
+            on_screen = false;
+            run.begin(None);
+        }
+        let mut pages = Vec::new();
+        for _ in 0..FAR {
+            if pages.len() >= most || run.phase != InboxRunPhase::Item {
+                break;
+            }
+            let Some(on) = run.current.clone() else { break };
+            let Some(entry) = run.entries.iter_mut().find(|entry| entry.key == on.0) else {
+                break;
+            };
+            if !std::mem::take(&mut on_screen) && entry.row["page"].is_object() {
+                pages.push(entry.clone());
+            }
+            entry.mark = entry.mark.or(Some(InboxMark::Later));
+            run.advance();
+        }
+        pages
+    }
+
+    /// The pages a run over `list` starts with.
+    pub fn first_pages(list: &InboxList, most: usize) -> (Self, Vec<InboxRunEntry>) {
+        let mut run = Self::new(list);
+        run.phase = InboxRunPhase::Start;
+        let pages = run.pages_to_come(most);
+        (run, pages)
+    }
+
     /// What is shown, while a press on it is for something.
     pub fn taken(&self) -> Option<&InboxRunEntry> {
         self.step()

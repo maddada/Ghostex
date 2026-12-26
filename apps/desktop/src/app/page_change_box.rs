@@ -171,6 +171,19 @@ impl ChangeBoxSlot {
         self.open.take().is_some()
     }
 
+    /// The page is put aside with its box open: takes the box away, and gives what the page is
+    /// told, so that its own buttons are there when it comes back.
+    #[cfg(not(ghostex_web))]
+    pub(crate) fn put_away(&mut self) -> Option<ChangeBoxState> {
+        let told = if self.open.is_some() {
+            Some(ChangeBoxState::Closed)
+        } else {
+            (self.leaving.is_some()).then_some(ChangeBoxState::Cancelled)
+        };
+        self.close();
+        told
+    }
+
     /// Another page is shown now: its box is its own.
     pub(crate) fn keep_for(&mut self, page_id: Option<&str>) {
         if page_id != Some(self.page_id.as_str()) {
@@ -249,6 +262,9 @@ pub(crate) enum ChangeBoxState {
     /// While the box is open the page's own Cmd/Ctrl+Enter comes to it instead of sending the
     /// answers.
     Open,
+    /// It went away with its page; what it holds stays in its own draft.
+    #[cfg(not(ghostex_web))]
+    Closed,
     /// The reader closed it: words of an earlier request that was not sent are let go.
     Cancelled,
     /// Send was pressed: "Changes requested", for as long as the page is still on screen.
@@ -265,6 +281,8 @@ impl ChangeBoxState {
     pub(crate) fn name(self) -> &'static str {
         match self {
             Self::Open => "open",
+            #[cfg(not(ghostex_web))]
+            Self::Closed => "closed",
             Self::Cancelled => "cancelled",
             Self::Asked => "asked",
             Self::Unavailable => "unavailable",
