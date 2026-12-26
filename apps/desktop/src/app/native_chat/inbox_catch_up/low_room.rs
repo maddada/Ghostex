@@ -17,13 +17,21 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 /// A window lower than this has no room to spare around a card.
-pub(super) const LOW_WINDOW: f32 = 600.0;
-/// The same for the full Inbox's page, which has no window around it.
-pub(crate) const LOW_PAGE: f32 = 544.0;
+const LOW: f32 = 600.0;
+/// In a window narrower than this every text takes more lines, so it is low up to `LOW_NARROW`.
+const NARROW: f32 = 600.0;
+const LOW_NARROW: f32 = 760.0;
+/// How much lower than its window the full Inbox's page is.
+pub(crate) const AROUND_PAGE: f32 = 56.0;
 /// What a low window keeps around the panel.
 pub(super) const LOW_MARGIN: f32 = 12.0;
 /// The answers' share of the room they have together with the card, at most.
 pub(crate) const ANSWERS_SHARE: f32 = 0.5;
+
+/// Whether a window of this size has little room.
+pub(crate) fn is_low(width: f32, height: f32) -> bool {
+    height < LOW || (width < NARROW && height < LOW_NARROW)
+}
 
 const FADE: f32 = 44.0;
 const FADE_STEPS: usize = 22;
@@ -182,8 +190,8 @@ pub(crate) struct AnswerWords {
     pub(crate) more: f32,
 }
 
-/// How many answers share a line of a low window: all up to four, else two, when each label keeps
-/// to one line of its part and what it means to three. `around` is what of a part is not words. All
+/// How many answers share a line of a low window: all up to four, else two (an odd last one has its
+/// line to itself), when each label keeps to one line of its part and what it means to three. `around` is what of a part is not words. All
 /// in the same unit.
 pub(crate) fn answers_per_line(answers: &[AnswerWords], room: f32, gap: f32, around: f32) -> usize {
     let fits = |count: usize| {
@@ -195,7 +203,7 @@ pub(crate) fn answers_per_line(answers: &[AnswerWords], room: f32, gap: f32, aro
     let all = answers.len();
     [all, 2]
         .into_iter()
-        .find(|count| (2..=4).contains(count) && all.is_multiple_of(*count) && fits(*count))
+        .find(|count| (2..=4).contains(count) && *count <= all && fits(*count))
         .unwrap_or(1)
 }
 

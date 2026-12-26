@@ -45,7 +45,7 @@ use super::rows::text;
 use crate::app::gx_store::InboxWrite;
 use crate::app::native_chat::card_deck::CardDeck as _;
 use crate::app::native_chat::keyboard::matches_configured_inbox_hotkey as bound;
-use crate::app::native_chat::low_room::LOW_PAGE;
+use crate::app::native_chat::low_room::{AROUND_PAGE, is_low};
 use crate::app::native_chat::zoom::chat_scale;
 use crate::app::native_sidebar::menus::MenuOwner;
 use crate::app::panel_motion::{panel_motion_duration, panel_spring};
@@ -115,7 +115,7 @@ impl InboxPage {
 
     /// The page has no room to spare around an item (native_chat/inbox_catch_up/low_room.rs).
     pub(super) fn run_is_low(&self) -> bool {
-        self.page_height() < LOW_PAGE
+        is_low(self.page_width(), self.page_height() + AROUND_PAGE)
     }
 
     /// The page's height, in the same lengths as `page_width`.

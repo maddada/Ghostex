@@ -579,7 +579,7 @@ impl NativeChatView {
         } else {
             (f32::from(self.bounds.get().size.width), window_height)
         };
-        let low = window_height < low_room::LOW_WINDOW * s;
+        let low = low_room::is_low(window_width / s, window_height / s);
         self.look_mut().low = low;
         let margin = if low {
             low_room::LOW_MARGIN
