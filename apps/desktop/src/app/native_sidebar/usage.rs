@@ -497,19 +497,16 @@ impl GhostexGpuiApp {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
+        // A phone's update or away card, else the star request (github_star.rs).
+        let notice = self
+            .render_native_sidebar_phone_notice(appearance, cx)
+            .or_else(|| self.render_native_sidebar_star_request(appearance, cx));
         v_flex()
             .relative()
             .w_full()
             .flex_shrink_0()
-            // One card above the meters: a phone's update or away card, else the star request (github_star.rs), else the slim Connect a Phone
-            // entry (phone_card.rs).
-            .children(
-                self.render_native_sidebar_phone_notice(appearance, cx)
-                    .or_else(|| self.render_native_sidebar_star_request(appearance, cx))
-                    .or_else(|| self.render_native_sidebar_connect_phone_entry(appearance, cx)),
-            )
-            // Report a bug or send feedback, until its × hides it (feedback_bar.rs).
-            .children(self.render_native_sidebar_feedback_bar(appearance, cx))
+            // The steps, Connect phone and Feedback or Bug (getting_started/).
+            .children(self.render_native_sidebar_getting_started(notice, appearance, window, cx))
             // A computer short of memory or disk, one row each (bottom_rows.rs).
             .children(self.render_native_sidebar_computer_load_rows(appearance, cx))
             .children(self.render_native_sidebar_usage(appearance, pinned_meters, window, cx))

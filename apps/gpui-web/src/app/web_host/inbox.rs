@@ -79,6 +79,7 @@ impl GhostexGpuiApp {
     }
 
     pub(crate) fn open_inbox_page(&mut self, _: &SessionKey, url: &str, cx: &mut Context<Self>) {
+        crate::app::native_sidebar::getting_started::note_page_opened_from_inbox(cx);
         crate::app::helpers::gpui_open_external_url(url, cx);
     }
 }

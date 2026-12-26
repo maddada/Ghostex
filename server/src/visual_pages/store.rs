@@ -84,6 +84,28 @@ fn thumbnail_page_id(file_name: &str) -> Option<&str> {
     })
 }
 
+/// Hands every stored page's record to `each`, for a one-time count (achievements/past.rs).
+pub(crate) fn each_page_record(
+    gxserver_state_dir: &Path,
+    mut each: impl FnMut(&serde_json::Value),
+) {
+    let Ok(entries) = fs::read_dir(visual_pages_dir(gxserver_state_dir)) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !name.strip_suffix(".json").is_some_and(is_page_id) {
+            continue;
+        }
+        if let Some(record) = fs::read(entry.path())
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        {
+            each(&record);
+        }
+    }
+}
+
 /// Deletes pages published more than [`PAGE_MAX_AGE`] ago (90 days), retired pages more than
 /// [`RETIRED_PAGE_MAX_AGE`] after retirement (7 days), and preview thumbnails older than
 /// [`THUMBNAIL_MAX_AGE`] (14 days) on surviving pages, plus orphaned thumbnails.

@@ -365,6 +365,35 @@ impl GhostexGpuiApp {
         cx: &mut Context<Self>,
     ) -> Vec<RailEntry> {
         let mut entries = Vec::new();
+        // CDXC:Achievements 2026-12-27 in native_sidebar/getting_started/mod.rs: with the sidebar
+        // hidden, its percent is here.
+        if let Some(percent) = self.getting_started_rail_percent(cx) {
+            let ring = self
+                .render_getting_started_rail_ring(
+                    percent,
+                    RAIL_BUTTON,
+                    RAIL_BUTTON_RADIUS,
+                    appearance,
+                    cx,
+                )
+                .rail_tooltip(
+                    |window, cx| {
+                        crate::app::native_sidebar::link_chips::sidebar_style_tooltip(
+                            "Getting started".to_string(),
+                            window,
+                            cx,
+                        )
+                    },
+                    cx,
+                );
+            entries.push(RailEntry {
+                button: rail_drop_slot(ring.into_any_element(), None, cx),
+                height: RAIL_SLOT,
+                place: RailPlace::Kept,
+                separator: false,
+                dot: false,
+            });
+        }
         for key in [
             RAIL_DOCS_ITEM,
             RAIL_USAGE_ITEM,
@@ -424,6 +453,7 @@ pub(super) struct SidebarRailKey {
     lights_in_rail: bool,
     fullscreen: bool,
     window_active: bool,
+    getting_started: Option<u8>,
 }
 
 /// Cached GPUI view hosting the sidebar rail so frames driven only by child chat views (scroll
@@ -457,6 +487,7 @@ impl GhostexGpuiApp {
             lights_in_rail: self.window_lights_in_rail(),
             fullscreen: window.is_fullscreen(),
             window_active: window.is_window_active(),
+            getting_started: self.getting_started_rail_percent(cx),
         };
         #[cfg(not(ghostex_web))]
         let sidebar_animating = self.panel_motion.sidebar.frame().animating;
