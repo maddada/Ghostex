@@ -316,6 +316,16 @@ pub(crate) async fn start_cloud_box_move(
             "Cloud Boxes is turned off. Turn it on in Settings › Extensions.",
         ));
     }
+    if let Some(folder) = project.get("path").and_then(Value::as_str) {
+        let (paths, folder) = (state.paths.clone(), folder.to_string());
+        tokio::task::spawn_blocking(move || {
+            let db = open_gxserver_database(&paths).map_err(|error| error.to_string())?;
+            crate::cloud_boxes::check_chat(&db, &folder)
+        })
+        .await
+        .map_err(|_| DomainStateError::bad_request("Ghostex couldn't check this folder."))?
+        .map_err(DomainStateError::bad_request)?;
+    }
     let picks = picks_from(
         params
             .get("start")

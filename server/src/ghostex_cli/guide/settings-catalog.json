@@ -16402,6 +16402,17 @@
       "agentWritable": false
     },
     {
+      "key": "projectCloudBoxKeepHere",
+      "title": "Never send this folder to a Cloud Box",
+      "subtitle": "Nothing in this folder goes to a Cloud Box, whether you or an agent starts it. Each worktree has its own switch, and only you can turn it off.",
+      "tab": "projects",
+      "tabTitle": "Projects",
+      "section": "projectCloudBox",
+      "sectionTitle": "Cloud box",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
       "key": "projectCloudBoxDefaults",
       "title": "Cloud box provider and size",
       "subtitle": "Which provider and machine size a new Cloud Box for this project starts on.",

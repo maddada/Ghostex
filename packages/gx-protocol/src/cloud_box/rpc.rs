@@ -100,6 +100,8 @@ open_string_enum! {
         RunGuide => "runGuide",
         /// [`super::CloudRunProjectParams`] → `{ projects }`.
         RunProject => "runProject",
+        /// [`super::CloudRunKeepHereParams`] → `{ folder, keepHere, keptBy, boxes }`.
+        RunKeepHere => "runKeepHere",
         /// [`super::CloudRunPurposeParams`] → `{ provider }`.
         RunPurpose => "runPurpose",
     }
@@ -368,6 +370,9 @@ pub struct ProjectSettingsResult {
     /// Empty when the project folder is not on this computer.
     #[serde(default, deserialize_with = "crate::de::lenient_strings")]
     pub env_files: Vec<String>,
+    /// "Never send this folder to a Cloud Box" is on (`runKeepHere` changes it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keep_here: Option<bool>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

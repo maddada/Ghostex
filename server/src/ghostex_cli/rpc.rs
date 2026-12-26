@@ -324,6 +324,33 @@ pub fn request_gxserver_rpc(
     request_gxserver_body(target, pathname, &body, flags)
 }
 
+/// The flags that say which gxserver a command asks and how: every command takes them.
+pub const TARGET_FLAGS: &[&str] = &[
+    "account",
+    "baseUrl",
+    "computer",
+    "forwardPort",
+    "localPort",
+    "noWait",
+    "remotePort",
+    "server",
+    "serverId",
+    "service",
+    "sshCommandTimeoutMs",
+    "sshTunnelIdleKillMs",
+    "sshTunnelPollMs",
+    "sshTunnelReadyTimeoutMs",
+    "sshUrl",
+    "tailcatToken",
+    "timeout",
+    "timeoutMs",
+    "token",
+    "tokenFromStdin",
+    "tokenSecretRef",
+    "tokenStdin",
+    "transport",
+];
+
 fn request_gxserver_body(
     target: &Target,
     pathname: &str,

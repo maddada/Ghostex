@@ -19,12 +19,14 @@ pub(super) const HELP: &str =
 
 USAGE
   ghostex cloud run [--get <path>[=<to>]]… [--box <name>] [--on <service>] [--save]
-                    [--max <minutes>] [--no-wait] -- <command>
+                    [--max <minutes>] [--no-wait] [--with-uncommitted] -- <command>
   ghostex cloud run --follow <run> | --stop <run>
   ghostex cloud look [--url <address>] [--size 1600x1000] [--box <name>] [--on <service>]
-                     [--open-within <seconds>] [steps] [-- <command that opens the app>]
+                     [--open-within <seconds>] [--with-uncommitted] [steps]
+                     [-- <command that opens the app>]
   ghostex cloud runs [--json]
   ghostex cloud drop [--box <name>]
+  ghostex cloud keep-here [--off]
   ghostex cloud limit [<dollars>] [--why \"<reason>\"] [--no-wait] [--json]
   ghostex cloud projects [allow | remove] [--json]
   ghostex cloud guide
@@ -37,6 +39,10 @@ USAGE
   look opens an app or a page on the box's own screen, does the steps and brings pictures back.
   Steps, in order: --click x,y --double-click x,y --right-click x,y --move x,y --drag x,y,x,y
   --scroll x,y,lines --type <text> --key <key> --wait <seconds> --shot <name>
+  Use your own git worktree. In the project's main folder an agent's run is refused while files
+  there aren't committed; --with-uncommitted sends them too.
+  keep-here marks the folder you are in: nothing of it is ever sent to a box, whoever asks. Each
+  worktree has its own mark and starts without one. Only the user can turn it off (--off).
   The first run in a project asks the user once. `ghostex cloud guide` has the rest.
   limit shows the daily limit and what today cost. More dollars than that shows the user a card with
   your reason; they allow it for today or from now on. After a no, nobody can ask for an hour.
@@ -54,7 +60,7 @@ const TAIL_BYTES: u64 = 8 * 1024;
 pub(super) fn is_verb(verb: &str) -> bool {
     matches!(
         verb,
-        "run" | "look" | "runs" | "drop" | "limit" | "projects" | "guide" | "purpose"
+        "run" | "look" | "runs" | "drop" | "keep-here" | "limit" | "projects" | "guide" | "purpose"
     )
 }
 
@@ -70,6 +76,7 @@ pub(super) fn run(args: &[String]) -> CliResult<()> {
     match args[0].as_str() {
         "run" => run_command(&args[1..]),
         "look" => look(&args[1..]),
+        "keep-here" => keep_here(&args[1..]),
         verb => other(verb, &args[1..]),
     }
 }
@@ -163,6 +170,7 @@ fn run_command(args: &[String]) -> CliResult<()> {
             }
             "--box" => params["boxName"] = json!(words.value("--box", given)?),
             "--on" => params["provider"] = json!(words.value("--on", given)?),
+            "--with-uncommitted" => params["withUncommitted"] = json!(true),
             "--save" => params["save"] = json!(true),
             "--no-wait" => wait = false,
             "--max" => params["maxMinutes"] = json!(number("--max", &words.value("--max", given)?)?),
@@ -186,6 +194,13 @@ fn run_command(args: &[String]) -> CliResult<()> {
     if words.command.trim().is_empty() {
         return Err(wrong(format!(
             "Put the command after `--`: ghostex cloud run -- <command>\n\n{HELP}"
+        )));
+    }
+    // `-- --help` asks about this command: no program's name begins with a dash.
+    if words.command.trim_start().starts_with('-') {
+        return Err(wrong(format!(
+            "Nothing was sent: {} is a flag, not a command.\n\n{HELP}",
+            words.command.trim()
         )));
     }
     params["cwd"] = json!(here()?);
@@ -217,6 +232,7 @@ fn look(args: &[String]) -> CliResult<()> {
             }
             "--box" => params["boxName"] = json!(words.value("--box", given)?),
             "--on" => params["provider"] = json!(words.value("--on", given)?),
+            "--with-uncommitted" => params["withUncommitted"] = json!(true),
             "--click" | "--double-click" | "--right-click" | "--move" | "--drag" | "--scroll"
             | "--type" | "--key" | "--wait" | "--shot" => {
                 let value = words.value(&flag, given)?;
@@ -229,11 +245,49 @@ fn look(args: &[String]) -> CliResult<()> {
             }
         }
     }
+    let command = words.command.trim_start();
+    if command.starts_with('-') || (command.is_empty() && steps.is_empty() && look["url"].is_null())
+    {
+        return Err(wrong(format!(
+            "Say what to look at: a command that opens an app after `--`, --url, or a step such as --shot.\n\n{HELP}"
+        )));
+    }
     look["steps"] = json!(steps);
     params["look"] = look;
     params["cwd"] = json!(here()?);
     params["command"] = json!(words.command);
     begin(params, true, &[])
+}
+
+fn keep_here(args: &[String]) -> CliResult<()> {
+    let on = match args {
+        [] => true,
+        [flag] if flag == "--off" => false,
+        _ => {
+            return Err(wrong(
+                "`ghostex cloud keep-here` marks the folder you are in and takes only --off.",
+            ))
+        }
+    };
+    let result = call("runKeepHere", json!({ "cwd": here()?, "on": on }))?;
+    let folder = result["folder"].as_str().unwrap_or("This folder");
+    if on {
+        println!("{folder} is never sent to a Cloud Box from now on, nor any folder in it. Other worktrees of the project have their own mark.");
+    } else if let Some(around) = result["keptBy"].as_str() {
+        println!(
+            "The mark of {folder} is off, but {around} around it has one, so it still stays here."
+        );
+    } else {
+        println!("{folder} may go to a Cloud Box again.");
+    }
+    if on
+        && result["boxes"]
+            .as_array()
+            .is_some_and(|boxes| !boxes.is_empty())
+    {
+        println!("A box still has files of it from before. `ghostex cloud drop` deletes that box.");
+    }
+    Ok(())
 }
 
 fn begin(params: Value, wait: bool, get: &[Get]) -> CliResult<()> {
@@ -482,6 +536,16 @@ fn other(verb: &str, args: &[String]) -> CliResult<()> {
     let parsed = parse_args(args);
     let first = parsed.rest.first().map(String::as_str);
     let json_output = parsed.flags.contains("json");
+    // A mistyped word must not delete a box or change anything.
+    let (words, flags): (usize, &[&str]) = match verb {
+        "drop" => (0, &["box"]),
+        "limit" => (1, &["why", "noWait", "json"]),
+        "projects" => (1, &["json"]),
+        "purpose" => (2, &[]),
+        "runs" => (0, &["json"]),
+        _ => (0, &[]),
+    };
+    super::cloud_cli::check_words(&format!("cloud {verb}"), &parsed, words, flags)?;
     let result = match verb {
         "guide" => {
             let result = call("runGuide", json!({ "cwd": here()? }))?;

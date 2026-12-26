@@ -81,6 +81,9 @@ fn projects(state: &AppState, providers: &[CloudKitProvider]) -> Vec<CloudKitPro
         .into_iter()
         .filter_map(|project_id| {
             let home = project::read_home_project(state, &project_id).ok()?;
+            if (home.path.as_deref()).is_some_and(|path| super::is_kept(&state.paths, path)) {
+                return None;
+            }
             let default = all_snapshots.iter().find(|snapshot| {
                 snapshot.project_key == home.project_key
                     && snapshot.is_default

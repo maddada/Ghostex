@@ -2,6 +2,15 @@ WHAT THEY ARE FOR
   Heavy work, so this computer stays free. They cost the user money, so they start when the user, a
   Boost or your brief asks. You can always suggest one.
 
+WHERE TO RUN IT FROM
+  Your own git worktree: all its files go up, changes you haven't committed included. The project's
+  main folder is the user's, and other chats may work in it. While files there aren't committed, a
+  run from it is refused and says how many would go up; --with-uncommitted sends them, for when you
+  know that all of them may go.
+  ghostex cloud keep-here marks the folder you are in: nothing of it goes to a box, not of any folder
+  in it either. Each worktree has its own mark and starts without one. You can turn it on, for work
+  that must stay on this computer; only the user can turn it off (--off).
+
 RUN A COMMAND
   ghostex cloud run -- cargo test --workspace
   ghostex cloud run --get dist -- 'npm ci && npm run build'
@@ -46,7 +55,7 @@ THE BOX
   It sleeps soon after the work ends and then costs almost nothing. `ghostex cloud drop` deletes it.
 
 WHAT STAYS HERE
-  Files git ignores, .env files, sign-ins, new keys and databases, other projects, and work on a
+  A folder with the keep-here mark, files git ignores, .env files, sign-ins, new keys and databases, other projects, and work on a
   security hole that isn't public. The command holds the files back itself and says which, and it
   refuses when a new file or the command holds what looks like a real key. Security work it knows
   only by the name of the branch or folder.

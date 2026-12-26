@@ -542,6 +542,8 @@ pub(crate) fn create_agent_session_params_for_project(
             let project_path = read_text(params, "cwd")
                 .or_else(|| read_text_value(project, "path"))
                 .unwrap_or_default();
+            crate::cloud_boxes::check_chat(db, &project_path)
+                .map_err(DomainStateError::bad_request)?;
             let claude_sign_in_first = crate::accounts::launch::home()
                 .is_ok_and(|home| !crate::agentbox::claude_signed_in_for_boxes(&home));
             crate::agentbox::prepare_box_launch(

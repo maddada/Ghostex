@@ -5,9 +5,9 @@
 use std::time::{Duration, Instant};
 
 use crate::ghostex_cli::{
-    args::{parse_args, Flags},
+    args::{parse_args, Flags, ParsedArgs},
     output::print_json,
-    rpc::{call_gxserver_rpc, CliError, CliResult},
+    rpc::{self, call_gxserver_rpc, CliError, CliResult},
 };
 use ghostex_gx_protocol::cloud_box::{setting_keys, CLOUD_BOXES_ROUTE};
 use serde_json::{json, Map, Value};
@@ -41,7 +41,7 @@ USAGE
   ghostex cloud purpose <provider> \"<what its key is for>\"
 
   ghostex cloud run -- <command>     one heavy command of this project on a box, while you work here
-  ghostex cloud look | runs | drop | limit | projects | guide     (ghostex cloud run --help)
+  ghostex cloud look | runs | drop | keep-here | limit | projects | guide     (ghostex cloud run --help)
 
   A box is a machine at your provider running Ghostex, where an agent works on its
   own branch. create returns at once with the box starting; --wait waits until it
@@ -86,6 +86,28 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
     }
     let json_output = flags.contains("json");
     let rest = &parsed.rest;
+    // What starts a box starts none when a word of it isn't known.
+    match rest[0].as_str() {
+        "create" => check_words(
+            "cloud create",
+            &parsed,
+            1,
+            &[
+                "project",
+                "projectId",
+                "snapshot",
+                "provider",
+                "size",
+                "blank",
+                "idempotencyKey",
+                "why",
+                "wait",
+                "json",
+            ],
+        )?,
+        "resume" => check_words("cloud resume", &parsed, 2, &["why", "wait", "json"])?,
+        _ => {}
+    }
     let arg = |index: usize, what: &str| -> CliResult<String> {
         rest.get(index).cloned().ok_or_else(|| {
             CliError::Other(format!("ghostex cloud {} needs {what}.\n\n{HELP}", rest[0]))
@@ -345,6 +367,32 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
         );
     }
     Ok(())
+}
+
+/// Refuses more than `words` plain words and flags that aren't in `known`. The flags that say which
+/// gxserver to ask go everywhere.
+pub(super) fn check_words(
+    verb: &str,
+    parsed: &ParsedArgs,
+    words: usize,
+    known: &[&str],
+) -> CliResult<()> {
+    let odd = parsed.rest.get(words).cloned().or_else(|| {
+        let everywhere = |name: &str| rpc::TARGET_FLAGS.contains(&name);
+        let flag = |name: &&String| !known.contains(&name.as_str()) && !everywhere(name);
+        parsed
+            .flags
+            .0
+            .keys()
+            .find(flag)
+            .map(|name| format!("--{name}"))
+    });
+    match odd {
+        None => Ok(()),
+        Some(odd) => Err(CliError::Other(format!(
+            "`ghostex {verb}` doesn't know {odd}, so nothing was done. `ghostex cloud --help` and `ghostex cloud run --help` show what it takes."
+        ))),
+    }
 }
 
 /// With `--wait`, polls `get` until the box runs or fails.

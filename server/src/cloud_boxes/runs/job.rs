@@ -14,7 +14,7 @@ use ghostex_gx_protocol::cloud_box::{CloudBoxState, CloudProviderId};
 use super::remote::{checksum, JobState, Remote};
 use super::source::{self, Repo};
 use super::store::{self, now_ms, Answer, Image, Run, RunBox, RunState};
-use super::{boxes, hold::Hold, limits, project, project_ask, returned};
+use super::{boxes, hold::Hold, keep_here, limits, project, project_ask, returned};
 use crate::paths::GxserverPaths;
 use crate::server::AppState;
 
@@ -100,7 +100,14 @@ pub(super) fn read(paths: &GxserverPaths, run_id: &str) -> Answer<Run> {
 
 /// Checks everything that can refuse a run, records the project as allowed when the user runs it
 /// themselves (`by_user`; an agent's needs the yes that was saved, `project_ask.rs`) and starts it.
-pub(super) fn begin(state: &AppState, cwd: &str, mut run: Run, by_user: bool) -> Answer<Run> {
+/// `with_uncommitted`: an agent said that the main folder's uncommitted files may go along.
+pub(super) fn begin(
+    state: &AppState,
+    cwd: &str,
+    mut run: Run,
+    by_user: bool,
+    with_uncommitted: bool,
+) -> Answer<Run> {
     let paths = &state.paths;
     let with_agentbox = run.provider.as_ref().is_some_and(agentbox::is);
     if with_agentbox {
@@ -114,6 +121,10 @@ pub(super) fn begin(state: &AppState, cwd: &str, mut run: Run, by_user: bool) ->
     let mut project = project::of_folder(cwd)?;
     if project::is_security_work(&project) {
         return Err(project::SECURITY_WORK.to_string());
+    }
+    keep_here::check(paths, &project.worktree)?;
+    if !by_user && !with_uncommitted {
+        keep_here::check_main_folder(&project)?;
     }
     let look = run
         .look
@@ -201,6 +212,7 @@ pub(crate) fn begin_early(
     if project::is_security_work(&project) {
         return Err(project::SECURITY_WORK.to_string());
     }
+    keep_here::check(paths, &project.worktree)?;
     if project::connected(paths).is_empty() {
         return Err(super::guide::NOT_CONNECTED.to_string());
     }
@@ -366,6 +378,8 @@ fn work(live: &Live) -> Answer<()> {
 fn fill(live: &Live) -> Answer<(RunBox, Remote)> {
     let paths = &live.paths;
     let run = live.run();
+    // The mark may have come since the run was asked for.
+    keep_here::check(paths, Path::new(&run.worktree))?;
     let kept = kept_files(paths, &run.worktree);
     let (ready, files) = std::thread::scope(|scope| {
         let files = scope.spawn(|| source::collect(Path::new(&run.worktree), &kept));

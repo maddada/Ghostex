@@ -7,8 +7,8 @@ use ghostex_gx_protocol::approval::SensitiveAction;
 use ghostex_gx_protocol::cloud_box::{CloudProviderConnectionState, CloudProviderId};
 use serde_json::{json, Map, Value};
 
-use super::project_ask;
 use super::store::{self, Answer};
+use super::{keep_here, project_ask};
 use crate::agentbox::run_boxes::Engine;
 use crate::paths::GxserverPaths;
 use crate::platform::git_program::own_git_command;
@@ -223,6 +223,14 @@ pub(crate) fn approval_for(
                 return None;
             }
             let project = of_folder(params.get("cwd").and_then(Value::as_str)?).ok()?;
+            // A run that is refused anyway asks nothing.
+            if action == "runStart"
+                && (keep_here::check(paths, &project.worktree).is_err()
+                    || (params.get("withUncommitted") != Some(&json!(true))
+                        && keep_here::check_main_folder(&project).is_err()))
+            {
+                return None;
+            }
             let provider = params
                 .get("provider")
                 .and_then(Value::as_str)
@@ -242,7 +250,7 @@ pub(crate) fn approval_for(
                 return Some(project_ask::about(&there, card));
             }
             let services = connected(paths);
-            // A run that is refused anyway asks nothing. Allowing the project always does.
+            // Nor does this one. Allowing the project always asks.
             let refused = services.is_empty() || is_security_work(&project);
             if (action == "runStart" && refused) || !asks_about(paths, &project.key)? {
                 return None;

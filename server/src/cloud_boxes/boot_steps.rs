@@ -243,7 +243,9 @@ pub(super) fn secrets_file(
 ) -> BoxSecretsFile {
     let mut accounts = super::agent_logins::injected_claude_accounts(state);
     accounts.extend(codex_accounts(state));
-    let root = project_path.map(Path::new);
+    let root = project_path
+        .filter(|path| !super::is_kept(&state.paths, path))
+        .map(Path::new);
     let all_env_files = root.map(super::secret_files::env_files).unwrap_or_default();
     let files = settings
         .secrets

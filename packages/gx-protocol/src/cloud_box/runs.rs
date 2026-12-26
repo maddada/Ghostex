@@ -28,6 +28,9 @@ pub struct CloudRunStartParams {
     pub max_minutes: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub look: Option<CloudRunLook>,
+    /// The files that aren't committed in the project's main folder may go along.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub with_uncommitted: bool,
 }
 
 /// What `ghostex cloud look` opens and does on the box's screen.
@@ -112,6 +115,18 @@ pub struct CloudRunProjectParams {
     pub cwd: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub allowed: Option<bool>,
+}
+
+/// `runKeepHere`: whether the folder of `cwd` or of the project never goes to a box; `on` changes it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CloudRunKeepHereParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on: Option<bool>,
 }
 
 /// `runPurpose`: what the user added a service's key for, in their words.

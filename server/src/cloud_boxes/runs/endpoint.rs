@@ -6,14 +6,15 @@ use std::time::{Duration, Instant};
 
 use ghostex_gx_cloud::boat::shell_quote;
 use ghostex_gx_protocol::cloud_box::{
-    CloudBoxesAction, CloudRunFolderParams, CloudRunLimitParams, CloudRunProjectParams,
-    CloudRunPurposeParams, CloudRunReadParams, CloudRunStartParams, CloudRunsParams, RunParams,
+    CloudBoxesAction, CloudRunFolderParams, CloudRunKeepHereParams, CloudRunLimitParams,
+    CloudRunProjectParams, CloudRunPurposeParams, CloudRunReadParams, CloudRunStartParams,
+    CloudRunsParams, RunParams,
 };
 use serde_json::{json, Map, Value};
 
 use super::super::params::{blocking, typed};
 use super::store::{self, now_ms, Look, Run, RunState};
-use super::{boxes, guide, hold::Hold, job, limits, project, project_ask};
+use super::{boxes, guide, hold::Hold, job, keep_here, limits, project, project_ask};
 use crate::domain::DomainStateError;
 use crate::paths::GxserverPaths;
 use crate::server::AppState;
@@ -27,7 +28,8 @@ pub(in crate::cloud_boxes) async fn dispatch(
     action: CloudBoxesAction,
     params: &Map<String, Value>,
 ) -> Result<Value, DomainStateError> {
-    if !crate::agentbox::cloud_boxes_enabled() {
+    // A folder can be marked before the boxes are turned on.
+    if action != CloudBoxesAction::RunKeepHere && !crate::agentbox::cloud_boxes_enabled() {
         return Err(DomainStateError::bad_request(
             ghostex_settings_catalog::built_in_extensions::turned_off_message(
                 ghostex_settings_catalog::built_in_extensions::CLOUD_BOXES,
@@ -84,6 +86,7 @@ fn answer(
                     ..Default::default()
                 },
                 by_user,
+                request.with_uncommitted,
             )
             .map_err(told)?;
             Ok(json!({ "runId": run.id }))
@@ -129,6 +132,17 @@ fn answer(
         CloudBoxesAction::RunProject => {
             let request: CloudRunProjectParams = typed(params)?;
             projects(paths, &request, by_user).map_err(told)
+        }
+        CloudBoxesAction::RunKeepHere => {
+            let request: CloudRunKeepHereParams = typed(params)?;
+            let folder = match (&request.project_id, request.cwd) {
+                (Some(id), _) => super::super::project::read_home_project(state, id)?
+                    .path
+                    .ok_or_else(|| told("This project has no folder on this computer.".into()))?,
+                (None, Some(cwd)) => cwd,
+                (None, None) => return Err(told("Say which folder.".into())),
+            };
+            keep(paths, &folder, request.on, by_user).map_err(told)
         }
         CloudBoxesAction::RunPurpose => {
             let request: CloudRunPurposeParams = typed(params)?;
@@ -372,6 +386,41 @@ fn drop_boxes(paths: &GxserverPaths, request: &CloudRunsParams) -> store::Answer
         dropped.push(row.name);
     }
     Ok(json!({ "dropped": dropped }))
+}
+
+/// Turns the mark of `folder` on or off, or only reads it.
+fn keep(
+    paths: &GxserverPaths,
+    folder: &str,
+    on: Option<bool>,
+    by_user: bool,
+) -> store::Answer<Value> {
+    let folder = std::path::Path::new(folder);
+    if on == Some(false) && !by_user {
+        return Err("Only the user can let this folder go to a Cloud Box again: in Settings › Projects › Cloud box, or with `ghostex cloud keep-here --off` in their own terminal.".to_string());
+    }
+    if let Some(on) = on {
+        let marked = keep_here::mark(paths, folder, on)?;
+        let boxes: Vec<String> = store::live_boxes(paths)?
+            .into_iter()
+            .filter(|row| {
+                std::fs::canonicalize(&row.worktree).is_ok_and(|worktree| worktree == marked)
+            })
+            .map(|row| row.name)
+            .collect();
+        let kept_by = keep_here::kept_by(paths, &marked)?;
+        return Ok(json!({
+            "folder": keep_here::shown(&marked),
+            "keepHere": kept_by.is_some(),
+            "keptBy": kept_by.as_deref().map(keep_here::shown),
+            "boxes": boxes,
+        }));
+    }
+    let kept_by = keep_here::kept_by(paths, folder)?;
+    Ok(json!({
+        "keepHere": kept_by.is_some(),
+        "keptBy": kept_by.as_deref().map(keep_here::shown),
+    }))
 }
 
 fn projects(

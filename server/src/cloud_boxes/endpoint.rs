@@ -237,16 +237,22 @@ pub(crate) async fn dispatch(
                 }
                 None => home_project.settings,
             };
-            let env_files = match home_project.path {
+            let (env_files, keep_here) = match home_project.path {
                 Some(path) => {
-                    blocking(move || secret_files::env_files(std::path::Path::new(&path))).await?
+                    let paths = state.paths.clone();
+                    blocking(move || {
+                        let env_files = secret_files::env_files(std::path::Path::new(&path));
+                        (env_files, Some(runs::is_kept(&paths, &path)))
+                    })
+                    .await?
                 }
-                None => Vec::new(),
+                None => (Vec::new(), None),
             };
             to_value(&ProjectSettingsResult {
                 project_id: request.project_id,
                 settings,
                 env_files,
+                keep_here,
             })
         }
         CloudBoxesAction::AgentLogins => {
@@ -296,6 +302,7 @@ pub(crate) async fn dispatch(
         | CloudBoxesAction::RunLimit
         | CloudBoxesAction::RunGuide
         | CloudBoxesAction::RunProject
+        | CloudBoxesAction::RunKeepHere
         | CloudBoxesAction::RunPurpose => runs::dispatch(state, action, params).await,
         CloudBoxesAction::Other(other) => Err(DomainStateError::bad_request(format!(
             "\"{other}\" is not a Cloud Boxes action."

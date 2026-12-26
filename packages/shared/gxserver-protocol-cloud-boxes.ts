@@ -348,6 +348,7 @@ export type GxserverCloudBoxesAction =
   | 'costs'
   | 'runGuide'
   | 'runProject'
+  | 'runKeepHere'
   | 'runPurpose';
 
 export const GXSERVER_CLOUD_BOXES_ERROR_CODES = {
@@ -488,6 +489,8 @@ export interface GxserverCloudBoxesResults {
     projectId: string;
     settings: GxserverProjectCloudBoxSettings;
     envFiles: string[];
+    /** "Never send this folder to a Cloud Box" is on. */
+    keepHere?: boolean;
   };
   agentLogins: { logins: GxserverCloudAgentLogin[] };
   setAgentLogin: { logins: GxserverCloudAgentLogin[] };

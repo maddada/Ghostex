@@ -514,7 +514,7 @@ pub fn usage() -> String {
             "List paired phone app versions seen since Ghostex started and whether they are current",
         ),
         format_help_command(
-            "cloud providers|connect|sizes|list|create|resume|stop|delete|run|look|spend|cap|limit|guide",
+            "cloud providers|connect|sizes|list|create|resume|stop|delete|run|look|keep-here|spend|cap|limit|guide",
             "Manage Cloud Boxes, inspect prices/spend, and offload heavy commands (ghostex cloud --help)",
         ),
         format_help_command(

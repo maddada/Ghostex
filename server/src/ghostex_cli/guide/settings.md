@@ -1044,6 +1044,7 @@ Turn it off to keep that list to the chats you started in Codex. New ones, coord
 - **Project Linear API key** `projectLinearApiKey` (Settings UI row without a settings key; use `ghostex settings open`): A Linear key for this project only, used instead of its workspace's or the shared key. Issues Workflow shows Linear tickets once a key applies to the project.
 ### Cloud box
 
+- **Never send this folder to a Cloud Box** `projectCloudBoxKeepHere` (Settings UI row without a settings key; use `ghostex settings open`): Nothing in this folder goes to a Cloud Box, whether you or an agent starts it. Each worktree has its own switch, and only you can turn it off.
 - **Cloud box provider and size** `projectCloudBoxDefaults` (Settings UI row without a settings key; use `ghostex settings open`): Which provider and machine size a new Cloud Box for this project starts on.
 - **Cloud box snapshots** `projectCloudBoxSnapshots` (Settings UI row without a settings key; use `ghostex settings open`): This project's saved snapshots: what a new Cloud Box starts from. Make one the Default (★), update the Default from a running box, or delete one.
 - **Send to the box** `projectCloudBoxSecrets` (Settings UI row without a settings key; use `ghostex settings open`): Tick the project's .env files and name the variables a Cloud Box gets at start. Their values are read from this computer each time and never saved in a snapshot.

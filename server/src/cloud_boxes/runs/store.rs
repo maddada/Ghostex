@@ -173,7 +173,7 @@ pub(super) fn now_ms() -> i64 {
     chrono::Utc::now().timestamp_millis()
 }
 
-fn open(paths: &GxserverPaths) -> Answer<GxserverDatabase> {
+pub(super) fn open(paths: &GxserverPaths) -> Answer<GxserverDatabase> {
     open_gxserver_database(paths).map_err(|error| format!("SQLite gxserver state error: {error}"))
 }
 
@@ -389,6 +389,26 @@ pub(super) fn setting(paths: &GxserverPaths, key: &str) -> Answer<Option<String>
         )
         .optional()
         .map_err(sql)
+}
+
+/// The settings named `<prefix>…` with this value, without the prefix.
+pub(super) fn settings_that_are(
+    db: &rusqlite::Connection,
+    prefix: &str,
+    value: &str,
+) -> Answer<Vec<String>> {
+    let mut query = db
+        .prepare(
+            "SELECT substr(key, length(?1) + 1) FROM cloud_run_settings
+             WHERE substr(key, 1, length(?1)) = ?1 AND value = ?2 ORDER BY key",
+        )
+        .map_err(sql)?;
+    let names = query
+        .query_map([prefix, value], |row| row.get(0))
+        .map_err(sql)?
+        .collect::<Result<_, _>>()
+        .map_err(sql)?;
+    Ok(names)
 }
 
 pub(super) fn save_setting(paths: &GxserverPaths, key: &str, value: &str) -> Answer<()> {

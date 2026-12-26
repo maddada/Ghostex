@@ -6,7 +6,7 @@
 use super::super::super::catalog::SettingOption;
 use super::super::super::fields::{
     ButtonVariant, FieldStates, checkbox_control, settings_button, settings_select,
-    settings_text_input,
+    settings_text_input, switch_control, toggle_from_row,
 };
 use super::super::super::palette::SettingsPalette;
 use super::super::super::store::store_gxserver_rpc;
@@ -36,6 +36,8 @@ pub(super) struct ProjectCloudBoxState {
     project_id: String,
     settings: Option<ProjectCloudBoxSettings>,
     env_files: Vec<String>,
+    /// "Never send this folder to a Cloud Box"; `None` when gxserver doesn't know it.
+    keep_here: Option<bool>,
     settings_error: Option<String>,
     snapshots: Option<Vec<CloudSnapshot>>,
     snapshots_error: Option<String>,
@@ -108,6 +110,7 @@ impl ProjectsTab {
                     Ok(answer) => {
                         page.cloud_box.settings =
                             serde_json::from_value(answer["settings"].clone()).ok();
+                        page.cloud_box.keep_here = answer["keepHere"].as_bool();
                         page.cloud_box.env_files = answer["envFiles"]
                             .as_array()
                             .map(|files| {
@@ -271,10 +274,17 @@ impl ProjectsTab {
                 cx,
             ));
         } else if self.cloud_box.settings.is_some() {
-            rows.push(self.cloud_box_defaults_row(p, window, cx));
+            rows.extend(self.cloud_box_keep_here_row(p, cx));
+            // What a box starts with matters only while this folder may have one.
+            let may_go = self.cloud_box.keep_here != Some(true);
+            if may_go {
+                rows.push(self.cloud_box_defaults_row(p, window, cx));
+            }
             rows.extend(self.cloud_box_snapshot_rows(p, cx));
-            rows.push(self.cloud_box_setup_row(p, project, cx));
-            rows.push(self.cloud_box_secrets_row(p, window, cx));
+            if may_go {
+                rows.push(self.cloud_box_setup_row(p, project, cx));
+                rows.push(self.cloud_box_secrets_row(p, window, cx));
+            }
         } else {
             rows.push(note_row(
                 p,
@@ -292,6 +302,79 @@ impl ProjectsTab {
             rows,
         )
         .map(IntoElement::into_any_element)
+    }
+
+    /// "Never send this folder to a Cloud Box" (server/src/cloud_boxes/runs/keep_here.rs).
+    fn cloud_box_keep_here_row(
+        &mut self,
+        p: &SettingsPalette,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let on = self.cloud_box.keep_here?;
+        let label = "Never send this folder to a Cloud Box";
+        let control = switch_control(
+            p,
+            "project-cloud-box-keep-here-switch",
+            label,
+            on,
+            self.cloud_box.busy.contains("keepHere"),
+            None,
+            |page: &mut Self, on, _window, cx| page.save_keep_here(on, cx),
+            cx,
+        );
+        let (control, toggle) = control.into_row_parts();
+        let row = plain_row(
+            p,
+            &SharedString::from("project-cloud-box-keep-here"),
+            label,
+            Some(
+                "Nothing in this folder goes to a Cloud Box, whether you or an agent starts it. Each worktree has its own switch. Agents can turn this on, but only you can turn it off.",
+            ),
+            None,
+            false,
+            control.into_any_element(),
+            cx,
+        );
+        Some(toggle_from_row(
+            p,
+            "project-cloud-box-keep-here-toggle",
+            row,
+            toggle,
+        ))
+    }
+
+    fn save_keep_here(&mut self, on: bool, cx: &mut Context<Self>) {
+        let id = self.cloud_box.project_id.clone();
+        self.cloud_box.busy.insert("keepHere".to_string());
+        cx.notify();
+        self.cloud_rpc(
+            "runKeepHere",
+            json!({ "projectId": id, "on": on }),
+            READ_TIMEOUT,
+            move |page, result, cx| {
+                if page.cloud_box.project_id != id {
+                    return;
+                }
+                page.cloud_box.busy.remove("keepHere");
+                match parse::<Value>(result) {
+                    Ok(answer) => {
+                        page.cloud_box.keep_here = answer["keepHere"].as_bool();
+                        let around = answer["keptBy"].as_str().filter(|_| !on);
+                        if let Some(around) = around {
+                            page.toast_error(
+                                "Still kept off Cloud Boxes",
+                                &format!("{around} around this folder is kept off them too."),
+                                cx,
+                            );
+                        }
+                    }
+                    Err(error) => {
+                        page.toast_error("Couldn't change this folder's switch", &error, cx)
+                    }
+                }
+            },
+            cx,
+        );
     }
 
     fn cloud_box_defaults_row(

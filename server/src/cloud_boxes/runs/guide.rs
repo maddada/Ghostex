@@ -7,7 +7,7 @@ use ghostex_gx_cloud::agentbox;
 use ghostex_gx_protocol::cloud_box::CloudProviderId;
 
 use super::store;
-use super::{limits, project};
+use super::{keep_here, limits, project};
 use crate::paths::GxserverPaths;
 
 pub(super) const NOT_CONNECTED: &str = "No cloud box service is connected. The user connects one in Settings › Cloud Boxes (`ghostex settings open --tab cloudBoxes`), or you do it for them with a key they give on a private card: `ghostex secret request --label \"Instabox key\" --reason \"<what it is for, in the user's words>\"`, then `ghostex cloud connect instabox --key-stdin --for \"<the same words>\" < <the private file>`.";
@@ -38,6 +38,9 @@ pub(crate) fn agent_note(paths: &GxserverPaths, folder: &Path) -> Option<String>
     }
     let project = project::of_folder(&folder.to_string_lossy()).ok()?;
     store::project(paths, &project.key).ok()??;
+    if !matches!(keep_here::kept_by(paths, &project.worktree), Ok(None)) {
+        return None;
+    }
     Some(format!(
         "The user has cloud boxes for heavy work in this project: {}. `ghostex cloud run -- <command>` runs a command on one with this project's files as they are now, `ghostex cloud look` uses an app there and brings pictures back, and `ghostex cloud guide` has the rest. They cost money, so they are for when the user, a Boost or your brief asks; you can always suggest one.",
         services.join(", ")
@@ -51,6 +54,9 @@ pub(super) fn text(paths: &GxserverPaths, cwd: &str) -> String {
         Err(message) => message,
         Ok(project) if project::is_security_work(&project) => {
             "This worktree holds security work, so nothing of it goes to a box.".to_string()
+        }
+        Ok(project) if keep_here::check(paths, &project.worktree).is_err() => {
+            "This folder is never sent to a Cloud Box. Run commands here, or from a git worktree of your own. Only the user can turn this off.".to_string()
         }
         Ok(project) => match store::project(paths, &project.key) {
             Ok(Some(allowed)) => format!(

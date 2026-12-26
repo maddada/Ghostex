@@ -96,6 +96,7 @@ pub(crate) fn cloud_box() -> Section {
         "projectCloudBox",
         "Cloud box",
         vec![
+            row("projectCloudBoxKeepHere", "Never send this folder to a Cloud Box", "Nothing in this folder goes to a Cloud Box, whether you or an agent starts it. Each worktree has its own switch, and only you can turn it off."),
             row("projectCloudBoxDefaults", "Cloud box provider and size", "Which provider and machine size a new Cloud Box for this project starts on."),
             row("projectCloudBoxSnapshots", "Cloud box snapshots", "This project's saved snapshots: what a new Cloud Box starts from. Make one the Default (★), update the Default from a running box, or delete one."),
             row("projectCloudBoxSecrets", "Send to the box", "Tick the project's .env files and name the variables a Cloud Box gets at start. Their values are read from this computer each time and never saved in a snapshot."),

@@ -205,8 +205,21 @@ struct Chosen {
     size: CloudBoxSize,
 }
 
+/// Refuses a box for a project whose folder never goes to one (`runs/keep_here.rs`).
+fn check_keep_here(state: &AppState, project: &HomeProject) -> Result<(), DomainStateError> {
+    match project.path.as_deref() {
+        Some(path) => {
+            let db = crate::storage::open_gxserver_database(&state.paths)
+                .map_err(|error| params::internal(error.to_string()))?;
+            runs::check_chat(&db, path).map_err(DomainStateError::bad_request)
+        }
+        None => Ok(()),
+    }
+}
+
 fn choose(state: &AppState, request: &CreateParams) -> Result<Chosen, DomainStateError> {
     let home_project = project::read_home_project(state, &request.project_id)?;
+    check_keep_here(state, &home_project)?;
     let snapshot = if request.blank == Some(true) {
         None
     } else {
@@ -535,6 +548,7 @@ async fn reuse(
         )));
     }
     let home_project = project::read_home_project(&state, &request.project_id)?;
+    check_keep_here(&state, &home_project)?;
     let ops = Ops::for_provider(&state.paths, &row.provider)?;
     let target = Target {
         box_id: box_id.clone(),
