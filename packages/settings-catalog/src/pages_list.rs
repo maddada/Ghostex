@@ -14,6 +14,7 @@ pub const SETTINGS_PAGES: &[&str] = &[
     "windowLayout",
     "sidebarLook",
     "sidebar",
+    crate::pages::FLOW_PAGE,
     "broadcastMode",
     "chat",
     "chatBox",

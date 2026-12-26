@@ -26,7 +26,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
-use crate::domain::{DomainRepository, DomainStateError};
+use crate::domain::{repository::session_marks::session_marks, DomainRepository, DomainStateError};
 use crate::server::AppState;
 
 use super::api::{bad, changed, session_of};
@@ -172,7 +172,7 @@ pub(crate) fn settle_pull_requests(state: &AppState) {
     };
     let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
     let mut links: Vec<String> = Vec::new();
-    for (project_id, session_id, record) in records_holding(&db, "%\"pullRequests\"%") {
+    for (project_id, session_id, record) in records_with_pull_requests(&db) {
         let mut moves = false;
         for note in record
             .statuses
@@ -208,6 +208,31 @@ pub(crate) fn settle_pull_requests(state: &AppState) {
         }
     }
     *watched() = links;
+}
+
+fn records_with_pull_requests(db: &rusqlite::Connection) -> Vec<(String, String, NeedsYouRecord)> {
+    let Ok(sessions) = session_marks(db) else {
+        return Vec::new();
+    };
+    let Ok(mut statement) = db.prepare_cached(&format!(
+        "SELECT json_extract(runtimeSettingsJson, '$.{RUNTIME_KEY}') FROM sessions WHERE projectId = ?1 AND sessionId = ?2"
+    )) else {
+        return Vec::new();
+    };
+    sessions
+        .iter()
+        .filter(|session| session.pull_requests)
+        .filter_map(|session| {
+            let (project_id, session_id) = (&session.project_id, &session.session_id);
+            let raw = statement
+                .query_row([project_id, session_id], |row| {
+                    row.get::<_, Option<String>>(0)
+                })
+                .ok()??;
+            let record = serde_json::from_str(&raw).ok()?;
+            Some((project_id.clone(), session_id.clone(), record))
+        })
+        .collect()
 }
 
 pub(super) fn records_holding(

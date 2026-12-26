@@ -10,6 +10,7 @@ pub mod session;
 pub mod session_find;
 pub(crate) mod session_identity;
 mod session_manual_order;
+pub(crate) mod session_marks;
 pub(crate) use session_manual_order::SIDEBAR_ORDER_AT_KEY;
 pub mod session_notes;
 pub mod session_search;
