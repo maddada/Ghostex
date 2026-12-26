@@ -220,7 +220,10 @@ impl NativeChatView {
                                     .text_color(p.foreground)
                                     .chat_cursor_pointer()
                                     .hover(|style| style.bg(p.foreground.opacity(0.14)))
-                                    .with_tip(inbox_hints::RESTORE)
+                                    .tooltip(|window, cx| {
+                                        crate::app::screenshot_mode::tooltip(inbox_hints::RESTORE)
+                                            .build(window, cx)
+                                    })
                                     .child("Restore")
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         cx.stop_propagation();
