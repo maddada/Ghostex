@@ -13,19 +13,12 @@ use gpui::{
 };
 
 use crate::GhostexGpuiApp;
-use crate::app::core::*;
 use crate::app::helpers::window_glass::*;
 use crate::app::native_sidebar::links_list::{
     SESSION_LINKS_CARD_WIDTH, SessionLinksList, SessionLinksListHost, folded_session_link_groups,
     session_links_list_height, session_links_max_height,
 };
 use crate::app::window::GpuiTitlebarPopupKind;
-use crate::app::window::agent_update_password_modal::*;
-use crate::app::window::popup_frame::*;
-use crate::app::window::titlebar_panels::*;
-use crate::app::window::titlebar_popup_chrome::*;
-use crate::gpui_platform_window_app_id;
-use crate::prelude::*;
 use ghostex_gx_core::SessionKey;
 
 /// The gap between the sidebar's edge and the card.

@@ -202,15 +202,18 @@ impl InboxPage {
                 },
             )
             .child(muted(what))
-            .when(first.urgent && !gone, |line| {
-                line.child(
-                    div()
-                        .min_w_0()
-                        .truncate()
-                        .text_color(hsla(gpui::rgb(QUESTION_COLOR)))
-                        .child(waits),
-                )
-            })
+            .when(
+                first.urgent && !gone && first.row["nobodyWaits"] != true,
+                |line| {
+                    line.child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_color(hsla(gpui::rgb(QUESTION_COLOR)))
+                            .child(waits),
+                    )
+                },
+            )
             .child(div().flex_1())
             .when_some(run.can_skip().filter(|_| !floats), |line, project| {
                 let key = project.key.clone();

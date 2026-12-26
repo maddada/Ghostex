@@ -7,6 +7,7 @@
 use gpui::{Focusable as _, Window};
 
 use crate::app::core::*;
+#[cfg(target_os = "macos")]
 use crate::app::helpers::os_cli::keyboard_router::*;
 use crate::app::helpers::project::terminal_state_types::*;
 use crate::app::model::command_pane_focus_return::*;

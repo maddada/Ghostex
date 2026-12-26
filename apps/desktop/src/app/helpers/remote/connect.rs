@@ -16,7 +16,6 @@ use flate2::{Compression, write::GzEncoder};
 use futures::channel::mpsc;
 
 use crate::app::helpers::agents_hub::catalog_fs_scan::*;
-use crate::app::helpers::agents_hub::sync;
 use crate::app::helpers::board_gxserver::gxserver_health_and_daemon::*;
 use crate::app::helpers::board_gxserver::project_board_images::*;
 use crate::app::helpers::board_gxserver::typed_operations::*;
@@ -31,14 +30,9 @@ use crate::app::helpers::remote::ssh_exec::*;
 use crate::app::helpers::remote::tunnel_and_auth::*;
 use crate::app::helpers::remote::types::*;
 use crate::app::helpers::remote::windows::*;
-use crate::app::helpers::titlebar::mode_switcher::*;
 use crate::app::model::runtime_state::*;
-use crate::app::os_integration::app_update_remote_control::*;
-use crate::app::window::agent_update_password_modal::*;
-use crate::app::window::hey_ghostex_setup_modal::*;
 use crate::prelude::*;
 use crate::support_logs;
-use crate::support_logs::*;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct ExecutionTargetFingerprint {

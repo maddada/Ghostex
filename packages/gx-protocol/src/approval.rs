@@ -66,6 +66,9 @@ open_string_enum! {
         AutopilotAnswerApprovals => "autopilotAnswerApprovals",
         /// Lift or raise Autopilot's hard limits.
         AutopilotLiftLimits => "autopilotLiftLimits",
+        /// Let an agent do one step Autopilot held, once (server/src/autopilot/held.rs). gxserver
+        /// makes the request itself, and lets the step through the moment it is approved.
+        AutopilotHeldStep => "autopilotHeldStep",
         // GBots
         /// Turn GBots on.
         GbotsEnable => "gbotsEnable",
@@ -673,7 +676,10 @@ impl SensitiveAction {
     /// gxserver makes the change itself at the owner's click, so an approval of it is never handed
     /// to the asker to spend, and only the app or a paired phone gives it.
     pub fn is_made_on_approval(&self) -> bool {
-        matches!(self, Self::RaiseCloudLimit | Self::UseCloudBoxes)
+        matches!(
+            self,
+            Self::RaiseCloudLimit | Self::UseCloudBoxes | Self::AutopilotHeldStep
+        )
     }
 }
 

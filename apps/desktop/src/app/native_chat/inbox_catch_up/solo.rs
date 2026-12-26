@@ -73,7 +73,15 @@ impl NativeChatView {
                 .gap(px(8.0 * s))
                 .child(answers::approval_head(&ask["approval"], p).unwrap_or(parts.head))
                 .children(parts.has_body.then_some(parts.column))
-                .children(self.catch_up_approval(&ask["approval"], p, cx));
+                .children(self.catch_up_approval(&ask["approval"], p, cx))
+                // This chat's own approval: when the agent goes on without it, and Leave it.
+                .children(self.autopilot_card_line(
+                    &format!("notice:{}", text(&row, "key")),
+                    &row["autopilot"],
+                    Vec::new(),
+                    p,
+                    cx,
+                ));
             (content, foot)
         };
         let (icon, color) = super::super::work_cards::dock_row_mark(&row, p);

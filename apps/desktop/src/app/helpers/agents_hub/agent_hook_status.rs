@@ -13,18 +13,15 @@ use std::time::Duration;
 use gpui::{Hsla, rgb};
 
 use crate::app::helpers::board_gxserver::gxserver_health_and_daemon::*;
-use crate::app::helpers::board_gxserver::project_board_images::*;
 use crate::app::helpers::os_cli::cli_install::*;
 use crate::app::helpers::os_cli::cli_status::*;
 use crate::app::helpers::os_cli::folder_stats_and_zmx::*;
-#[cfg(any(target_os = "linux", target_os = "windows", test))]
+#[cfg(any(target_os = "windows", test))]
 use crate::app::helpers::project::open_target_scan::*;
 use crate::app::helpers::sidebar::command_id_helpers::*;
 use crate::app::helpers::sidebar::settings_messages_and_width::*;
 use crate::app::helpers::sidebar::sidebar_defaults_types::*;
 use crate::app::model::sidebar_bridge_messages::*;
-use crate::app::window::agent_update_password_modal::*;
-use crate::prelude::*;
 use crate::shared_settings;
 
 pub(crate) const GPUI_AGENT_HOOK_PRIORITY_STATUS_AGENT_IDS: [&str; 4] =

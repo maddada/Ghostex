@@ -19,12 +19,9 @@ use gpui::rgb;
 use gpui_component::h_flex;
 use gpui_component::v_flex;
 
-use crate::app::actions::*;
 use crate::app::consts::*;
 use crate::app::core::*;
 use crate::app::element::cef_surface::*;
-#[cfg(not(target_os = "windows"))]
-use crate::app::helpers::board_gxserver::gxserver_start_failure::*;
 use crate::app::helpers::chrome_palette::*;
 use crate::app::helpers::project::colors::*;
 use crate::app::helpers::titlebar::chrome_colors::*;

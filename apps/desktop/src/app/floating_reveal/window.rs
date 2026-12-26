@@ -21,17 +21,10 @@ use super::model::*;
 use crate::app::core::*;
 use crate::app::helpers::sidebar::env_and_bridge::*;
 use crate::app::helpers::titlebar::urls_and_sessions::*;
-use crate::app::helpers::window_art::*;
 use crate::app::helpers::window_glass::*;
 use crate::app::helpers::work_area_frame::*;
-use crate::app::hotkeys::*;
 use crate::app::model::focus_and_keyboard::*;
-use crate::app::model::terminal_mount_slots::*;
 use crate::app::render::agents_workspace_layout::AgentsWorkspaceLayout;
-use crate::app::window::space_editor_modal::*;
-use crate::app::window::titlebar_popup_chrome::*;
-use crate::gpui_platform_window_app_id;
-use crate::gpui_platform_window_icon;
 use crate::prelude::*;
 
 /// The root of the floating window. It borrows the app entity and draws the same sidebar and

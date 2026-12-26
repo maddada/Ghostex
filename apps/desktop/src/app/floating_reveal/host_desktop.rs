@@ -15,6 +15,7 @@ use gpui::Point;
 
 use super::model::*;
 use crate::app::core::*;
+#[cfg(target_os = "macos")]
 use crate::prelude::*;
 
 /// How long the pointer may stay off the panel before it slides away, matching the AppKit host's

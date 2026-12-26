@@ -247,14 +247,21 @@ fn ping(state: &ChatState, context: &ChatContext, row: &Value) -> Value {
             "why": text(&value[if display == "codeDisplay" { "reason" } else { "note" }], "text"),
         })
     };
-    let allows = if approval.is_object() {
+    let mut allows = if approval.is_object() {
         allows(approval, "code", "codeDisplay", "codeCut")
     } else if is_approval {
         allows(row, "command", "commandDisplay", "commandCut")
     } else {
         Value::Null
     };
+    let held = [&row["autopilot"], &approval["autopilot"]]
+        .into_iter()
+        .find_map(|line| line["held"].as_str());
+    if let (Some(held), true) = (held, allows.is_object()) {
+        allows["why"] = json!(held);
+    }
     let urgent = is_approval || is_urgent(state, row);
+    let (asked, rest) = title_and_rest(text(row, "title"));
     // One ticked in a menu: its choices, sent together through its Reply.
     let choices = if row["multiple"] == true {
         row["buttons"]
@@ -276,7 +283,7 @@ fn ping(state: &ChatState, context: &ChatContext, row: &Value) -> Value {
         "id": text(row, "key"),
         "kind": kind,
         "finished": false,
-        "title": if approval.is_object() { approval["title"].clone() } else { row["title"].clone() },
+        "title": if approval.is_object() { text(approval, "title") } else { asked },
         // What a notice asks in a few words, for its row; `title` heads its card (`notice_rows`).
         "notice": row["notice"]["title"],
         "from": why::from(state, row, text(approval, "threadTitle"), if only_done { why::Item::ToDo } else { why::Item::Ask }),
@@ -288,7 +295,11 @@ fn ping(state: &ChatState, context: &ChatContext, row: &Value) -> Value {
             text(&secret, "reason").to_string()
         } else if is_approval {
             String::new()
-        } else { cut(text(row, "preview")) },
+        } else if text(row, "preview").trim().is_empty() {
+            cut(rest)
+        } else {
+            cut(text(row, "preview"))
+        },
         "allows": allows,
         "busy": row["busy"] == true || approval["busy"] == true,
         "page": page,
@@ -459,6 +470,14 @@ fn open_prompt(state: &ChatState) -> Option<(String, InteractivePrompt)> {
     Some((id, prompt))
 }
 
+/// A row's title is one line: what a longer question says after it (an app's card has the call
+/// there) stands under it.
+fn title_and_rest(whole: &str) -> (&str, &str) {
+    let whole = whole.trim();
+    let (title, rest) = whole.split_once('\n').unwrap_or((whole, ""));
+    (title.trim_end(), rest.trim())
+}
+
 fn card_title(prompt: &InteractivePrompt) -> Option<String> {
     let first = prompt.questions().first()?;
     Some(match first.question.trim() {
@@ -496,6 +515,7 @@ fn question_card(state: &ChatState) -> Option<Value> {
             });
     };
     let title = card_title(&prompt)?;
+    let (title, rest) = title_and_rest(&title);
     let only = one_question(&prompt);
     let answers = only.map_or(Value::Null, |question| {
         answers::numbered(question.options.iter().enumerate().map(|(index, option)| {
@@ -512,15 +532,15 @@ fn question_card(state: &ChatState) -> Option<Value> {
     });
     let words = only.is_some_and(|question| question.allow_custom != Some(false));
     let detail = match prompt.questions().len() {
-        0 | 1 => String::new(),
+        0 | 1 => cut(rest),
         count => format!("{count} questions"),
     };
     let reply = if words {
-        reply_of(&id, &work_cards::reply_name(&title))
+        reply_of(&id, &work_cards::reply_name(title))
     } else {
         Value::Null
     };
-    Some(card(state, &id, &title, &detail, answers, reply))
+    Some(card(state, &id, title, &detail, answers, reply))
 }
 
 fn card(

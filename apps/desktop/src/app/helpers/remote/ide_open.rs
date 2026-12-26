@@ -13,18 +13,17 @@ use std::{
 };
 
 use crate::app::consts::*;
-use crate::app::helpers::agents_hub::sync;
 use crate::app::helpers::board_gxserver::git_actions_and_project_paths::*;
 use crate::app::helpers::board_gxserver::keep_alive::*;
 use crate::app::helpers::board_gxserver::typed_operations::*;
 use crate::app::helpers::browser::*;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 use crate::app::helpers::os_cli::attention_and_menu_bar::*;
 use crate::app::helpers::os_cli::open_target::*;
 use crate::app::helpers::os_cli::process_and_constants::*;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 use crate::app::helpers::os_cli::spawn_reaped::*;
 use crate::app::helpers::project::editor_launch::*;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
-use crate::app::helpers::remote::askpass_broker::*;
 use crate::app::helpers::remote::command_action::*;
 use crate::app::helpers::remote::ssh_exec::*;
 use crate::app::helpers::remote::tunnel_liveness::*;
@@ -35,7 +34,6 @@ use crate::app::helpers::remote::windows_client::*;
 use crate::app::helpers::sidebar::native_action_types::*;
 use crate::app::model::json_helpers::*;
 use crate::app::model::runtime_state::*;
-use crate::app::window::hey_ghostex_setup_modal::*;
 use crate::prelude::*;
 use crate::shared_settings;
 

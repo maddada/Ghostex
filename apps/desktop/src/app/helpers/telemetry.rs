@@ -22,7 +22,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::app::helpers::agents_hub::sync;
 use crate::app::helpers::board_gxserver::typed_operations::*;
 use crate::app::helpers::os_cli::process_and_constants::*;
 use crate::app::model::app_modal_kind::*;

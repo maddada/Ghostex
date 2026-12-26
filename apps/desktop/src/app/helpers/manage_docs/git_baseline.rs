@@ -6,10 +6,9 @@ use std::{
 use ghostex_paths::git_safety::{AskedBy, folder_to_ask, git_command};
 
 use crate::app::helpers::manage_docs::docs_paths::*;
+#[cfg(target_os = "windows")]
 use crate::app::helpers::os_cli::command_exec::*;
 use crate::app::helpers::os_cli::process_and_constants::*;
-use crate::app::window::agent_update_password_modal::*;
-use crate::prelude::*;
 
 /// Windows has no fixed place for Git, so the one on PATH is asked.
 const GIT_PROGRAM: &str = if cfg!(windows) { "git" } else { "/usr/bin/git" };

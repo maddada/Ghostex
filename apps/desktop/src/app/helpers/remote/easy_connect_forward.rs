@@ -17,18 +17,14 @@ use std::{
     time::Duration,
 };
 
-use crate::app::helpers::agents_hub::sync;
 use crate::app::helpers::board_gxserver::gxserver_health_and_daemon::*;
 use crate::app::helpers::board_gxserver::typed_operations::*;
 use crate::app::helpers::os_cli::command_exec::*;
 use crate::app::helpers::remote::config::*;
-use crate::app::helpers::remote::ssh_process::*;
 use crate::app::helpers::remote::tunnel_and_auth::*;
 use crate::app::helpers::remote::types::*;
-use crate::app::helpers::source_server::*;
 use crate::prelude::*;
 use crate::support_logs;
-use crate::support_logs::*;
 use ghostex_paths::tailcat::{
     TAILCAT_MIN_VERSION, bundled_tailcat_binary, managed_tailcat_binary, tailcat_version_supported,
 };

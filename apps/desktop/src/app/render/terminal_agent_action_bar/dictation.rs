@@ -17,8 +17,6 @@ use crate::app::core::*;
 use crate::app::helpers::project::terminal_state_types::*;
 use crate::app::model::agents_terminal_startup::runtime_sessions::*;
 use crate::app::voice_agent::{Dictate, DictateEvent, DictatePhase};
-use crate::app::window::agent_update_password_modal::*;
-use crate::prelude::*;
 use ghostex_gx_protocol::mac_permissions::MacPermissionId;
 use gpui::{AppContext as _, Entity, Subscription, Window};
 

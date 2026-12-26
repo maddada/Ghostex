@@ -6,7 +6,9 @@ use std::time::Duration;
 
 use crate::app::core::*;
 use crate::app::helpers::board_gxserver::gxserver_health_and_daemon::*;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 use crate::prelude::*;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 use crate::support_logs::*;
 use crate::support_logs::{self, GpuiSupportLog};
 

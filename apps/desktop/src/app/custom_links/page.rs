@@ -43,8 +43,6 @@ use crate::app::model::browser_toolbar_and_media::*;
 use crate::app::model::focus_and_keyboard::*;
 use crate::app::model::runtime_state::*;
 use crate::app::model::titlebar_mode::*;
-use crate::app::window::agent_update_password_modal::*;
-use crate::app::window::hey_ghostex_setup_modal::*;
 use crate::cef;
 use crate::prelude::*;
 
