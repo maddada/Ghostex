@@ -96,7 +96,7 @@ pub(crate) struct Islands {
 }
 
 fn islands_available() -> bool {
-    built_in_extension_enabled(ISLANDS) || true
+    cfg!(target_os = "macos") && built_in_extension_enabled(ISLANDS)
 }
 
 impl Islands {
