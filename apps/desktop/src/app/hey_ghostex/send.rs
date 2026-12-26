@@ -117,7 +117,9 @@ impl GhostexGpuiApp {
         let Some(talk) = self.hey_ghostex.talk.as_mut() else {
             return;
         };
-        if talk.pick.as_ref().is_some_and(|pick| pick.words == words) {
+        let circles = talk.circles.len();
+        let asked = talk.pick.as_ref();
+        if asked.is_some_and(|pick| pick.words == words && pick.circles == circles) {
             return;
         }
         let sure = guess::guess(words, &talk.targets, &talk.used, talk.on_screen.as_deref())
@@ -194,6 +196,7 @@ impl GhostexGpuiApp {
         };
         talk.pick = Some(Pick {
             words: words.to_string(),
+            circles,
             answer,
             _asking: asking,
         });
@@ -246,6 +249,7 @@ impl GhostexGpuiApp {
                     // A new one, so a late answer about the words as they were spoken is dropped.
                     talk.pick = Some(Pick {
                         words: said.clone(),
+                        circles: talk.circles.len(),
                         answer: Some(Picked::One(target)),
                         _asking: Task::ready(()),
                     });

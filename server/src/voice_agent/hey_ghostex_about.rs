@@ -31,12 +31,33 @@ fn line(text: &str) -> String {
     let notes = ["(Spoken with Hey Ghostex", "(Typed with Hey Ghostex"];
     let end = notes.iter().filter_map(|note| text.find(note)).min();
     let text = &text[..end.unwrap_or(text.len())];
+    let text = without_link_targets(text);
     let words: Vec<&str> = text.split_whitespace().collect();
     let words = words.join(" ");
     match words.char_indices().nth(LINE) {
         Some((end, _)) => format!("{}\u{2026}", &words[..end]),
         None => words,
     }
+}
+
+/// "[Image #1](/home/me/Pictures/…png)" is "[Image #1]": the path says nothing and takes the room of
+/// the words.
+fn without_link_targets(text: &str) -> String {
+    let mut kept = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find("](") {
+        let (before, target) = rest.split_at(start + 1);
+        kept.push_str(before);
+        match target.find(')') {
+            Some(end) => rest = &target[end + 1..],
+            None => {
+                rest = target;
+                break;
+            }
+        }
+    }
+    kept.push_str(rest);
+    kept
 }
 
 fn open_work(items: &[WorkItem]) -> Vec<String> {

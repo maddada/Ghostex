@@ -270,8 +270,9 @@ impl Talk {
 
 /// Which chat the words go to, looked up as soon as "over" is heard.
 pub(super) struct Pick {
-    /// The words it was asked with.
+    /// The words it was asked with, and how many circles there were: what is circled counts too.
     pub(super) words: String,
+    pub(super) circles: usize,
     pub(super) answer: Option<Picked>,
     pub(super) _asking: Task<()>,
 }
