@@ -168,10 +168,10 @@ impl NativeChatView {
         // Target project's tray is still loading (or on another computer): show its project/computer
         // immediately without showing the old project's branches/worktrees. A place the user picked
         // stays on screen, without a base branch: only that project knows its own.
-        if let Some(mode) = self.pending_worktree_mode.as_deref()
+        if let Some(mode) = self.pending_worktree_mode_shown(target)
             && let Some(mut picked) = ghostex_gx_chat_core::menus::draft_worktree::preview_tray(
                 &json!({ "available": true, "projectName": target.label }),
-                Some(mode),
+                Some(&mode),
                 None,
                 None,
             )
