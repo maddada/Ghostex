@@ -656,6 +656,7 @@ impl Card<'_> {
                 Mark::Voice => self.voice().into_any_element(),
                 Mark::Countdown => self.countdown(whole, on),
                 Mark::Ghostex => round.child(app_icon(ICON)).into_any_element(),
+                Mark::Nothing => round.into_any_element(),
                 Mark::Sent => round
                     .bg(self.c.strong)
                     .child(self.icon(CHECK_ICON, 17.0, self.c.solid.opacity(1.0)))
@@ -707,12 +708,21 @@ impl Card<'_> {
                 .items_center()
                 .gap(px(7.0))
                 .children(mark.as_ref().map(|mark| self.mark(Some(mark))))
-                .child(name(title, self.c.strong))
-                .when(!place.is_empty(), |title| {
-                    // The name keeps its room.
-                    let place = self.detail(place).min_w_0().truncate();
-                    title.child(place.pt(px(2.0)).flex_shrink(40.0))
-                })
+                .child(
+                    // The whole name comes first: a place without room beside it wraps out of sight.
+                    div()
+                        .min_w_0()
+                        .h(px(20.0))
+                        .overflow_hidden()
+                        .flex()
+                        .flex_wrap()
+                        .content_start()
+                        .gap_x(px(7.0))
+                        .child(name(title, self.c.strong).max_w_full())
+                        .when(!place.is_empty(), |title| {
+                            title.child(self.detail(place).flex_none().pt(px(3.0)))
+                        }),
+                )
                 .children(computer.map(|glyph| glyph.element(15.0, 1.0, self.c.muted))),
             Title::Finding => block
                 .top(px(16.0))

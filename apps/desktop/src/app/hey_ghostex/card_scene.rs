@@ -22,6 +22,8 @@ pub(super) enum Mark {
     /// The seconds until the message goes out.
     Countdown,
     Ghostex,
+    /// The icon is beside the words already.
+    Nothing,
     Sent,
     Failed,
 }
@@ -201,6 +203,8 @@ impl Scene {
                     }),
                     mark: if talk.recording.is_some() {
                         Mark::Voice
+                    } else if quiet.said.is_some() {
+                        Mark::Nothing
                     } else {
                         Mark::Ghostex
                     },
