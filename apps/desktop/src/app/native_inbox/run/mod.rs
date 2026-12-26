@@ -452,7 +452,7 @@ impl InboxPage {
 
     /// A row of the list, or of a card's own list, was clicked.
     fn pick_run_step(&mut self, id: InboxStepId, cx: &mut Context<Self>) {
-        let (InboxStepId::One(item) | InboxStepId::Finished(item)) = &id;
+        let InboxStepId(item) = &id;
         self.catch_up_picked(item);
         self.run_step(cx, move |run| run.open(id));
     }
@@ -460,7 +460,7 @@ impl InboxPage {
     /// What a press in the list brought on screen opens as a clicked item does.
     fn note_picked_step(&mut self, cx: &mut Context<Self>) {
         let on = self.run(cx).and_then(|run| run.current().cloned());
-        if let Some(InboxStepId::One(item) | InboxStepId::Finished(item)) = on {
+        if let Some(InboxStepId(item)) = on {
             self.catch_up_picked(&item);
         }
     }

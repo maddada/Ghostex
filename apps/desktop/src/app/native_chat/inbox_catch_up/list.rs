@@ -1,4 +1,5 @@
 //! The narrow Inbox beside the current Catch up card.
+use super::super::inbox_pings::dock_header_all_button;
 use super::super::work_cards::{dock_group_label, dock_row_mark, status_look};
 use super::*;
 
