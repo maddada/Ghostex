@@ -550,7 +550,8 @@ validate_assembled_app() {
 		"$APP_PATH"
 	local resources="$APP_PATH/Contents/Resources"
 	node "$REPO_ROOT/tooling/first-use-parts/parts.mjs" check darwin-arm64 "$resources/Web/on-demand-resources.json" \
-		"screen-helper=$resources/Web/gxserver/GhostexScreen.app"
+		"screen-helper=$resources/Web/gxserver/GhostexScreen.app" \
+		"code-grammars-common=$resources/Web/code-grammars-common/libghostex_code_grammars_common.dylib"
 }
 
 phase_dmg() {

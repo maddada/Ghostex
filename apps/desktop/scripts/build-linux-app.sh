@@ -296,6 +296,15 @@ cp -R "$GPUI_DIR/dist/sidebar" "$APP_DIR/dist/sidebar"
 # and the macOS asset list in build-macos-app.sh.
 mkdir -p "$APP_DIR/resources/sounds"
 cp "$REPO_ROOT"/media/sounds/*.mp3 "$APP_DIR/resources/sounds/"
+# The code-colouring languages the app used to build in: a release downloads them the first time one
+# is needed (packages/first-use/parts.json), any other build carries the library.
+rm -rf "$APP_DIR/resources/code-grammars-common"
+if [[ "${GHOSTEX_LOCAL_CODE_GRAMMARS:-1}" == "1" ]] &&
+	! node "$REPO_ROOT/tooling/first-use-parts/parts.mjs" left-out code-grammars-common "linux-$CEF_COMPONENT_ARCH"; then
+	mkdir -p "$APP_DIR/resources/code-grammars-common"
+	"$REPO_ROOT/tooling/first-use-parts/recipes/code-grammars-common.sh" "linux-$CEF_COMPONENT_ARCH" \
+		"$APP_DIR/resources/code-grammars-common" local >&2
+fi
 # The licence notices of the bundled third-party parts (the theme preset palettes among them).
 cp "$REPO_ROOT/THIRD_PARTY_NOTICES.md" "$APP_DIR/resources/"
 

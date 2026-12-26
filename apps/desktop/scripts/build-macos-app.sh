@@ -1012,6 +1012,29 @@ stage_local_code_grammars() {
 	write_cache_stamp "$(bundle_stamp_key local-code-grammars)" "$grammars_digest"
 }
 
+# The code-colouring languages the app used to build in: a release downloads them the first time one
+# is needed (packages/first-use/parts.json), any other build carries the library in
+# Web/code-grammars-common, signed with the app like the one above.
+stage_common_code_grammars() {
+	local dest="$WEB_DIR/code-grammars-common" platform version stamp
+	platform="$(first_use_platform)"
+	if [[ "${GHOSTEX_LOCAL_CODE_GRAMMARS:-1}" != "1" ]] ||
+		node "$REPO_ROOT/tooling/first-use-parts/parts.mjs" left-out code-grammars-common "$platform"; then
+		rm -rf "$dest"
+		return 0
+	fi
+	version="$(node "$REPO_ROOT/tooling/first-use-parts/parts.mjs" version code-grammars-common)"
+	stamp="$(bundle_stamp_key common-code-grammars)"
+	if cache_matches "$stamp" "$platform:$version" \
+		"$dest/libghostex_code_grammars_common.dylib" "$dest/code-grammars.json"; then
+		return 0
+	fi
+	rm -rf "$dest"
+	mkdir -p "$dest"
+	"$REPO_ROOT/tooling/first-use-parts/recipes/code-grammars-common.sh" "$platform" "$dest" "$version" >&2
+	write_cache_stamp "$stamp" "$platform:$version"
+}
+
 first_use_platform() {
 	if [[ "$GHOSTEX_MACOS_ARCH" == "x86_64" ]]; then echo darwin-x64; else echo darwin-arm64; fi
 }
@@ -1639,6 +1662,7 @@ else
 	stage_local_language_files
 	stage_local_code_grammars
 fi
+stage_common_code_grammars
 
 # CDXC:Onboarding 2026-11-11 DECISION: User, on the first-run page (step 4), picked "On by default, never ask": SUEnableAutomaticChecks makes Sparkle check for updates on its own from the first launch, so it never asks "Check for updates automatically?" on the second one (tooling/release-gpui/macos.sh checks the key is there).
 # Write to a temp plist and install only when content differs so unchanged plists keep their

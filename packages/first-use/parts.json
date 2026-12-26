@@ -9,6 +9,16 @@
         "linux": "ghostex-screen",
         "windows": "ghostex-screen.exe"
       }
+    },
+    {
+      "name": "code-grammars-common",
+      "title": "code colours",
+      "contract": "1",
+      "holds": {
+        "darwin": "libghostex_code_grammars_common.dylib",
+        "linux": "libghostex_code_grammars_common.so",
+        "windows": "ghostex_code_grammars_common.dll"
+      }
     }
   ]
 }

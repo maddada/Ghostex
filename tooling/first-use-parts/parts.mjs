@@ -48,6 +48,16 @@ const BUILD = {
       'tooling/first-use-parts/recipes/screen-helper.sh',
     ],
   },
+  'code-grammars-common': {
+    revision: 1,
+    inputs: [
+      'tooling/code-grammars-common',
+      'tooling/code-grammars/src/check.rs',
+      'tooling/first-use-parts/recipes/code-grammars-common.sh',
+    ],
+    // Both packs share one table layout, and the desktop reads them with one loader.
+    contract: ['tooling/code-grammars-common/src/lib.rs', /pub const GRAMMAR_PACK_ABI: u32 = (\d+);/],
+  },
 };
 
 const RUNNERS = {

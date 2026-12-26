@@ -29,7 +29,6 @@ pub(crate) mod folder_groups;
 pub(crate) mod fonts;
 pub(crate) mod format_bar;
 pub(crate) mod format_bar_window;
-pub(crate) mod grammars;
 pub(crate) mod gutter;
 pub(crate) mod history;
 pub(crate) mod json_view;

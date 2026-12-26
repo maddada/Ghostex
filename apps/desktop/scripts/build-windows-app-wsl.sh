@@ -261,7 +261,20 @@ if [[ "$ON_DEMAND_COMPONENTS" != "1" && "${GHOSTEX_LOCAL_CODE_GRAMMARS:-1}" == "
 		'if errorlevel 1 exit /b %errorlevel%'
 	)
 fi
+# The code-colouring languages the app used to build in: a release downloads them on first use
+# (packages/first-use/parts.json), any other build carries them.
 FIRST_USE_PARTS="$REPO_ROOT/tooling/first-use-parts"
+COMMON_CODE_GRAMMARS=0
+if [[ "${GHOSTEX_LOCAL_CODE_GRAMMARS:-1}" == "1" ]] &&
+	! node "$FIRST_USE_PARTS/parts.mjs" left-out code-grammars-common "windows-$RELEASE_ARCH"; then
+	COMMON_CODE_GRAMMARS=1
+	CODE_GRAMMARS_BATCH+=(
+		"cd /d \"$REPO_ROOT_WIN\\tooling\\code-grammars-common\""
+		'if errorlevel 1 exit /b %errorlevel%'
+		"\"$WINDOWS_CARGO_WIN\" build --release --locked --target $RUST_TARGET --lib"
+		'if errorlevel 1 exit /b %errorlevel%'
+	)
+fi
 # Keep the native build independent of user PATH entries, which may point at
 # disconnected or BitLocker-locked volumes. VsDevCmd adds the MSVC and SDK
 # directories before the pinned Ghostex tools are prepended.
@@ -510,6 +523,12 @@ if [[ "$LOCAL_CODE_GRAMMARS" == "1" ]]; then
 	"$REPO_ROOT/tooling/code-grammars/build-component.sh" --platform "windows-$RELEASE_ARCH" \
 		--library "$RUST_RELEASE_DIR/ghostex_code_grammars.dll" \
 		--stage-only "$APP_DIR/resources/code-grammars" >/dev/null
+fi
+if [[ "$COMMON_CODE_GRAMMARS" == "1" ]]; then
+	mkdir -p "$APP_DIR/resources/code-grammars-common"
+	GHOSTEX_CODE_GRAMMARS_COMMON_LIBRARY="$RUST_RELEASE_DIR/ghostex_code_grammars_common.dll" \
+		"$FIRST_USE_PARTS/recipes/code-grammars-common.sh" "windows-$RELEASE_ARCH" \
+		"$APP_DIR/resources/code-grammars-common" local >/dev/null
 fi
 # A local build carries its own copy of every language file, since it has no sealed record to
 # download one from (CDXC:Languages 2026-12-03 in build-macos-app.sh). GHOSTEX_LOCAL_LANGUAGE_FILES=0 leaves it out.

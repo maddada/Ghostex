@@ -24,6 +24,20 @@
 //! Windows: resources/code-grammars beside the executable). It is read only when the app has no
 //! sealed record for the component, so a release always downloads; `GHOSTEX_LOCAL_CODE_GRAMMARS=0`
 //! leaves it out of a local build (to see the download path).
+//!
+//! CDXC:Highlighting 2026-12-26 DECISION:
+//! User (the app size plan, "all the above sound good to me"): the other 28 languages leave the app
+//! too and download on first use, as the ten above did. They are a second library with the same
+//! table, the first-use part `code-grammars-common` (tooling/code-grammars-common; the shared
+//! download is app/first_use.rs), so nobody downloads the ten heavy ones for a Python file. Once it
+//! is here it is loaded right after the first frame, so a chat's code is not drawn plain first at
+//! every launch. Only JSON is still built in: gpui-component always has it.
+//!
+//! CDXC:Docs 2026-10-17 DECISION:
+//! User (Q221): "mapping and top grammars": files that showed without colours get the closest
+//! grammar the editor already has (`.env` and ignore files as shell, `.ini`/`.cfg`/`.conf` as TOML,
+//! `.jsonl`/`.ndjson`/`.ipynb` as JSON; `editor_language` in state.rs), and Dockerfile, PowerShell
+//! and Terraform/HCL get real grammars. Dart, R, Haskell and Nix stay plain.
 
 use std::{
     ffi::c_void,
@@ -32,6 +46,7 @@ use std::{
         Arc,
         atomic::{AtomicU8, AtomicU64, Ordering},
     },
+    time::Duration,
 };
 
 use gpui::{App, AsyncApp};
@@ -43,9 +58,28 @@ pub(crate) const COMPONENT: &str = "code-grammars";
 /// The pack table layout this build reads (`GRAMMAR_PACK_ABI` in tooling/code-grammars/src/lib.rs).
 const GRAMMAR_PACK_ABI: u32 = 1;
 
-/// The pack's languages by highlighter name, with the other names gpui-component resolved to them
-/// while it built them in (`Language::from_name`), so a ```kt fence still finds Kotlin.
-const LANGUAGES: [(&str, &[&str]); 10] = [
+/// One library of languages.
+struct Pack {
+    /// Its name in the sealed manifest, and the folder a local build carries it in.
+    component: &'static str,
+    /// Its languages by highlighter name, with the other names gpui-component resolved to them
+    /// while it built them in (`Language::from_name`), so a ```kt fence still finds Kotlin.
+    languages: &'static [(&'static str, &'static [&'static str])],
+    state: AtomicU8,
+}
+
+static HEAVY: Pack = Pack {
+    component: COMPONENT,
+    languages: HEAVY_LANGUAGES,
+    state: AtomicU8::new(IDLE),
+};
+static COMMON: Pack = Pack {
+    component: crate::app::first_use::COMMON_GRAMMARS,
+    languages: COMMON_LANGUAGES,
+    state: AtomicU8::new(IDLE),
+};
+
+const HEAVY_LANGUAGES: &[(&str, &[&str])] = &[
     ("sql", &[]),
     ("kotlin", &["kt", "kts", "ktm"]),
     ("csharp", &["cs"]),
@@ -58,11 +92,54 @@ const LANGUAGES: [(&str, &[&str]); 10] = [
     ("powershell", &[]),
 ];
 
-/// Whether `name` is one of the pack's languages, by any of its names.
+const COMMON_LANGUAGES: &[(&str, &[&str])] = &[
+    ("astro", &[]),
+    ("bash", &["sh"]),
+    ("c", &[]),
+    ("cmake", &[]),
+    ("css", &["scss"]),
+    ("diff", &[]),
+    ("dockerfile", &[]),
+    ("ejs", &[]),
+    ("erb", &[]),
+    ("go", &[]),
+    ("graphql", &[]),
+    ("hcl", &[]),
+    ("html", &[]),
+    ("java", &[]),
+    ("javascript", &["js"]),
+    ("jsdoc", &[]),
+    ("lua", &[]),
+    ("make", &["makefile"]),
+    ("markdown", &["md", "mdx"]),
+    ("markdown_inline", &["markdown-inline"]),
+    ("proto", &["protobuf"]),
+    ("python", &["py"]),
+    ("rust", &["rs"]),
+    ("svelte", &[]),
+    ("toml", &[]),
+    ("tsx", &[]),
+    ("typescript", &["ts"]),
+    ("yaml", &["yml"]),
+    ("zig", &[]),
+];
+
+impl Pack {
+    fn has(&self, name: &str) -> bool {
+        self.languages
+            .iter()
+            .any(|(canonical, aliases)| *canonical == name || aliases.contains(&name))
+    }
+}
+
+/// The pack that holds `name`, by any of its names.
+fn pack_of(name: &str) -> Option<&'static Pack> {
+    [&HEAVY, &COMMON].into_iter().find(|pack| pack.has(name))
+}
+
+/// Whether `name` comes from one of the packs.
 pub(crate) fn is_pack_language(name: &str) -> bool {
-    LANGUAGES
-        .iter()
-        .any(|(canonical, aliases)| *canonical == name || aliases.contains(&name))
+    pack_of(name).is_some()
 }
 
 const IDLE: u8 = 0;
@@ -70,14 +147,11 @@ const LOADING: u8 = 1;
 const READY: u8 = 2;
 const FAILED: u8 = 3;
 
-/// One attempt per launch: a failed download waits for the next start.
-static STATE: AtomicU8 = AtomicU8::new(IDLE);
-
-/// Bumped once the pack's languages are registered, so views that cache plain colours (the Files
+/// Bumped once a pack's languages are registered, so views that cache plain colours (the Files
 /// editors) know to colour again. See [`loaded_generation`].
 static LOADED: AtomicU64 = AtomicU64::new(0);
 
-/// Changes when the pack's languages have just been registered.
+/// Changes when a pack's languages have just been registered.
 pub(crate) fn loaded_generation() -> u64 {
     LOADED.load(Ordering::Acquire)
 }
@@ -92,97 +166,149 @@ fn log_event(event: &str, details: serde_json::Value) {
     );
 }
 
-/// Starts listening for the pack's languages; idempotent per process, called once `LanguageRegistry`
-/// is warmed after `firstFrame` (after `gpui_component::init`).
+/// Starts listening for the packs' languages; idempotent per process, called once
+/// `LanguageRegistry` is warmed after `firstFrame` (after `gpui_component::init`).
 pub(crate) fn install(cx: &mut App) {
     static INSTALLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     if INSTALLED.swap(true, Ordering::AcqRel) {
         return;
     }
-    let (sender, receiver) = futures::channel::oneshot::channel::<()>();
-    let sender = std::sync::Mutex::new(Some(sender));
+    let (loaded, mut loads) = futures::channel::mpsc::unbounded::<()>();
+    let handler_loaded = loaded.clone();
     LanguageRegistry::singleton().on_missing_language(Arc::new(move |name| {
-        if !is_pack_language(name)
-            || STATE
-                .compare_exchange(IDLE, LOADING, Ordering::AcqRel, Ordering::Acquire)
-                .is_err()
-        {
-            return;
-        }
-        let Some(sender) = sender.lock().ok().and_then(|mut sender| sender.take()) else {
-            return;
-        };
-        log_event(
-            "codeGrammars.loadStarted",
-            serde_json::json!({ "language": name }),
-        );
-        let spawned = std::thread::Builder::new()
-            .name("code-grammars".into())
-            .spawn(move || {
-                match load() {
-                    Ok((source, count)) => {
-                        STATE.store(READY, Ordering::Release);
-                        LOADED.fetch_add(1, Ordering::AcqRel);
-                        log_event(
-                            "codeGrammars.loaded",
-                            serde_json::json!({ "source": source, "languages": count }),
-                        );
-                        let _ = sender.send(());
-                    }
-                    Err((stage, error)) => {
-                        STATE.store(FAILED, Ordering::Release);
-                        // The log redacts text that carries paths or URLs, so `stage` is what
-                        // survives: manifest, install (download, size, SHA-256, signature,
-                        // unpack), library or register.
-                        log_event(
-                            "codeGrammars.unavailable",
-                            serde_json::json!({
-                                "stage": stage,
-                                "error": error,
-                                "effect": "those languages stay plain until the next launch",
-                            }),
-                        );
-                    }
-                }
-            });
-        if let Err(error) = spawned {
-            STATE.store(FAILED, Ordering::Release);
-            log_event(
-                "codeGrammars.unavailable",
-                serde_json::json!({ "stage": "thread", "error": error.to_string() }),
-            );
+        if let Some(pack) = pack_of(name) {
+            start_loading(pack, name, &handler_loaded);
         }
     }));
-    // Redraw every window once the languages are in: chat fences re-colour through the registry's
+    if bundled_dir(&COMMON).is_some()
+        || crate::app::first_use::installed(COMMON.component).is_some()
+    {
+        start_loading(&COMMON, "", &loaded);
+    }
+    // Redraw every window once languages are in: chat fences re-colour through the registry's
     // generation, and the Files view re-colours its editors (`render.rs`, `loaded_generation`).
     cx.spawn(async move |cx: &mut AsyncApp| {
-        if receiver.await.is_ok() {
+        while futures::StreamExt::next(&mut loads).await.is_some() {
             cx.update(|cx| cx.refresh_windows());
         }
     })
     .detach();
 }
 
-/// Installs the component when it is missing (or, with no sealed record, takes a local build's
-/// bundled copy), loads its library and registers every language.
-/// Runs on its own thread: the download blocks. An error names the stage it failed at. Returns
-/// where the languages came from (`download` or `bundled`) and how many registered.
-fn load() -> Result<(&'static str, usize), (&'static str, String)> {
+/// Loads `pack` on a thread of its own (the download blocks), once per launch.
+fn start_loading(
+    pack: &'static Pack,
+    asked_for: &str,
+    loaded: &futures::channel::mpsc::UnboundedSender<()>,
+) {
+    if pack
+        .state
+        .compare_exchange(IDLE, LOADING, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        return;
+    }
+    log_event(
+        "codeGrammars.loadStarted",
+        serde_json::json!({ "pack": pack.component, "language": asked_for }),
+    );
+    let loaded = loaded.clone();
+    let spawned = std::thread::Builder::new()
+        .name(pack.component.into())
+        .spawn(move || match load(pack) {
+            Ok((source, count)) => {
+                pack.state.store(READY, Ordering::Release);
+                LOADED.fetch_add(1, Ordering::AcqRel);
+                log_event(
+                    "codeGrammars.loaded",
+                    serde_json::json!({ "pack": pack.component, "source": source, "languages": count }),
+                );
+                let _ = loaded.unbounded_send(());
+            }
+            Err((stage, error)) => {
+                pack.state.store(FAILED, Ordering::Release);
+                // The log redacts text that carries paths or URLs, so `stage` is what survives:
+                // manifest, install (download, size, SHA-256, signature, unpack), library or
+                // register.
+                log_event(
+                    "codeGrammars.unavailable",
+                    serde_json::json!({
+                        "pack": pack.component,
+                        "stage": stage,
+                        "error": error,
+                        "effect": "those languages stay plain until the next launch",
+                    }),
+                );
+            }
+        });
+    if let Err(error) = spawned {
+        pack.state.store(FAILED, Ordering::Release);
+        log_event(
+            "codeGrammars.unavailable",
+            serde_json::json!({ "pack": pack.component, "stage": "thread", "error": error.to_string() }),
+        );
+    }
+}
+
+/// Finds the pack's library (downloading it when it is missing) and registers every language.
+/// Blocks. An error names the stage it failed at. Returns where the languages came from
+/// (`download` or `bundled`) and how many registered.
+fn load(pack: &'static Pack) -> Result<(&'static str, usize), (&'static str, String)> {
+    let (source, folder) = if std::ptr::eq(pack, &COMMON) {
+        find_common()?
+    } else {
+        find_heavy()?
+    };
+    let library = library_name(&folder).map_err(|error| ("library", error))?;
+    register_pack(pack, &folder.join(library))
+        .map(|count| (source, count))
+        .map_err(|error| ("register", error))
+}
+
+/// The common pack: a local build's own copy, else the first-use part, waiting for as long as its
+/// download takes. While it can't be had (offline) the text stays plain, and the part tries again
+/// by itself (packages/first-use).
+fn find_common() -> Result<(&'static str, PathBuf), (&'static str, String)> {
+    if let Some(folder) = bundled_dir(&COMMON) {
+        return Ok(("bundled", folder));
+    }
+    loop {
+        match crate::app::first_use::parts().wait(COMMON.component, Duration::from_secs(600)) {
+            Ok(part) => return Ok(("download", part.path)),
+            Err(ghostex_first_use::NotReady::NotOffered) => {
+                return Err((
+                    "manifest",
+                    format!(
+                        "this build has no sealed {} record and no bundled copy",
+                        COMMON.component
+                    ),
+                ));
+            }
+            // The part goes on trying; asking again here would hurry it.
+            Err(_) => {
+                while crate::app::first_use::installed(COMMON.component).is_none() {
+                    std::thread::sleep(Duration::from_secs(30));
+                }
+            }
+        }
+    }
+}
+
+/// The heavy pack: the component when this build sealed one, else a local build's bundled copy.
+fn find_heavy() -> Result<(&'static str, PathBuf), (&'static str, String)> {
     let manifest = |error| ("manifest", error);
     let store = crate::app::helpers::source_server::on_demand_component_store()
         .map_err(manifest)?
         .filter(|store| store.component(COMPONENT).is_some());
     let Some(store) = store else {
         // No sealed record: a local build, which carries its own copy (module docs).
-        let dir = bundled_dir().ok_or_else(|| {
-            manifest(format!(
-                "this build has no sealed {COMPONENT} record and no bundled copy"
-            ))
-        })?;
-        let library = library_name(&dir).map_err(|error| ("library", error))?;
-        return register_pack(&dir.join(library))
-            .map(|count| ("bundled", count))
-            .map_err(|error| ("register", error));
+        return bundled_dir(&HEAVY)
+            .map(|folder| ("bundled", folder))
+            .ok_or_else(|| {
+                manifest(format!(
+                    "this build has no sealed {COMPONENT} record and no bundled copy"
+                ))
+            });
     };
     let install = |error| ("install", error);
     let installed = store.query_current(COMPONENT).map_err(install)?;
@@ -191,26 +317,26 @@ fn load() -> Result<(&'static str, usize), (&'static str, String)> {
     } else {
         store.install(COMPONENT, &mut |_| {}).map_err(install)?
     };
-    let library = library_name(&installed.path).map_err(|error| ("library", error))?;
-    register_pack(&installed.path.join(library))
-        .map(|count| ("download", count))
-        .map_err(|error| ("register", error))
+    Ok(("download", installed.path))
 }
 
 /// The copy a local build carries (module docs), when this build has one.
-fn bundled_dir() -> Option<PathBuf> {
+fn bundled_dir(pack: &Pack) -> Option<PathBuf> {
     let executable = std::env::current_exe().ok()?;
     let executable_dir = executable.parent()?;
-    // macOS: Ghostex.app/Contents/MacOS/<exe> -> Contents/Resources/Web/code-grammars.
+    // macOS: Ghostex.app/Contents/MacOS/<exe> -> Contents/Resources/Web/<pack>.
     #[cfg(target_os = "macos")]
-    let dir = executable_dir.parent()?.join("Resources/Web/code-grammars");
+    let dir = executable_dir
+        .parent()?
+        .join("Resources/Web")
+        .join(pack.component);
     // Linux and Windows: resources/ beside the executable, as on-demand-resources.json.
     #[cfg(not(target_os = "macos"))]
-    let dir = executable_dir.join("resources").join("code-grammars");
+    let dir = executable_dir.join("resources").join(pack.component);
     dir.join("code-grammars.json").is_file().then_some(dir)
 }
 
-/// The library's file name from the component's `code-grammars.json`.
+/// The library's file name from the pack's `code-grammars.json`.
 fn library_name(dir: &Path) -> Result<String, String> {
     let path = dir.join("code-grammars.json");
     let text = std::fs::read_to_string(&path)
@@ -264,8 +390,8 @@ fn pack_text(value: &PackStr) -> Result<&'static str, String> {
     std::str::from_utf8(bytes).map_err(|_| "a pack string is not UTF-8".to_string())
 }
 
-fn register_pack(path: &Path) -> Result<usize, String> {
-    // SAFETY: the component store verified this archive's size, SHA-256 and Ghostex's signature
+fn register_pack(pack_info: &Pack, path: &Path) -> Result<usize, String> {
+    // SAFETY: the download verified this archive's size, SHA-256 and Ghostex's signature
     // before unpacking it, and macOS loads only a library signed with Ghostex's Developer ID. The
     // library has no initialisers; it only holds the grammars' parse tables.
     let library = unsafe { libloading::Library::new(path) }
@@ -294,7 +420,11 @@ fn register_pack(path: &Path) -> Result<usize, String> {
     let mut count = 0;
     for grammar in grammars {
         let name = pack_text(&grammar.name)?;
-        let Some((_, aliases)) = LANGUAGES.iter().find(|(canonical, _)| *canonical == name) else {
+        let Some((_, aliases)) = pack_info
+            .languages
+            .iter()
+            .find(|(canonical, _)| *canonical == name)
+        else {
             log_event(
                 "codeGrammars.skipped",
                 serde_json::json!({ "language": name, "reason": "not expected by this build" }),

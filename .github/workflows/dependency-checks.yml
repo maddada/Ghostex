@@ -70,6 +70,7 @@ jobs:
           - server/push-relay
           - server/share-relay
           - tooling/code-grammars
+          - tooling/code-grammars-common
           - tooling/xtask
     env:
       CARGO_DENY_VERSION: '0.22.0'

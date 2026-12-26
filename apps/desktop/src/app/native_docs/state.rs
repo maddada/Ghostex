@@ -246,7 +246,7 @@ impl DocsFileKind {
             "CMakeLists.txt" => return "cmake",
             "Gemfile" | "Rakefile" => return "ruby",
             ".bashrc" | ".zshrc" | ".profile" | ".bash_profile" | ".envrc" => return "bash",
-            // Comment-and-pattern files read best as shell (CDXC:Docs 2026-10-17, grammars.rs).
+            // Comment-and-pattern files read best as shell (CDXC:Docs 2026-10-17, code_grammars.rs).
             ".gitignore" | ".dockerignore" | ".npmignore" | ".prettierignore" | ".eslintignore"
             | ".gitattributes" | ".gitmodules" | ".npmrc" | ".env" => return "bash",
             ".editorconfig" | ".gitconfig" => return "toml",

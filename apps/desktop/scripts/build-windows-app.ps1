@@ -581,6 +581,26 @@ if (-not $OnDemandComponents -and $env:GHOSTEX_LOCAL_CODE_GRAMMARS -ne "0") {
         --library $CodeGrammarsLibrary --stage-only $CodeGrammarsDir | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "Could not stage the code-grammars library" }
 }
+# The code-colouring languages the app used to build in: a release downloads them the first time one
+# is needed (packages/first-use/parts.json), any other build carries the library.
+if ($env:GHOSTEX_LOCAL_CODE_GRAMMARS -ne "0") {
+    & node (Join-Path $RepoRoot "tooling/first-use-parts/parts.mjs") left-out code-grammars-common "windows-$ReleaseArch"
+    if ($LASTEXITCODE -ne 0) {
+        $CommonGrammarsTarget = Join-Path $RepoRoot "build/code-grammars/common-target"
+        Push-Location (Join-Path $RepoRoot "tooling/code-grammars-common")
+        try {
+            cargo build --release --locked --lib --target-dir $CommonGrammarsTarget
+            if ($LASTEXITCODE -ne 0) { throw "The common code-grammars library build failed" }
+        }
+        finally { Pop-Location }
+        $CommonGrammarsDir = Join-Path $AppDir "resources/code-grammars-common"
+        New-Item -ItemType Directory -Force -Path $CommonGrammarsDir | Out-Null
+        $env:GHOSTEX_CODE_GRAMMARS_COMMON_LIBRARY = (Join-Path $CommonGrammarsTarget "release/ghostex_code_grammars_common.dll").Replace('\', '/')
+        & $GitBash (Join-Path $RepoRoot "tooling/first-use-parts/recipes/code-grammars-common.sh") "windows-$ReleaseArch" $CommonGrammarsDir.Replace('\', '/') local | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "Could not stage the common code-grammars library" }
+        Remove-Item Env:GHOSTEX_CODE_GRAMMARS_COMMON_LIBRARY
+    }
+}
 # A local build carries its own copy of every language file in resources/languages/<code>/strings.json,
 # since it has no sealed record to download one from (CDXC:Languages 2026-12-03 in
 # apps/desktop/scripts/build-macos-app.sh). GHOSTEX_LOCAL_LANGUAGE_FILES=0 leaves it out.

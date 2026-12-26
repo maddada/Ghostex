@@ -16,9 +16,11 @@ use crate::app::window::toast::{
 };
 use crate::component_store;
 
+/// The code-colouring languages the app used to build in (native_docs/code_grammars.rs).
+pub(crate) const COMMON_GRAMMARS: &str = "code-grammars-common";
 
 /// Every part the desktop uses.
-const USED: &[&str] = &[];
+const USED: &[&str] = &[COMMON_GRAMMARS];
 
 /// How long someone waits for a part before the window says it is downloading.
 const NOTICE_AFTER: Duration = Duration::from_millis(700);

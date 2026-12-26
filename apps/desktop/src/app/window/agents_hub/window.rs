@@ -736,7 +736,6 @@ impl GpuiAgentsHubModalWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        crate::app::native_docs::grammars::register();
         let language = editor_language_for_path(path);
         if let Some(editor) = self.editor.as_mut() {
             if editor.path != path {

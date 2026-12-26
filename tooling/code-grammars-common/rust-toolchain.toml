@@ -1,0 +1,4 @@
+# The desktop's toolchain (apps/desktop/rust-toolchain.toml), so the pack builds with the same C
+# compiler setup and `cc` as the grammars it replaces.
+[toolchain]
+channel = "1.100.0"

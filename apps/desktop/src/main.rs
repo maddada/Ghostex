@@ -538,10 +538,8 @@ fn main() {
         #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
         crate::app::element::page_keys::install(cx);
         crate::app::element::sign_in_window::install(cx);
-        // Docs grammars (`native_docs::grammars::register`, `code_grammars::install`) initialize
-        // `LanguageRegistry::singleton()` with 26+ tree-sitter grammars (~6 ms on M5 Pro), so they
-        // warm off the main thread right after `firstFrame` (workspace_windows/open.rs) and run
-        // synchronously on demand if a Docs/Chat/Agents Hub view highlights earlier.
+        // The code-colouring languages load off the main thread right after `firstFrame`
+        // (`code_grammars::install`, workspace_windows/open.rs).
         // CDXC:Clipboard 2026-11-14 WHY: the terminal's copy and paste keys work in every text
         // field as they do in the terminal: the CUA keys (Ctrl+Insert / Shift+Insert) on Windows
         // and Linux, and on Linux Ghostty's Ctrl+Shift+C / Ctrl+Shift+V too. Ghostex tags its
