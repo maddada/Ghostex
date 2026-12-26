@@ -7,6 +7,7 @@ use futures::StreamExt as _;
 use futures::channel::mpsc;
 
 use crate::app::core::*;
+use crate::app::helpers::web_runtime::*;
 use crate::app::helpers::web_runtime_pending::{
     PendingWebRuntimeChange, cancel_pending_web_runtime_change, mark_pending_web_runtime_change,
 };

@@ -5,6 +5,7 @@
 use futures::StreamExt as _;
 
 use crate::app::core::*;
+use crate::app::helpers::web_runtime::*;
 use crate::app::model::app_modal_kind::*;
 use crate::cef;
 use crate::support_logs;
