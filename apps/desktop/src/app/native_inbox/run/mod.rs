@@ -22,7 +22,10 @@ use std::cell::Cell;
 use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 
-use ghostex_gx_core::{InboxMark, InboxPart, InboxRun, InboxRunKind, InboxRunPhase, InboxStepId};
+use ghostex_gx_chat_core::extras::inbox_hints;
+use ghostex_gx_core::{
+    InboxMark, InboxPart, InboxRun, InboxRunEntry, InboxRunKind, InboxRunPhase, InboxStepId,
+};
 use ghostex_islands_core::spring::Spring;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -85,6 +88,8 @@ pub(in crate::app::native_inbox) struct RunView {
     ticks: BTreeSet<usize>,
     snooze_button: MenuOwner,
     more_button: MenuOwner,
+    /// The done row under the pointer, which shows its Restore.
+    hovered: Option<String>,
     list_scroll: ScrollHandle,
     steady: crate::app::native_chat::steady_list::SteadyList,
     /// The list still has to be scrolled to the row that is open.
@@ -455,7 +460,35 @@ impl InboxPage {
     fn pick_run_step(&mut self, id: InboxStepId, cx: &mut Context<Self>) {
         let InboxStepId(item) = &id;
         self.catch_up_picked(item);
-        self.run_step(cx, move |run| run.open(id));
+        self.run_step(cx, move |run| {
+            if run.is_done(&id) {
+                run.look(id);
+            } else {
+                run.open(id);
+            }
+        });
+    }
+
+    /// Restore on the done item `key`.
+    fn restore_run_item(&mut self, key: String, cx: &mut Context<Self>) {
+        self.with_app(cx, move |app, cx| app.inbox_run_restore(&key, cx));
+    }
+
+    /// Whether the done `entry` can be open again, or in words why not.
+    fn run_restores(
+        &self,
+        run: &InboxRun,
+        entry: &InboxRunEntry,
+        cx: &gpui::App,
+    ) -> Result<(), &'static str> {
+        let can =
+            (self.app.upgrade()).is_some_and(|app| app.read(cx).inbox_run_can_restore(run, entry));
+        match entry.mark {
+            _ if can => Ok(()),
+            Some(InboxMark::Approved) => Err(inbox_hints::STAYS_APPROVED),
+            Some(InboxMark::Answered) => Err(inbox_hints::STAYS_ANSWERED),
+            _ => Err(inbox_hints::STAYS_CLOSED),
+        }
     }
 
     /// What a press in the list brought on screen opens as a clicked item does.
@@ -623,6 +656,21 @@ impl InboxPage {
         cx: &mut Context<Self>,
     ) -> bool {
         let keys = &event.keystroke;
+        if run.looking() {
+            let plain_enter = keys.key == "enter" && on_page && !keys.modifiers.modified();
+            let entry = run.step().map(|step| step.entry);
+            if bound("catchUpRead", keys)
+                && let Some(entry) = entry
+                && self.run_restores(run, entry, cx).is_ok()
+            {
+                self.restore_run_item(entry.key.clone(), cx);
+            } else if bound("catchUpRead", keys) || bound("catchUpLater", keys) || plain_enter {
+                self.run_step(cx, InboxRun::look_back);
+            } else {
+                return false;
+            }
+            return true;
+        }
         if run.answered_elsewhere() {
             let next = bound("catchUpRead", keys)
                 || bound("catchUpLater", keys)

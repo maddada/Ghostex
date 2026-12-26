@@ -327,6 +327,7 @@ impl NativeChatView {
             ("status", Some("catchUpLater")) => card["later"].clone(),
             (_, Some("catchUpUndo")) => value["undo"]["command"].clone(),
             ("ask", Some("catchUpLater")) => ask["later"]["command"].clone(),
+            ("ask", Some("catchUpRead")) => ask["restore"]["command"].clone(),
             ("status", Some("inboxSnooze")) if card["snooze"].is_array() => {
                 self.board.catch_up_snooze = Some(text(card, "key"));
                 cx.notify();

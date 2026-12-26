@@ -22,6 +22,13 @@ pub const REVIEW_APPROVE: &str =
 pub const FINISHED_CLEAR: &str =
     "They leave this list, but stay in the chat's Recent for a day. You can undo it.";
 
+/// Restore on a done item of Catch up's list (W1073), and why one has none.
+pub const RESTORE: &str = "Put it back in your Inbox, unread";
+pub const DONE: &str = "It is done. Restore puts it back in your Inbox, unread.";
+pub const STAYS_APPROVED: &str = "You approved it and the agent was told, so it can't be restored.";
+pub const STAYS_ANSWERED: &str = "Your answer was sent, so it can't be restored.";
+pub const STAYS_CLOSED: &str = "It is closed, so it can't be restored.";
+
 /// Dismiss all on Suggestions (server/src/session_needs_you/suggestions.rs keeps them away).
 pub const SUGGESTIONS_DISMISS: &str =
     "They leave this list, and agents don't send them again. You can undo it.";

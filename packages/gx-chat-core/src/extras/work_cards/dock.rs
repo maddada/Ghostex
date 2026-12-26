@@ -950,7 +950,7 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
         "catchUpButton": super::inbox_catch_up::button(&rows, &catch_up_statuses),
         // The same as two Catch ups, for a client that keeps what finished apart.
         "catchUpParts": super::inbox_catch_up::parts(&rows, &catch_up_statuses, suggestion_asks.len()),
-        "catchUp": super::inbox_catch_up::value(state, context, &catch_up_rows(), &catch_up_statuses),
+        "catchUp": super::inbox_catch_up::value(state, context, &catch_up_rows(), &catch_up_statuses, &super::inbox_catch_up::Past { recent: &recent_rows, snoozed: &snoozed_rows }),
         // How many statuses are unread: the header's gray number beside the pings.
         "statusCount": statuses.len(),
         // How many are for review, which the bar says while the Inbox is closed (`inbox_review`).
