@@ -52,10 +52,12 @@ impl GhostexGpuiApp {
         if !pending() {
             return None;
         }
-        // Answered in Settings meanwhile: nothing is hidden any more.
+        // Answered in Settings meanwhile: nothing is hidden any more, and the notice does not
+        // come back when they are hidden again on purpose.
         if agents_in_terminal::shown(
             crate::shared_settings::shared_sidebar_settings_snapshot().object(),
         ) {
+            finish();
             return None;
         }
         Some(self.native_sidebar_card(

@@ -33,7 +33,10 @@ pub fn answer_for_existing_people_once() {
     let settings_file = shared_sidebar_settings_path();
     let outcome = match ghostex_paths::settings_file::read(&settings_file) {
         Ok(read) => match read.object {
-            Some(_) if super::dark_look_default::setup_in_progress(&paths.state_dir, &database) => {
+            Some(_)
+                if super::dark_look_default::setup_in_progress(&paths.state_dir, &database)
+                    || never_used(&database) =>
+            {
                 "settings from an unfinished setup, left to the setup"
             }
             Some(object) if object.contains_key(agents_in_terminal::KEY) => {
@@ -100,6 +103,22 @@ pub(crate) fn notice_file() -> PathBuf {
     ghostex_storage_paths()
         .state_dir
         .join("agents-in-terminal-notice")
+}
+
+/// Whether nobody worked here yet: a gxserver that was started before the app (`ghostex web`, a
+/// server set up over SSH) has written settings and its No project folder by itself, and no session
+/// was ever made. The notice is about an update, so it never greets someone new.
+fn never_used(database: &Path) -> bool {
+    if !database.is_file() {
+        return true;
+    }
+    rusqlite::Connection::open_with_flags(database, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .and_then(|connection| {
+            connection.query_row("SELECT NOT EXISTS(SELECT 1 FROM sessions)", [], |row| {
+                row.get::<_, bool>(0)
+            })
+        })
+        .unwrap_or(false)
 }
 
 /// Terminal as the default view, for every agent or for one of them.
