@@ -24,6 +24,7 @@ pub use maintenance::{
 };
 
 mod fair_busy;
+pub(crate) mod kept_rows;
 mod legacy_backfill;
 mod pool;
 mod schema_migrations;
