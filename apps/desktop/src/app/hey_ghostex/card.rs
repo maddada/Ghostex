@@ -259,7 +259,9 @@ impl Card<'_> {
     fn talking(&self, talk: &Talk) -> Div {
         let over = matches!(words::ending(&talk.words), Ending::Over(_)) && talk.stroke.is_none();
         let foot = if over {
-            let left = talk.wait.saturating_sub(talk.quiet(Instant::now()));
+            let now = Instant::now();
+            let due = now + talk.wait.saturating_sub(talk.quiet(now));
+            let left = talk.goes_at(due) - now;
             self.done(talk, left)
         } else {
             let hint = if talk.no_pen {
@@ -435,7 +437,7 @@ impl Card<'_> {
             Stage::Talking => self.talking(talk),
             Stage::Finishing { .. } => {
                 let due = talk.due.unwrap_or_else(Instant::now);
-                let left = due.saturating_duration_since(Instant::now());
+                let left = talk.goes_at(due).saturating_duration_since(Instant::now());
                 div().child(self.said(talk)).child(self.done(talk, left))
             }
             Stage::Choosing {

@@ -26,9 +26,6 @@ use crate::app::window::toast::{
 
 /// How long a message can be undone while Unsend is off.
 const WAIT_WITHOUT_UNSEND: Duration = Duration::from_secs(5);
-/// When the words or the chat took long: the chat's name stays on the card at least this long before
-/// the message goes there.
-const READ_WHERE: Duration = Duration::from_secs(2);
 /// A voice in the last moment holds the message back this long at the most.
 pub(super) const HEAR_OUT: Duration = Duration::from_millis(1500);
 /// A small model looks for a chat's name in the words. After this long the user picks.
@@ -351,7 +348,10 @@ impl GhostexGpuiApp {
         }
         let now = Instant::now();
         let at = match talk.due {
-            Some(due) => due.max(now + READ_WHERE.min(talk.wait)),
+            Some(due) => {
+                talk.name_going_to(Some(message.target.clone()), now);
+                talk.goes_at(due)
+            }
             // Picked from the list.
             None => now + talk.wait,
         };

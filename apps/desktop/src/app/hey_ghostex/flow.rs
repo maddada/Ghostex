@@ -370,6 +370,7 @@ impl GhostexGpuiApp {
             began: now,
             wait: send::wait(),
             due: None,
+            going_to: None,
             at_once: false,
             change: false,
             changed: now,
@@ -609,6 +610,9 @@ impl GhostexGpuiApp {
                 self.end_hey_ghostex_talk(cx)
             }
             _ => {}
+        }
+        if let Some(talk) = self.hey_ghostex.talk.as_mut() {
+            talk.note_going_to(now);
         }
         self.redraw_hey_ghostex(cx);
     }
