@@ -27,6 +27,7 @@ mod progress;
 pub(crate) use progress::SetupProgress;
 mod setting_up;
 mod sign_in;
+mod terminal_row;
 mod ui;
 mod welcome;
 
@@ -383,7 +384,7 @@ impl GpuiOnboardingWindow {
     /// User: "if it's first run ever browser/docs is actually applied as default enabled; for regular current users if they revisit the onboarding by clicking on the setup button in the tips dropdown this shouldn't happen."
     ///
     /// CDXC:Onboarding 2026-11-24 DECISION:
-    /// User: "pls make native chat default for all new useres and dont even offerthem anything about terminal based chat which we're taking out soon". Brand-new users start straight in Native Chat (`preferredAgentInterface = "chat"`) while any explicit preference an existing user already saved is kept.
+    /// User: "pls make native chat default for all new useres and dont even offerthem anything about terminal based chat which we're taking out soon". Brand-new users start straight in Native Chat (`preferredAgentInterface = "chat"`) with agents in the terminal hidden (CDXC:Experience 2026-12-27 in packages/settings-catalog/src/agents_in_terminal.rs; Pick your agents asks, and skipping the setup counts as Rarely), while any explicit preference an existing user already saved is kept.
     ///
     /// CDXC:Spaces 2026-12-12 DECISION:
     /// User: "no need for spaces to be enabled by default". Only a brand-new profile starts
@@ -416,6 +417,13 @@ impl GpuiOnboardingWindow {
             {
                 patch.insert("agentSessionMode".to_string(), modes);
             }
+        }
+        // Skipping the setup leaves agents in the terminal hidden; an answer already saved stays.
+        if self.settings.agents_in_terminal.is_none() {
+            patch.insert(
+                ghostex_settings_catalog::agents_in_terminal::KEY.to_string(),
+                Value::from(ghostex_settings_catalog::agents_in_terminal::Answer::Rarely.id()),
+            );
         }
         self.update_settings(patch, cx);
     }

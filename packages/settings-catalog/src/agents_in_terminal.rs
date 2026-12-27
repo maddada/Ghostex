@@ -13,10 +13,10 @@ use serde_json::{Map, Value};
 /// nothing disappears before someone answered.
 pub const KEY: &str = "agentsInTerminal";
 
-/// The question, as Settings › General asks it.
+/// The question, as the setup and Settings › General ask it.
 pub const QUESTION: &str = "How often do you use agents in the terminal?";
 
-/// What Settings says under the row once Sometimes is picked.
+/// What the setup and Settings say under the row once Sometimes is picked.
 pub const SOMETIMES_NOTE: &str = "Ghostex can run agents in the terminal, but we highly recommend chat. Coordinators, the Inbox and Live pages work much better there.";
 
 /// What the computer and the web say when a hotkey asks a Native chat to become Terminal-based.

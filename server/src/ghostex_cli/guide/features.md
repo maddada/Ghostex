@@ -679,7 +679,7 @@ Ghostex keeps the previous version on self-updates so **Settings > Updates > Go 
 
 ## Agents in the terminal (Settings > General)
 
-**How often do you use agents in the terminal?** decides whether Ghostex shows agents that run in a terminal.
+**How often do you use agents in the terminal?** decides whether Ghostex shows agents that run in a terminal. The first setup asks it under **Pick your agents**.
 
 - **Open / enable**: **Settings > General** (`ghostex settings open --tab experience`).
 - **Key capabilities**: **Daily** shows everything about them: the agents that only run in a terminal (Copilot, Droid, Amp, Rovo Dev, CodeBuddy, Qoder, Kimi, OpenClaude, Command Code, Devin, Mastra, ZCode, Freebuff, Empryo, DeepSeek Harness), **Switch to Terminal-based** in a chat, and their settings. **Rarely** and **Sometimes** hide all of that and every chat is a native chat; we recommend chat, because Coordinators, the Inbox and Live pages work much better there. New chats start as chats with every answer. After you pick Rarely or Sometimes, each chat that still runs in a terminal moves to chat by itself once it is idle: it keeps its whole conversation and any text you had not sent, and a line in the chat shows where it moved. Picking Daily later leaves those chats as chats.
