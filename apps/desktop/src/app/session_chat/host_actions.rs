@@ -1144,6 +1144,11 @@ impl GhostexGpuiApp {
             self.select_session_chat_fork_branch(session_id, &message, cx);
             return;
         }
+        // Sign in again on the card of a coordinator's thread on another computer.
+        if action == "openAccountsSettings" {
+            self.open_accounts_of_thread_computer(&message, cx);
+            return;
+        }
         // A link to a project (gx_store/chat_follow.rs).
         if action == "openProject" {
             let id = |key: &str| message[key].as_str().unwrap_or_default();

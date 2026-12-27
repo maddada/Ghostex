@@ -44,6 +44,24 @@ const fn item(key: &'static str, label: &'static str, group: &'static str) -> Ra
 /// User (screenshot of ⋯): "move the add ones under a line / and move theme up please / also let's please move the ones under "Tools" down here in the rail instead of under tools". Theme is the menu's first row, without the Appearance heading (supersedes Q4954 B of 2026-11-25); Extensions, Dev servers and Resources (`RAIL_MENU_PANELS`) left the ☰ menu's Tools submenu, which is gone, for rows after the General items; Add link… and Add separator end the menu under a line. Then: "please add labels for each section like you have for "Agents" there", so every section has its heading: General, Tools, Agents, Extensions, Links and Add (supersedes the 2026-12-13 removal of the Go to and Links headings).
 pub const RAIL_MENU_GROUPS: [&str; 2] = ["General", "Agents"];
 
+/// The groups of ⋯ in the order it lists them, each with its items. The new user's rail has Agents
+/// first, and Agents Hub first in General (CDXC:Sidebar 2026-12-27 in
+/// packages/settings-catalog/src/new_rail.rs).
+pub fn rail_menu_groups(settings: &Map<String, Value>) -> Vec<(&'static str, Vec<RailItem>)> {
+    let new = ghostex_settings_catalog::new_rail::started_new(settings);
+    let mut groups = RAIL_MENU_GROUPS.map(|group| {
+        let items = RAIL_ITEMS.iter().filter(|item| item.group == group);
+        (group, items.copied().collect::<Vec<_>>())
+    });
+    if new {
+        groups.reverse();
+        for (_, items) in &mut groups {
+            items.sort_by_key(|item| item.key != "agentsHub");
+        }
+    }
+    groups.into()
+}
+
 /// The app's panels that are rows of ⋯ after the General items, under Tools, in order: each one's label, menu
 /// icon and panel id. They open a panel beside ⋯ and are no rail items, so they have no pin: the
 /// 2026-11-21 DECISION on `RAIL_ITEMS` keeps them off the rail itself.

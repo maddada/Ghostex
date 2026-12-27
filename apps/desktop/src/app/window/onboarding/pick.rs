@@ -267,7 +267,7 @@ impl GpuiOnboardingWindow {
             .child(
                 ui::subtitle(
                     &p,
-                    "Pick one or more, and star the one new chats start with. You can install more in Settings > Agents at any time.",
+                    "Choose the agents you want to use. New chats start with the one that has the star.",
                 )
                 .mt(px(6.0)),
             )
