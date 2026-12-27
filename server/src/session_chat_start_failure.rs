@@ -114,6 +114,21 @@ pub(crate) fn detect_agent_start_failure(
     }
 }
 
+/// Whether a message the user sent is held for this session's agent to start.
+pub(crate) fn message_waits(
+    repository: &DomainRepository<'_>,
+    project_id: &str,
+    session_id: &str,
+) -> bool {
+    crate::session_chat_queue::read_session_chat_queue_snapshot_with(
+        repository.db,
+        project_id,
+        session_id,
+    )
+    .deliverable_head()
+    .is_some_and(|head| head.startup_send)
+}
+
 /// `detect_agent_start_failure` without the settle time, for a user's Try again on the card.
 pub(crate) fn agent_start_failure(
     repository: &DomainRepository<'_>,
@@ -121,10 +136,14 @@ pub(crate) fn agent_start_failure(
     session_id: &str,
     screen_text: &str,
 ) -> Option<SessionChatTerminalNotice> {
-    let mut notice = agent_start_failure_notice(screen_text)?;
+    let mut notice = agent_start_failure_notice(screen_text, || {
+        message_waits(repository, project_id, session_id)
+    })?;
     let session = repository.get_session(project_id, session_id).ok()??;
     if let Some(agent_name) = card_agent_name(&session) {
-        notice.title = format!("{agent_name} couldn't start");
+        // "Claude", as in the other cards of a start (acp/startup_error.rs `agent_short_name`).
+        let agent_name = agent_name.trim_end_matches(" Code");
+        notice.title = crate::session_chat_notice::stopped_title(agent_name);
     }
     // A box runs its agent where this computer's process table cannot see it.
     let transcript = conversation_on_disk(&session);

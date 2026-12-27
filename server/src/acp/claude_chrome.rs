@@ -19,11 +19,9 @@
 //! computer's Chrome or do not run Ghostex's command.
 
 use std::collections::HashMap;
-use std::io::Read as _;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
 use std::sync::{Mutex, OnceLock};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, SystemTime};
 
 use serde_json::{Map, Value};
 
@@ -423,38 +421,16 @@ fn resolve_claude_executable_for_probe(prog_hint: Option<&str>) -> Option<PathBu
 }
 
 /// What the installed `claude` prints for `arg`, or `None` when it fails or does not answer.
+///
+/// CDXC:AgentProviders 2026-12-28 WHY:
+/// `claude` can be a small script that starts the real one. Ending only the script at the time limit left what it had started holding its output open, and reading that output to its end held a new chat for as long as the stuck program lived: 14 min 40 s, measured with a stand-in. `output_within` ends everything the command started and never reads past the limit.
 fn claude_cli_answer(executable: &Path, arg: &str) -> Option<String> {
-    let mut cmd = crate::platform::process::background_command(executable);
-    cmd.arg(arg)
-        .env_remove("CLAUDECODE")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-    let mut child = cmd.spawn().ok()?;
-    let stdout = child.stdout.take();
-    let reader = std::thread::spawn(move || {
-        let mut buf = Vec::new();
-        if let Some(mut out) = stdout {
-            let _ = out.read_to_end(&mut buf);
-        }
-        buf
-    });
-    let deadline = Instant::now() + HELP_PROBE_TIMEOUT;
-    let ok = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status.success(),
-            Ok(None) if Instant::now() < deadline => {
-                std::thread::sleep(Duration::from_millis(25));
-            }
-            Ok(None) | Err(_) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                break false;
-            }
-        }
-    };
-    let bytes = reader.join().unwrap_or_default();
-    ok.then(|| String::from_utf8_lossy(&bytes).into_owned())
+    let mut command = crate::platform::process::background_command(executable);
+    command.arg(arg).env_remove("CLAUDECODE");
+    crate::managed_tools::run::output_within(command, HELP_PROBE_TIMEOUT)
+        .ok()
+        .filter(|answer| answer.status.success())
+        .map(|answer| answer.stdout)
 }
 
 fn probe_help_chrome_flags(executable: &Path) -> ChromeFlags {

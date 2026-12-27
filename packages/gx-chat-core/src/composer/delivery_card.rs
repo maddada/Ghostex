@@ -144,6 +144,44 @@ fn edit(prompt_id: &str) -> Item {
     }
 }
 
+/// Whether the agent a message waits for did not start, and whether its own card (Try again, Use
+/// another agent) is on screen or was closed.
+#[derive(Clone, Copy, PartialEq)]
+enum FailedStart {
+    No,
+    OnItsCard,
+    CardClosed,
+}
+
+/// gxserver's id for Try again on that card (server/src/session_chat_notice/types.rs).
+const RETRY_START: &str = "retryStart";
+
+fn start_again() -> Item {
+    Item {
+        id: RETRY_START,
+        label: "Try again",
+        icon: Some("refresh"),
+        command: Some(json!({
+            "type": "answer",
+            "answer": { "kind": "restartAgent", "actionId": RETRY_START },
+        })),
+    }
+}
+
+/// Starts an agent that is slow to start again; the message stays waiting for it
+/// (server/src/session_chat_slow_start.rs, whose DECISION has the user's words).
+fn retry_slow_start() -> Item {
+    Item {
+        id: "retrySlowStart",
+        label: "Retry",
+        icon: None,
+        command: Some(json!({
+            "type": "answer",
+            "answer": { "kind": "restartAgent", "actionId": "retrySlowStart" },
+        })),
+    }
+}
+
 /// The text a message shows, for telling a plain message from an answers envelope or a message
 /// from another agent, which draw their own cards.
 fn plain_user_message(message: &ChatMessage) -> bool {
@@ -279,6 +317,7 @@ fn delivery_card(
     can_remove: bool,
     can_send_now: bool,
     native: bool,
+    start: FailedStart,
 ) -> Option<Value> {
     let prompt_id = delivery.prompt_id.as_str();
     let reason = delivery.wait_reason.as_deref().unwrap_or_default().trim();
@@ -384,6 +423,41 @@ fn delivery_card(
                 &[],
             ))
         }
+        // The session's own card says the agent did not start, and its Try again sends this.
+        "queued" if start == FailedStart::OnItsCard => None,
+        "queued" if start == FailedStart::CardClosed => {
+            let mut menu = Vec::new();
+            if can_remove {
+                menu.push(remove(prompt_id));
+            }
+            menu.push(terminal_view());
+            Some(card(
+                prompt_id,
+                "needs",
+                "Waiting to send",
+                "The agent couldn’t start. Start it again to send this.",
+                &[start_again()],
+                &menu,
+            ))
+        }
+        "queued" if delivery.slow_start.is_some() => {
+            let agent = delivery.slow_start.as_deref().unwrap_or_default();
+            let mut menu = Vec::new();
+            if can_remove {
+                menu.push(remove(prompt_id));
+            }
+            menu.push(terminal_view());
+            let mut card = card(
+                prompt_id,
+                "working",
+                &format!("{agent} is slow to start"),
+                "Your message goes out as soon as it answers. You can also retry now.",
+                &[retry_slow_start()],
+                &menu,
+            );
+            card["buttons"][0]["primary"] = json!(true);
+            Some(card)
+        }
         _ if reason.is_empty() => None,
         // Waiting a while, or going again by itself after a failure time can fix.
         state => {
@@ -411,6 +485,15 @@ pub fn project(state: &ChatState) -> (BTreeMap<String, Value>, Option<String>) {
         .as_ref()
         .and_then(send_failure_prompt_id)
         .map(str::to_string);
+    let failed = notice.as_ref().is_some_and(|notice| {
+        let actions = notice.actions.iter().flatten();
+        actions.into_iter().any(|action| action.id == RETRY_START)
+    });
+    let start = match failed {
+        false => FailedStart::No,
+        true if crate::questions::gates::notice_visible(state) => FailedStart::OnItsCard,
+        true => FailedStart::CardClosed,
+    };
     let capabilities = crate::composer::document::queue(state).capabilities;
     let can_remove = capabilities.can_remove;
     let offers_send_now = |prompt_id: &str| {
@@ -448,6 +531,7 @@ pub fn project(state: &ChatState) -> (BTreeMap<String, Value>, Option<String>) {
             can_remove,
             offers_send_now(prompt_id),
             state.session.is_native(),
+            start,
         ) else {
             continue;
         };
