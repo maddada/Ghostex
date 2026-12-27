@@ -179,6 +179,7 @@
 - **Letters such as é and € arrive in a remote screen of Hyprland.** They were lost before.
 - **Settings > Devices looks like the rest of Settings.** One card per group, one line per setting, and each explanation behind its info icon. **Remote screen** starts with its main switch, then has what counts when this screen is shared apart from what counts when you control another computer.
 - **Sign in again works for threads on your other computers.**
+- **Hotkeys with Shift and a number work on Linux.** Ctrl+Alt+Shift+2 for Jump to Project 2, and others like it, did nothing there.
 
 ## 14.2.0 - 2026-12-25
 
