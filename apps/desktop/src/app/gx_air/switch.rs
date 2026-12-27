@@ -1,5 +1,6 @@
 //! Which of the two this window shows, and the switch between them.
 
+use ghostex_gx_core::SessionKey;
 use ghostex_settings_catalog::built_in_extensions::GX_AIR;
 use gpui::{Context, Window};
 use serde_json::{Value, json};
@@ -9,7 +10,10 @@ use super::list::AirSidebar;
 use super::page_beside::{PageBeside, PageDrag};
 use crate::GhostexGpuiApp;
 use crate::app::claude_web::TakeoverPage;
-use crate::app::model::{GpuiShellLayoutState, ShellFocusTarget, TitlebarMode};
+use crate::app::gx_store::RowFocusOptions;
+use crate::app::model::{
+    GpuiPreferredAgentInterface, GpuiShellLayoutState, ShellFocusTarget, TitlebarMode,
+};
 use crate::app::session_popup::SessionPopupId;
 use crate::app::titlebar::open_targets_and_window_controls::built_in_extension_enabled;
 use crate::cef;
@@ -203,6 +207,8 @@ impl GhostexGpuiApp {
 
     fn enter_gx_air(&mut self, cx: &mut Context<Self>) {
         let flow = self.islands_on();
+        // Read before Flow goes, which puts Classic's own chat back.
+        let flows_chat = self.islands_session_in_use(cx);
         if flow {
             self.set_islands_on(false, cx);
         }
@@ -226,7 +232,25 @@ impl GhostexGpuiApp {
         self.change_active_mode_with_pane_state(TitlebarMode::Agents, cx);
         self.pending_project_view_restore = None;
         self.gx_air.on = true;
+        if let Some((session, shown)) = flows_chat {
+            self.gx_air_open_flows_chat(&session, shown, cx);
+        }
         self.gx_air_show_one_chat(cx);
+    }
+
+    /// CDXC:GxAir 2026-12-28 WHY: Gx Air draws Ghostex Classic's panes, and leaving Flow selects the chat Classic had last (`return_to_todays_window`), so Gx Air showed that one instead of the chat the user was in. It is opened as a click on its row in Gx Air would, after Gx Air is on and Classic's own view was captured, so its project's view does not open here.
+    fn gx_air_open_flows_chat(
+        &mut self,
+        session: &SessionKey,
+        shown: GpuiPreferredAgentInterface,
+        cx: &mut Context<Self>,
+    ) {
+        self.gx_store_space_stays_for(session);
+        let options = RowFocusOptions {
+            preferred_interface: Some(shown),
+            ..RowFocusOptions::default()
+        };
+        self.gx_store_focus_session_row(&session.to_sidebar_session_id(), options, cx);
     }
 
     fn leave_gx_air(&mut self, cx: &mut Context<Self>) {
