@@ -6,6 +6,7 @@
 
 use gpui::{App, AsyncWindowContext, Bounds, Pixels, Task, Window};
 
+#[cfg(not(target_os = "linux"))]
 use crate::app::ghostex_capture::platform;
 use crate::app::helpers::{cef_parent_native_view, main_window_handle};
 
@@ -202,6 +203,7 @@ mod os {
 mod os {
     use super::*;
     use crate::linux_hyprland::usable_areas;
+    use gpui::AppContext as _;
 
     /// Hyprland, and any window manager after a restore, takes a moment to let go of the maximized
     /// size; a frame asked for before that is dropped.

@@ -9,8 +9,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    App, Bounds, Context, IntoElement, Pixels, Point, Size, StatefulInteractiveElement as _,
-    Window, px, size,
+    App, Bounds, Context, Pixels, Point, Size, StatefulInteractiveElement as _, Window, px, size,
 };
 
 use super::super::page_controls::{ControlGlass, control_button};

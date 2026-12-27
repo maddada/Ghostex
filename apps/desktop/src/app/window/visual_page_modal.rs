@@ -288,6 +288,8 @@ pub(crate) struct GpuiVisualPageModalWindow {
     /// Moves and resizes of the window, kept for the next page window (`frame.rs`).
     _frame_watch: Subscription,
     _frame_save: Option<Task<()>>,
+    /// The size button and the band's double click (`window_fit.rs`).
+    window_fit: window_fit::WindowFit,
     _click_away: Vec<Subscription>,
     /// The page's draft is flushed when the app quits and when the window goes away.
     _flush_draft: [Subscription; 2],
