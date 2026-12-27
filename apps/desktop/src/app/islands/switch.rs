@@ -46,6 +46,8 @@ use crate::cef;
 
 /// How long the notice that says where Classic is stays.
 const WAY_BACK_SHOWN_MS: u64 = 12_000;
+/// That notice's id.
+const WAY_BACK_TOAST: &str = "flow-way-back";
 
 pub(crate) struct Islands {
     /// Islands is on in Settings, on a computer that has it.
@@ -259,6 +261,9 @@ impl GhostexGpuiApp {
         if self.islands.on != flow {
             return;
         }
+        if !flow {
+            self.remove_gpui_app_toast(WAY_BACK_TOAST, cx);
+        }
         let settings = crate::shared_settings::shared_sidebar_settings_snapshot();
         let settings = settings.object();
         let mut patch = serde_json::Map::new();
@@ -294,7 +299,10 @@ impl GhostexGpuiApp {
         self.save_flow_settings(patch, cx);
         let show = |app: &mut Self, cx: &mut Context<Self>| {
             app.islands_settings_changed(cx);
-            app.set_islands_on(true, cx);
+            // Gx Air is a window of its own kind, with its own sidebar.
+            if !app.gx_air_on() {
+                app.set_islands_on(true, cx);
+            }
         };
         show(self, cx);
         self.update_other_workspace_windows(cx, show);
@@ -322,7 +330,7 @@ impl GhostexGpuiApp {
         };
         self.upsert_gpui_app_toast(
             GpuiAppToast {
-                id: "flow-way-back".to_string(),
+                id: WAY_BACK_TOAST.to_string(),
                 level: GpuiAppToastLevel::Info,
                 title: ghostex_i18n::tr("You are in Flow").to_string(),
                 description: Some(ghostex_i18n::tr(way_back).to_string()),
