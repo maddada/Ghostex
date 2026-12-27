@@ -52,16 +52,116 @@ pub(crate) use system::{APP_VERSION, SystemFacts, os_description, read_system_fa
 /// generous.
 const SEND_TIMEOUT: Duration = Duration::from_secs(60);
 
+/// Opt-in that lets a test copy post crash reports or feedback to a local/made-up
+/// `GHOSTEX_FEEDBACK_RELAY_URL` (never to the real feedback service).
+/// SEE-ALSO: server/src/feedback/relay.rs (`FEEDBACK_ALLOW_TEST_SEND_ENV`, `is_made_up_relay_url`).
+const ALLOW_TEST_SEND_ENV: &str = "GHOSTEX_FEEDBACK_ALLOW_TEST_SEND";
+const FEEDBACK_RELAY_URL_ENV: &str = "GHOSTEX_FEEDBACK_RELAY_URL";
+const TEST_COPY_FEEDBACK_BLOCKED_CODE: &str = "testCopyFeedbackBlocked";
+
+/// Outcome of [`send_report`]: filed publicly, or saved beside the crash without posting.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum CrashReportSendResult {
+    Sent(SentCrash),
+    SavedLocally { message: String },
+}
+
+/// Whether `raw_url` points at a local loopback or RFC 2606/6761 reserved test address rather than
+/// a real public host such as `feedback.ghostex.dev`.
+fn is_made_up_relay_url(raw_url: &str) -> bool {
+    let Ok(parsed) = url::Url::parse(raw_url.trim()) else {
+        return false;
+    };
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return false;
+    }
+    match parsed.host() {
+        Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+        Some(url::Host::Ipv6(ip)) => {
+            ip.is_loopback() || ip.to_ipv4_mapped().is_some_and(|v4| v4.is_loopback())
+        }
+        Some(url::Host::Domain(domain)) => {
+            let domain = domain.trim_end_matches('.').to_ascii_lowercase();
+            domain == "localhost"
+                || domain.ends_with(".localhost")
+                || domain == "test"
+                || domain.ends_with(".test")
+                || domain == "invalid"
+                || domain.ends_with(".invalid")
+                || domain == "example"
+                || domain.ends_with(".example")
+                || matches!(
+                    domain.as_str(),
+                    "example.com" | "example.net" | "example.org"
+                )
+                || domain.ends_with(".example.com")
+                || domain.ends_with(".example.net")
+                || domain.ends_with(".example.org")
+        }
+        None => false,
+    }
+}
+
+/// CDXC:CrashReports 2026-12-27 DECISION:
+/// User (S793, after a test copy clicked Send report in the crash window and filed public issue #2756): a test copy (`GHOSTEX_OWNER_KEYS_STORE=file` with its own absolute `GHOSTEX_HOME`, `ghostex_owner_keys::opted_in_to_file_store`) never posts a crash report publicly; it saves the report beside the crash as dry run does and says so in one plain line.
+/// Real installs (normal, dev-signed local builds, moved `GHOSTEX_HOME`, Linux without a keyring, WSL) never opt into the file key store, so they go on sending.
+/// Explicit send tests stay possible only with `GHOSTEX_FEEDBACK_ALLOW_TEST_SEND=1` and a local/made-up `GHOSTEX_FEEDBACK_RELAY_URL`.
+/// SEE-ALSO: server/src/feedback/relay.rs (`feedback_send_blocked_reason`), apps/desktop/src/app/window/crash_report_modal.rs.
+pub(crate) fn test_copy_blocks_send() -> bool {
+    test_copy_blocks_send_for(
+        ghostex_owner_keys::opted_in_to_file_store(),
+        std::env::var(ALLOW_TEST_SEND_ENV).ok().as_deref(),
+        std::env::var(FEEDBACK_RELAY_URL_ENV).ok().as_deref(),
+    )
+}
+
+fn test_copy_blocks_send_for(
+    is_test_copy: bool,
+    allow_test_send: Option<&str>,
+    relay_url_override: Option<&str>,
+) -> bool {
+    if !is_test_copy {
+        return false;
+    }
+    let explicitly_allowed = allow_test_send
+        .map(str::trim)
+        .is_some_and(|value| value == "1" || value.eq_ignore_ascii_case("true"));
+    !(explicitly_allowed && relay_url_override.is_some_and(is_made_up_relay_url))
+}
+
+fn save_locally_message(test_copy: bool, payload: &serde_json::Value) -> String {
+    let text = serde_json::to_string_pretty(payload).unwrap_or_default();
+    match record::save_dry_run_request(&text) {
+        Ok(path) if test_copy => format!(
+            "Test copy: nothing was sent publicly. Saved to {}.",
+            path.display()
+        ),
+        Ok(path) => format!(
+            "Dry run: nothing was sent. The request is in {}.",
+            path.display()
+        ),
+        Err(error) if test_copy => format!(
+            "Test copy: nothing was sent publicly, and the request could not be saved: {error}"
+        ),
+        Err(error) => {
+            format!("Dry run: nothing was sent, and the request could not be saved: {error}")
+        }
+    }
+}
+
 /// Posts `report` through gxserver and remembers it, so this crash is not offered again; the
-/// pending crashes are cleared. Answers the issue it went to.
+/// pending crashes are cleared. In a test copy (or `GHOSTEX_CRASH_REPORT_DRY_RUN=1`), saves the
+/// report beside the crash without posting publicly.
 pub(crate) async fn send_report(
     report: &CrashReport,
     record: &CrashRecord,
-) -> Result<SentCrash, String> {
+) -> Result<CrashReportSendResult, String> {
     // CDXC:CrashReports 2026-11-17 WHY: `GHOSTEX_CRASH_REPORT_DRY_RUN=1` proves the whole send
     // without filing an issue: gxserver answers the request it would post (its `dryRun`), which
     // is saved beside the crash records, and the crash stays pending.
-    let dry_run = std::env::var("GHOSTEX_CRASH_REPORT_DRY_RUN").as_deref() == Ok("1");
+    let explicit_dry_run = std::env::var("GHOSTEX_CRASH_REPORT_DRY_RUN").as_deref() == Ok("1");
+    let test_copy = test_copy_blocks_send();
+    let dry_run = explicit_dry_run || test_copy;
     let params = json!({
         "app": "desktop",
         "title": report.title,
@@ -73,23 +173,41 @@ pub(crate) async fn send_report(
         },
         "dryRun": dry_run,
     });
-    let answer =
-        crate::app::gx_store::gx_rpc_with_timeout(None, "/api/sendFeedback", params, SEND_TIMEOUT)
-            .await
-            .map_err(|error| error.message)?;
+    let rpc_result = crate::app::gx_store::gx_rpc_with_timeout(
+        None,
+        "/api/sendFeedback",
+        params.clone(),
+        SEND_TIMEOUT,
+    )
+    .await;
     if dry_run {
-        let path = record::crash_reports_dir().join("dry-run-request.json");
-        let text = serde_json::to_string_pretty(&answer).unwrap_or_default();
-        return Err(match std::fs::write(&path, text) {
-            Ok(()) => format!(
-                "Dry run: nothing was sent. The request is in {}.",
-                path.display()
-            ),
-            Err(error) => {
-                format!("Dry run: nothing was sent, and the request could not be saved: {error}")
-            }
+        let saved_value = match rpc_result {
+            Ok(answer) => answer,
+            Err(_) if test_copy => json!({
+                "dryRun": true,
+                "testCopy": true,
+                "payload": params,
+            }),
+            Err(error) => return Err(error.message),
+        };
+        return Ok(CrashReportSendResult::SavedLocally {
+            message: save_locally_message(test_copy, &saved_value),
         });
     }
+    let answer = match rpc_result {
+        Ok(answer) => answer,
+        Err(error) if error.code.as_deref() == Some(TEST_COPY_FEEDBACK_BLOCKED_CODE) => {
+            let saved_value = json!({
+                "dryRun": true,
+                "testCopy": true,
+                "payload": params,
+            });
+            return Ok(CrashReportSendResult::SavedLocally {
+                message: save_locally_message(true, &saved_value),
+            });
+        }
+        Err(error) => return Err(error.message),
+    };
     let (Some(issue_number), Some(issue_url)) =
         (answer["issueNumber"].as_u64(), answer["issueUrl"].as_str())
     else {
@@ -103,7 +221,7 @@ pub(crate) async fn send_report(
     };
     record::remember_sent(sent.clone());
     record::clear_pending();
-    Ok(sent)
+    Ok(CrashReportSendResult::Sent(sent))
 }
 
 /// Don't send: the pending crashes are dropped and not offered again.
@@ -118,7 +236,7 @@ pub(crate) fn dismiss_pending() {
 /// context is `crate::app::feedback_modal_lifecycle::feedback_scrub_context()`.
 pub(crate) async fn send_pending_crash_report(
     scrub: FeedbackScrubContext,
-) -> Result<Option<SentCrash>, String> {
+) -> Result<Option<CrashReportSendResult>, String> {
     let Some(pending) = collect_pending() else {
         return Ok(None);
     };

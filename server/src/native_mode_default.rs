@@ -104,11 +104,14 @@ pub(crate) fn seed_fresh_install_native_mode_once(paths: &GxserverPaths, new_dat
                         ghostex_settings_catalog::spaces::SWITCH_KEY.into(),
                         Value::Bool(ghostex_settings_catalog::spaces::NEW_PROFILE_ENABLED),
                     );
+                    let ran_before =
+                        ghostex_paths::settings_file::used_before(&settings_file, &paths.home_dir);
                     ghostex_settings_catalog::flow::seed_new_install(
                         &mut patch,
                         ghostex_settings_catalog::Platform::current(),
-                        ghostex_paths::settings_file::used_before(&settings_file, &paths.home_dir),
+                        ran_before,
                     );
+                    ghostex_settings_catalog::new_rail::seed_new_install(&mut patch, ran_before);
                 }
                 if let Some(modes) = settings.get("agentSessionMode").cloned() {
                     patch.insert("agentSessionMode".to_string(), modes);
