@@ -464,13 +464,9 @@ pub(crate) fn tokens_end(paths: &GxserverPaths) -> Vec<TokenEnd> {
                 ends_at: store.token(account_id)?.ends_at()?,
                 account_id: account_id.clone(),
                 boxes: store.logins.contains_key(account_id),
-                on_computers: store
-                    .long_tokens
-                    .get(account_id)
-                    .is_some_and(|long| {
-                        long.night_cover
-                            || long.computers.values().any(|computer| computer.allowed)
-                    }),
+                on_computers: store.long_tokens.get(account_id).is_some_and(|long| {
+                    long.night_cover || long.computers.values().any(|computer| computer.allowed)
+                }),
             })
         })
         .collect()

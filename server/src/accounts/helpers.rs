@@ -592,8 +592,8 @@ fn discover_row(home: &Path, provider: Provider, row: &Value) -> Option<Discover
                 });
             }
         }
-        account.usage_stale = usage.is_object()
-            && (covered || !row["usage"].is_object() && !renewing_reading);
+        account.usage_stale =
+            usage.is_object() && (covered || !row["usage"].is_object() && !renewing_reading);
         if let Some(w) = window("fiveHour", "5h", &usage["fiveHour"], "pct", None) {
             account.usage.push(w);
         }

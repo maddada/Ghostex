@@ -310,7 +310,12 @@ fn add_account(
 
 /// Claude Swap's own export format with one account, whose login is `oauth`. `cswap add-token` can't name the
 /// organization, which is part of what an account is.
-pub(super) fn envelope(email: &str, organization: &str, oauth: Value, params: &Map<String, Value>) -> Value {
+pub(super) fn envelope(
+    email: &str,
+    organization: &str,
+    oauth: Value,
+    params: &Map<String, Value>,
+) -> Value {
     let (organization_name, account_uuid) = (
         text(params, "organizationName"),
         text(params, "accountUuid"),

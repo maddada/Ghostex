@@ -494,7 +494,9 @@ fn running_chats(
         .into_iter()
         .filter(|session| session["lifecycleState"] == "running" && runs_here(session))
         .filter(|session| !launch::session_uses_own_login(Provider::Claude, session))
-        .filter(|session| disabled::current_account(state, registry, session).as_deref() == Some(id))
+        .filter(|session| {
+            disabled::current_account(state, registry, session).as_deref() == Some(id)
+        })
         .map(|session| {
             let (project_id, session_id) = key(&session);
             let busy = disabled::switch_in_progress(&session)
@@ -511,7 +513,12 @@ fn running_chats(
         .collect())
 }
 
-fn check(state: &AppState, db: &Connection, id: &str, cover: &Cover) -> Result<(), DomainStateError> {
+fn check(
+    state: &AppState,
+    db: &Connection,
+    id: &str,
+    cover: &Cover,
+) -> Result<(), DomainStateError> {
     let repo = DomainRepository::new(db, &state.metadata.server_id);
     let registry = store::read(db)?;
     let Some(account) = registry
@@ -587,9 +594,8 @@ fn put_token(
     token: &tokens::CoverToken,
 ) -> Result<Option<String>, DomainStateError> {
     let home = &state.paths.home_dir;
-    let plain = crate::vault::unseal(&state.paths, &token.sealed).map_err(|_| {
-        DomainStateError::bad_request("This computer can't open the saved token.")
-    })?;
+    let plain = crate::vault::unseal(&state.paths, &token.sealed)
+        .map_err(|_| DomainStateError::bad_request("This computer can't open the saved token."))?;
     let fingerprint = held::fingerprint(&plain);
     let _changing = receive::changing();
     let Some(row) = receive::swap_row(home, &account.identity) else {
@@ -608,7 +614,12 @@ fn put_token(
     }
     // Only a sign-in can be worth keeping.
     let force = holds != Login::SignIn;
-    write_slot(home, &row, json!({ "accessToken": plain, "scopes": ["user:inference"] }), force)?;
+    write_slot(
+        home,
+        &row,
+        json!({ "accessToken": plain, "scopes": ["user:inference"] }),
+        force,
+    )?;
     Ok((receive::login(home, &row)? == Login::Token(fingerprint.clone())).then_some(fingerprint))
 }
 
@@ -767,13 +778,22 @@ fn start_chats(
     why: Start,
 ) -> Result<(), DomainStateError> {
     let repo = DomainRepository::new(db, &state.metadata.server_id);
-    let name = account(db, id)?.map(|account| account.display_name());
+    let name = if why == Start::OnToken {
+        Some(carry_on::LONG_TOKEN.to_string())
+    } else {
+        account(db, id)?.map(|account| account.display_name())
+    };
     for chat in cover(id).map(|cover| cover.chats).unwrap_or_default() {
         if !chat.stopped && !chat.carries_on {
             continue;
         }
         if let Err(error) = start_chat(state, &repo, &chat, id, why, name.as_deref()) {
-            log(state, "nightCoverChatFailed", id, Some(error.message.clone()));
+            log(
+                state,
+                "nightCoverChatFailed",
+                id,
+                Some(error.message.clone()),
+            );
             if let Some(row) = repo.get_session(&chat.project_id, &chat.session_id)? {
                 recovery::save(state, &repo, &row, attention(&error.message))?;
             }
@@ -812,10 +832,8 @@ fn start_chat(
         return Ok(());
     };
     // Closed or switched to another account meanwhile.
-    if !matches!(
-        row["lifecycleState"].as_str(),
-        Some("sleeping" | "running")
-    ) || disabled::current_account(state, &store::read(repo.db)?, &row).as_deref() != Some(id)
+    if !matches!(row["lifecycleState"].as_str(), Some("sleeping" | "running"))
+        || disabled::current_account(state, &store::read(repo.db)?, &row).as_deref() != Some(id)
     {
         return Ok(());
     }
@@ -885,7 +903,11 @@ fn keep(
     cover: &Cover,
     read_slot: bool,
 ) -> Result<(), DomainStateError> {
-    if cover.chats.iter().any(|chat| chat.stopped || chat.carries_on) {
+    if cover
+        .chats
+        .iter()
+        .any(|chat| chat.stopped || chat.carries_on)
+    {
         start_chats(state, db, id, Start::OnToken)?;
     }
     let Some(account) = account(db, id)? else {
@@ -893,8 +915,8 @@ fn keep(
         return Ok(());
     };
     let home = &state.paths.home_dir;
-    let newer = tokens::cover_token(&state.paths, id)
-        .filter(|token| token.made_at != cover.token_made_at);
+    let newer =
+        tokens::cover_token(&state.paths, id).filter(|token| token.made_at != cover.token_made_at);
     if !read_slot && newer.is_none() {
         return Ok(());
     }
@@ -1036,7 +1058,15 @@ fn finish_ending(
         let ours = holds == Login::Token(cover.token_sha256.clone());
         if ours || (quiet && holds == Login::SignedOut) {
             // Claude Swap has no "sign out" that keeps the account: `remove` would take it off the list.
-            write_slot(home, &row, json!({ "accessToken": "", "refreshToken": "" }), true)?;
+            // CDXC:Security 2026-12-27 WHY: Claude Swap keeps the login it replaces as the slot's previous copy, and only when the new one differs. Two different empty logins leave no copy of the token there.
+            for step in 0..2 {
+                write_slot(
+                    home,
+                    &row,
+                    json!({ "accessToken": "", "refreshToken": "", "expiresAt": step }),
+                    true,
+                )?;
+            }
         }
         quiet
     };
@@ -1111,7 +1141,13 @@ pub(crate) fn card(project_id: &str, session_id: &str) -> Option<SessionChatTerm
     } else {
         let sign_in = crate::session_chat_account_sign_in::progress(project_id, session_id);
         let dismiss = action(ACTION_DISMISS, "Dismiss", None);
-        let again = |label| action(SESSION_CHAT_NOTICE_ACTION_RECONNECT, label, Some(id.clone()));
+        let again = |label| {
+            action(
+                SESSION_CHAT_NOTICE_ACTION_RECONNECT,
+                label,
+                Some(id.clone()),
+            )
+        };
         let (detail, actions) = match sign_in {
             Some(None) => (
                 "Finish signing in in your browser. The chat then goes back to your sign-in.".to_string(),

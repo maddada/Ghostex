@@ -390,8 +390,8 @@ fn mark(
     );
     let account = registry.accounts.iter().find(|a| a.id == id);
     super::long_token::night_cover::note_login_error(db, id);
-    if let Some(account) = account
-        .filter(|_| !super::long_token::night_cover::holds_bell(state, db, id, session))
+    if let Some(account) =
+        account.filter(|_| !super::long_token::night_cover::holds_bell(state, db, id, session))
     {
         announce(state, db, session, account);
     }

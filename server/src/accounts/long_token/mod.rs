@@ -33,7 +33,8 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use ghostex_gx_protocol::long_token::{
-    LongToken, LongTokenComputer, LongTokenComputerState, LongTokenCover, LongTokenState, LongTokensResult,
+    LongToken, LongTokenComputer, LongTokenComputerState, LongTokenCover, LongTokenState,
+    LongTokensResult,
 };
 use serde_json::{json, Map, Value};
 
