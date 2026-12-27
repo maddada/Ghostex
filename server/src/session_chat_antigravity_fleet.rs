@@ -15,10 +15,13 @@ use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::sync::{LazyLock, Mutex, PoisonError};
 use std::time::SystemTime;
 
 use serde_json::Value;
 
+use crate::lru_map::LruMap;
+use crate::read_on::ReadOn;
 use crate::session_chat_agent_fleet::{SessionChatAgentFleet, SessionChatSubAgent};
 use crate::session_chat_antigravity_mirror::{
     antigravity_app_data_dir_for, find_antigravity_transcript, is_safe_antigravity_session_id,
@@ -30,6 +33,8 @@ const MAX_CHILDREN: usize = 64;
 const MAX_DEPTH: usize = 4;
 /// Enough of a log's end to hold its last step (a step is one line).
 const TAIL_BYTES: u64 = 256 * 1024;
+/// Leads whose newest prompt is remembered with the place their log was read to.
+const KEPT_LOGS: usize = 64;
 
 /// One `subagents/<child>.json` record.
 pub(crate) struct AntigravityChild {
@@ -301,10 +306,17 @@ fn is_final_reply(step: &Value) -> bool {
 
 /// The step index of the lead's latest prompt, so children it started before that are history.
 fn latest_prompt_step(root_id: &str) -> Option<u64> {
+    /// Each lead's log as far as it was read, with the newest prompt in it.
+    static LOGS: LazyLock<Mutex<LruMap<PathBuf, (ReadOn, Option<u64>)>>> =
+        LazyLock::new(|| Mutex::new(LruMap::new(KEPT_LOGS)));
     let path = find_antigravity_transcript(root_id)?;
-    let mut bytes = Vec::new();
-    File::open(path).ok()?.read_to_end(&mut bytes).ok()?;
-    String::from_utf8_lossy(&bytes)
+    let mut logs = LOGS.lock().unwrap_or_else(PoisonError::into_inner);
+    if logs.get(&path).is_none() {
+        logs.insert(path.clone(), Default::default());
+    }
+    let (log, newest) = logs.get_mut(&path)?;
+    let steps = log.lines(&path).ok()?;
+    let prompt = String::from_utf8_lossy(&steps.bytes)
         .lines()
         .rev()
         .filter(|line| line.contains("\"USER_EXPLICIT\""))
@@ -313,7 +325,11 @@ fn latest_prompt_step(root_id: &str) -> Option<u64> {
             (step.get("source").and_then(Value::as_str) == Some("USER_EXPLICIT"))
                 .then(|| step.get("step_index").and_then(Value::as_u64))
                 .flatten()
-        })
+        });
+    if prompt.is_some() || steps.from_start {
+        *newest = prompt;
+    }
+    *newest
 }
 
 /// Where a child stands, read from its step log.
