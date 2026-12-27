@@ -78,12 +78,14 @@ impl AtomicPathReplacement {
         };
         match destination.symlink_metadata() {
             Ok(_) => {
-                fs::rename(destination, backup).map_err(|error| {
-                    format!(
-                        "Could not preserve existing component store path {}: {error}",
-                        destination.display()
-                    )
-                })?;
+                integrity::retry_transient_rename(|| fs::rename(destination, backup)).map_err(
+                    |error| {
+                        format!(
+                            "Could not preserve existing component store path {}: {error}",
+                            destination.display()
+                        )
+                    },
+                )?;
                 replacement.previous_moved = true;
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
@@ -98,12 +100,14 @@ impl AtomicPathReplacement {
     }
 
     fn install(&mut self, staged: &Path) -> Result<(), String> {
-        fs::rename(staged, &self.destination).map_err(|error| {
-            format!(
-                "Could not atomically install component store path {}: {error}",
-                self.destination.display()
-            )
-        })?;
+        integrity::retry_transient_rename(|| fs::rename(staged, &self.destination)).map_err(
+            |error| {
+                format!(
+                    "Could not atomically install component store path {}: {error}",
+                    self.destination.display()
+                )
+            },
+        )?;
         self.replacement_installed = true;
         Ok(())
     }
@@ -131,7 +135,7 @@ impl Drop for AtomicPathReplacement {
             let _ = remove_component_store_path(&self.destination);
         }
         if self.previous_moved {
-            let _ = fs::rename(&self.backup, &self.destination);
+            let _ = integrity::retry_transient_rename(|| fs::rename(&self.backup, &self.destination));
         }
     }
 }
