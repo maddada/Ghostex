@@ -115,12 +115,15 @@ rust)
 		echo "Rust build did not produce $CEF_VERSION_HEADER" >&2
 		exit 1
 	}
+	# fetch-cef.mjs takes a cached copy only with this record, so the packaging job needs it too.
+	CEF_ARCHIVE_RECORD="$CEF_DISTRIBUTION_DIR/archive.json"
 	CEF_RELATIVE="${CEF_FRAMEWORK#"$REPO_ROOT/"}"
 	CEF_VERSION_HEADER_RELATIVE="${CEF_VERSION_HEADER#"$REPO_ROOT/"}"
 	tar -cf "$OUTPUT" -C "$REPO_ROOT" \
 		apps/desktop/target/release/ghostex-gpui \
 		apps/desktop/target/release/ghostex-gpui-cef-helper \
 		"$CEF_RELATIVE" \
+		"${CEF_ARCHIVE_RECORD#"$REPO_ROOT/"}" \
 		"$CEF_VERSION_HEADER_RELATIVE"
 	;;
 *)
