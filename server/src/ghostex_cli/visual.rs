@@ -273,7 +273,7 @@ fn report_question_form(
 /// compaction). Says nothing outside an agent session or when gxserver cannot be asked.
 ///
 /// CDXC:SessionChat 2026-11-12 WHY:
-/// Issue #579: a coordinator reused tags it had already asked and the user had answered, `visual check` passed, and the reused questions drew as answered, so neither side knew the work had stopped. The chat now treats a reused tag as a new question (gx-chat-core's `asks_alike`), and the check names the reuse and the next free tag (server/src/session_chat_open_questions.rs `read_question_tags`).
+/// Issue #579: a coordinator reused tags it had already asked and the user had answered, `visual check` passed, and the reused questions drew as answered, so neither side knew the work had stopped. The chat now treats a reused tag as a new question (gx-chat-core's `asks_alike`), and the check names the reuse and the next free tag (server/src/session_chat_open_questions/asked_tags.rs `read_question_tags`).
 ///
 /// CDXC:Coordinators 2026-11-25 WHY:
 /// A form or page tag that a work item's own ask (or a Needs you to-do) already holds is an error,

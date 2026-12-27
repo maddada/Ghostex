@@ -34,7 +34,7 @@
 //! swipe; asks keep theirs (Q4917, work_cards/questions.rs).
 //! SEE-ALSO: apps/desktop/src/app/native_chat/inbox_statuses.rs (desktop and web),
 //! apps/mobile/app/src/chat/native/cards/InboxStatuses.tsx (the phone),
-//! server/src/session_chat_open_questions.rs (statuses leave the pink dot and never notify).
+//! server/src/session_chat_open_questions/ (statuses leave the pink dot and never notify).
 
 use ghostex_gx_protocol::suggestion_types;
 use serde_json::{json, Value};

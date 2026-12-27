@@ -640,7 +640,7 @@ pub struct ChatSideState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retired_async_question_ids: Option<Vec<String>>,
     /// The question forms and pages the user put off "For later" (form or page ids,
-    /// server/src/session_chat_open_questions.rs): still answerable, but not counted as waiting.
+    /// server/src/session_chat_open_questions/): still answerable, but not counted as waiting.
     /// Absent means unchanged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub later_question_ids: Option<Vec<String>>,
@@ -676,7 +676,7 @@ pub struct ChatSideState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub switch_to_native_wait: Option<String>,
     /// The question forms and pages the user removed without answering (form or page ids,
-    /// server/src/session_chat_open_questions.rs): no longer counted as waiting. Absent means
+    /// server/src/session_chat_open_questions/): no longer counted as waiting. Absent means
     /// unchanged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub removed_question_ids: Option<Vec<String>>,
@@ -686,27 +686,27 @@ pub struct ChatSideState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retired_page_ids: Option<Vec<String>>,
     /// The pages the reader starred in this chat (page ids,
-    /// server/src/session_chat_open_questions.rs `set_starred`): Resources' Starred filter and the
+    /// server/src/session_chat_open_questions/starred_pages.rs `set_starred`): Resources' Starred filter and the
     /// star on their cards. Absent means unchanged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub starred_page_ids: Option<Vec<String>>,
     /// The pages that wait only to be looked at which the reader opened (page ids,
-    /// server/src/session_chat_open_questions.rs `set_opened`): they keep their dock row but no
+    /// server/src/session_chat_open_questions/opened_pages.rs `set_opened`): they keep their dock row but no
     /// longer count as unseen. Absent means unchanged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub opened_page_ids: Option<Vec<String>>,
     /// The Inbox's pings the reader marked read (dock row keys,
-    /// server/src/session_chat_open_questions.rs `set_pings_read`): they keep their row and lose
+    /// server/src/session_chat_open_questions/opened_pages.rs `set_pings_read`): they keep their row and lose
     /// only their unread look. Absent means unchanged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub read_ping_keys: Option<Vec<String>>,
     /// When each snoozed form or page comes back (epoch ms, by id; one put off For later with no
-    /// end is not in it), server/src/session_chat_open_questions.rs `LATER_UNTIL_KEY`: the dock's
+    /// end is not in it), server/src/session_chat_open_questions/for_later.rs `LATER_UNTIL_KEY`: the dock's
     /// Snoozed row. Absent means unchanged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub later_question_until: Option<std::collections::BTreeMap<String, i64>>,
     /// The forms and pages back in the Inbox because a snooze on them ended (ids,
-    /// server/src/session_chat_open_questions.rs `REMINDED_KEY`): their rows are reminders, drawn
+    /// server/src/session_chat_open_questions/for_later.rs `REMINDED_KEY`): their rows are reminders, drawn
     /// with a clock. Absent means unchanged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reminded_question_ids: Option<Vec<String>>,

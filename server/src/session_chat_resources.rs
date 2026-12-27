@@ -2,7 +2,7 @@
 //! in the `session_chat_resources` table and sent to the chat as `resourceIndex` on its frames, so
 //! the Resources pill and list cover the conversation and not only the rows the chat has loaded.
 //!
-//! The index is fed by the open-questions ledger (`session_chat_open_questions.rs`), which already
+//! The index is fed by the open-questions ledger (`session_chat_open_questions/`), which already
 //! reads each session's transcript incrementally off every UI path, a sweep every few seconds and
 //! each turn end; it is never read on a UI path. A session's first read of a long transcript is the
 //! backfill: it runs on a background thread, and a stopped thread of a coordinator that has no
@@ -561,7 +561,7 @@ pub(crate) fn announce(
 /// page leaves the list once its files are deleted here (visual_pages/gone.rs).
 ///
 /// CDXC:LivePages 2026-12-24 WHY:
-/// Only a running session's chat is read again on its own, so a sleeping coordinator kept the rows written before linked pages had an address (session_chat_open_questions.rs `linked_pages`), and a tap on them still said "That question isn't in this chat any more." after the update. So the rows are put right as they are sent, too.
+/// Only a running session's chat is read again on its own, so a sleeping coordinator kept the rows written before linked pages had an address (session_chat_open_questions/unpasted_pages.rs `linked_pages`), and a tap on them still said "That question isn't in this chat any more." after the update. So the rows are put right as they are sent, too.
 fn repair_linked_pages(root_dir: &std::path::Path, entries: &mut [ResourceEntry]) {
     let bases: Vec<(String, String, bool)> = entries
         .iter()
@@ -912,7 +912,7 @@ fn thread_pages_with_overlay(
 /// User, of a status from a stopped thread that came back after every open ("WTF man please
 /// fix!!"): the open was saved on the coordinator (`pageOpened`), then forgotten by the very next
 /// refresh, which keeps only opens of pages the coordinator's own transcript or `ghostex show`
-/// list holds (session_chat_open_questions.rs `opened_still_open`). A thread's own page is in
+/// list holds (session_chat_open_questions/opened_pages.rs `opened_still_open`). A thread's own page is in
 /// neither, so the refresh now also keeps opens of these.
 pub(crate) fn waiting_thread_page_ids(
     db: &rusqlite::Connection,

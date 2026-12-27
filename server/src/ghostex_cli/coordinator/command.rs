@@ -611,7 +611,7 @@ pub(crate) fn asking_conversation(session: Value, flags: &Flags) -> Value {
 }
 
 /// `next-tag`: the next free question tag, one past the highest the coordinator's chat or its work
-/// items used (server/src/session_chat_open_questions.rs `read_question_tags`), so a coordinator
+/// items used (server/src/session_chat_open_questions/asked_tags.rs `read_question_tags`), so a coordinator
 /// that lost count (a context compaction) never reuses one (issue #579).
 ///
 /// CDXC:Coordinators 2026-11-22 WHY: briefs tell threads to take question tags from `next-tag`,

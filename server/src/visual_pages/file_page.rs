@@ -358,7 +358,7 @@ pub(super) fn cover_of(gxserver_state_dir: &Path, page_id: &str) -> String {
 pub(super) struct CoverLinkPage {
     pub(super) id: String,
     /// Set when the page is the cover's own page for the file, which answers to the cover's
-    /// session: that session lists it (session_chat_open_questions.rs `note_linked_page`).
+    /// session: that session lists it (session_chat_open_questions/published_pages.rs `note_linked_page`).
     pub(super) made_for: Option<LinkedSession>,
 }
 
@@ -369,7 +369,7 @@ pub(super) struct LinkedSession {
     pub(super) awaits_seen: bool,
 }
 
-/// What a session lists of a page made for its cover's link (session_chat_open_questions.rs).
+/// What a session lists of a page made for its cover's link (session_chat_open_questions/).
 pub(crate) struct LinkedPageSummary {
     pub(crate) title: String,
     /// The cover whose link made it.
