@@ -81,8 +81,17 @@ function literal(node) {
 }
 export async function checkClientStorage() {
   const errors = [];
-  // The parser is TypeScript's native compiler running as a child process; leaving this scope ends it.
-  await using api = new API({ cwd: root });
+  // The parser is TypeScript's native compiler running as a child process, so it has to be closed.
+  // No `await using` here: the app's page builds load this file under Node 22, which can't parse it.
+  const api = new API({ cwd: root });
+  try {
+    await checkSources(api, errors);
+  } finally {
+    await api.close();
+  }
+  if (errors.length) throw new Error(`Unmanaged browser storage access:\n${errors.join('\n')}`);
+}
+async function checkSources(api, errors) {
   for (const directory of roots)
     for (const file of sources(path.join(root, directory))) {
       const relative = path.relative(root, file).split(path.sep).join('/');
@@ -101,7 +110,7 @@ export async function checkClientStorage() {
             report(match.index);
         continue;
       }
-      await using parsed = await api.createSourceFile(file, source);
+      const parsed = await api.createSourceFile(file, source);
       const ast = parsed.sourceFile;
       function visit(node) {
         if (
@@ -129,8 +138,8 @@ export async function checkClientStorage() {
         node.forEachChild(visit);
       }
       visit(ast);
+      await parsed.dispose();
     }
-  if (errors.length) throw new Error(`Unmanaged browser storage access:\n${errors.join('\n')}`);
 }
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   await checkClientStorage();
