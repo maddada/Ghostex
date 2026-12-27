@@ -97,6 +97,15 @@ impl GhostexGpuiApp {
                 state.available = true;
                 state.showing = self.takeover_page_on() == Some(TakeoverPage::AgentsHub);
             }
+            // The two kinds of window (gx-core `RAIL_FLOW_ITEM`): one of them is always on.
+            "classic" => {
+                state.available = self.islands_offered();
+                state.showing = !self.islands_on();
+            }
+            "flow" => {
+                state.available = self.islands_offered();
+                state.showing = self.islands_on();
+            }
             "allAutomations" => {
                 state.available = ghostex_gx_core::sidebar_rail::rail_item_ready(key);
                 state.showing = self.takeover_page_on() == Some(TakeoverPage::AllAutomations);
@@ -381,6 +390,8 @@ impl GhostexGpuiApp {
             "commands" => self
                 .dispatch_native_sidebar_ui(sidebar_action(ghostex_gx_core::COMMANDS_ACTION), cx),
             "agentsHub" => self.toggle_takeover_page(TakeoverPage::AgentsHub, window, cx),
+            "classic" => self.choose_window_kind(false, cx),
+            "flow" => self.choose_window_kind(true, cx),
             "allAutomations" => self.toggle_takeover_page(TakeoverPage::AllAutomations, window, cx),
             "remote" => self.toggle_remote_from_rail(window, cx),
             "remoteScreen" => {

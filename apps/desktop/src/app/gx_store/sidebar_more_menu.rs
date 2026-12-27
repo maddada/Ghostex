@@ -97,6 +97,10 @@ impl GhostexGpuiApp {
             });
             return;
         }
+        if action == "howGhostexWorks" {
+            self.open_ghostex_way_modal(cx);
+            return;
+        }
         let action: Box<dyn gpui::Action> = match action {
             "checkForUpdates" => Box::new(CheckForGhostexGpuiUpdates),
             "restart" => Box::new(RestartGhostexGpui),

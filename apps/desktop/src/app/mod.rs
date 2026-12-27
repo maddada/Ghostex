@@ -99,6 +99,7 @@ pub(crate) mod export_transcript_modal_lifecycle;
 pub(crate) mod feedback_modal_lifecycle;
 pub(crate) mod find_prompts_modal_lifecycle;
 pub(crate) mod floating_reveal;
+mod flow_hello;
 pub(crate) mod focus;
 pub(crate) mod focused_chat_hotkeys;
 pub(crate) mod freefall;

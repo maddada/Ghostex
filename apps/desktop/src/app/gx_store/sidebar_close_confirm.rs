@@ -77,6 +77,17 @@ impl GhostexGpuiApp {
         action: PendingSessionClose,
         cx: &mut gpui::Context<Self>,
     ) {
+        self.gx_store_confirm_in_app_or(confirmation, "Cancel", action, cx);
+    }
+
+    /// [`Self::gx_store_confirm_in_app`] with its own words on the button that changes nothing.
+    pub(crate) fn gx_store_confirm_in_app_or(
+        &mut self,
+        confirmation: CloseConfirmation,
+        cancel_label: &'static str,
+        action: PendingSessionClose,
+        cx: &mut gpui::Context<Self>,
+    ) {
         self.gx_store.pending_session_confirm_checkbox = None;
         self.gx_store.pending_session_close = Some(action);
         let palette = self.gpui_native_dialog_palette();
@@ -96,6 +107,7 @@ impl GhostexGpuiApp {
                         window,
                         cx,
                     )
+                    .cancel_label(cancel_label)
                 })
             },
             cx,
