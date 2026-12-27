@@ -822,27 +822,27 @@ impl Render for HotkeysTab {
                     continue;
                 };
                 let definition = &self.definitions[def_idx];
-                if !should_show_setting(result, &definition.id, None) {
-                    continue;
+                if should_show_setting(result, &definition.id, None) {
+                    let value = section_hotkeys
+                        .get(id)
+                        .cloned()
+                        .unwrap_or_else(|| definition.default_key.clone());
+                    let original = section_defaults.get(id).cloned().unwrap_or_default();
+                    let row_id = if terminal_section {
+                        format!("{TERMINAL_ROW_PREFIX}{id}")
+                    } else {
+                        id.clone()
+                    };
+                    specs.push(HotkeyRowSpec::Hotkey {
+                        def_idx,
+                        row_id,
+                        value,
+                        original,
+                        duplicate: section_duplicates.contains(id),
+                        terminal_section,
+                    });
                 }
-                let value = section_hotkeys
-                    .get(id)
-                    .cloned()
-                    .unwrap_or_else(|| definition.default_key.clone());
-                let original = section_defaults.get(id).cloned().unwrap_or_default();
-                let row_id = if terminal_section {
-                    format!("{TERMINAL_ROW_PREFIX}{id}")
-                } else {
-                    id.clone()
-                };
-                specs.push(HotkeyRowSpec::Hotkey {
-                    def_idx,
-                    row_id,
-                    value,
-                    original,
-                    duplicate: section_duplicates.contains(id),
-                    terminal_section,
-                });
+                // Found on its own words too, not only with Next Session.
                 if id == "focusNextSession"
                     && searching
                     && !terminal_section
