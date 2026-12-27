@@ -390,6 +390,7 @@ impl NativeChatView {
                                 .aria_expanded(value["more"]["expanded"] == true)
                                 .child(text(&value["more"], "label"))
                                 .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.free_inbox_height();
                                     this.invoke(more.clone(), cx);
                                 })),
                         ),

@@ -1,6 +1,6 @@
 //! The map: one box per folder, sized by what it takes (or holds, on Files), coloured by its kind
-//! (or by its age, on Age), hatched when its space can be won back, outlined in red when marked.
-//! A click opens the folder under the pointer; a click with a modifier key, or Space, marks it.
+//! (or by its age, on Age), hatched when its space can be won back, outlined and lighter when selected.
+//! A click goes into the folder under the pointer; Cmd or Ctrl click selects it; right click has the rest.
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -28,20 +28,25 @@ impl StoragePage {
         if let Some(data) = self.current() {
             for (index, tile) in tiles.iter().enumerate() {
                 let path = data.path_of(&tile.crumbs).unwrap_or_default();
-                let marked = tile.others.is_none() && data.marks.contains_key(&path);
+                let picked = tile.others.is_none() && data.picks.contains_key(&path);
+                let in_menu = tile.others.is_none()
+                    && (self.menu.as_ref()).is_some_and(|menu| menu.paths.contains(&path));
                 let covered = tile.others.is_none() && data.covered(&path);
-                let fill = if covered {
-                    colors.marked_fill()
-                } else if metric == MapMetric::Age {
+                let fill = if metric == MapMetric::Age {
                     colors.age_fill(tile.modified_ms, now, tile.depth)
                 } else {
                     colors.category_fill(tile.category.as_deref(), tile.depth)
                 };
+                let fill = if covered {
+                    colors.picked_fill(fill)
+                } else {
+                    fill
+                };
                 fills.push(render_tile(tile, fill, covered, colors, metric));
-                let ring = if hovered == Some(index) {
+                let ring = if picked || in_menu {
+                    Some((1, 2.0, colors.picked))
+                } else if hovered == Some(index) {
                     Some((2, 1.0, colors.hover))
-                } else if marked {
-                    Some((1, 2.0, colors.marked))
                 } else {
                     None
                 };
@@ -92,6 +97,11 @@ impl StoragePage {
                 MouseButton::Left,
                 cx.listener(|this, event: &MouseDownEvent, window, cx| {
                     window.focus(&this.focus, cx);
+                    // The press that closes the menu does only that.
+                    if this.menu.take().is_some() {
+                        cx.notify();
+                        return;
+                    }
                     let origin = this.map_bounds.get().origin;
                     let x = f32::from(event.position.x - origin.x);
                     let y = f32::from(event.position.y - origin.y);
@@ -99,11 +109,24 @@ impl StoragePage {
                         return;
                     };
                     let modifiers = event.modifiers;
-                    if modifiers.platform || modifiers.control || modifiers.shift || modifiers.alt {
-                        this.toggle_tile_mark(index, cx);
+                    // The map has no order, so Shift adds one folder like Cmd and Ctrl do.
+                    if modifiers.platform || modifiers.control || modifiers.shift {
+                        this.toggle_tile(index, cx);
                     } else {
                         this.open_tile(index, cx);
                     }
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    window.focus(&this.focus, cx);
+                    let origin = this.map_bounds.get().origin;
+                    let x = f32::from(event.position.x - origin.x);
+                    let y = f32::from(event.position.y - origin.y);
+                    let index = treemap::hit(&this.tiles, x, y);
+                    this.tile_menu(index, event.position, window, cx);
                 }),
             )
             .child(
@@ -126,22 +149,25 @@ impl StoragePage {
             .into_any_element()
     }
 
-    /// A click on tile `index`: opens the deepest folder under it that isn't the one on screen.
+    /// The folder a click on `tile` goes into: itself, or the folder a file or the folded tail
+    /// sits in. None when that is the folder on screen.
+    pub(super) fn folder_to_open(&self, tile: &Tile) -> Option<Vec<usize>> {
+        let mut crumbs = tile.crumbs.clone();
+        if tile.others.is_none() && !tile.is_dir {
+            crumbs.pop();
+        }
+        (crumbs.len() > self.current()?.crumbs.len()).then_some(crumbs)
+    }
+
+    /// A click on tile `index`: goes into its folder; a file of the folder on screen, which has
+    /// none to go into, is selected.
     pub(super) fn open_tile(&mut self, index: usize, cx: &mut Context<Self>) {
         let Some(tile) = self.tiles.get(index).cloned() else {
             return;
         };
-        let mut crumbs = tile.crumbs.clone();
-        // A file, or the folded tail, opens the folder it sits in.
-        if tile.others.is_none() && !tile.is_dir {
-            crumbs.pop();
-        }
-        let here = self
-            .current()
-            .map(|data| data.crumbs.clone())
-            .unwrap_or_default();
-        if crumbs.len() > here.len() {
-            self.open(crumbs, cx);
+        match self.folder_to_open(&tile) {
+            Some(crumbs) => self.open(crumbs, cx),
+            None => self.toggle_tile(index, cx),
         }
     }
 }

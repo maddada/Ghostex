@@ -1,5 +1,5 @@
 //! What the Inbox page draws: its title with the counts and the Projects menu, every project's
-//! rows, and the foot with what is queued, snoozed or muted. An answer's Undo sits over the foot of the
+//! rows, and the foot with what is snoozed or muted. An answer's Undo sits over the foot of the
 //! page while it can still be taken back.
 
 use ghostex_gx_core::{InboxProject, InboxRunKind, InboxRunPhase};
@@ -534,60 +534,6 @@ impl InboxPage {
             .into_any_element()
     }
 
-    /// One suggestion the reader queued, with Take back.
-    fn render_queued(
-        &self,
-        project: &InboxProject,
-        row: &Value,
-        p: &ModalPalette,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let session = session_of(project, row);
-        let item = row.clone();
-        let take_back = &row["answers"][0];
-        let command = take_back["command"].clone();
-        let key = format!("queued:{}", super::page::row_key(project, row));
-        let at_rest = self.at_rest(&key, cx);
-        self.rests(foot_row(&key), &key, cx)
-            .child(icon_at(
-                crate::app::native_chat::suggestion_icon(row),
-                15.0,
-                p.muted,
-            ))
-            .child(foot_title(masked_string(text(row, "title")), p))
-            .child(foot_note(masked_string(project.name.clone()), p))
-            .children((!at_rest).then(|| {
-                small_button(
-                    SharedString::from(format!(
-                        "inbox-take-back-{}",
-                        super::page::row_key(project, row)
-                    )),
-                    None,
-                    text(take_back, "label").to_string(),
-                    false,
-                    p,
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.answer(session.clone(), &item, command.clone(), None, cx)
-                }))
-            }))
-            .into_any_element()
-    }
-
-    /// Send now: every chat with something queued sends its own, through one of its rows.
-    fn send_queued(&mut self, cx: &mut Context<Self>) {
-        let list = self.list(cx);
-        let mut sent = Vec::new();
-        for (project, row) in list.queued() {
-            let session = session_of(project, row);
-            if !sent.contains(&session) {
-                let command = row["answers"][1]["command"].clone();
-                self.answer(session.clone(), row, command, None, cx);
-                sent.push(session);
-            }
-        }
-    }
-
     fn render_muted(
         &self,
         project: &InboxProject,
@@ -651,47 +597,10 @@ impl InboxPage {
         let list = self.list(cx);
         let snoozed: Vec<_> = list.snoozed().collect();
         let muted: Vec<_> = list.muted().collect();
-        let queued: Vec<_> = list.queued().collect();
-        if snoozed.is_empty() && muted.is_empty() && queued.is_empty() {
+        if snoozed.is_empty() && muted.is_empty() {
             return None;
         }
         let mut column = v_flex().w_full().py(at(8.0));
-        if let Some((_, first)) = queued.first() {
-            let send_now = text(&first["answers"][1], "label").to_string();
-            column = column.child(
-                fold_line(
-                    "inbox-queued",
-                    p,
-                    6.0,
-                    "titlebar/playlist-add.svg",
-                    p.muted,
-                    "Queued".to_string(),
-                    Some(queued.len()),
-                    self.queued_open,
-                )
-                .group("inbox-queued")
-                .child(div().flex_1())
-                .child(
-                    small_button("inbox-send-queued", None, send_now, false, p)
-                        .map(|send| {
-                            self.header_button(send, "", Some("inbox-queued".into()), p, cx)
-                        })
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            cx.stop_propagation();
-                            this.send_queued(cx);
-                        })),
-                )
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.queued_open = !this.queued_open;
-                    cx.notify();
-                })),
-            );
-            if self.queued_open {
-                for (project, row) in queued {
-                    column = column.child(self.render_queued(project, row, p, cx));
-                }
-            }
-        }
         if !snoozed.is_empty() {
             column = column.child(
                 fold_line(
