@@ -158,7 +158,8 @@ impl GhostexGpuiApp {
     }
 
     /// Creates `agent`'s session in `scope`'s project, starts it with the launch's prompt, and
-    /// selects it for a user who is still where they `asked`. The task answers the created session, or the failure the caller toasts.
+    /// selects it for a user who is still where they `asked`. The task answers the created session,
+    /// or the failure the caller toasts.
     pub(crate) fn git_start_prompt_agent(
         &mut self,
         scope: &GitScope,
