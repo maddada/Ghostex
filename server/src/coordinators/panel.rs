@@ -1825,6 +1825,7 @@ fn rebuild_coordinator_panels(
         if let Some(left) = super::dismissed_cards::mark(&dismissed, &mut approvals, &panel_rows) {
             super::dismissed_cards::save_pruned(db, &key, &dismissed, &left);
         }
+        super::dismissed_cards::note_quiet(&key, &approvals);
         let listed_rows = panel_rows[..listed].to_vec();
         // Its board and Inbox hold a subworker only while that one needs the user (a secret, a
         // sign-in, an approval with no card).
@@ -2089,6 +2090,7 @@ fn rebuild_coordinator_panels(
         {
             super::dismissed_cards::save_pruned(db, &lead_key, &dismissed, &left);
         }
+        super::dismissed_cards::note_quiet(&lead_key, &lead_approvals);
         let panel = cached_panel(
             lead_rows,
             Value::Null,

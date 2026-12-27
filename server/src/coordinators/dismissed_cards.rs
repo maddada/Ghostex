@@ -18,6 +18,9 @@
 //! SEE-ALSO: packages/gx-chat-core/src/extras/relayed_approvals.rs (`dismiss`, the quiet line),
 //! server/src/secret_requests/store.rs (`put_away`: a thread's secret, which ends with gxserver).
 
+use std::collections::HashMap;
+use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
+
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
@@ -181,6 +184,123 @@ pub(super) fn save(
     Ok(())
 }
 
+/// The threads whose card on show is dismissed, by the computer and session of the thread (no
+/// computer for this one): who dismissed it, and the card's key.
+///
+/// CDXC:SessionStatus 2026-12-27 DECISION:
+/// User picked "Merge, and quiet the number too": a dismissed card's thread no longer counts in the
+/// red number on its coordinator in the sidebar, as a snoozed one does not. It goes out as the same
+/// `waitSnoozed` (session_snoozed_waits.rs), beside an unchanged `awaitingApproval`: the thread still
+/// waits, and the next thing it asks has another key, so that shows at once. A thread on another
+/// computer is quiet there: its coordinator's gxserver names the card in its own read of the thread
+/// ([`DISMISSED_CARD_PARAM`]), a call no agent can make (connected_computers/relay.rs
+/// `relay_forwards`). An older one ignores it and keeps its red dot.
+fn quiet() -> MutexGuard<'static, Quiet> {
+    static QUIET: OnceLock<Mutex<Quiet>> = OnceLock::new();
+    QUIET
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+}
+
+#[derive(Default)]
+struct Quiet {
+    threads: HashMap<(String, SessionKey), (String, String)>,
+    /// Threads of this computer whose sidebar row has to go out again.
+    changed: Vec<SessionKey>,
+}
+
+/// What a coordinator's gxserver adds to its read of a thread on another computer.
+pub(crate) const DISMISSED_CARD_PARAM: &str = "dismissedCard";
+
+impl Quiet {
+    fn set(&mut self, computer: &str, thread: SessionKey, by: &str, card: Option<&str>) {
+        let id = (computer.to_string(), thread);
+        let before = self.threads.get(&id);
+        let changed = match card {
+            Some(card) => before.is_none_or(|(_, held)| held != card),
+            None => before.is_some_and(|(held_by, _)| held_by == by),
+        };
+        if !changed {
+            return;
+        }
+        if computer.is_empty() {
+            self.changed.push(id.1.clone());
+        }
+        match card {
+            Some(card) => {
+                self.threads.insert(id, (by.to_string(), card.to_string()));
+            }
+            None => {
+                self.threads.remove(&id);
+            }
+        }
+    }
+}
+
+/// Notes which open `cards` of `coordinator` are dismissed ([`mark`] has said so on each).
+pub(super) fn note_quiet(coordinator: &SessionKey, cards: &Value) {
+    let by = format!("{}:{}", coordinator.0, coordinator.1);
+    let thread_of = |card: &Value| {
+        (
+            text(card, "serverId").to_string(),
+            (
+                text(card, "projectId").to_string(),
+                text(card, "sessionId").to_string(),
+            ),
+        )
+    };
+    let dismissed: HashMap<_, _> = (cards.as_array().into_iter().flatten())
+        .filter(|card| card["status"] == "open" && card["dismissedAt"].is_string())
+        .map(|card| (thread_of(card), text(card, "key").to_string()))
+        .collect();
+    let mut quiet = quiet();
+    let over: Vec<_> = (quiet.threads.iter())
+        .filter(|(id, (held_by, _))| *held_by == by && !dismissed.contains_key(*id))
+        .map(|(id, _)| id.clone())
+        .collect();
+    for (computer, thread) in over {
+        quiet.set(&computer, thread, &by, None);
+    }
+    for ((computer, thread), card) in dismissed {
+        quiet.set(&computer, thread, &by, Some(&card));
+    }
+}
+
+/// What the coordinator's computer `sender` said of `thread` here, with its read of it.
+pub(super) fn note_peer(sender: &str, thread: &SessionKey, params: &Map<String, Value>) {
+    let card =
+        (params.get(DISMISSED_CARD_PARAM).and_then(Value::as_str)).filter(|card| !card.is_empty());
+    quiet().set("", thread.clone(), &format!("computer:{sender}"), card);
+}
+
+/// The dismissed card of a thread on another computer, for its gxserver.
+pub(crate) fn dismissed_remote_card(
+    thread: &super::remote_threads::RemoteThreadKey,
+) -> Option<String> {
+    let id = (thread.0.clone(), (thread.1.clone(), thread.2.clone()));
+    quiet().threads.get(&id).map(|(_, card)| card.clone())
+}
+
+/// The kind of the card `session` waits on, when it is one its coordinator's user dismissed.
+pub(crate) fn dismissed_wait(session: &Value) -> Option<String> {
+    let id = (
+        String::new(),
+        (
+            text(session, "projectId").to_string(),
+            text(session, "sessionId").to_string(),
+        ),
+    );
+    let (_, dismissed) = quiet().threads.get(&id).cloned()?;
+    let card = super::relay::relay_card(session)?;
+    (text(&card, "key") == dismissed).then(|| text(&card, "kind").to_string())
+}
+
+/// The threads here whose card was dismissed or brought back since the last call.
+pub(crate) fn take_quiet_changes() -> Vec<SessionKey> {
+    std::mem::take(&mut quiet().changed)
+}
+
 /// Whoever sent `params` may not dismiss a card: like its answer, that is the user's alone, so no
 /// agent can hide what waits for them.
 pub(crate) fn refuse_dismissal(
@@ -214,6 +334,10 @@ pub(crate) fn set_dismissed(
             return Err(gone());
         }
         crate::server::republish_session_chat(state, &coordinator.0, &coordinator.1);
+        if let Some((owner, _)) = crate::secret_requests::sessions_of(id) {
+            quiet().changed.push(owner);
+            super::card_wake::thread_card_changed();
+        }
         return Ok(());
     }
     let db = crate::storage::open_gxserver_database(&state.paths)

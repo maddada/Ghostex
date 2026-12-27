@@ -750,6 +750,13 @@ pub(crate) fn put_away(id: &str, coordinator: &(String, String), away: bool) -> 
     true
 }
 
+/// Whether the user dismissed the request in the coordinator's chat it shows in.
+pub(crate) fn is_put_away(id: &str) -> bool {
+    (registry().requests.get(id))
+        .and_then(|request| request.forwarded_to.as_ref())
+        .is_some_and(|target| target.dismissed_at_ms.is_some())
+}
+
 /// The requests a session's chat shows, oldest first: its own requests plus any open or lingering
 /// requests forwarded from its open worker threads.
 pub(crate) fn list_for_session(project_id: &str, session_id: &str) -> Vec<SecretRequestView> {
