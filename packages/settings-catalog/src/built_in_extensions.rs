@@ -113,7 +113,7 @@ pub const CLI_PROXY_API: &str = "cliProxyApi";
 /// section of Settings > Integrations). Experimental; its switch is `ghostexCaptureEnabled`.
 pub const FLOATING_CAPTURE: &str = "floatingCapture";
 /// Ghostex Flow (the rail's Flow and Classic, and the strips of chats, terminals and web pages Flow
-/// shows); its switch is `islandsEnabled`. on the systems in flow.rs, and on for new installs there.
+/// shows); its switch is `islandsEnabled`. It exists on the systems listed in flow.rs, on for new installs there.
 pub const ISLANDS: &str = "islands";
 /// Gx Air (the simple window over the same chats: apps/desktop/src/app/gx_air/); its switch is
 /// `gxAirEnabled`. Beta, off by default.
