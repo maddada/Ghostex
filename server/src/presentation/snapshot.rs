@@ -186,6 +186,9 @@ pub(crate) struct PresentationSnapshotOverlays {
     close_after_done_deadlines_gen: u64,
     presented_bots_gen: u64,
     owner_asks_gen: u64,
+    secret_requests_gen: u64,
+    autopilot_gen: u64,
+    dismissed_cards_gen: u64,
     gbots_shown: bool,
     gx_air_enabled: bool,
     worker_alerts: crate::worker_alerts::WorkerAlerts,
@@ -203,6 +206,9 @@ impl PresentationSnapshotOverlays {
             close_after_done_deadlines_gen: crate::close_after_done::deadlines_generation(),
             presented_bots_gen: crate::gbots::presented_bots_generation(),
             owner_asks_gen: crate::owner_asks::generation(),
+            secret_requests_gen: crate::secret_requests::generation(),
+            autopilot_gen: crate::autopilot::presentation_generation(),
+            dismissed_cards_gen: crate::coordinators::dismissed_cards_generation(),
             gbots_shown: crate::gbots::gbots_shown(),
             gx_air_enabled: crate::coordinators::gx_air_on(),
             worker_alerts: crate::worker_alerts::worker_alerts(),
@@ -238,6 +244,14 @@ impl PresentationSnapshotCacheKey {
     pub(crate) fn overlays(&self) -> PresentationSnapshotOverlays {
         self.overlays
     }
+}
+
+#[cfg(test)]
+static SNAPSHOT_CACHE_FIFO_EVICTIONS: AtomicU64 = AtomicU64::new(0);
+
+#[cfg(test)]
+pub(crate) fn snapshot_cache_fifo_evictions() -> u64 {
+    SNAPSHOT_CACHE_FIFO_EVICTIONS.load(Ordering::Acquire)
 }
 
 pub(crate) struct CachedPresentationSnapshot {
@@ -447,7 +461,7 @@ pub(crate) fn get_cached_presentation_snapshot(
             if item.key == *key {
                 let verify_external_stamp = (item.any_pooled_write_gen == any_pooled_write_gen)
                     .then(|| item.db_stamp.clone());
-                Some((Arc::clone(&item.entry), verify_external_stamp))
+                Some((Arc::clone(&item.entry), verify_external_stamp, item.build))
             } else {
                 None
             }
@@ -455,13 +469,30 @@ pub(crate) fn get_cached_presentation_snapshot(
         (candidate, expired)
     };
     drop(expired);
-    let (entry, verify_external_stamp) = candidate?;
+    let (entry, verify_external_stamp, build) = candidate?;
     if let Some(expected_stamp) = verify_external_stamp {
         if DbFileStamp::read(&key.db_path) != expected_stamp {
+            evict_cached_presentation_snapshot(&key.db_path, build);
             return None;
         }
     }
     Some(entry)
+}
+
+fn evict_cached_presentation_snapshot(db_path: &str, build: u64) {
+    let mut evicted = Vec::new();
+    if let Ok(mut cache) = snapshot_cache().lock() {
+        let mut kept = VecDeque::with_capacity(cache.entries.len());
+        for item in cache.entries.drain(..) {
+            if item.key.db_path == db_path && item.build == build {
+                evicted.push(item);
+            } else {
+                kept.push_back(item);
+            }
+        }
+        cache.entries = kept;
+    }
+    drop(evicted);
 }
 
 #[derive(Default)]
@@ -569,6 +600,8 @@ pub(crate) fn put_cached_presentation_snapshot(
         cache.entries = kept;
         while cache.entries.len() >= MAX_CACHED_SNAPSHOT_DATABASES {
             if let Some(oldest) = cache.entries.pop_front() {
+                #[cfg(test)]
+                SNAPSHOT_CACHE_FIFO_EVICTIONS.fetch_add(1, Ordering::AcqRel);
                 evicted.push(oldest);
             }
         }
