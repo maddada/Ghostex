@@ -2145,6 +2145,7 @@ fn thread_value(thread: &WorkThread, row: Option<&Value>) -> Value {
         "waitKind",
         "waitSummary",
         "waitResetsAt",
+        "noReply",
     ] {
         let value = text(row, key);
         if !value.is_empty() {
@@ -2180,7 +2181,7 @@ fn asker_value(thread: &WorkThread, row: Option<&Value>) -> Value {
         "sessionId": thread.session_id,
     });
     if let Some(row) = row {
-        for key in ["title", "state", "agent"] {
+        for key in ["title", "state", "agent", "noReply"] {
             let value = text(row, key);
             if !value.is_empty() {
                 out[key] = json!(value);

@@ -2,7 +2,7 @@
 //! answer, and the ways back to it. `inbox_menu.rs` puts them in order.
 //!
 //! CDXC:Coordinators 2026-12-28 DECISION:
-//! User, of a question answered a moment ago: "i answered this card in my inbox but now i can't see which worker sent this or reply about it or anything please give me 3 dots on those "Recent" ones with a menu of actions". So every row under Recent names its sender (`sender`) and has a menu: Reply first, then another answer, then what puts it back in the Inbox, then the chat it came from and Copy. What can't work for a row is left out. A Reply goes to the thread that sent it and opens it again when it was closed; `goesTo` under Reply says so, or that it goes to this chat when that thread runs on another computer.
+//! User, of a question answered a moment ago: "i answered this card in my inbox but now i can't see which worker sent this or reply about it or anything please give me 3 dots on those "Recent" ones with a menu of actions". So every row under Recent names its sender (`sender`) and has a menu: Reply first, then another answer, then what puts it back in the Inbox, then the chat it came from and Copy. What can't work for a row is left out. A Reply goes to the thread that sent it and opens it again when it was closed; `goesTo` under Reply says so, or that it goes to this chat when that thread is gone, had its worktree cleaned up or runs on another computer.
 //! SEE-ALSO: server/src/session_needs_you/recent_reply.rs sends the words.
 
 use std::collections::HashMap;
@@ -178,7 +178,9 @@ fn fill(state: &ChatState, threads: &Threads, replies: bool, row: &mut Value) {
     let title = threads.say(thread, "title");
     let away = threads.say(thread, "serverId");
     // Only a coordinator's own thread is written to; any other is opened and named.
-    let takes_words = !own && !session.is_empty() && away.is_empty();
+    // One that was deleted, or whose worktree was cleaned up, can't read anything any more.
+    let no_reply = threads.say(thread, "noReply");
+    let takes_words = !own && !session.is_empty() && away.is_empty() && no_reply.is_empty();
     let closed = threads.is_closed(thread);
     row["sender"] = if own {
         json!({ "own": true, "title": "This chat" })
@@ -189,7 +191,7 @@ fn fill(state: &ChatState, threads: &Threads, replies: bool, row: &mut Value) {
             "agent": threads.say(thread, "agent"),
         })
     };
-    if !own && !session.is_empty() {
+    if !own && !session.is_empty() && no_reply != "gone" {
         row["openThread"] = json!({
             "type": "openCoordinatorThread",
             "serverId": away,
