@@ -15226,7 +15226,7 @@
     },
     {
       "key": "extensionsButton",
-      "title": "Extensions",
+      "title": "Installed extensions",
       "subtitle": "An entry in the rail's ⋯ menu that lists your installed extensions.",
       "tab": "extensions",
       "tabTitle": "Extensions",

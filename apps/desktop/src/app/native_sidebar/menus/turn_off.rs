@@ -1,6 +1,6 @@
 //! The x of a menu row that carries a `turnOff` (the rail's ⋯ rows, app/sidebar_rail/off.rs, with
-//! the user's decision in gx-core `sidebar_rail_off`): `{ hint, command }`. It shows left of the
-//! row's pin, on the row under the pointer or the keyboard. The first click turns it red, the
+//! the user's decision in gx-core `sidebar_rail_off`): `{ hint, command }`. It shows right of the
+//! row's pin, over its key, on the row under the pointer or the keyboard. The first click turns it red, the
 //! second, at least 200 ms later, runs the command, and the menu stays where it is.
 
 use super::*;
@@ -35,6 +35,9 @@ impl GhostexGpuiApp {
             .aria_label(name)
             .flex()
             .flex_none()
+            .absolute()
+            .right_0()
+            .top(px(3.0 * scale))
             .items_center()
             .justify_center()
             .w(px(22.0 * scale))
@@ -59,8 +62,8 @@ impl GhostexGpuiApp {
                 cx.stop_propagation();
                 app.press_native_sidebar_menu_turn_off(panel_index, item_index, false, window, cx);
             }));
-        // Past the pin and the row's and panel's padding, so the hint covers neither.
-        self.native_sidebar_menu_row_hint(button, at, hint, px(38.0 * scale), cx)
+        // Past the row's and the panel's padding, so the hint covers no row.
+        self.native_sidebar_menu_row_hint(button, at, hint, px(16.0 * scale), cx)
     }
 
     /// A press on the row's x. `keyboard`: Delete, which only ever turns it red; Enter answers.
@@ -103,12 +106,10 @@ impl GhostexGpuiApp {
 
     /// Puts `rows` in the open menu's first panel without moving it: its top, width and scroll
     /// stay, so the next row's x comes to stand under the pointer, and the keyboard keeps its
-    /// place. The submenu of the row marked `submenu` keeps up with that row's children, and
-    /// closes when the row is gone.
+    /// place. A submenu closes.
     pub(crate) fn replace_native_sidebar_menu_rows(
         &mut self,
         rows: Vec<Value>,
-        submenu: &str,
         cx: &mut gpui::Context<Self>,
     ) {
         let sidebar = self.native_sidebar.bounds;
@@ -116,7 +117,7 @@ impl GhostexGpuiApp {
             return;
         };
         let (area, scale) = (menu.region.unwrap_or(sidebar), menu.scale);
-        let submenu_open = menu.panels.len() > 1;
+        truncate_panels(menu, 1);
         let Some(panel) = menu.panels.first_mut() else {
             return;
         };
@@ -129,36 +130,6 @@ impl GhostexGpuiApp {
         panel.armed = None;
         panel.replace_items(rows);
         panel.selected = selected.and_then(|selected| panel.selectable_near(selected));
-        let owner = panel.items.iter().position(|row| row[submenu] == true);
-        let mut children = None;
-        if submenu_open && let Some(owner) = owner {
-            panel.child_item = Some(owner);
-            children = panel.items[owner]["children"].as_array().cloned();
-        }
-        if !submenu_open {
-            cx.notify();
-            return;
-        }
-        let Some(children) = children else {
-            truncate_panels(menu, 1);
-            cx.notify();
-            return;
-        };
-        let panel = &menu.panels[0];
-        let above: f32 = panel.items[..owner.unwrap_or_default()]
-            .iter()
-            .map(|item| panel.item_height(item))
-            .sum();
-        let place = panel.bounds(area, scale, false);
-        let row_top = place.top() + px((6.0 + above) * scale) + panel.scroll.offset().y;
-        let child = &mut menu.panels[1];
-        let selected = child.selected;
-        child.replace_items(children);
-        child.selected = selected.and_then(|selected| child.selectable_near(selected));
-        if let SidebarMenuPlacement::Beside { parent, row, .. } = &mut child.placement {
-            *parent = place;
-            row.origin.y = row_top;
-        }
         cx.notify();
     }
 }

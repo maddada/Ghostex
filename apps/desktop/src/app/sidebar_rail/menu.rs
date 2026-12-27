@@ -167,10 +167,16 @@ impl GhostexGpuiApp {
             rows.push(heading_row("Add"));
             rows.push(add_link_row());
             rows.push(add_separator_row("Add separator", RailSection::Top));
-            if let Some(turned_off) = self.sidebar_rail_turned_off_row() {
-                rows.push(json!({ "separator": true }));
-                rows.push(turned_off);
-            }
+            // CDXC:Sidebar 2026-12-27 DECISION:
+            // User, on the "Turned off (2)" row that listed what the x had turned off: "we don't need "turned off" here it's actually there in settings -> extensions so the button should be "Extensions" which takes you to extensions to enable it". The row under Tools that opens the panel of installed extensions is called Installed extensions since, so no two rows have one name.
+            rows.push(json!({ "separator": true }));
+            rows.push(json!({
+                "label": "Extensions",
+                "icon": "puzzle",
+                "command": { "type": SIDEBAR_RAIL_COMMAND_TYPE, "op": "extensions" },
+                "checked": false,
+                "disabled": false,
+            }));
         }
         Value::Array(rows)
     }
@@ -181,6 +187,11 @@ impl GhostexGpuiApp {
         let offered: Vec<_> = RAIL_MENU_PANELS
             .into_iter()
             .filter(|(_, _, panel)| self.sidebar_menu_panel_offered(panel))
+            // With nothing installed its panel only leads to Settings, as the menu's last row does.
+            .filter(|(_, _, panel)| {
+                *panel != ghostex_gx_core::MENU_PANEL_EXTENSIONS
+                    || !self.extensions_snapshot.installed.is_empty()
+            })
             .collect();
         if offered.is_empty() {
             return;
@@ -519,16 +530,29 @@ impl GhostexGpuiApp {
             self.dismiss_native_sidebar_menu(cx);
             return true;
         }
-        // A row's x, and a row under "Turned off" (off.rs).
+        // A row's x (off.rs).
         #[cfg(not(ghostex_web))]
-        if let (Some(op @ ("turnOff" | "turnOn")), Some(key)) =
-            (op, command.get("key").and_then(Value::as_str))
-        {
-            if op == "turnOff" {
+        if op == Some("turnOff") {
+            if let Some(key) = command.get("key").and_then(Value::as_str) {
                 self.turn_rail_entry_off(key, cx);
-            } else {
-                self.turn_rail_entry_on(key, cx);
             }
+            return true;
+        }
+        // The menu's last row: Settings > Extensions, at what is turned off when something is.
+        #[cfg(not(ghostex_web))]
+        if op == Some("extensions") {
+            self.dismiss_native_sidebar_menu(cx);
+            self.sidebar_rail_picked(cx);
+            let settings = crate::shared_settings::shared_sidebar_settings_snapshot();
+            let some_off =
+                !ghostex_gx_core::sidebar_rail_off::rail_off_keys(settings.object()).is_empty();
+            self.defer_in_main_window(cx, move |app, window, cx| {
+                if some_off {
+                    app.open_gpui_settings_header_buttons(Some(window), cx);
+                } else {
+                    app.open_gpui_settings_extensions_page(Some(window), cx);
+                }
+            });
             return true;
         }
         // One of the app's panels, beside ⋯ (`push_sidebar_rail_panel_rows`).

@@ -2,7 +2,7 @@
 //! turning it on again puts back. The desktop draws it (app/sidebar_rail/off.rs).
 //!
 //! CDXC:Sidebar 2026-12-27 DECISION:
-//! User: "here in this menu please add x button to the left of the pin button, if i click it then it shows red for the x button so i click again to confirm removing it ok? / so if someoine wants to go thro and disable a bunch of extensinos or features of ghsotex very quick". So a row's x turns the thing off where it has a switch (a built-in extension's own switch, an installed extension's Enabled), and only hides it from the rail and ⋯ where it has none. Nothing is deleted: "Turned off" at the menu's end lists what was turned off here and turns each on again. A link has no switch and is really removed, with Undo. Extensions and Settings have no x, so the way to turn things on again always stays.
+//! User: "here in this menu please add x button to the left of the pin button, if i click it then it shows red for the x button so i click again to confirm removing it ok? / so if someoine wants to go thro and disable a bunch of extensinos or features of ghsotex very quick". So a row's x turns the thing off where it has a switch (a built-in extension's own switch, an installed extension's Enabled), and only hides it from the rail and ⋯ where it has none. Nothing is deleted. Then, on the page that showed it: "swap their placement pls the x and the pin button / and we don't need "turned off" here it's actually there in settings -> extensions so the button should be "Extensions" which takes you to extensions to enable it". So the x is right of the pin, and the menu's last row, Extensions, opens Settings > Extensions > Panels & menus, whose first group lists what was turned off here, each with a switch. A link has no switch and is really removed, with Undo. That row and Settings have no x, so the way back always stays.
 //! WHY: the list is beside `sidebarRailPins` rather than taking pins out, so turning a thing on puts its icon back where it was. A thing that has a switch counts as off only while that switch is off too, so turning it on in Settings > Extensions brings its row back by itself.
 
 use ghostex_settings_catalog::built_in_extensions;
@@ -37,6 +37,7 @@ pub fn rail_switch(key: &str) -> Option<&'static str> {
         return match panel {
             crate::MENU_PANEL_DEV_SERVERS => Some("devServers"),
             crate::MENU_PANEL_RESOURCES => Some("resources"),
+            crate::MENU_PANEL_EXTENSIONS => Some("extensionsButton"),
             _ => None,
         };
     }
@@ -59,8 +60,8 @@ pub fn rail_can_turn_off(key: &str) -> bool {
     if rail_link_pin_id(key).is_some() || rail_extension_pin_id(key).is_some() {
         return true;
     }
-    if let Some(panel) = rail_panel_id(key) {
-        return panel != crate::MENU_PANEL_EXTENSIONS;
+    if rail_panel_id(key).is_some() {
+        return true;
     }
     key != RAIL_FOOT_ITEM && rail_item(key).is_some()
 }
@@ -107,6 +108,14 @@ pub fn rail_is_off(settings: &Map<String, Value>, key: &str) -> bool {
         && rail_switch(key).is_none_or(|id| !switch_on(settings, id))
 }
 
+/// The keys of the menu's items and panels that have an x, in its order.
+pub fn rail_entry_keys() -> impl Iterator<Item = String> {
+    let items = RAIL_ITEMS.iter().map(|item| item.key.to_string());
+    let panels = RAIL_MENU_PANELS.iter();
+    let panels = panels.map(|(_, _, panel)| rail_panel_key(panel));
+    items.chain(panels).filter(|key| rail_can_turn_off(key))
+}
+
 /// Everything `rail_is_off` names, in the menu's order, installed extensions last.
 pub fn rail_off_keys(settings: &Map<String, Value>) -> Vec<String> {
     let extensions = saved_off(settings);
@@ -114,15 +123,19 @@ pub fn rail_off_keys(settings: &Map<String, Value>) -> Vec<String> {
         .keys()
         .filter(|key| rail_extension_pin_id(key).is_some())
         .cloned();
-    let items = RAIL_ITEMS.iter().map(|item| item.key.to_string());
-    let panels = RAIL_MENU_PANELS
-        .iter()
-        .map(|(_, _, panel)| rail_panel_key(panel));
-    items
-        .chain(panels)
+    rail_entry_keys()
         .chain(extensions)
-        .filter(|key| rail_can_turn_off(key) && rail_is_off(settings, key))
+        .filter(|key| rail_is_off(settings, key))
         .collect()
+}
+
+/// The name of the item or panel `key`; `None` for an extension, which gxserver names.
+pub fn rail_entry_name(key: &str) -> Option<&'static str> {
+    if let Some(id) = rail_panel_id(key) {
+        let panel = RAIL_MENU_PANELS.iter().find(|(_, _, panel)| *panel == id);
+        return panel.map(|(label, _, _)| *label);
+    }
+    rail_item(key).map(|item| item.label)
 }
 
 /// The settings to save to turn `key` off.

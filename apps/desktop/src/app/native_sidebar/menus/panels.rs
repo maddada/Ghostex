@@ -359,10 +359,12 @@ impl GhostexGpuiApp {
                 let key_cell = row_key.map(|key| menu_key_cell(key, foreground, scale));
                 // Its pin shows in the key's place, so the key is drawn with it, further down.
                 let hover_pin = row_has_hover_pin(item);
-                let (key_cell, key_under_pin) = if hover_pin {
-                    (None, key_cell)
-                } else {
-                    (key_cell, None)
+                let turn_off = item.get("turnOff").is_some();
+                let pin_over_key = hover_pin && !turn_off;
+                let (key_cell, key_under_pin, key_under_x) = match key_cell {
+                    key if turn_off => (None, None, key),
+                    key if hover_pin => (None, key, None),
+                    key => (key, None, None),
                 };
                 let ticked = item["checked"] == true && item["secondary"]["confirm"] != true;
                 let tick_before_key = ticked && has_key && !end_column;
@@ -419,7 +421,6 @@ impl GhostexGpuiApp {
                         })
                         .when(!disabled && !heading, |row| row.hover(move |row| row.bg(active_fill)))
                         .when(disabled, |row| row.opacity(0.42))
-                        .when(item["quiet"] == true, |row| row.opacity(0.6))
                         .when(heading, |row| row.text_size(px(11.0 * scale)).opacity(0.6))
                         .when(primary, |row| {
                             let fill = foreground;
@@ -701,30 +702,6 @@ impl GhostexGpuiApp {
                                 }),
                             )
                         })
-                        // Its x (turn_off.rs), in one column down the menu: a row without a
-                        // pin keeps the pin's place empty.
-                        .when(item.get("turnOff").is_some(), |row| {
-                            row.group(MENU_ROW_GROUP)
-                                .child(self.native_sidebar_menu_turn_off_button(
-                                    (panel_index, item_index),
-                                    item,
-                                    selected || row_menu_open,
-                                    panel.turn_off_is_armed(item),
-                                    MENU_ROW_GROUP,
-                                    foreground,
-                                    hover,
-                                    scale,
-                                    cx,
-                                ))
-                                .when(!hover_pin, |row| {
-                                    row.child(div().flex_none().w(px(14.0 * scale)))
-                                })
-                                .on_hover(cx.listener(move |app, hovered: &bool, _, cx| {
-                                    if !*hovered {
-                                        app.disarm_native_sidebar_menu_row(panel_index, None, cx);
-                                    }
-                                }))
-                        })
                         .when_some(item.get("secondary"), |row, secondary| {
                             let label = menu_text(secondary["label"].as_str().unwrap_or_default());
                             let icon_only = label.is_empty();
@@ -758,7 +735,7 @@ impl GhostexGpuiApp {
                                 .map(|button| {
                                     // Over the key it stands in for, its icon ending where the
                                     // key does.
-                                    if hover_pin {
+                                    if pin_over_key {
                                         button.absolute().right_0()
                                     } else {
                                         button.relative()
@@ -849,7 +826,7 @@ impl GhostexGpuiApp {
                                         cx,
                                     );
                                 }));
-                            if hover_pin {
+                            if pin_over_key {
                                 row.child(
                                     menu_key_under_pin(
                                         key_under_pin,
@@ -863,6 +840,36 @@ impl GhostexGpuiApp {
                             } else {
                                 row.child(button)
                             }
+                        })
+                        // Its x (turn_off.rs) stands in the key's place, right of its pin.
+                        .when(turn_off, |row| {
+                            let lit = selected || row_menu_open;
+                            row.group(MENU_ROW_GROUP)
+                                .child(
+                                    menu_key_under_pin(
+                                        key_under_x,
+                                        14.0 * scale,
+                                        lit || panel.turn_off_is_armed(item),
+                                        Some(MENU_ROW_GROUP),
+                                    )
+                                    .h(px(28.0 * scale))
+                                    .child(self.native_sidebar_menu_turn_off_button(
+                                        (panel_index, item_index),
+                                        item,
+                                        lit,
+                                        panel.turn_off_is_armed(item),
+                                        MENU_ROW_GROUP,
+                                        foreground,
+                                        hover,
+                                        scale,
+                                        cx,
+                                    )),
+                                )
+                                .on_hover(cx.listener(move |app, hovered: &bool, _, cx| {
+                                    if !*hovered {
+                                        app.disarm_native_sidebar_menu_row(panel_index, None, cx);
+                                    }
+                                }))
                         })
                         // A button that takes two clicks stands down as the pointer leaves, and
                         // shows while the pointer is on its row.

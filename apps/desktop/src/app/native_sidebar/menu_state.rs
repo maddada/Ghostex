@@ -337,8 +337,7 @@ pub(super) fn row_has_hover_pin(item: &Value) -> bool {
 /// own place, and a tick alone before it (helpers/menu_letters.rs `menu_key_cell`).
 pub(super) fn row_keeps_end_column(item: &Value) -> bool {
     let button = &item["secondary"];
-    // "Turned off" comes and goes as rows are turned off, and must not move their buttons.
-    row_has_arrow(item) && item["turnedOff"] != true
+    row_has_arrow(item)
         || button.is_object()
             && !matches!(button["icon"].as_str(), Some("pin-outline" | "pin-filled"))
 }

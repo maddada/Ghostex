@@ -1,5 +1,5 @@
-//! The x on the rail's ⋯ rows, what it turns off, its Undo notice, and "Turned off" at the menu's
-//! end. What each row's x means is gx-core's `sidebar_rail_off` (CDXC:Sidebar 2026-12-27 there).
+//! The x on the rail's ⋯ rows, what it turns off and its Undo notice. What is off is turned on
+//! again in Settings > Extensions, where the menu's last row leads (rail_off_rows.rs there). What each row's x means is gx-core's `sidebar_rail_off` (CDXC:Sidebar 2026-12-27 there).
 //! The web build saves no settings, so its rows have no x, as they have no pin; it leaves out what
 //! was turned off in the app.
 
@@ -20,8 +20,8 @@ mod desktop {
         rail_item, rail_link_pin_id,
     };
     use ghostex_gx_core::sidebar_rail_off::{
-        rail_can_turn_off, rail_is_off, rail_off_keys, rail_panel_id, rail_switch,
-        rail_turn_off_hint, rail_turn_off_patch, rail_turn_on_patch,
+        rail_can_turn_off, rail_is_off, rail_panel_id, rail_switch, rail_turn_off_hint,
+        rail_turn_off_patch, rail_turn_on_patch,
     };
     use gpui::Context;
     use serde_json::{Map, Value, json};
@@ -33,7 +33,7 @@ mod desktop {
         GpuiAppToast, GpuiAppToastAction, GpuiAppToastLevel, GpuiChatUndoToast,
     };
 
-    /// One notice at a time: what is turned off next replaces it, and "Turned off" keeps the rest.
+    /// One notice at a time: what is turned off next replaces it, and Settings keeps the rest.
     const TOAST_ID: &str = "sidebar-rail-off-undo";
     const UNDO_SHOWN_MS: u64 = 5_000;
     /// The trigger ⋯ opens its menu with (`open_sidebar_rail_more_menu`).
@@ -77,34 +77,6 @@ mod desktop {
                 });
             }
             row
-        }
-
-        /// The menu's last row, "Turned off (3)": each thing turned off here, turned on again by a
-        /// click. None while nothing is.
-        pub(in crate::app::sidebar_rail) fn sidebar_rail_turned_off_row(&self) -> Option<Value> {
-            let rows: Vec<Value> = rail_off_keys(&settings_now())
-                .into_iter()
-                .filter_map(|key| {
-                    let mut row = self.rail_entry_face(&key)?;
-                    row["command"] = command("turnOn", &key);
-                    // The shared menu draws a suffix as given, so it is translated here.
-                    row["suffix"] = json!(ghostex_i18n::tr("Turn on"));
-                    row["keepOpen"] = json!(true);
-                    Some(row)
-                })
-                .collect();
-            if rows.is_empty() {
-                return None;
-            }
-            let count = rows.len().to_string();
-            Some(json!({
-                "label": ghostex_i18n::tr_args("Turned off ({count})", &[("count", &count)]),
-                "icon": "eye-off",
-                "quiet": true,
-                "turnedOff": true,
-                "presentation": "beside",
-                "children": rows,
-            }))
         }
 
         /// The name and icon of the entry `key` as a menu row; None for an extension that is on or
@@ -224,7 +196,7 @@ mod desktop {
             self.refresh_sidebar_rail_more_menu(cx);
         }
 
-        /// Undo, or a click under "Turned off".
+        /// Undo.
         pub(in crate::app::sidebar_rail) fn turn_rail_entry_on(
             &mut self,
             key: &str,
@@ -341,17 +313,10 @@ mod desktop {
             );
         }
 
-        /// Whether ⋯'s menu is up, alone or with "Turned off" open beside it.
+        /// Whether ⋯'s menu is up, with no other beside it.
         pub(in crate::app::sidebar_rail) fn sidebar_rail_more_menu_open(&self) -> bool {
-            self.native_sidebar.menu.as_ref().is_some_and(|menu| {
-                menu.opened_by(MORE_TRIGGER)
-                    && menu.panels.get(1).is_none_or(|panel| {
-                        panel
-                            .items
-                            .first()
-                            .is_some_and(|row| row["command"]["op"] == "turnOn")
-                    })
-            })
+            let menu = self.native_sidebar.menu.as_ref();
+            menu.is_some_and(|menu| menu.opened_by(MORE_TRIGGER) && menu.panels.len() == 1)
         }
 
         /// Brings the open ⋯ menu up to date where it stands, for the next row to be right there.
@@ -360,7 +325,7 @@ mod desktop {
                 return;
             }
             if let Value::Array(rows) = self.sidebar_rail_more_menu(cx) {
-                self.replace_native_sidebar_menu_rows(rows, "turnedOff", cx);
+                self.replace_native_sidebar_menu_rows(rows, cx);
             }
         }
     }
