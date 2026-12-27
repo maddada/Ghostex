@@ -23,10 +23,10 @@ use serde_json::Value;
 
 /// The fold's motion key (work_cards/dock.rs `dock_fold`).
 const BEING_BUILT_MOTION: &str = "work-dock:being-built";
-/// A row's icon and the gap after it: where titles start, so a page's lines sit under its title.
+/// A row's icon and the gap after it: where titles start.
 const ICON: f32 = 13.0;
 
-/// The pink of a row whose thread waits on the user (its dot and its progress line): the pink every
+/// The pink of a row whose thread waits on the user (its dot): the pink every
 /// question waiting on the user takes (ask_card.rs), #f472b6 on a dark chat, #be185d on a light one.
 fn waiting_pink(p: &ChatAppearance) -> gpui::Hsla {
     gpui::rgb(if p.light {
