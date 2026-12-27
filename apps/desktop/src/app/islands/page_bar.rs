@@ -12,7 +12,7 @@ use gpui_component::input::{Escape, Input, InputEvent, InputState};
 use gpui_component::notification::Notification;
 use gpui_component::{Sizable as _, Size as ComponentSize, WindowExt as _};
 
-use super::bar::{button, button_that_says, still_button, text_width};
+use super::bar::{FAINT, button, button_that_says, still_button, text_width};
 use super::page_cover::shown_address;
 use super::page_menu::OPEN_OUTSIDE;
 use super::pages::PageKey;
@@ -39,7 +39,6 @@ const ADDRESS_SHORTEST: f32 = 36.0;
 const ADDRESS_MOST: f32 = 340.0;
 /// Room for a whole address while it is typed.
 const FIELD: f32 = 420.0;
-const FAINT: f32 = 0.35;
 const GAP: f32 = 2.0;
 /// Beside the letters of the address.
 const ADDRESS_PAD: f32 = 10.0;

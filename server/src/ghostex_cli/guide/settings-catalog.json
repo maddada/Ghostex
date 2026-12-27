@@ -16842,7 +16842,7 @@
     {
       "key": "remoteScreenClipboard",
       "title": "Clipboard on phones",
-      "subtitle": "Let phones copy and paste with this computer. The phone shows the text and asks each time. Your other computers always can.",
+      "subtitle": "Let phones copy and paste with this computer. The phone shows the text and asks each time. Your computers have Share the clipboard.",
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "remoteScreen",
@@ -16919,6 +16919,30 @@
       "section": "remoteScreen",
       "sectionTitle": "Remote screen",
       "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "remoteScreenKeys",
+      "title": "Keys",
+      "subtitle": "What Ctrl, Alt and the Command, Windows or Super key become on the computer you control. One choice for each kind of computer.",
+      "tab": "remote",
+      "tabTitle": "Devices",
+      "section": "remoteScreen",
+      "sectionTitle": "Remote screen",
+      "type": "json",
+      "default": {},
+      "agentWritable": false
+    },
+    {
+      "key": "remoteScreenShareClipboard",
+      "title": "Share the clipboard",
+      "subtitle": "Copy on one computer, paste on the other, while a screen is open. Off on either computer turns it off for both.",
+      "tab": "remote",
+      "tabTitle": "Devices",
+      "section": "remoteScreen",
+      "sectionTitle": "Remote screen",
+      "type": "boolean",
+      "default": true,
       "agentWritable": false
     },
     {

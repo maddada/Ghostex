@@ -11,6 +11,7 @@
 //! older gxserver has no such route and the card does not show.
 //! SEE-ALSO: server/src/remote_access/server_links.rs, server/src/remote_access/server_link_dialer.rs.
 
+use super::super::super::fields::card_inset;
 use super::super::super::store::store_machine_gxserver_rpc;
 use super::RemoteTab;
 use super::style::*;
@@ -218,8 +219,63 @@ impl RemoteTab {
     }
 }
 
-/// The Paired computers card for `machine` (this computer for `None`), or `None` when it keeps no
-/// server link (or its gxserver is older than server links).
+fn link_rows(
+    tab: &RemoteTab,
+    t: &RemoteTokens,
+    machine: Option<String>,
+    cx: &mut Context<RemoteTab>,
+) -> Option<Vec<AnyElement>> {
+    let view = tab.server_links.get(&key(machine.as_deref()))?;
+    let rows: Vec<AnyElement> = view
+        .rows
+        .iter()
+        .map(|row| {
+            link_row(
+                t,
+                view,
+                row,
+                machine.clone(),
+                tab.computer_menu.as_deref(),
+                cx,
+            )
+        })
+        .collect();
+    (!rows.is_empty()).then_some(rows)
+}
+
+fn links_help(computer_name: &str) -> String {
+    format!(
+        "Computers linked with {computer_name} as servers: their agents and {computer_name}'s reach each other with no app open. Remove ends a link on both computers."
+    )
+}
+
+/// This computer's Paired computers section, or `None` when it keeps no server link.
+pub(super) fn server_links_section(
+    tab: &RemoteTab,
+    t: &RemoteTokens,
+    cx: &mut Context<RemoteTab>,
+) -> Option<AnyElement> {
+    let mut rows: Vec<AnyElement> = link_rows(tab, t, None, cx)?
+        .into_iter()
+        // The row's own 4px and these make the rows' side space.
+        .map(|row| div().px(px(16.0)).py(px(6.0)).child(row).into_any_element())
+        .collect();
+    let error = tab
+        .server_links
+        .get(&key(None))
+        .and_then(|view| view.error.clone());
+    rows.extend(error.map(|error| card_inset(error_line(t, error))));
+    devices_section(
+        t,
+        "Paired computers",
+        Some(links_help("this computer").into()),
+        None,
+        rows,
+    )
+}
+
+/// The Paired computers card in a saved computer's dialog, or `None` when it keeps no server link
+/// (or its gxserver is older than server links).
 pub(super) fn server_links_panel(
     tab: &RemoteTab,
     t: &RemoteTokens,
@@ -228,20 +284,7 @@ pub(super) fn server_links_panel(
     cx: &mut Context<RemoteTab>,
 ) -> Option<AnyElement> {
     let view = tab.server_links.get(&key(machine.as_deref()))?;
-    if view.rows.is_empty() {
-        return None;
-    }
-    let mut rows: Vec<AnyElement> = Vec::new();
-    for row in &view.rows {
-        rows.push(link_row(
-            t,
-            view,
-            row,
-            machine.clone(),
-            tab.computer_menu.as_deref(),
-            cx,
-        ));
-    }
+    let rows = link_rows(tab, t, machine.clone(), cx)?;
     let mut card = v_flex()
         .id(SharedString::from(format!(
             "remote-server-links-{}",
@@ -256,13 +299,7 @@ pub(super) fn server_links_panel(
                 .text_color(gpui::Hsla::from(t.foreground))
                 .child(ghostex_i18n::tr("Paired computers")),
         )
-        .child(detail(
-            t,
-            format!(
-                "Computers linked with {computer_name} as servers: their agents and {computer_name}'s reach each other with no app open. Remove ends a link on both computers."
-            ),
-            true,
-        ))
+        .child(detail(t, links_help(computer_name), true))
         .child(super::paired_devices::rows_frame(t, rows));
     if let Some(error) = &view.error {
         card = card.child(
