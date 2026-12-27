@@ -222,18 +222,25 @@ pub(crate) fn thread_back_at(session: &Value) -> Option<i64> {
     )
 }
 
-/// Whether everything the session waits for the user on is snoozed.
+/// Whether everything the session waits for the user on is snoozed, or dismissed in its
+/// coordinator's chat (coordinators/dismissed_cards.rs).
 pub(crate) fn all_snoozed(session: &Value, generated_at: &str) -> bool {
-    let snoozed = stored(session);
-    if snoozed.is_empty() {
+    let waits = waits(session, generated_at);
+    if waits.is_empty() {
         return false;
     }
+    let snoozed = stored(session);
     let now = now_ms();
-    let waits = waits(session, generated_at);
-    !waits.is_empty()
-        && waits
-            .iter()
-            .all(|wait| snoozed.get(wait).is_some_and(|until| *until > now))
+    let card = crate::coordinators::dismissed_wait(session);
+    let dismissed = |wait: &str| match wait.split_once(':') {
+        Some(("secret", id)) => crate::secret_requests::is_put_away(id),
+        // A thread can be blocked by more than its card: only a limit's or a sign-in's is the same.
+        Some(("blocked", _)) => matches!(card.as_deref(), Some("account" | "signIn")),
+        _ => card.is_some(),
+    };
+    waits
+        .iter()
+        .all(|wait| snoozed.get(wait).is_some_and(|until| *until > now) || dismissed(wait))
 }
 
 /// Whether the user snoozed something this session asked (a question, a page, a to-do or a line of
