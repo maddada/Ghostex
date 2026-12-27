@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Turn features off right from the three dots on the left.** Point at a row in that menu and click its x, then click the red x again. The menu stays open, so you can go through many quickly. Nothing is deleted: Undo shows for a moment, and **Extensions** at the end of the menu opens Settings, where each one can be turned on again.
 - **Ghostex Flow has its own page in Settings.** Settings > Interface > Flow turns Flow on, as Settings > Extensions does, and has the keys that move around it, which were under Hotkeys. Under Power User Flags you can show the Back and Forward buttons in Flow. They go through every pane you were in, web pages and Files too, across projects.
 - **Allow and Deny work from the Inbox again.** In the full Inbox and on the phone, answering an agent that wanted to run a command said "Your answer didn't go through" in 14.2.0. In the chat it worked.
 - **What Autopilot holds back comes to your Inbox.** A step it won't allow by itself keeps its card for 30 minutes, then the agent goes on with the rest. The step stands first in your Inbox, under Urgent, whichever chat, project or computer it is from: **Allow it now**, or **Leave it out**. Before, it was refused and you had to find out yourself.

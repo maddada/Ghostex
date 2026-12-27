@@ -220,10 +220,24 @@ impl GhostexGpuiApp {
 
     /// Turns an extension off the way Settings > Extensions' Enabled switch does.
     pub(crate) fn disable_extension(&mut self, extension_id: String, cx: &mut gpui::Context<Self>) {
+        self.set_extension_enabled(extension_id, false, cx);
+    }
+
+    /// Settings > Extensions' Enabled switch.
+    pub(crate) fn set_extension_enabled(
+        &mut self,
+        extension_id: String,
+        enabled: bool,
+        cx: &mut gpui::Context<Self>,
+    ) {
         self.update_extension_state_patch(
             extension_id,
-            serde_json::json!({ "enabled": false }),
-            "The extension could not be disabled.",
+            serde_json::json!({ "enabled": enabled }),
+            if enabled {
+                "The extension could not be turned on."
+            } else {
+                "The extension could not be disabled."
+            },
             cx,
         );
     }
@@ -236,7 +250,7 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) {
         let params = serde_json::json!({
-            "id": extension_id,
+            "id": &extension_id,
             "patch": patch,
         });
         let background = cx.background_executor().clone();
@@ -249,6 +263,7 @@ impl GhostexGpuiApp {
                     this.refresh_extensions_in_background(cx);
                 } else {
                     this.dispatch_gpui_workspace_action_toast("warning", "Extensions", failure, cx);
+                    this.sidebar_rail_extensions_answered(Some(&extension_id), cx);
                 }
             });
         })
