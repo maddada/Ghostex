@@ -34,7 +34,7 @@ use super::records::{
     list_coordinators, list_threads_for, now_iso, read_coordinator, sql_error, SessionKey,
 };
 use super::remote_threads::{list_remote_threads_for, MovedRemoteThread};
-use super::state::{classify_thread_session, ThreadProgress, ThreadState};
+use super::state::{ThreadProgress, ThreadState};
 use super::versions::{first_release, latest_release, Release};
 use crate::agents::launch_plan::create_agent_session_params_for_project;
 use crate::domain::{DomainRepository, DomainStateError};
@@ -496,6 +496,29 @@ pub(crate) fn coordinator_session_is_working(session: &Value, now: &str) -> bool
     presentation_activity(session, now) == "working" && !working_only_in_background(session, now)
 }
 
+/// Shared local-thread busy check for `coordinator_idle_state` and `v2_upgrade_panel_value_cached`:
+/// classifies through `classify_thread_live` (same as `thread_view` / Auto Sleep) and counts
+/// active `Working`, non-crashed `Waiting`, and running `backgroundOnly` workers as busy
+/// (CDXC:Coordinators 2026-12-27 Q1135 RT-4).
+fn local_thread_is_busy(thread: &super::records::ThreadRecord, session: &Value, now: &str) -> bool {
+    let state = super::live::classify_thread_live(
+        Some(session),
+        ThreadProgress {
+            resolved: thread.is_resolved(),
+            has_run: thread.observed_working || thread.reported_at.is_some(),
+        },
+        now,
+    );
+    let crashed =
+        crate::session_self_heal::attention_detail(&thread.project_id, &thread.session_id)
+            .is_some();
+    let running_background = crate::presentation::effective_lifecycle_state(session) == "running"
+        && !crashed
+        && presentation_activity(session, now) == "working";
+    let active_waiting = matches!(state, ThreadState::Waiting) && !crashed;
+    matches!(state, ThreadState::Working) || active_waiting || running_background
+}
+
 /// Checks whether a coordinator and every active (non-resolved, non-sleeping, non-stopped)
 /// attached local or remote helper thread are idle. Sleeping, unreachable, and finished threads
 /// do not block conversion.
@@ -521,27 +544,7 @@ pub fn coordinator_idle_state(
             else {
                 continue;
             };
-            // Classify through `classify_thread_live` (same as `thread_view` / Auto Sleep) and
-            // treat active `Working`, active `Waiting` (excluding gave-up crashed sessions), and
-            // running `backgroundOnly` sessions as busy so `busyThreadCount` never undercounts
-            // active workers (CDXC:Coordinators 2026-12-27 Q1135 RT-4).
-            let state = super::live::classify_thread_live(
-                Some(&session),
-                ThreadProgress {
-                    resolved: thread.is_resolved(),
-                    has_run: thread.observed_working || thread.reported_at.is_some(),
-                },
-                &now,
-            );
-            let crashed =
-                crate::session_self_heal::attention_detail(&thread.project_id, &thread.session_id)
-                    .is_some();
-            let running_background = crate::presentation::effective_lifecycle_state(&session)
-                == "running"
-                && !crashed
-                && presentation_activity(&session, &now) == "working";
-            let active_waiting = matches!(state, ThreadState::Waiting) && !crashed;
-            if matches!(state, ThreadState::Working) || active_waiting || running_background {
+            if local_thread_is_busy(&thread, &session, &now) {
                 busy_threads.push((
                     thread.project_id,
                     thread.session_id,
@@ -674,16 +677,7 @@ pub(super) fn v2_upgrade_panel_value_cached(
             let Some(session) = sessions.get(&thread.key()) else {
                 continue;
             };
-            let state = classify_thread_session(
-                Some(&session),
-                ThreadProgress {
-                    resolved: false,
-                    has_run: thread.observed_working || thread.reported_at.is_some(),
-                },
-                now,
-                false,
-            );
-            if matches!(state, ThreadState::Working) {
+            if local_thread_is_busy(thread, &session, now) {
                 busy_threads.push((
                     thread.project_id.clone(),
                     thread.session_id.clone(),
@@ -698,7 +692,7 @@ pub(super) fn v2_upgrade_panel_value_cached(
             if thread
                 .last_state
                 .as_deref()
-                .is_some_and(|state| state.trim().eq_ignore_ascii_case("working"))
+                .is_some_and(super::auto_sleep::thread_state_keeps_coordinator_awake)
             {
                 let title = if thread.title.trim().is_empty() {
                     thread.global_ref()

@@ -146,10 +146,11 @@ pub fn slugify_role(raw: &str) -> String {
             prev_dash = true;
         }
     }
-    while out.ends_with('-') {
-        out.pop();
+    let mut slug: String = out.chars().take(64).collect();
+    while slug.ends_with('-') {
+        slug.pop();
     }
-    out.chars().take(64).collect()
+    slug
 }
 
 pub fn is_role_address_ref(raw: &str) -> bool {

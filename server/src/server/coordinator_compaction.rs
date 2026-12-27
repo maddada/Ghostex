@@ -409,9 +409,14 @@ impl CoordinatorCompactionTracker {
             return Vec::new();
         }
 
+        let shared_settings = crate::shared_settings_file::read_shared_settings(&state.paths);
         let settings = crate::agents::claude_idle_compaction::ClaudeCompaction::from_settings(
-            crate::shared_settings_file::read_shared_settings(&state.paths).as_ref(),
+            shared_settings.as_ref(),
         );
+        let agent_idle_settings =
+            crate::agents::idle_compaction::IdleCompactionSettings::from_settings(
+                shared_settings.as_ref(),
+            );
         let mut starts = Vec::new();
 
         for record in &tracked {
@@ -429,13 +434,22 @@ impl CoordinatorCompactionTracker {
                 continue;
             }
 
+            let (session_idle_enabled, session_min_tokens) =
+                match crate::agents::idle_compaction::IdleCompactAgent::of_session(&session) {
+                    Some(agent) => (
+                        agent_idle_settings.enabled(agent),
+                        agent_idle_settings.min_tokens(agent),
+                    ),
+                    None => (settings.idle_compaction, settings.min_tokens),
+                };
+
             // Fast path when idle compaction is off: skip disk/statusline/transcript reads unless
             // an outside compaction is active or this coordinator is already tracked as compacting.
             let compacting_before_refresh = coordinator_is_compacting(&session);
             let active_entry = self.entries.get(key).is_some_and(|entry| {
                 entry.holding || !matches!(entry.phase, CompactPhase::Idle { .. })
             });
-            if !settings.idle_compaction && !compacting_before_refresh && !active_entry {
+            if !session_idle_enabled && !compacting_before_refresh && !active_entry {
                 if let Some(entry) = self.entries.get_mut(key) {
                     if let CompactPhase::Idle {
                         ignore_external_until_cleared,
@@ -516,12 +530,18 @@ impl CoordinatorCompactionTracker {
                             idle_since: None,
                             last_compacted_at: Some(now),
                             worked_since_compaction: false,
-                            dropped_below_threshold: tokens
-                                .is_some_and(|t| t < settings.min_tokens),
+                            dropped_below_threshold: tokens.is_some_and(|t| t < session_min_tokens),
                             failed_until: Some(now + compact_cooldown_ms()),
                             ignore_external_until_cleared: compacting_now,
                         };
                         finish_release(key, entry);
+                        if !coordinators::is_coordinator_v2(db, &key) {
+                            if let Some(pinned) =
+                                coordinators::standing_rules::pinned_rules_block(db, key)
+                            {
+                                coordinators::record_coordinator_digest(db, key, &pinned);
+                            }
+                        }
                         log_compact_finished(state, key, before, tokens, queued_count, true);
                         continue;
                     }
@@ -552,9 +572,9 @@ impl CoordinatorCompactionTracker {
                             let queued_count = entry.queued_thread_seqs.len();
                             let is_v2 = coordinators::is_coordinator_v2(db, &key);
                             let soft_floor = if is_v2 {
-                                v2_compaction_thresholds(settings.min_tokens).0
+                                v2_compaction_thresholds(session_min_tokens).0
                             } else {
-                                settings.min_tokens
+                                session_min_tokens
                             };
                             entry.phase = CompactPhase::Idle {
                                 idle_since: None,
@@ -618,7 +638,7 @@ impl CoordinatorCompactionTracker {
                     }
                     *ignore_external_until_cleared = false;
 
-                    if !settings.idle_compaction {
+                    if !session_idle_enabled {
                         *idle_since = None;
                         continue;
                     }
@@ -654,9 +674,9 @@ impl CoordinatorCompactionTracker {
                     );
                     let is_v2 = coordinators::is_coordinator_v2(db, &key);
                     let (soft_threshold, hard_threshold) = if is_v2 {
-                        v2_compaction_thresholds(settings.min_tokens)
+                        v2_compaction_thresholds(session_min_tokens)
                     } else {
-                        (settings.min_tokens, settings.min_tokens)
+                        (session_min_tokens, session_min_tokens)
                     };
                     if tokens.is_some_and(|t| t < soft_threshold) {
                         *dropped_below_threshold = true;

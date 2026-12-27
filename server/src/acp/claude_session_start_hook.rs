@@ -37,18 +37,20 @@ pub const READ_SESSION_START_CONTEXT_ENDPOINT: &str = "/api/readSessionStartCont
 /// `PreCompact` to drop decisions/quotes for already-finished, merged, or Memory-saved work (and
 /// standing rules, which also come back via `rules_after_compaction`) so long-running summaries do
 /// not snowball by ~700 tokens per compaction.
-pub(crate) const COORDINATOR_COMPACT_INSTRUCTIONS: &str = "This chat is a Ghostex coordinator. Keep every active instruction and decision the user gave that still holds, in the user's own words, with its date and its reason; an exception stays an exception, with the reason it was made. Drop decisions and quotes for work that is already finished, merged, or saved in Memory, and when the user changed their mind, keep only the newest. Keep every safety or security limit that is not a memory note. Leave out the coordinator playbook, how to use Ghostex's commands, standing rules, and memory notes: Ghostex shows the current ones again right after this.";
+pub(crate) const COORDINATOR_COMPACT_INSTRUCTIONS: &str = "This chat is a Ghostex coordinator. Keep every active instruction and decision the user gave that still holds, in the user's own words, with its date and its reason; an exception stays an exception, with the reason it was made. Drop decisions and quotes for work that is already finished, merged, or saved in Memory, and when the user changed their mind, keep only the newest. Keep every safety or security limit that is not a memory note. Leave out the coordinator playbook, how to use Ghostex's commands, and memory notes (and on Coordinator v2, standing rules): Ghostex shows the current ones again right after this.";
 
-/// Earlier wording kept only so `without_compact_receipt` keeps stripping older transcripts cleanly.
-const LEGACY_COORDINATOR_COMPACT_INSTRUCTIONS: &str = "This chat is a Ghostex coordinator. Keep every instruction and decision the user gave that still holds, in the user's own words, with its date and its reason; an exception stays an exception, with the reason it was made. When the user changed their mind, keep only the newest. Keep every safety or security limit that is not a memory note. Leave out the coordinator playbook, how to use Ghostex's commands, and the memory notes: Ghostex shows the current ones again right after this.";
+/// Earlier wordings kept only so `without_compact_receipt` keeps stripping older transcripts cleanly.
+const LEGACY_COORDINATOR_COMPACT_INSTRUCTIONS: &[&str] = &[
+    "This chat is a Ghostex coordinator. Keep every active instruction and decision the user gave that still holds, in the user's own words, with its date and its reason; an exception stays an exception, with the reason it was made. Drop decisions and quotes for work that is already finished, merged, or saved in Memory, and when the user changed their mind, keep only the newest. Keep every safety or security limit that is not a memory note. Leave out the coordinator playbook, how to use Ghostex's commands, standing rules, and memory notes: Ghostex shows the current ones again right after this.",
+    "This chat is a Ghostex coordinator. Keep every instruction and decision the user gave that still holds, in the user's own words, with its date and its reason; an exception stays an exception, with the reason it was made. When the user changed their mind, keep only the newest. Keep every safety or security limit that is not a memory note. Leave out the coordinator playbook, how to use Ghostex's commands, and the memory notes: Ghostex shows the current ones again right after this.",
+];
 
 /// `text` without the receipt Claude Code prints for that hook under `/compact`'s output, which
 /// would show the instructions in the chat as a raw command row.
 pub(crate) fn without_compact_receipt(text: &str) -> Option<String> {
-    for needle in [
-        COORDINATOR_COMPACT_INSTRUCTIONS,
-        LEGACY_COORDINATOR_COMPACT_INSTRUCTIONS,
-    ] {
+    for needle in std::iter::once(&COORDINATOR_COMPACT_INSTRUCTIONS)
+        .chain(LEGACY_COORDINATOR_COMPACT_INSTRUCTIONS.iter())
+    {
         if let Some(end) = text.find(needle) {
             if let Some(start) = text[..end].rfind("PreCompact [") {
                 let rest = &text[end + needle.len()..];
