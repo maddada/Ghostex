@@ -51,6 +51,11 @@ pub(super) fn wsl_test_home_environment() -> Result<Vec<String>, String> {
     Ok(vec![
         "/usr/bin/env".to_string(),
         format!("GHOSTEX_HOME={home}"),
+        format!(
+            "{}={}",
+            ghostex_owner_keys::STORE_VARIABLE,
+            ghostex_owner_keys::FILE_STORE
+        ),
         format!("ZMX_DIR={home}/zmx"),
         format!("{PORT_VARIABLE}={port}"),
         format!("HOME={home}"),

@@ -57,6 +57,9 @@ pub(crate) struct CrashReportModalConfig {
     pub(crate) summary: String,
     /// The report with the person's note in it, so "What's sent" always shows what Send sends.
     pub(crate) report_for_note: Rc<dyn Fn(&str) -> CrashReportPreview>,
+    /// True when this copy runs as a test copy (`GHOSTEX_OWNER_KEYS_STORE=file` + `GHOSTEX_HOME`),
+    /// so Send report saves locally instead of posting publicly.
+    pub(crate) test_copy: bool,
 }
 
 enum Step {
@@ -73,6 +76,7 @@ pub(crate) struct GpuiCrashReportModalWindow {
     expanded: bool,
     step: Step,
     busy: bool,
+    notice: Option<String>,
     error: Option<String>,
     fit: ModalFit,
     focus_handle: FocusHandle,
@@ -111,6 +115,7 @@ impl GpuiCrashReportModalWindow {
             expanded: false,
             step: Step::Asking,
             busy: false,
+            notice: None,
             error: None,
             fit: ModalFit::new(),
             focus_handle,
@@ -127,6 +132,7 @@ impl GpuiCrashReportModalWindow {
         cx: &mut Context<Self>,
     ) {
         self.busy = false;
+        self.notice = None;
         self.error = None;
         self.step = Step::Sent { number, url };
         self.fit.refit();
@@ -134,9 +140,19 @@ impl GpuiCrashReportModalWindow {
         cx.notify();
     }
 
+    /// The report was saved locally instead of posted publicly (test copy or dry run).
+    pub(crate) fn set_saved_locally(&mut self, message: String, cx: &mut Context<Self>) {
+        self.busy = false;
+        self.error = None;
+        self.notice = Some(message);
+        self.fit.refit();
+        cx.notify();
+    }
+
     /// The report could not be sent; Send report can be pressed again.
     pub(crate) fn set_failed(&mut self, reason: String, cx: &mut Context<Self>) {
         self.busy = false;
+        self.notice = None;
         self.error = Some(reason);
         self.fit.refit();
         cx.notify();
@@ -301,6 +317,17 @@ impl GpuiCrashReportModalWindow {
                     self.whats_sent(cx),
                     modal_text_input(&p, &self.note_input, self.busy, window, cx),
                 ];
+                if let Some(notice) = self.notice.clone() {
+                    content.push(modal_hint(&p, notice).into_any_element());
+                } else if self.config.test_copy {
+                    content.push(
+                        modal_hint(
+                            &p,
+                            "Test copy: Send report saves the report here instead of posting it publicly.",
+                        )
+                        .into_any_element(),
+                    );
+                }
                 if let Some(error) = self.error.clone() {
                     content.push(modal_error(&p, error));
                 }
