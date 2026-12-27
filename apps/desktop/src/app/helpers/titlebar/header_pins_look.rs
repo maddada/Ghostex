@@ -1,7 +1,9 @@
 //! The header's pinnable controls and how they look: the 16px icon rule, the icon-only button and
 //! the ⋯ menu's row with its pin. Its own file so the native-modal-demo can draw the app's real
 //! rows and buttons; what pins them and what they do is render/workarea_header/header_pins.rs.
-use crate::app::helpers::menu_letters::{menu_key_cell, menu_key_under_pin, menu_row_key};
+use crate::app::helpers::menu_letters::{
+    MENU_KEY_TEXT, menu_key_cell, menu_key_under_pin, menu_row_key,
+};
 use crate::app::native_sidebar::commit_lines::{commit_lines, compact_count};
 use gpui::{
     InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
@@ -248,6 +250,35 @@ pub(crate) struct HeaderMoreRow {
 /// A row's pin and the button around it.
 const PIN_ICON: f32 = 14.0;
 const PIN_BUTTON: f32 = 24.0;
+
+/// What a ⋯ row's parts take side by side, 8px apart (`header_more_row`); `text` measures a text
+/// at a size.
+pub(crate) fn header_more_row_width(
+    row: &HeaderMoreRow,
+    letter: Option<ghostex_gx_core::menu_letters::MenuLetter>,
+    text: impl Fn(&str, f32) -> f32,
+) -> f32 {
+    let mut width =
+        HEADER_ICON_BOX + 8.0 + text(row.slot.label(), TITLEBAR_POPUP_MENU_ROW_TEXT_SIZE);
+    // The space between the name and what follows it is a part too, however narrow.
+    width += 8.0;
+    if let Some(status) = &row.status {
+        width += 8.0 + text(status, 11.5) + if row.live { 11.0 } else { 0.0 };
+    }
+    if let Some((added, removed)) = row.lines.filter(|(added, removed)| added + removed > 0) {
+        // "+1.3k −184", 6px apart (`commit_lines`); medium weight runs wider.
+        let count = |lines| text(&format!("+{}", compact_count(lines)), 12.0) * 1.04;
+        width += 8.0 + count(added) + 6.0 + count(removed);
+    }
+    let key = menu_row_key(letter, None).map_or(0.0, |key| 8.0 + text(&key, MENU_KEY_TEXT));
+    width + 8.0 + key.max(PIN_ICON)
+}
+
+/// The same for the menu's last row, Customize.
+pub(crate) fn header_more_customize_width(text: impl Fn(&str, f32) -> f32) -> f32 {
+    let label = ghostex_i18n::tr(HEADER_MORE_CUSTOMIZE_LABEL);
+    HEADER_ICON_BOX + 8.0 + text(label, TITLEBAR_POPUP_MENU_ROW_TEXT_SIZE)
+}
 
 /// One ⋯ row: the control's icon and name, what it is doing now, and its letter, whose place the
 /// pin takes while the row is `selected` (under the pointer or the keyboard).

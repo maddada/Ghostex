@@ -30,7 +30,7 @@ pub const READY_ON: J = if EVERYWHERE {
 /// Flow's switch.
 pub const SWITCH_KEY: &str = "islandsEnabled";
 
-/// Whether a window that never showed either of the two opens in Flow (`true`) or in Classic. Has
+/// Whether a new window opens in Flow (`true`) or in Classic. Has
 /// no row in Settings: it is saved with [`turn_on_for_install`], and from then on it follows the
 /// window the user last chose.
 pub const OPENS_WINDOWS_KEY: &str = "flowOpensWindows";
@@ -38,7 +38,7 @@ pub const OPENS_WINDOWS_KEY: &str = "flowOpensWindows";
 /// The user was told where Classic is once Flow took its place in the window.
 pub const WAY_BACK_SHOWN_KEY: &str = "flowWayBackShown";
 
-/// Whether a window without a saved choice opens in Flow.
+/// Whether a new window opens in Flow.
 pub fn opens_windows(settings: &Map<String, Value>) -> bool {
     settings.get(OPENS_WINDOWS_KEY) == Some(&Value::Bool(true))
 }

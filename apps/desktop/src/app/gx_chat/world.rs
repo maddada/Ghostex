@@ -11,7 +11,7 @@ use host_effects::{
 
 use std::panic::AssertUnwindSafe;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, mpsc};
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
 use ghostex_gx_chat_client::{Endpoint, Inbound};
@@ -95,6 +95,9 @@ pub(super) struct Sink {
     /// Whether the retained core's composed transcript passes `MAX_RETAINED_MESSAGES`, mirrored
     /// lock-free for warm-pool oversize eviction.
     pub(super) oversized: Arc<AtomicBool>,
+    /// The sends the core has taken (the document's `sendsTaken`), for a paused view, which gets no
+    /// document.
+    pub(super) taken_sends: Arc<Mutex<Vec<String>>>,
 }
 
 /// Everything a runner hands the host.
@@ -901,17 +904,26 @@ fn sync_view_pool_flags(world: &World, key: &str) {
     let Some(views) = world.views.get(key) else {
         return;
     };
-    let (holds, oversized) = world.store.get(key).map_or((false, false), |retained| {
+    let retained = world.store.get(key);
+    let (holds, oversized) = retained.map_or((false, false), |retained| {
         (
             retained.holds_unrecorded_send(),
             retained.exceeds_message_limit(),
         )
     });
+    let taken = retained.map(|retained| &retained.core.state().composer.taken_send_ids);
     for view in views {
         view.sink
             .holds_unrecorded_send
             .store(holds, Ordering::Release);
         view.sink.oversized.store(oversized, Ordering::Release);
+        // After the flag above, which holds the view once the send is known as taken.
+        if let Some(taken) = taken
+            && let Ok(mut known) = view.sink.taken_sends.lock()
+            && *known != *taken
+        {
+            known.clone_from(taken);
+        }
     }
 }
 

@@ -256,3 +256,12 @@ Ghostex has no View only for people any more. The page's own command and notices
 ## A desktop whose picture format can't be read
 
 - `src/linux/wlroots.rs`: the error for a compositor that offers only formats the capture can't read (Sway drawing with OpenGL on an NVIDIA card hands over a 24-bit picture) names the formats it offered.
+
+## One clipboard, and the viewer's own modifier keys
+
+- `src/linux/clipboard.rs` (new): the clipboard of Hyprland, Sway and KDE through `zwlr_data_control_manager_v1` or `ext_data_control_manager_v1`, without window focus. `src/linux/portal_clipboard.rs` (new): GNOME's, through `org.freedesktop.portal.Clipboard` on the screen's own session. A copy that is too large is not sent cut off.
+- A password manager's copy stays on the desktop: `x-kde-passwordManagerHint` on Linux, the nspasteboard.org types on macOS, `ExcludeClipboardContentFromMonitorProcessing` and `CanUploadToCloudClipboard` on Windows.
+- Formatted text: `cf,{"text","html"}` from a viewer, `html` in a `clip` to it, `clipHtml` in `hello`. macOS turns RTF into HTML; Windows wraps it as `HTML Format`.
+- `web/src/client/host.ts`: `clipboardHost` (the app around the page has the clipboard, and whether it is shared), `clipboardPicture`, `keyMap` (what the viewer's modifiers are here) and `systemKey` (a shortcut the viewer's system would have acted on). `sendCopy` in `web/src/worker.ts` reaches the desktop while the page is covered.
+- `web/src/client/keyboard.ts`: AltGr and a Mac's right Option send only the character they type. Command+Shift+Z is Z, not z.
+- `src/linux/keysym.rs`, `src/linux/wlroots.rs`: characters outside the US keymap get a key of their own, added to the virtual keyboard's keymap when they first come.

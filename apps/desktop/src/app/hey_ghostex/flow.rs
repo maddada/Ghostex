@@ -69,6 +69,7 @@ impl GhostexGpuiApp {
         self.hey_ghostex.ink = Some(cx.new(|_| Redraw));
         let settings = shared_settings::shared_sidebar_settings_snapshot();
         self.hey_ghostex_settings_changed(&settings, cx);
+        self.keep_hey_ghostex_in_rail_once(cx);
         self.send_hey_ghostex_left_over(cx);
     }
 
@@ -85,6 +86,9 @@ impl GhostexGpuiApp {
         if self.hey_ghostex.microphone != microphones::chosen() {
             // Another microphone: `sync` opens it.
             self.hey_ghostex.listening = None;
+        }
+        if self.hey_ghostex.on {
+            self.end_hey_ghostex_note(cx);
         }
         self.sync_hey_ghostex_shortcut(settings, cx);
         self.sync_hey_ghostex(cx);
@@ -134,7 +138,8 @@ impl GhostexGpuiApp {
                 }
             }));
         }
-        if self.hey_ghostex.on {
+        self.tell_rails_about_hey_ghostex(cx);
+        if self.hey_ghostex.on || self.hey_ghostex.tab.note {
             self.open_hey_ghostex_tab(cx);
         } else {
             self.close_hey_ghostex_tab(cx);
@@ -147,6 +152,7 @@ impl GhostexGpuiApp {
     /// and not as a pause.
     pub(crate) fn release_hey_ghostex(&mut self, cx: &mut Context<Self>) {
         self.hey_ghostex.on = false;
+        self.hey_ghostex.tab.note = false;
         super::shortcut::unregister();
         self.hey_ghostex.shortcut = String::new();
         self.hey_ghostex.shortcut_presses = None;
@@ -169,6 +175,7 @@ impl GhostexGpuiApp {
             Event::Microphone(opened) => {
                 self.hey_ghostex.deaf = opened.is_err();
                 self.hey_ghostex.problem = opened.err();
+                self.tell_rails_about_hey_ghostex(cx);
                 self.redraw_hey_ghostex(cx);
             }
             Event::Voice => cx

@@ -108,7 +108,11 @@ fn frame_on(screen: Bounds<Pixels>) -> Bounds<Pixels> {
 }
 
 /// The part of `picture`, a picture of `screen`, that is behind `frame`, as `FrozenGlass` wants it.
-fn behind(picture: &RgbaImage, screen: Bounds<Pixels>, frame: Bounds<Pixels>) -> RgbaImage {
+pub(super) fn behind(
+    picture: &RgbaImage,
+    screen: Bounds<Pixels>,
+    frame: Bounds<Pixels>,
+) -> RgbaImage {
     let scale = picture.width() as f32 / f32::from(screen.size.width).max(1.0);
     let pixels = |value: Pixels| (f32::from(value) * scale).round().max(0.0) as u32;
     let at = frame.origin - screen.origin;

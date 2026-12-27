@@ -384,9 +384,9 @@ fn content_to(content: Content, now: &Strip) -> Option<Value> {
     Some(saved)
 }
 
-/// Whether the window was left in Islands; `None` for one that never showed them.
-pub(super) fn was_on(saved: &Value) -> Option<bool> {
-    saved.get("on")?.as_bool()
+/// Whether the window was left in Islands.
+pub(super) fn was_on(saved: &Value) -> bool {
+    saved.get("on") == Some(&Value::Bool(true))
 }
 
 fn number(value: &Value, name: &str) -> Option<f32> {
@@ -474,9 +474,14 @@ fn last_pane(saved: &Value) -> u64 {
 /// learns which of the sidebar's projects they are.
 pub(super) fn lanes_from(saved: &Value, contents: &mut Contents, book: &mut LaneBook) -> Lanes {
     let before = contents.ids();
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    // Lanes and panes get numbers above the time now, so one never has the number of one long gone.
+    // Back knows a pane by its number, also after a restart, and its trail is every window's
+    // (back_forward.rs).
+    let now = now.map_or(0, |now| now.as_millis() as u64);
     // Before any lane is read: a pane that gets another number there must not get one that a later
     // lane still has.
-    contents.view_seq = contents.view_seq.max(last_pane(saved));
+    contents.view_seq = contents.view_seq.max(last_pane(saved)).max(now);
     let mut open = Vec::new();
     let mut lanes = Vec::<Lane>::new();
     for from in list(saved, "lanes") {
@@ -496,9 +501,7 @@ pub(super) fn lanes_from(saved: &Value, contents: &mut Contents, book: &mut Lane
     open.extend(before);
     contents.keep(&open);
     let in_view = saved.get("inView").and_then(Value::as_u64).map(LaneId);
-    // Lanes get numbers above the time now, so one never has the number of a lane long gone.
-    let now = SystemTime::now().duration_since(UNIX_EPOCH);
-    Lanes::new(lanes, in_view, now.map_or(0, |now| now.as_millis() as u64))
+    Lanes::new(lanes, in_view, now)
 }
 
 /// `open` is everything the lanes before it hold: one is open once.
@@ -648,7 +651,9 @@ mod tests {
         let panes = lanes.contents().filter_map(|pane| contents.view(pane.id));
         let panes = panes.map(|view| (view.id, view.mode)).collect::<Vec<_>>();
         let files = Some(TitlebarMode::Manage);
-        assert_eq!(panes, [(1, files), (3, files), (2, None)]);
-        assert_eq!(contents.view(opened).map(|view| view.id), Some(4));
+        let new = panes[1].0;
+        assert!(new > 2);
+        assert_eq!(panes, [(1, files), (new, files), (2, None)]);
+        assert_eq!(contents.view(opened).map(|view| view.id), Some(new + 1));
     }
 }

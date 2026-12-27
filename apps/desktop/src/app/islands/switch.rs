@@ -117,12 +117,13 @@ fn islands_available() -> bool {
 
 impl Islands {
     /// From the window's saved layout. A window left in Islands comes back in today's window when
-    /// Islands was turned off since; the strip stays saved. One that never showed them, a new
-    /// window too, opens in them with `opens_windows` (packages/settings-catalog/src/flow.rs).
+    /// Islands was turned off since; the strip stays saved. One that was saved and never showed
+    /// them (`null`) stays in today's window. A new one opens in them with `opens_windows`
+    /// (packages/settings-catalog/src/flow.rs).
     pub(crate) fn restored(saved: Option<&Value>, opens_windows: bool) -> Self {
-        let saved = saved.cloned().unwrap_or_default();
         let available = islands_available();
-        let was_on = available && saved::was_on(&saved).unwrap_or(opens_windows);
+        let was_on = available && saved.map_or(opens_windows, saved::was_on);
+        let saved = saved.cloned().unwrap_or_default();
         let kept_out = was_on && cef::flow_pages_gave_up();
         Self {
             available,
@@ -181,9 +182,13 @@ impl GhostexGpuiApp {
         self.islands.available && !self.is_side_panel_instance()
     }
 
-    /// Islands in the window's saved layout; `null` in a window that never used it.
-    pub(crate) fn islands_saved_json(&self) -> &Value {
-        &self.islands.saved
+    /// Islands in the window's saved layout; `null` in a window that never used it. One that opened
+    /// in them and has no strip to save yet still says so.
+    pub(crate) fn islands_saved_json(&self) -> Value {
+        match &self.islands.saved {
+            Value::Null if self.islands.on => serde_json::json!({ "on": true }),
+            saved => saved.clone(),
+        }
     }
 
     pub(crate) fn set_islands_on(&mut self, on: bool, cx: &mut Context<Self>) {
@@ -371,14 +376,30 @@ impl GhostexGpuiApp {
         }
     }
 
+    /// The chat or terminal of the strip used last; one in a popup stays there.
+    fn strips_last_session(&self) -> Option<SessionKey> {
+        let last = self.islands.last_focused?;
+        let session = self.islands.contents.key(last)?;
+        let popped = self.session_popups.containing(session).is_some();
+        (!popped).then(|| session.clone())
+    }
+
     /// Today's window comes back with the session it was left on selected, so what follows the
-    /// selection does not move it to the chat that was focused in the strip.
+    /// selection does not move it to the chat that was focused in the strip. With none open, as for
+    /// someone who started in Flow, it opens the chat the strip was used in last.
     fn return_to_todays_window(&mut self, cx: &mut Context<Self>) {
         let shell = self.classics_open_session();
         let session = shell.and_then(|shell| self.workspace_terminal_session_key(shell));
         if let Some(session) = session {
             self.gx_store_space_stays_for(&session);
             self.gx_store_select_opened_session(&session, cx);
+        } else if let Some(session) = self.strips_last_session() {
+            self.gx_store_space_stays_for(&session);
+            self.gx_store_focus_session_row(
+                &session.to_sidebar_session_id(),
+                crate::app::gx_store::RowFocusOptions::default(),
+                cx,
+            );
         } else if let Some(project) = self.agents_workspace_project_id.clone() {
             self.gx_store_focus_project(&project, cx);
         }

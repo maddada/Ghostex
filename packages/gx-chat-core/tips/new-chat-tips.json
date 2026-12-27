@@ -1,13 +1,6 @@
 {
   "tips": [
     {
-      "id": "report-a-bug-with-an-agent",
-      "first": 1,
-      "icon": "bug",
-      "title": "Found a bug? Tell us",
-      "body": "Open the sidebar's menu > Send Bug / Feedback with AI and turn on Collect details with AI to help the developer."
-    },
-    {
       "id": "drag-session-to-split",
       "first": 2,
       "icon": "layout-columns",
@@ -105,7 +98,7 @@
       "id": "ask-ghostex",
       "icon": "help-circle",
       "title": "Ask Ghostex AI anything",
-      "body": "The sidebar's menu > Ask Ghostex AI starts an agent that explains Ghostex or changes a setting.",
+      "body": "Click Ghostex AI in the sidebar. It explains Ghostex and changes settings for you.",
       "requires": "help"
     }
   ]

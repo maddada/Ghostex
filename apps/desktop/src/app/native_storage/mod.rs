@@ -12,6 +12,7 @@
 
 mod colors;
 pub(crate) mod format;
+mod legend;
 mod map;
 mod menu;
 mod model;

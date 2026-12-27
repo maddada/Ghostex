@@ -2143,7 +2143,7 @@
     {
       "key": "terminalGhosttyTheme",
       "title": "Terminal palette in dark mode",
-      "subtitle": "Uses the dark theme set in Ghostex's terminal config, or Ghostex Kanagawa Dragon when none is set.",
+      "subtitle": "Uses the dark theme set in Ghostex's terminal config, or Ghostex Nord when none is set.",
       "tab": "terminal",
       "tabTitle": "Terminal",
       "section": "terminalColours",
@@ -4186,7 +4186,7 @@
     {
       "key": "terminalGhosttyLightTheme",
       "title": "Terminal palette in light mode",
-      "subtitle": "Uses the light theme set in Ghostex's terminal config, or GitHub Light when none is set.",
+      "subtitle": "Uses the light theme set in Ghostex's terminal config, or Ghostex Everforest Light when none is set.",
       "tab": "terminal",
       "tabTitle": "Terminal",
       "section": "terminalColours",
@@ -11103,7 +11103,9 @@
       "sectionTitle": "Internal state (not user settings)",
       "type": "json",
       "default": [
+        "flow",
         "search",
+        "heyGhostex",
         "allAutomations",
         "hermes",
         "autopilot",
@@ -11127,6 +11129,7 @@
       "sectionTitle": "Internal state (not user settings)",
       "type": "json",
       "default": [
+        "flow",
         "search",
         "settings"
       ],
@@ -11262,6 +11265,30 @@
       "sectionTitle": "Internal state (not user settings)",
       "type": "string",
       "default": "#f4f4f5",
+      "agentWritable": false
+    },
+    {
+      "key": "flowOpensWindows",
+      "title": "flowOpensWindows",
+      "subtitle": "App-managed state saved with the settings; not a user preference.",
+      "tab": "about",
+      "tabTitle": "About",
+      "section": "internalState",
+      "sectionTitle": "Internal state (not user settings)",
+      "type": "boolean",
+      "default": false,
+      "agentWritable": false
+    },
+    {
+      "key": "flowWayBackShown",
+      "title": "flowWayBackShown",
+      "subtitle": "App-managed state saved with the settings; not a user preference.",
+      "tab": "about",
+      "tabTitle": "About",
+      "section": "internalState",
+      "sectionTitle": "Internal state (not user settings)",
+      "type": "boolean",
+      "default": false,
       "agentWritable": false
     },
     {
@@ -11591,7 +11618,7 @@
     {
       "key": "islandsEnabled",
       "title": "Ghostex Flow",
-      "subtitle": "A new way to work: chats, terminals and web pages sit side by side, and you swipe through them. Every project in the sidebar has a strip of its own. Adds two buttons at the top of the sidebar's rail, Classic for the window you know and Flow for the new one. An early version.",
+      "subtitle": "Your chats, terminals and web pages sit side by side, and you swipe through them. Every project in the sidebar has a strip of its own. Turn it off for Classic, the window with one chat and its tabs.",
       "tab": "flow",
       "tabTitle": "Flow",
       "section": "flow",
@@ -16815,7 +16842,7 @@
     {
       "key": "remoteScreenClipboard",
       "title": "Clipboard on phones",
-      "subtitle": "Let phones copy and paste with this computer. The phone shows the text and asks each time. Your other computers always can.",
+      "subtitle": "Let phones copy and paste with this computer. The phone shows the text and asks each time. Your computers have Share the clipboard.",
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "remoteScreen",
@@ -16892,6 +16919,30 @@
       "section": "remoteScreen",
       "sectionTitle": "Remote screen",
       "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "remoteScreenKeys",
+      "title": "Keys",
+      "subtitle": "What Ctrl, Alt and the Command, Windows or Super key become on the computer you control. One choice for each kind of computer.",
+      "tab": "remote",
+      "tabTitle": "Devices",
+      "section": "remoteScreen",
+      "sectionTitle": "Remote screen",
+      "type": "json",
+      "default": {},
+      "agentWritable": false
+    },
+    {
+      "key": "remoteScreenShareClipboard",
+      "title": "Share the clipboard",
+      "subtitle": "Copy on one computer, paste on the other, while a screen is open. Off on either computer turns it off for both.",
+      "tab": "remote",
+      "tabTitle": "Devices",
+      "section": "remoteScreen",
+      "sectionTitle": "Remote screen",
+      "type": "boolean",
+      "default": true,
       "agentWritable": false
     },
     {
