@@ -1,6 +1,13 @@
+---
+trigger: model_decision
+description: "Read before you touch skills/: a push to main reaches every installed Ghostex."
+paths:
+  - "skills/**"
+---
+
 # Bundled agent skills ship from GitHub main, not only from releases
 
-Moved here from `AGENTS.md` on 2026-12-24, wording kept. `AGENTS.md` holds the short binding rules; this file is the full text behind them, and it binds too.
+Moved here from `AGENTS.md` on 2026-12-24, wording kept. `AGENTS.md` only points here: these rules stand nowhere else, and they bind.
 
 Read this before you touch `skills/**`, the code that installs skills, or the instructions Ghostex gives its agents.
 

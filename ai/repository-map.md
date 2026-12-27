@@ -1,6 +1,6 @@
 # Repository map: folders, pages, extensions, where to look first
 
-Moved here from `AGENTS.md` on 2026-12-24, wording kept. `AGENTS.md` holds the short binding rules; this file is the full text behind them, and it binds too.
+Moved here from `AGENTS.md` on 2026-12-24, wording kept. `AGENTS.md` only points here: these rules stand nowhere else, and they bind.
 
 Read this when you don't know which folder owns something, before you search a large external tree, and before you work on extensions, the desktop's web pages or prompt-history search.
 

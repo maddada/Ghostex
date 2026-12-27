@@ -1,3 +1,10 @@
+---
+trigger: model_decision
+description: "Read before you write a database migration or change stored settings or JSON."
+paths:
+  - "server/src/storage/migrations/**"
+---
+
 # Database changes stay safe to go back from
 
 Ghostex lets people go back to the version they had before an update (Settings > Updates > Go

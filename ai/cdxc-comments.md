@@ -1,6 +1,6 @@
 # CDXC comments: why the code exists, and what the user decided
 
-Referenced from `AGENTS.md` ("CDXC comments"). The condensed rules in `AGENTS.md` are binding; this file keeps the full text and the examples, moved here verbatim on 2026-09-18. The canonical area list is `ai/AREAS.md`.
+Referenced from `AGENTS.md` ("CDXC comments"). `AGENTS.md` keeps only the rule about decisions; everything else about these comments stands here, and it binds. The canonical area list is `ai/AREAS.md`.
 
 `CDXC:<Area> <yyyy-MM-dd> <KIND>:` comments are the codebase's memory of non-obvious reasons and of decisions the user made while prompting agents. They are greppable (`rg 'CDXC:RemotePairing'`), and they are the first thing to read before changing behaviour in an area. Read them first, write them sparingly, and keep them true.
 

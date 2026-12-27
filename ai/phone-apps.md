@@ -1,6 +1,13 @@
+---
+trigger: model_decision
+description: "Read before you change the phone app, a gxserver or desktop API a phone calls, or anything visible on the desktop."
+paths:
+  - "apps/mobile/**"
+---
+
 # The phone apps: matching the desktop, older phones, over-the-air updates
 
-Moved here from `AGENTS.md` on 2026-12-24, wording kept. `AGENTS.md` holds the short binding rules; this file is the full text behind them, and it binds too.
+Moved here from `AGENTS.md` on 2026-12-24, wording kept. `AGENTS.md` only points here: these rules stand nowhere else, and they bind.
 
 Read this before you change the phone app, before you change a gxserver or desktop API a phone calls, and before you land or publish anything for phones.
 

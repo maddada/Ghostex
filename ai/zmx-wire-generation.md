@@ -1,6 +1,15 @@
+---
+trigger: model_decision
+description: "Read before you edit zmx or wmx: a wrong step ends every live session."
+paths:
+  - ".dependencies/zmx/**"
+  - ".dependencies/wmx/**"
+  - "server/src/zmx/**"
+---
+
 # zmx wire generation and the wire-cycle pass (plus wmx parity)
 
-Referenced from `AGENTS.md` ("Session daemons: zmx and wmx"). The rules in `AGENTS.md` are the binding summary; this file is the full explanation, moved here verbatim on 2026-09-18.
+Referenced from `AGENTS.md` ("Session daemons: zmx and wmx"). `AGENTS.md` only points here: these rules stand nowhere else, and they bind. The byte sequences zmx, the desktop, gxserver and the phone share are under "zmx behaviour" in `ai/repository-map.md`: read that before touching one.
 
 ## Windows session parity: wmx
 
