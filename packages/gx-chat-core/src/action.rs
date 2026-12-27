@@ -140,6 +140,7 @@ action_kinds! {
     // The cards above the chat box the core makes itself (extras/composer_cards.rs).
     ComposerCard => "composerCard",
     AnswerRelayedApproval => "answerRelayedApproval",
+    DismissThreadCard => "dismissThreadCard",
     SearchOpen => "searchOpen",
     SearchClose => "searchClose",
     SearchQuery => "searchQuery",
