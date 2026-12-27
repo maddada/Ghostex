@@ -1701,7 +1701,8 @@ pub(crate) fn route_board_answer(
             let untold = dismissed_name(&record, &tag);
             let restored = record.restore(&tag);
             // Recent's Ask again later: open again, and put off in the same step.
-            if let Some(length) = SnoozeFor::from_params(params).filter(|_| restored) {
+            let later = params.get("later").and_then(Value::as_object);
+            if let Some(length) = later.and_then(SnoozeFor::from_params).filter(|_| restored) {
                 let back = length
                     .ends_at(chrono::Utc::now().timestamp_millis())
                     .map_err(bad)?;

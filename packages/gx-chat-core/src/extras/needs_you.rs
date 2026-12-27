@@ -255,7 +255,9 @@ pub fn reopen(
         ("item".to_string(), json!(tag)),
     ]);
     if let Some(later) = later {
-        later.write(&mut params, now_ms);
+        let mut length = serde_json::Map::new();
+        later.write(&mut length, now_ms);
+        params.insert("later".to_string(), Value::Object(length));
     }
     crate::effect::Effect::SendRpc {
         request_id,
