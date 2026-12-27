@@ -1306,9 +1306,9 @@ fn ghostex_editor_downloadable() -> bool {
 fn download_ghostex_editor() -> Result<String, EditorError> {
     #[cfg(any(target_os = "macos", windows))]
     if ghostex_editor_downloadable() {
-        use ghostex_first_use::NotReady;
+        use crate::first_use::prompt_editor::NotReady;
         eprintln!("Downloading the prompt editor…");
-        match crate::first_use::prompt_editor::download() {
+        match crate::first_use::prompt_editor::download(log_prompt_editor_download) {
             Ok(_) => {
                 if let Some(executable) = resolve_ghostex_editor_executable() {
                     return Ok(executable);
@@ -1334,7 +1334,7 @@ fn download_ghostex_editor() -> Result<String, EditorError> {
 
 /// One line about the download, in the prompt editor's log.
 #[cfg(any(target_os = "macos", windows))]
-pub(crate) fn log_prompt_editor_download(line: &str) {
+fn log_prompt_editor_download(line: &str) {
     append_floating_editor_log(json!({ "event": "cli.prompt_editor_download", "line": line }));
 }
 

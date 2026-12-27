@@ -21,7 +21,7 @@ pub(crate) const VIDEO_CONVERTER: &str = "video-converter";
 
 /// GhostexEditor, for `ghostex prompt-editor`.
 #[cfg(any(target_os = "macos", windows))]
-pub(crate) mod prompt_editor;
+pub mod prompt_editor;
 
 /// Every part gxserver uses.
 const USED: &[&str] = &[SCREEN_HELPER, VIDEO_CONVERTER];

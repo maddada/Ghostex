@@ -3,10 +3,11 @@
 //! the command without passing the desktop, so the command downloads it too.
 
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, LazyLock};
+use std::sync::{Arc, LazyLock, OnceLock};
 use std::time::Duration;
 
-use ghostex_first_use::{Failure, Host, InstalledPart, NotReady, Part, Parts, SealedPart};
+pub use ghostex_first_use::NotReady;
+use ghostex_first_use::{Failure, Host, InstalledPart, Part, Parts, SealedPart};
 
 use crate::components;
 
@@ -16,6 +17,9 @@ const NAME: &str = "prompt-editor";
 const PATIENCE: Duration = Duration::from_secs(60);
 
 struct EditorCommand;
+
+/// Where the command writes about a download. Its log lives in the crate on top of this one.
+static LOG: OnceLock<fn(&str)> = OnceLock::new();
 
 static PARTS: LazyLock<Arc<Parts<EditorCommand>>> = LazyLock::new(|| Parts::new(EditorCommand));
 
@@ -33,17 +37,18 @@ fn store_root() -> Option<PathBuf> {
 }
 
 /// The editor's folder, when it is here.
-pub(crate) fn installed() -> Option<PathBuf> {
+pub fn installed() -> Option<PathBuf> {
     ghostex_first_use::installed_in(&store_root()?, NAME).map(|part| part.path)
 }
 
 /// Whether the installed app knows where to get the editor.
-pub(crate) fn offered() -> bool {
+pub fn offered() -> bool {
     PARTS.status(NAME).offered
 }
 
 /// Downloads the editor and waits for it. A failed download goes on trying while the command runs.
-pub(crate) fn download() -> Result<PathBuf, NotReady> {
+pub fn download(log: fn(&str)) -> Result<PathBuf, NotReady> {
+    LOG.get_or_init(|| log);
     let settings =
         crate::shared_settings_file::read_shared_settings(&crate::paths::get_gxserver_paths(None));
     components::proxy::settings_read(settings.as_ref());
@@ -81,6 +86,8 @@ impl Host for EditorCommand {
     }
 
     fn log(&self, _part: &'static Part, line: &str) {
-        crate::ghostex_cli::editors::log_prompt_editor_download(line);
+        if let Some(log) = LOG.get() {
+            log(line);
+        }
     }
 }
