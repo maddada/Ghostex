@@ -233,7 +233,7 @@ fn fill(state: &ChatState, threads: &Threads, replies: bool, row: &mut Value) {
             "send": { "type": "recentReply", "op": "reply", "key": key },
         });
         reply[super::inbox_undo::PARAM] = json!(key);
-        row["reply"] = reply;
+        row["replyTo"] = reply;
         row["goesTo"] = json!(if own {
             String::new()
         } else if !takes_words {

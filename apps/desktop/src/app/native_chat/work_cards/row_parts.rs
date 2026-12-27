@@ -26,6 +26,38 @@ fn menu_action(action: &str, label: &str, row: &Value) -> Option<Value> {
             "Write to the agent about this in your own words.",
             write(&row["reply"]),
         ),
+        // Under Recent (gx-chat-core extras/recent_menu.rs): the line under it says who gets it.
+        "replyTo" => (
+            "titlebar/arrow-back-up.svg",
+            "Write to whoever sent this. They get its title and your answer with your words.",
+            write(&row["replyTo"]),
+        ),
+        "changeAnswer" => {
+            return Some(json!({
+                "label": label,
+                "iconPath": "titlebar/edit.svg",
+                "tooltip": "Pick another answer. The agent is told what you changed.",
+                "children": row["changeAnswer"],
+            }));
+        }
+        "openThread" => {
+            let agent = text(&row["sender"], "agent");
+            let mut item = json!({
+                "label": label,
+                "tooltip": "Open the chat this came from, where it was asked.",
+                "command": row["openThread"],
+            });
+            match crate::app::helpers::workspace_tab_agent_icon_path(&agent) {
+                Some(_) => item["icon"] = json!(agent),
+                None => item["iconPath"] = json!("titlebar/message-circle.svg"),
+            }
+            return Some(item);
+        }
+        "copyText" => (
+            "titlebar/copy.svg",
+            "Copy the question and your answer as text.",
+            copy(&text(row, "copyText")),
+        ),
         "askForChanges" => (
             "titlebar/edit.svg",
             "Tell the agent what to change on this page. It makes a new version for you.",
@@ -47,6 +79,14 @@ fn menu_action(action: &str, label: &str, row: &Value) -> Option<Value> {
                 "iconPath": "modals/settings/moon.svg",
                 "tooltip": "Hide this from the list and the counts until the time you pick, then it comes back by itself, even after a restart. Indefinite keeps it in Snoozed until you bring it back.",
                 "children": super::option_menu::snooze_rows(&row["snooze"], None),
+            }));
+        }
+        "askLater" => {
+            return Some(json!({
+                "label": label,
+                "iconPath": "modals/settings/moon.svg",
+                "tooltip": "Put this back in your Inbox at the time you pick. Until then it waits under Snoozed.",
+                "children": super::option_menu::snooze_rows(&row["askLater"], None),
             }));
         }
         "seen" | "dismiss" => (
@@ -203,7 +243,11 @@ impl NativeChatView {
                 {
                     return action;
                 }
-                menu_action(&text(entry, "action"), &text(entry, "label"), row)
+                let mut item = menu_action(&text(entry, "action"), &text(entry, "label"), row)?;
+                if entry["hint"].is_string() {
+                    item["description"] = entry["hint"].clone();
+                }
+                Some(item)
             })
             .collect()
     }

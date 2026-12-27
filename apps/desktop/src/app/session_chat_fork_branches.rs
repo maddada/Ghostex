@@ -104,6 +104,13 @@ impl GhostexGpuiApp {
             }
             None => gpui_combined_presentation_session_id(&project_id, &branch_session_id),
         };
+        // Opened for something that was asked in it (gx-chat-core extras/recent_menu.rs).
+        if let Some(at) = message["at"].as_i64()
+            && let Some(session) =
+                ghostex_gx_core::SessionKey::parse_sidebar_session_id(&sidebar_session_id)
+        {
+            self.show_moment_once_open(session, at, cx);
+        }
         if message["inPlace"] == true
             && !self.islands_go_on_in_place(session_id, &sidebar_session_id, cx)
         {

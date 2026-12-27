@@ -117,8 +117,8 @@ fn rows_of(row: &Value) -> Vec<Value> {
 fn recent_rows_of(row: &Value, answer: Vec<Value>, page: Vec<Value>) -> Vec<Value> {
     let has = |action: &str| row[action].is_object();
     let mut tell = Vec::new();
-    if has("reply") {
-        let mut reply = entry("reply", "Reply\u{2026}");
+    if has("replyTo") {
+        let mut reply = entry("replyTo", "Reply\u{2026}");
         if !text(row, "goesTo").is_empty() {
             reply["hint"] = row["goesTo"].clone();
         }

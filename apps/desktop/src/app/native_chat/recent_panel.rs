@@ -134,7 +134,10 @@ impl NativeChatView {
         let outcome = text(row, "outcome");
         let age = text(row, "age");
         let clicked = row.clone();
+        let hover = gpui::SharedString::from(format!("recent-history-hover:{index}"));
+        let menu_key = format!("recent-history:{}", text(row, "key"));
         div()
+            .group(hover.clone())
             .id(gpui::SharedString::from(format!(
                 "recent-history:{}:{index}",
                 text(row, "key")
@@ -154,7 +157,7 @@ impl NativeChatView {
                 cx.stop_propagation();
                 this.open_recent_row(&clicked, window, cx);
             }))
-            // Right-click: the row's menu, as in the Inbox's Recent drawer.
+            // Right-click and the ⋯ over its age: the row's menu, as in the Inbox's Recent drawer.
             .when(!Self::row_menu(row).is_empty(), |el| {
                 let menu_row = row.clone();
                 el.on_mouse_down(
@@ -181,20 +184,19 @@ impl NativeChatView {
                     .text_color(p.card_muted)
                     .child(text(row, "title")),
             )
+            .children(self.recent_sender(row, p))
             .when(!outcome.is_empty(), |el| {
                 el.child(
                     div()
                         .flex_shrink_0()
-                        .max_w(px(200.0 * s))
+                        .max_w(px(160.0 * s))
                         .truncate()
                         .text_size(px(PROSE_SIZE * 0.93 * s))
                         .text_color(p.muted)
                         .child(outcome),
                 )
             })
-            .when(!age.is_empty(), |el| {
-                el.child(div().flex_shrink_0().text_color(p.muted).child(age))
-            })
+            .child(self.row_age_menu(&menu_key, &age, &hover, row, p, cx))
             .into_any_element()
     }
 
@@ -390,9 +392,65 @@ impl NativeChatView {
         )
     }
 
+    /// "From", the sender's logo and name: a click opens its chat where this was asked.
+    fn recent_from_line(
+        &self,
+        row: &Value,
+        p: &ChatAppearance,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let sender = &row["sender"];
+        if !sender.is_object() {
+            return None;
+        }
+        let s = p.scale;
+        let agent = text(sender, "agent");
+        let logo = crate::app::helpers::workspace_tab_agent_icon_path(&agent).map(|path| {
+            svg()
+                .path(path)
+                .flex_shrink_0()
+                .size(px(13.0 * s))
+                .text_color(gpui::rgb(super::option_pills::agent_accent(&agent, p)))
+        });
+        let open = row["openThread"].clone();
+        let name = text(sender, "title");
+        Some(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.0 * s))
+                .min_w_0()
+                .text_size(px(PROSE_SIZE * 0.93 * s))
+                .line_height(px(PROSE_LINE_HEIGHT * s))
+                .text_color(p.muted)
+                .child(div().flex_shrink_0().child("From"))
+                .children(logo)
+                .child(
+                    div()
+                        .id("recent-answer-from")
+                        .min_w_0()
+                        .truncate()
+                        .child(name.clone())
+                        .when(open.is_object(), |el| {
+                            el.role(gpui::Role::Button)
+                                .aria_label(format!("Open chat {name}"))
+                                .text_color(p.card_muted)
+                                .chat_cursor_pointer()
+                                .hover(|style| style.text_color(p.foreground).underline())
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    this.close_dock_ask_modal(cx);
+                                    this.invoke(open.clone(), cx);
+                                }))
+                        }),
+                )
+                .into_any_element(),
+        )
+    }
+
     /// An answered ask's read-only view: its title with its green mark, what it asked (details, a
-    /// command), its choices with the reader's pick marked, the words they typed, and Show in
-    /// chat. Nothing in it answers or sends anything.
+    /// command), who sent it, its choices with the reader's pick marked, the words they typed, Show
+    /// in chat and Reply.
     pub(super) fn recent_answer_panel(
         &mut self,
         row: &Value,
@@ -442,8 +500,8 @@ impl NativeChatView {
                 .into_any_element()
         });
         let mark = Self::panel_mark(icon, color, &text(row, "availability"), p);
-        // Its ⋯, for the one thing that is not on the card itself.
-        let more = (!text(row, "detailsBody").is_empty()).then(|| {
+        // Its ⋯, for what is not on the card itself.
+        let more = (!self.opened_row_menu(row).is_empty()).then(|| {
             let menu_row = row.clone();
             crate::app::window::page_controls::control_button(
                 "recent-answer-more",
@@ -474,6 +532,8 @@ impl NativeChatView {
         let body = p.strengthened(p.prose);
         let head = div()
             .flex()
+            .flex_col()
+            .gap(px(4.0 * s))
             .flex_shrink_0()
             .px(px(PANEL_PAD_X * s))
             .pb(px(10.0 * s))
@@ -481,7 +541,7 @@ impl NativeChatView {
                 div()
                     .id("recent-answer-title")
                     .role(gpui::Role::Heading)
-                    .flex_1()
+                    .w_full()
                     .min_w_0()
                     .font_weight(gpui::FontWeight::MEDIUM)
                     .child(self.text_view_look(
@@ -500,6 +560,7 @@ impl NativeChatView {
                         cx,
                     )),
             )
+            .children(self.recent_from_line(row, p, cx))
             .on_mouse_down(gpui::MouseButton::Right, cx.listener(Self::panel_text_menu));
 
         let mut column = div()
@@ -632,7 +693,16 @@ impl NativeChatView {
                 )
             })
             .flatten();
-        let foot = (show.is_object() || status_action.is_some()).then(|| {
+        let reply = row["replyTo"].is_object().then(|| {
+            self.dock_reply_icon(
+                &format!("recent-answer:{key}"),
+                &Self::reply_answer(&row["replyTo"], "", false),
+                false,
+                p,
+                cx,
+            )
+        });
+        let foot = (show.is_object() || status_action.is_some() || reply.is_some()).then(|| {
             div()
                 .flex()
                 .flex_shrink_0()
@@ -650,6 +720,7 @@ impl NativeChatView {
                         .items_center()
                         .children(status_action),
                 )
+                .child(div().flex_1())
                 .when(show.is_object(), |foot| {
                     foot.child(
                         div()
@@ -682,6 +753,7 @@ impl NativeChatView {
                             })),
                     )
                 })
+                .children(reply)
         });
         let has_foot = foot.is_some();
         let measure = |part: usize, measured: Rc<Cell<(f32, f32, f32)>>| {

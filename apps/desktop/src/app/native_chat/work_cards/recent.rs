@@ -216,13 +216,14 @@ impl NativeChatView {
                                     }),
                             )
                         })
+                        .children(self.recent_sender(row, p))
                         // The answer as a quiet one-line preview, no box behind it (gx-chat-core
                         // extras/recent_answers.rs `outcome`, where the user's decision lives).
                         .when(!outcome.is_empty(), |el| {
                             el.child(
                                 div()
                                     .flex_shrink_0()
-                                    .max_w(px(180.0 * s))
+                                    .max_w(px(140.0 * s))
                                     .truncate()
                                     .text_size(px(PROSE_SIZE * 0.93 * s))
                                     .text_color(p.muted)
@@ -309,6 +310,32 @@ impl NativeChatView {
             ));
         }
         out
+    }
+}
+
+impl NativeChatView {
+    /// Who sent a Recent row, quiet on its one line, when it was another chat: this chat's own rows
+    /// need no name here.
+    pub(in crate::app::native_chat) fn recent_sender(
+        &self,
+        row: &Value,
+        p: &ChatAppearance,
+    ) -> Option<AnyElement> {
+        let sender = &row["sender"];
+        if !sender.is_object() || sender["own"] == true {
+            return None;
+        }
+        let s = p.scale;
+        Some(
+            div()
+                .flex_shrink_0()
+                .max_w(px(150.0 * s))
+                .truncate()
+                .text_size(px(PROSE_SIZE * 0.93 * s))
+                .text_color(p.muted)
+                .child(text(sender, "title"))
+                .into_any_element(),
+        )
     }
 }
 

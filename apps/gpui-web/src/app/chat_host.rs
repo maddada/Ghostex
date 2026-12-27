@@ -194,15 +194,17 @@ impl GhostexGpuiApp {
                     // (CDXC:Coordinators 2026-12-05 in gx-chat-core extras/relayed_approvals.rs).
                     let terminal =
                         message["view"] == "terminal" || message["params"]["view"] == "terminal";
-                    self.web_open_session_in_work_area(
-                        SessionKey {
-                            machine,
-                            project_id,
-                            session_id,
-                        },
-                        terminal,
-                        cx,
-                    );
+                    let opened = SessionKey {
+                        machine,
+                        project_id,
+                        session_id,
+                    };
+                    // Opened for something that was asked in it.
+                    let at = message["at"].as_i64().or(message["params"]["at"].as_i64());
+                    if let Some(at) = at {
+                        self.show_moment_once_open(opened.clone(), at, cx);
+                    }
+                    self.web_open_session_in_work_area(opened, terminal, cx);
                 }
             }
             // Sign in again on the card of a coordinator's thread on another computer: this page
