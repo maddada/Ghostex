@@ -912,7 +912,7 @@ document.addEventListener("pointerout",function(e){
 },true);
 document.addEventListener("click",function(e){var pill=e.target&&e.target.closest&&e.target.closest(".gx-ref:not(.gx-ref-tag)");if(!pill)return;e.preventDefault();showPeek(pill,true);},true);
 document.addEventListener("pointerdown",function(e){if(!peekFor)return;var t=e.target;if(t&&t.closest&&(t.closest(".gx-ref")||(peek&&peek.contains(t))))return;hidePeek();},true);
-document.addEventListener("keydown",function(e){if(e.key==="Escape"&&peekFor)hidePeek();},true);
+document.addEventListener("keydown",function(e){if(e.key==="Escape"&&peekFor){e.preventDefault();hidePeek();}},true);
 ["scroll","wheel","resize"].forEach(function(name){addEventListener(name,function(e){if(peekFor&&!(peek&&e.target&&e.target.nodeType===1&&peek.contains(e.target)))hidePeek();},true);});
 /* Capture a second tap before the shared tooltip dismisses on pointerdown. */
 var dismissReviewTip=false;

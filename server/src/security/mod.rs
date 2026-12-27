@@ -265,6 +265,16 @@ impl SecurityState {
         ended
     }
 
+    /// [`Self::withdraw`], also when `id` was approved and that approval isn't spent yet.
+    pub fn withdraw_unspent(&self, id: &str, why: &str, now_ms: u64) {
+        if let Some(request) = self.approvals.withdraw_unspent(id, why, now_ms) {
+            self.publish(SecurityEvent::ApprovalWithdrawn {
+                request,
+                why: why.to_string(),
+            });
+        }
+    }
+
     /// The chat no longer waits for `id`, or for any request it shares with others
     /// ([`approvals::ApprovalStore::drop_asker`]).
     pub fn drop_asker(

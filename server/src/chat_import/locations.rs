@@ -69,6 +69,8 @@ pub(crate) struct Locations {
     /// layout.
     pub(crate) claude_accounts: Vec<PathBuf>,
     pub(crate) codex_accounts: Vec<PathBuf>,
+    /// Cache folder for the external-session scan cache (`None` in unit tests using `for_layout`).
+    pub(crate) cache_dir: Option<PathBuf>,
 }
 
 impl Locations {
@@ -132,6 +134,7 @@ impl Locations {
             t3_state_dirs,
             claude_accounts: Vec::new(),
             codex_accounts: Vec::new(),
+            cache_dir: None,
         }
     }
 
@@ -143,6 +146,7 @@ impl Locations {
         });
         locations.claude_accounts = super::accounts::claude_account_folders();
         locations.codex_accounts = super::accounts::codex_account_folders(&home);
+        locations.cache_dir = Some(ghostex_paths::GhostexPaths::resolve().cache_dir);
         locations
     }
 }

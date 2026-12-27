@@ -2,7 +2,7 @@
 //! painted its first frame, so what is behind the page shows until the page itself does.
 //!
 //! CDXC:CefRuntime 2026-12-03 WHY:
-//! A windowed CEF browser fills its view with its default background colour from the moment the view is on screen until the renderer's first frame arrives, which on Windows took about half a second for a Live page: an opaque grey box over the page window's glass (reported 2026-12-03). That colour cannot be made see-through (CEF takes a windowed browser's background alpha as "use the global colour"), and a view that is hidden outright is one Chromium may stop drawing, so the view stays on screen at zero opacity instead (an NSView's alpha on macOS, the layered host window's alpha on Windows) and is made opaque on the DevTools `Page.lifecycleEvent` named `firstPaint`, which Blink sends once the page's first frame was presented. No timer guesses when the page is ready. Linux cannot make a child X window see-through, so there the Live page window keeps the view off screen until the page has loaded instead (`VIEW_WAITS_FOR_LOAD` in app/window/visual_page_modal.rs). A windowless page (Windowless web views on) is held the same way on every OS, Linux included: its element draws none of its frames until `firstPaint`.
+//! A windowed CEF browser fills its view with its default background colour from the moment the view is on screen until the renderer's first frame arrives, which on Windows took about half a second for a Live page: an opaque grey box over the page window's glass (reported 2026-12-03). That colour cannot be made see-through (CEF takes a windowed browser's background alpha as "use the global colour"), and a view that is hidden outright is one Chromium may stop drawing, so the view stays on screen at zero opacity instead (an NSView's alpha on macOS, the layered host window's alpha on Windows) and is made opaque on the DevTools `Page.lifecycleEvent` named `firstPaint`, which Blink sends once the page's first frame was presented. No timer guesses when the page is ready. Linux cannot make a child X window see-through, so there the window around the view stays unmapped until then, which Chromium does not notice (`set_native_view_paint_held` in cef/linux_x11.rs, since 2026-12-28). A windowless page (Windowless web views on) is held the same way on every OS, Linux included: its element draws none of its frames until `firstPaint`.
 //! SEE-ALSO: app/element/cef_surface.rs (`hold_until_first_paint`), app/window/visual_page_modal.rs (the Live page window, its only caller), cef/windows.rs and cef/macos.rs (`set_native_view_paint_held`).
 use super::*;
 use cef::{
@@ -74,7 +74,7 @@ impl CefBrowser {
     /// Keeps the page out of sight (its view at zero opacity, or a windowless page's frames
     /// undrawn) until the page paints its first frame, then runs `painted`, which ends the hold
     /// with `end_first_paint_hold`. Call it right after the browser is made, before its page can
-    /// paint. A windowed page is not held where its view cannot be made see-through (Linux).
+    /// paint.
     pub fn hold_until_first_paint(&self, painted: PageFirstPaintHandler) {
         let browser = self.browser.borrow().clone();
         let Some(host) = browser.host() else {

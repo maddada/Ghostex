@@ -34,6 +34,8 @@ pub const PAIRING_WORDS_DOMAIN: &str = "ghostex-pairing-words-v1";
 pub const PAIRING_PIN_DOMAIN: &str = "ghostex-pairing-pin-v1";
 /// First line of the payload a pending phone signs to read its pairing status.
 pub const PAIRING_STATUS_DOMAIN: &str = "ghostex-pairing-status-v1";
+/// First line of the payload a pending phone signs to take its pairing request back.
+pub const PAIRING_CANCEL_DOMAIN: &str = "ghostex-pairing-cancel-v1";
 /// First line of the payload a paired phone signs to renew its device token.
 pub const DEVICE_TOKEN_RENEW_DOMAIN: &str = "ghostex-device-token-v1";
 /// First line of [`easy_connect_client_keys_payload`].
@@ -151,6 +153,12 @@ pub fn pairing_match_words(digest: &[u8]) -> Vec<&'static str> {
 /// `ghostex-pairing-status-v1\n<pendingId>\n<timestampMs>`.
 pub fn pairing_status_payload(pending_id: &str, timestamp_ms: u64) -> Vec<u8> {
     format!("{PAIRING_STATUS_DOMAIN}\n{pending_id}\n{timestamp_ms}").into_bytes()
+}
+
+/// The payload a pending phone signs with its device key to take its pairing request back:
+/// `ghostex-pairing-cancel-v1\n<pendingId>\n<timestampMs>`.
+pub fn pairing_cancel_payload(pending_id: &str, timestamp_ms: u64) -> Vec<u8> {
+    format!("{PAIRING_CANCEL_DOMAIN}\n{pending_id}\n{timestamp_ms}").into_bytes()
 }
 
 /// The payload a paired phone signs with its device key to get a fresh device token:
