@@ -12,9 +12,9 @@
 
 use std::{
     cell::RefCell,
-    collections::{HashSet, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     sync::atomic::Ordering,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use futures::FutureExt as _;
@@ -44,6 +44,9 @@ const BUSY_RETRY: Duration = Duration::from_secs(2);
 /// How many times a page waits for the runtime or another picture before it is let go; its card
 /// offers it again when it is drawn again.
 const BUSY_RETRIES: u32 = 30;
+/// How long a page whose picture failed twice is left alone; a card drawn after that offers it
+/// again.
+const FAILED_REST: Duration = Duration::from_secs(10 * 60);
 
 /// A drawn card's page that has no picture yet (or an opened page whose picture is stale).
 #[derive(Clone)]
@@ -61,8 +64,8 @@ pub(crate) struct UnopenedPage {
     pub(crate) force_stale: bool,
 }
 
-/// Which pages are pictured, in what order: one at a time, each page once per app run, and only
-/// while the chat its card was drawn in is still on screen.
+/// Which pages are pictured, in what order: one at a time, each page once per app run (a failed one
+/// again after a rest), and only while the chat its card was drawn in is still on screen.
 #[derive(Default)]
 pub(crate) struct UnopenedPageQueue {
     waiting: VecDeque<UnopenedPage>,
@@ -70,6 +73,8 @@ pub(crate) struct UnopenedPageQueue {
     tried: HashSet<String>,
     /// One retry after a failed load or capture. A broken page must not keep starting browsers.
     retried: HashSet<String>,
+    /// Pages whose retry failed too, with when they may be offered again (`FAILED_REST`).
+    resting: HashMap<String, Instant>,
     /// Busy retries left for the page at the head of the queue.
     busy_retries: u32,
 }
@@ -78,6 +83,14 @@ impl UnopenedPageQueue {
     /// A card on screen offers its page; `false` when the page is already waiting, being pictured
     /// or was tried in this run.
     pub(crate) fn offer(&mut self, page: UnopenedPage) -> bool {
+        if self
+            .resting
+            .get(&page.page_id)
+            .is_some_and(|until| *until <= Instant::now())
+        {
+            self.resting.remove(&page.page_id);
+            self.tried.remove(&page.page_id);
+        }
         if self.tried.contains(&page.page_id)
             || self.running.as_deref() == Some(page.page_id.as_str())
             || self.waiting.iter().any(|w| w.page_id == page.page_id)
@@ -113,6 +126,19 @@ impl UnopenedPageQueue {
         if self.running.as_deref() == Some(page_id) {
             self.running = None;
             self.busy_retries = 0;
+        }
+    }
+
+    /// The page being pictured failed: tried once more at the back of the queue, then left alone
+    /// for `rest`.
+    pub(crate) fn failed(&mut self, page: UnopenedPage, rest: Duration) {
+        self.finish(&page.page_id);
+        if self.retried.insert(page.page_id.clone()) {
+            self.tried.remove(&page.page_id);
+            self.offer(page);
+        } else {
+            self.retried.remove(&page.page_id);
+            self.resting.insert(page.page_id, Instant::now() + rest);
         }
     }
 
@@ -361,14 +387,7 @@ impl GhostexGpuiApp {
                             // tried for the run. Retry once at the back, rechecking visibility and
                             // server permission. Never log the capability URL or the page's contents.
                             log::warn!("Live page preview failed during {stage}");
-                            QUEUE.with(|queue| {
-                                let mut queue = queue.borrow_mut();
-                                queue.finish(&page.page_id);
-                                if queue.retried.insert(page.page_id.clone()) {
-                                    queue.tried.remove(&page.page_id);
-                                    queue.offer(page);
-                                }
-                            });
+                            QUEUE.with(|queue| queue.borrow_mut().failed(page, FAILED_REST));
                         }
                         Outcome::NotNow => {
                             QUEUE.with(|queue| queue.borrow_mut().forget(&page.page_id))

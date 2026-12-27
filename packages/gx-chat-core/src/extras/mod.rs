@@ -56,6 +56,7 @@ pub mod recent_answers;
 pub mod relayed_approvals;
 pub mod reply_cards;
 pub mod report;
+pub mod row_asks;
 pub mod row_snooze;
 pub mod save_markdown;
 pub mod save_markdown_paths;

@@ -1559,6 +1559,7 @@ pub(super) fn allowed(path: &str) -> bool {
                 | "/api/readPresentationSnapshot"
                 | "/api/readSessionChat"
                 | "/api/readSessionChatQueue"
+                | "/api/readVisualPageThumbnail"
                 | "/api/createAgentSession"
                 | "/api/createSession"
                 | "/api/sendSessionChatMessage"
