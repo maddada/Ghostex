@@ -4,6 +4,7 @@
 use super::super::native_modal_kit::*;
 use super::fields::{icon, settings_icon};
 use super::model::{SettingsModalCommand, SettingsModalHost, SettingsOpenRequest, SettingsTabId};
+use super::off_page::{OffPage, page_is_off};
 use super::page::{CONTENT_GUTTER, CONTENT_MAX_WIDTH};
 use super::palette::{SETTINGS_FONT, SettingsPalette};
 use super::rail::{RailState, rail_pages, render_rail};
@@ -61,6 +62,8 @@ pub(crate) struct GpuiSettingsModalWindow {
     pub(crate) icon_rail_scroll: ScrollHandle,
     pub(crate) rail_scroll: ScrollHandle,
     tabs: HashMap<SettingsTabId, AnyView>,
+    /// What a page whose extension is off shows instead of itself.
+    off_page: Option<Entity<OffPage>>,
     search_input: Entity<InputState>,
     /// The language (and the version of its downloaded file) the search box's hint is in, so a new
     /// Language, or its file arriving after the switch, redraws it (CDXC:Languages).
@@ -120,17 +123,9 @@ impl GpuiSettingsModalWindow {
         );
         let store_subscription =
             cx.observe_in(&store, window, |shell: &mut Self, store, window, cx| {
-                let active = store.read(cx).active_tab();
-                // OS Integration and Connectors hide with their own switches, and a page
-                // of a built-in extension that was just turned off (Actions, Open In) hides with it.
-                if (active == SettingsTabId::OsIntegration
-                    && !store.read(cx).os_integration_visible())
-                    || (active == SettingsTabId::Connectors && !store.read(cx).connectors_visible())
-                    || !store.read(cx).built_in_extension_allows_page(active)
-                {
-                    store.update(cx, |store, cx| {
-                        store.set_active_tab(SettingsTabId::Chat, cx)
-                    });
+                // Something may have been set up on the page just left (page_listing.rs).
+                if store.update(cx, |store, _| store.take_optional_page_read()) {
+                    super::page_listing::refresh_pages_in_use(&store, cx);
                 }
                 // A page that searches for the user (Theme's Related settings links) shows its query.
                 let query = store.read(cx).search_query().to_string();
@@ -166,6 +161,7 @@ impl GpuiSettingsModalWindow {
             icon_rail_scroll: ScrollHandle::new(),
             rail_scroll: ScrollHandle::new(),
             tabs: HashMap::new(),
+            off_page: None,
             search_input,
             search_hint_language: search_hint_language(),
             focus_handle,
@@ -232,6 +228,13 @@ impl GpuiSettingsModalWindow {
     }
 
     fn ensure_tab_view(&mut self, tab: SettingsTabId, window: &mut Window, cx: &mut Context<Self>) {
+        if page_is_off(self.store.read(cx), tab) {
+            if self.off_page.is_none() {
+                let store = self.store.clone();
+                self.off_page = Some(cx.new(|cx| OffPage::new(store, cx)));
+            }
+            return;
+        }
         if self.tabs.contains_key(&tab) || self.draws_devices_page(tab, cx) {
             return;
         }
@@ -284,7 +287,12 @@ impl GpuiSettingsModalWindow {
         let prev_tier = self.store.read(cx).active_tab().tier();
         self.ensure_tab_view(tab, window, cx);
         let store = self.store.clone();
-        store.update(cx, |store, cx| store.set_active_tab(tab, cx));
+        store.update(cx, |store, cx| {
+            if tab == SettingsTabId::Hotkeys {
+                store.show_hotkey_category(super::rail::MOST_USED_HOTKEYS, cx);
+            }
+            store.set_active_tab(tab, cx)
+        });
         if self.store.read(cx).active_tab().tier() != prev_tier {
             self.rail_scroll.set_offset(gpui::point(px(0.0), px(0.0)));
         }
@@ -326,6 +334,9 @@ impl GpuiSettingsModalWindow {
         window: &mut Window,
         cx: &mut App,
     ) -> Option<AnyElement> {
+        if page_is_off(self.store.read(cx), tab) {
+            return self.off_page.clone().map(|page| page.into_any_element());
+        }
         match self.devices_page.clone() {
             Some(devices) if self.draws_devices_page(tab, cx) => self
                 .devices_ready
@@ -678,6 +689,7 @@ pub(crate) fn settings_surface(id: &'static str, p: &SettingsPalette) -> gpui::S
         .size_full()
         .overflow_hidden()
         .bg(hsla(p.surface))
+        .child(crate::app::window::menu_press::watch_presses())
         .children(frost)
         .font_family(SETTINGS_FONT)
         .text_size(px(14.0))

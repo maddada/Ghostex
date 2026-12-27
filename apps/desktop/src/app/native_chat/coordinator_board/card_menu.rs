@@ -81,7 +81,16 @@ pub(crate) struct BoardCardMenu {
     viewport: gpui::Size<gpui::Pixels>,
 }
 
+/// The card button a menu belongs to (window/menu_press.rs): its Snooze, or its ⋯.
+fn card_button(key: &str, snooze: bool) -> String {
+    format!("board-card:{snooze}:{key}")
+}
+
 impl BoardCardMenu {
+    fn button(&self) -> String {
+        card_button(&self.key, self.snooze)
+    }
+
     /// Its width, unscaled.
     pub(super) fn width(&self) -> f32 {
         if self.picker.is_some() {
@@ -102,6 +111,26 @@ const BOARD_MENU_PADDING: f32 = 6.0;
 const BOARD_SNOOZE_MENU_WIDTH: f32 = 160.0;
 
 impl NativeChatView {
+    /// A click on a card's ⋯: opens its menu at `at`, or closes it when it is the one open.
+    pub(super) fn toggle_board_card_menu(
+        &mut self,
+        key: &str,
+        at: gpui::Point<gpui::Pixels>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let open = self
+            .board
+            .menu
+            .as_ref()
+            .is_some_and(|menu| menu.key == key && !menu.snooze);
+        if open {
+            self.close_board_card_menu(cx);
+        } else if !crate::app::window::menu_press::closed_by_this_press(&card_button(key, false)) {
+            self.open_board_card_menu(key, at, window, cx);
+        }
+    }
+
     /// Opens a card's menu at `at` (window coordinates of `window`, the window its board is in),
     /// on its first page.
     pub(super) fn open_board_card_menu(
@@ -147,6 +176,9 @@ impl NativeChatView {
             .is_some_and(|menu| menu.key == key && menu.snooze)
         {
             self.close_board_card_menu(cx);
+            return;
+        }
+        if crate::app::window::menu_press::closed_by_this_press(&card_button(key, true)) {
             return;
         }
         self.board.menu = Some(BoardCardMenu {
@@ -353,6 +385,9 @@ impl NativeChatView {
                     div()
                         .id("chat-board-card-menu-place")
                         .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                            if let Some(menu) = &this.board.menu {
+                                crate::app::window::menu_press::note_menu_closed(menu.button());
+                            }
                             this.close_board_card_menu(cx);
                         }))
                         // The Custom… picker is typed in.
@@ -459,9 +494,6 @@ impl NativeChatView {
                         .text_ellipsis()
                         .child(label),
                 )
-                .children(
-                    menu_row_key(letter, None).map(|key| menu_key_cell(key, foreground.into(), s)),
-                )
                 .when(checked, |row| {
                     row.child(
                         svg()
@@ -471,6 +503,9 @@ impl NativeChatView {
                             .text_color(foreground),
                     )
                 })
+                .children(
+                    menu_row_key(letter, None).map(|key| menu_key_cell(key, foreground.into(), s)),
+                )
         };
         let separator = || {
             div()

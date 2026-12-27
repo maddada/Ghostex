@@ -17,11 +17,12 @@ pub(crate) use api::{
     sweep_saved_files, SECRET_REQUEST_ENDPOINTS,
 };
 pub(crate) use lines::{
-    carry_to_restored_session as carry_lines_to_restored_session, read as read_secret_lines,
+    carry_to_restored_session as carry_lines_to_restored_session,
+    read_stored as read_stored_secret_lines,
 };
 pub(crate) use store::{
     has_any_pending, has_pending_for_session, list_for_session, pending_for_session,
-    repoint_coordinator, SecretRequestView,
+    repoint_coordinator, sessions_of, SecretRequestView,
 };
 
 #[cfg(test)]

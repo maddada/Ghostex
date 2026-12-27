@@ -422,6 +422,16 @@ pub(crate) fn to_agent_resume_input(
     resume_input_for(project, session, settings, ResumeTarget::SameSession)
 }
 
+/// The permission level this session's Native host would start in, whatever it runs as now.
+/// `None` is the agent's own default.
+pub(crate) fn native_starting_level(
+    project: &Value,
+    session: &Value,
+    settings: &Map<String, Value>,
+) -> Option<crate::acp::AcpApprovalLevel> {
+    to_agent_resume_input(project, session, settings).acp_approval_level
+}
+
 fn resume_input_for(
     project: &Value,
     session: &Value,

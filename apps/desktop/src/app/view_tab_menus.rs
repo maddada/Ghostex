@@ -98,6 +98,19 @@ impl GhostexGpuiApp {
             })
             .collect::<Vec<_>>();
         items.sort_by_key(|item| view_menu_group(item.mode));
+        let (items, more): (Vec<_>, Vec<_>) = items
+            .into_iter()
+            .partition(|item| view_shown_at_once(item.mode));
+        let more: Vec<(gpui::SharedString, Box<dyn gpui::Action>)> = more
+            .into_iter()
+            .filter(|item| item.is_available)
+            .map(|item| {
+                let action: Box<dyn gpui::Action> = Box::new(OpenGpuiViewTab {
+                    mode_index: item.mode.switcher_index(),
+                });
+                (gpui::SharedString::from(item.mode.tab_label()), action)
+            })
+            .collect();
         for item in items {
             let group = view_menu_group(item.mode);
             if previous_group.is_some_and(|previous| previous != group) {
@@ -114,19 +127,22 @@ impl GhostexGpuiApp {
                 action,
             );
         }
-        menu.separator()
-            .submenu_with_icon(
-                "Hidden here",
-                Some(TITLEBAR_ICON_EYE_OFF),
-                self.hidden_here_submenu_rows(),
-            )
-            .menu_with_icon(
-                "Customize",
-                TITLEBAR_ICON_SETTINGS,
-                false,
-                Box::new(OpenGpuiExtensionsModal),
-            )
-            .toggle_below(trigger_bounds, window, cx);
+        menu = menu.separator();
+        if !more.is_empty() {
+            menu = menu.submenu_with_icon("More views", Some("titlebar/dots.svg"), more);
+        }
+        menu.submenu_with_icon(
+            "Hidden here",
+            Some(TITLEBAR_ICON_EYE_OFF),
+            self.hidden_here_submenu_rows(),
+        )
+        .menu_with_icon(
+            "Customize",
+            TITLEBAR_ICON_SETTINGS,
+            false,
+            Box::new(OpenGpuiExtensionsModal),
+        )
+        .toggle_below(trigger_bounds, window, cx);
     }
 
     /// CDXC:Workarea 2026-09-26 DECISION:

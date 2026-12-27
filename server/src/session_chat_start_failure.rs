@@ -536,11 +536,11 @@ fn with_missing_agent_command(notice: SessionChatTerminalNotice) -> SessionChatT
         notice.title = format!("{agent_name} is ready to start again");
         notice.detail = Some(if reachable.contains("mise") {
             format!(
-                "{agent_name} was installed with mise, which this terminal hadn't set up. Try again starts it through mise."
+                "{agent_name} was installed with mise, which your shell hadn't set up. Try again starts it through mise."
             )
         } else {
             format!(
-                "{agent_name} is installed outside this terminal's PATH. Try again starts it directly."
+                "{agent_name} is installed outside your shell's PATH. Try again starts it directly."
             )
         });
         return notice;

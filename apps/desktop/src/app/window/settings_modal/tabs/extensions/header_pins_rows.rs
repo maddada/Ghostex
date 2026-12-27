@@ -22,6 +22,7 @@ fn label(pin: &str) -> &'static str {
         "sessionDetails" => "Session Details",
         "share" => "Share",
         "popout" => "Popout",
+        "newPane" => "New pane",
         "bottomPanel" => "Bottom panel",
         _ => "Side panel",
     }
@@ -32,6 +33,7 @@ impl ExtensionsTab {
     pub(super) fn header_pins_group(
         &self,
         p: &SettingsPalette,
+        first: bool,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         if cfg!(ghostex_web) {
@@ -49,6 +51,7 @@ impl ExtensionsTab {
             "open" => enabled(settings, OPEN_IN),
             "commit" => enabled(settings, "gitActions"),
             "share" => share,
+            "newPane" => enabled(settings, "islands"),
             _ => true,
         };
         let pins = HEADER_PINS.into_iter().filter(|(pin, _)| there(pin));
@@ -57,6 +60,7 @@ impl ExtensionsTab {
                 "sessionDetails" => {
                     RowSpec::new(label(pin)).subtitle("The ring with how full the context is.")
                 }
+                "newPane" => RowSpec::new(label(pin)).subtitle("Only in Ghostex Flow."),
                 "bottomPanel" | "sidePanel" if enabled(settings, "islands") => {
                     RowSpec::new(label(pin)).subtitle("Only in Classic.")
                 }
@@ -80,6 +84,6 @@ impl ExtensionsTab {
         let about = "What you turn off here moves to the three dots.";
         let rows = settings_section(p, "", Some(about.into()), None, rows.collect())?;
         let title = "Pinned at the top of a chat";
-        Some(card_group(p, title, None, true, rows.into_any_element()))
+        Some(card_group(p, title, None, first, rows.into_any_element()))
     }
 }

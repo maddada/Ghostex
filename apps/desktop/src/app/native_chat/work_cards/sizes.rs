@@ -51,7 +51,7 @@ pub(in crate::app::native_chat) fn dock_trail_button() -> f32 {
 pub(super) const DOCK_ROW_WIDTH_GUESS: f32 = 736.0;
 /// The Inbox bar's gap between its items, and the padding inside each count (and the Inbox
 /// label) that its hover fill covers: together one even space between everything on the bar.
-pub(super) const HEAD_GAP: f32 = 2.0;
+pub(in crate::app::native_chat) const HEAD_GAP: f32 = 2.0;
 pub(super) const HEAD_CHIP_PAD: f32 = 4.0;
 
 /// How a dock row is drawn (`dock_row_look`): the dock's own (the default), or a Work panel Needs

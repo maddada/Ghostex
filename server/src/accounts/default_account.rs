@@ -382,6 +382,7 @@ mod tests {
             usage_stale: false,
             plan: None,
             login_ends_at: None,
+            long_token: false,
         };
         let saved = SavedAccount {
             id: account_id(&found),

@@ -19,6 +19,7 @@
 
 mod fold;
 mod indexer;
+mod pass;
 mod preview;
 mod query;
 mod rebuild;

@@ -414,6 +414,8 @@ pub struct GhostexGpuiApp {
     pub(crate) sidebar_rail: crate::app::sidebar_rail::SidebarRailState,
     /// The picker's scroll position, so a long list is reachable in a short panel.
     pub(crate) view_picker_scroll: ScrollHandle,
+    /// More views is open in `Open a view` (render/view_picker.rs).
+    pub(crate) view_picker_more_open: bool,
     /// Where a tab being dragged along the view panel's strip would land, as an index into the
     /// drawn row.
     pub(crate) view_strip_drop_index: Option<usize>,

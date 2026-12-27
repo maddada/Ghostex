@@ -497,10 +497,21 @@ impl GhostexGpuiApp {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
-        // A phone's update or away card, else the star request (github_star.rs).
+        // CDXC:Sidebar 2026-12-27 DECISION: User, picking "One hint at a time": the sidebar shows
+        // one card, never three. The most important one that applies shows: the update's notice
+        // about agents in the terminal (agents_in_terminal_card.rs), a phone's update or away card,
+        // else the star request (github_star.rs). The import card of an empty list (import_card.rs)
+        // waits for the first two and goes before the star. While one shows, Getting started folds
+        // to its one line (getting_started/card.rs).
         let notice = self
-            .render_native_sidebar_phone_notice(appearance, cx)
-            .or_else(|| self.render_native_sidebar_star_request(appearance, cx));
+            .render_native_sidebar_agents_in_terminal_card(appearance, cx)
+            .or_else(|| self.render_native_sidebar_phone_notice(appearance, cx))
+            .or_else(|| {
+                if super::import_card::showing() {
+                    return None;
+                }
+                self.render_native_sidebar_star_request(appearance, cx)
+            });
         v_flex()
             .relative()
             .w_full()

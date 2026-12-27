@@ -70,6 +70,7 @@ mod sidebar_command_run;
 mod sidebar_drag;
 mod sidebar_menu;
 pub mod sidebar_rail;
+pub mod sidebar_rail_off;
 mod sidebar_ui;
 mod sidebar_view;
 pub mod test_files;
@@ -352,6 +353,7 @@ pub use crate::sidebar_view::{
     open_draft_headings, project_draft_rows, project_session_rows, DraftArrival, DraftArrivals,
     DraftRow, DRAFT_ARRIVAL_WINDOW_MS, DRAFT_CLOCK_SLACK_MS, DRAFT_FOCUS_WAIT_MS,
 };
+pub use crate::sidebar_view::{own_row_count, own_rows_by_project, ListedSession};
 pub use crate::sidebar_view::{project_sidebar_icon_data_url, project_sidebar_icon_tile};
 pub use crate::sidebar_view::{tag_choice, tag_choices, TagChoice};
 pub use crate::sidebar_view::{ChiefRowView, HomeHeaderView};

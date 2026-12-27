@@ -1,8 +1,8 @@
 //! An island's bar: which chat, terminal or page it shows and how that is doing, its tabs when it holds several, and
-//! its three dots and its close button. The one the user is in has the controls of Classic's header too (`bar_buttons`).
+//! New pane, its three dots and its close button. The one the user is in has the controls of Classic's header too (`bar_buttons`).
 //!
 //! CDXC:Islands 2026-12-26 DECISION:
-//! User: "for the flow panes we should never have them show the close button on the left side, it should always be on the top right pls even no matter the setting about placement of close button". So the close button is last in every bar, after the three dots, and Close buttons on the right (`closeButtonsOnRight`) has no say here. Since it is always in sight in the pane the user is in, it closes only the tab in front, and the pane with its last one; the three dots close all. Supersedes the same day's icon at the bar's start that turned into the close button under the pointer.
+//! User: "for the flow panes we should never have them show the close button on the left side, it should always be on the top right pls even no matter the setting about placement of close button". So the close button is last in every bar, and Close buttons on the right (`closeButtonsOnRight`) has no say here. Since it is always in sight in the pane the user is in, it closes only the tab in front, and the pane with its last one; the three dots close all. Supersedes the same day's icon at the bar's start that turned into the close button under the pointer.
 
 use ghostex_islands_core::{Action, ContentId, ContentKind, DragSource, Tile, TileId, Width};
 use gpui::{
@@ -14,6 +14,7 @@ use gpui_component::ElementExt as _;
 
 use super::back_forward::BackForwardPlace;
 use super::bar_buttons::{self, SlotLook};
+use super::middle_click::BarButton;
 use super::page_bar::{OUTSIDE, PageAsked, PageFace, PageWish, page_controls_least};
 use super::stage::{AddTabAsked, CloseAsked, Face, Favicon, IslandsStage};
 use super::tabs::{BETWEEN, FROM_EDGE, readable};
@@ -24,7 +25,7 @@ use crate::app::model::TabSound;
 use crate::navigation_history::{BACK_FORWARD_WIDTH, GpuiNavigationHistoryState};
 
 pub(super) const TEXT: f32 = 13.5;
-const BUTTON: f32 = 26.0;
+pub(super) const BUTTON: f32 = 26.0;
 pub(super) const DOT: f32 = 8.0;
 const ICON: f32 = 15.4;
 /// Between an island's icon, title, dot and speaker.
@@ -48,7 +49,7 @@ const BAR_GROUP: &str = "island-bar";
 pub(super) const FILL_KEYS: &str = "cmd+alt+enter";
 
 /// CDXC:Islands 2026-12-25 DECISION:
-/// User: "what i wanted to show in these 3 dots at the top is the stuff related to the pane itself only (i saw these appear when i right clicked on the pane basically)" and "the 3 dots at the top need to come after the maximise/tile button there (from the left)". So they open the very menu a right-click on the bar does (`menu_items` in menu.rs). Supersedes 2026-12-24, when a chat's opened the chat's own menu. Since 2026-12-26 (bar_buttons.rs) every island has them, at the end of its bar. Fill was a row of theirs for a day and is a button again (`fill_button`).
+/// User: "what i wanted to show in these 3 dots at the top is the stuff related to the pane itself only (i saw these appear when i right clicked on the pane basically)" . Where they are: `bar_buttons.rs`, 2026-12-27. They open the very menu a right-click on the bar does (`menu_items` in menu.rs). Supersedes 2026-12-24, when a chat's opened the chat's own menu. Since 2026-12-26 (bar_buttons.rs) every island has them. Fill was a row of theirs for a day and is a button again (`fill_button`).
 pub(super) fn menu_trigger(id: TileId) -> String {
     format!("island-menu:{}", id.0)
 }
@@ -259,6 +260,7 @@ impl IslandsStage {
         };
         let add_tab_room = if has_view { BUTTON + GAP } else { 0.0 };
         let menu_open = self.open_menu_trigger.as_deref() == Some(menu_trigger(id).as_str());
+        let picking = self.picks_new_pane(Some(id));
         let room = width - 2.0 - start - before - END;
         // In a narrow bar a page's address gets shorter first, then the header's controls go, then
         // the default browser's button, then its title, and Annotate, which has its shortcut too,
@@ -279,14 +281,24 @@ impl IslandsStage {
         let outside_room = if outside { OUTSIDE } else { 0.0 };
         let (slots, named) =
             self.bar_slots_in(tile, width, spare - outside_room, free - marks, window, cx);
-        let more_owner = {
+        let (more_owner, place, places) = {
             // Its menu has what is not in it.
             let mut bars = self.bars.borrow_mut();
             let drawn = bars.entry(id).or_default();
             drawn.outside = outside;
             drawn.tabs.borrow_mut().clear();
+            drawn.buttons.borrow_mut().clear();
             drawn.slots = slots.iter().map(|(slot, ..)| *slot).collect();
-            drawn.more.clone()
+            (
+                drawn.more.clone(),
+                drawn.place.clone(),
+                drawn.buttons.clone(),
+            )
+        };
+        // What in the bar a middle click leaves alone.
+        let spare_it = |hides: bool| {
+            let places = places.clone();
+            move |at| places.borrow_mut().push(BarButton { at, hides })
         };
         let details_too = !slots
             .iter()
@@ -299,11 +311,14 @@ impl IslandsStage {
         let annotate = beside >= if alone { marks } else { NAME_LEAST };
         let what_least = beside.min(room * LEAST).max(marks);
         let add_tab_btn = has_view.then(|| {
-            button("add-tab", "titlebar/plus.svg", 13.5, BUTTON, "Add tab", "").on_click(
-                cx.listener(move |_, _, _, cx| {
+            button("add-tab", "titlebar/plus.svg", 13.5, BUTTON, "Add tab", "")
+                .on_click(cx.listener(move |_, _, _, cx| {
                     cx.emit(AddTabAsked(id));
-                }),
-            )
+                }))
+                .on_prepaint({
+                    let spare = spare_it(false);
+                    move |at, _, _| spare(at)
+                })
         });
         let what = div()
             .min_w_0()
@@ -336,13 +351,23 @@ impl IslandsStage {
                         .child(icon)
                         .when(shows, |what| what.child(title(face, TEXT)))
                         .children(face.dot.map(dot))
-                        .children(self.speaker(content, face, cx))
+                        .children(self.speaker(content, face, cx).map(|speaker| {
+                            let spare = spare_it(false);
+                            speaker.on_prepaint(move |at, _, _| spare(at))
+                        }))
                         .children(add_tab_btn)
                 } else {
                     let page =
                         page.map_or(0.0, |_| page_controls_least(annotate) + outside_room + GAP);
                     let room = (room - buttons - GAP - page - add_tab_room - GRIP).max(0.0);
+                    let spare = spare_it(false);
                     what.gap(px(BETWEEN))
+                        .on_children_prepainted(move |at, _, _| {
+                            // With what is between two tabs.
+                            if let Some(at) = at.into_iter().reduce(|all, at| all.union(&at)) {
+                                spare(at);
+                            }
+                        })
                         .child(self.tabs(tile, room, window, cx))
                         .children(add_tab_btn)
                 }
@@ -370,16 +395,37 @@ impl IslandsStage {
             )
             .children(back_forward.map(|buttons| {
                 let space = if alone { ICON_GAP } else { GAP } - GAP;
-                div().flex_none().mr(px(space)).child(buttons)
+                let spare = spare_it(false);
+                div()
+                    .flex_none()
+                    .mr(px(space))
+                    .child(buttons)
+                    .on_prepaint(move |at, _, _| spare(at))
             }))
             .child(what)
             .children(page.map(|page| {
                 let controls = self.page_controls(id, content, page, annotate, outside, cx);
-                let middle = div().min_w_0().flex().justify_center().child(controls);
+                let spare = spare_it(false);
+                let middle = div()
+                    .on_children_prepainted(move |at, _, _| at.into_iter().for_each(&spare))
+                    .min_w_0()
+                    .flex()
+                    .justify_center()
+                    .child(controls);
                 middle.when(!alone, |middle| middle.flex_1())
             }))
+            .on_prepaint(move |at, _, _| place.set(Some(at)))
             .child(
                 div()
+                    .on_children_prepainted({
+                        let spare = spare_it(!menu_open && !picking && !current);
+                        move |at, _, _| {
+                            // With what is between them.
+                            if let Some(at) = at.into_iter().reduce(|all, at| all.union(&at)) {
+                                spare(at);
+                            }
+                        }
+                    })
                     .map(|buttons| {
                         if page.is_some() && alone {
                             buttons.flex_1().justify_end()
@@ -390,12 +436,11 @@ impl IslandsStage {
                     .flex()
                     .items_center()
                     .gap(px(GAP))
-                    .when(!menu_open && !current, |buttons| {
+                    .when(!menu_open && !picking && !current, |buttons| {
                         buttons
                             .opacity(0.0)
                             .group_hover(BAR_GROUP, |buttons| buttons.opacity(1.0))
                     })
-                    .children(slots)
                     .child({
                         let anchor = more_owner.clone();
                         button("more", TITLEBAR_ICON_DOTS, 15.0, BUTTON, "More", "")
@@ -410,6 +455,7 @@ impl IslandsStage {
                                 }
                             })
                     })
+                    .children(slots)
                     .children(filled.map(|filled| self.fill_button(id, filled, current, cx)))
                     .child({
                         // What the keys do too: of several tabs the one in front.

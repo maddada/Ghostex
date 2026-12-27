@@ -638,7 +638,7 @@ fn card(
         "body": "",
         "command": "",
         "why": why::asked(state, &json!({})),
-        "snooze": Value::Null,
+        "snooze": row_snooze::card_choices(id),
         "dismiss": Value::Null,
         "reply": reply,
     })
@@ -747,14 +747,26 @@ fn suggestion(state: &ChatState, row: &Value) -> Value {
     })
 }
 
-/// `{pings, finished, snoozed, suggestions, queued}` of this chat, or `None` when it has none of
-/// them. `suggestions` and `queued` came later: a client that does not know a field leaves them
-/// out, as before.
+/// `{pings, finished, snoozed, suggestions}` of this chat, or `None` when it has none of them.
+/// `suggestions` came later: a client that does not know the field leaves them out, as before.
 pub fn items(state: &ChatState, context: &ChatContext) -> Option<Value> {
     let dock = super::super::work_cards::dock(state, context);
     let rows = |value: &Value| value.as_array().cloned().unwrap_or_default();
     let dock_rows = rows(&dock["rows"]);
-    let pings: Vec<Value> = question_card(state, context)
+    // The question card is no row of the dock, so its snooze is read here.
+    let card = question_card(state, context);
+    let card_snoozed = (card.as_ref()).and_then(|card| {
+        let (back, unsnooze) =
+            row_snooze::card_snoozed(state, text(card, "id"), context.now_millis())?;
+        Some(json!({
+            "id": card["id"],
+            "title": card["title"],
+            "back": work_cards::back_in(back, context.now_millis()),
+            "unsnooze": unsnooze,
+        }))
+    });
+    let pings: Vec<Value> = card
+        .filter(|_| card_snoozed.is_none())
         .into_iter()
         .chain(
             ask_rows(&dock_rows)
@@ -785,9 +797,9 @@ pub fn items(state: &ChatState, context: &ChatContext) -> Option<Value> {
                 "unsnooze": row["unsnooze"],
             })
         })
+        .chain(card_snoozed)
         .collect();
-    let queued = crate::extras::suggestion_queue::items(&dock);
-    if [&pings, &done, &snoozed, &suggestions, &queued]
+    if [&pings, &done, &snoozed, &suggestions]
         .iter()
         .all(|rows| rows.is_empty())
     {
@@ -798,18 +810,20 @@ pub fn items(state: &ChatState, context: &ChatContext) -> Option<Value> {
         "finished": done,
         "snoozed": snoozed,
         "suggestions": suggestions,
-        "queued": queued,
     }))
 }
 
 /// The command that makes the done item `id` open again ([`super::looking`]).
 pub fn restores(state: &ChatState, context: &ChatContext, id: &str) -> Option<Value> {
+    if let Some((_, unsnooze)) = row_snooze::card_snoozed(state, id, context.now_millis()) {
+        return Some(unsnooze);
+    }
     let dock = super::super::work_cards::dock(state, context);
     let rows = |value: &Value| value.as_array().cloned().unwrap_or_default();
     super::Past {
         recent: &rows(&dock["recent"]),
         snoozed: &rows(&dock["snoozed"]),
-        queued: crate::extras::suggestion_queue::rows_of(&dock),
+        queued: &crate::extras::suggestion_queue::rows(state),
     }
     .way_back(id)
 }

@@ -208,6 +208,14 @@ pub(super) struct KeptCoordinator {
 }
 
 impl KeptCoordinators {
+    /// Oldest first, as `list`.
+    pub(super) fn keys(&self) -> Vec<SessionKey> {
+        self.all
+            .iter()
+            .map(|(_, row)| (row.record.project_id.clone(), row.record.session_id.clone()))
+            .collect()
+    }
+
     pub(super) fn list(&self) -> Vec<CoordinatorRecord> {
         self.all.iter().map(|(_, row)| row.now()).collect()
     }

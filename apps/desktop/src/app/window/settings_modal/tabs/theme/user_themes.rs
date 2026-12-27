@@ -111,6 +111,12 @@ fn theme_keys() -> Vec<String> {
         .general_section("theming")
         .map(|section| section.settings.iter().map(|row| row.key.clone()).collect())
         .unwrap_or_default();
+    // The terminal's colours are on Settings > Terminal, and still part of a theme.
+    keys.extend(
+        ghostex_settings_catalog::terminal_look::TERMINAL_THEME_KEYS
+            .iter()
+            .map(|key| key.to_string()),
+    );
     keys.retain(|key| !NOT_IN_A_THEME.contains(&key.as_str()));
     keys.extend(WITHOUT_ROWS.iter().map(|key| key.to_string()));
     keys
@@ -445,7 +451,10 @@ impl ThemeTab {
                 Some(format!("{} options", theme.name).into()),
                 false,
                 move |page: &mut Self, _window, cx| {
-                    page.user_themes.menu = if page.saved_menu_open(&toggle_id) {
+                    page.user_themes.menu = if page.saved_menu_open(&toggle_id)
+                        || crate::app::window::menu_press::closed_by_this_press(&format!(
+                            "saved-theme:{toggle_id}"
+                        )) {
                         None
                     } else {
                         Some(toggle_id.clone())
@@ -571,7 +580,11 @@ impl ThemeTab {
                                 .p(px(4.0))
                                 .on_mouse_down_out(cx.listener(
                                     |page, _: &gpui::MouseDownEvent, _window, cx| {
-                                        page.user_themes.menu = None;
+                                        if let Some(id) = page.user_themes.menu.take() {
+                                            crate::app::window::menu_press::note_menu_closed(
+                                                format!("saved-theme:{id}"),
+                                            );
+                                        }
                                         cx.notify();
                                     },
                                 ))

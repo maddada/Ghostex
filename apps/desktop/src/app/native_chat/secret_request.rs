@@ -375,9 +375,7 @@ impl NativeChatView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.chat_menu_toggled_shut(KEEP_MENU_TRIGGER, cx) {
-            return;
-        }
+        self.menu_toggle.arm(KEEP_MENU_TRIGGER);
         self.menu_side = Some(super::option_menu::MenuSide::Left);
         self.show_chat_menu(rows, trigger, KEEP_MENU_WIDTH, window, cx);
     }
@@ -443,9 +441,12 @@ impl NativeChatView {
                 .collect()
         };
         self.secret_request_inputs.in_inbox = if inbox_shown {
-            self.snapshot["workDock"]["rows"]
-                .as_array()
-                .map_or_else(Vec::new, |rows| requests(rows))
+            // A snoozed one waits in the Inbox too, under Snoozed.
+            ["rows", "snoozed"]
+                .iter()
+                .filter_map(|list| self.snapshot["workDock"][*list].as_array())
+                .flat_map(|rows| requests(rows))
+                .collect()
         } else {
             Vec::new()
         };

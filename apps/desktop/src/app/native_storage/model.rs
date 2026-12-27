@@ -1,5 +1,5 @@
 //! The Storage page's state: the computers it can show, what each one's scanner sent, where the map
-//! is, what is marked, and the review dialog. The calls to gxserver are in rpc.rs.
+//! is, what is selected (selection.rs), and the review dialog. The calls to gxserver are in rpc.rs.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
@@ -62,8 +62,8 @@ pub(crate) struct ComputerData {
     pub(crate) crumbs: Vec<usize>,
     pub(crate) space: Option<GhostexSpace>,
     pub(crate) install: InstallPhase,
-    /// Marked for removal, by path.
-    pub(crate) marks: BTreeMap<String, Mark>,
+    /// What is selected, by path.
+    pub(crate) picks: BTreeMap<String, Pick>,
 }
 
 impl ComputerData {
@@ -111,46 +111,11 @@ impl ComputerData {
         }
         Some(path)
     }
-
-    /// Whether `path` is marked, or sits inside a marked folder.
-    pub(crate) fn covered(&self, path: &str) -> bool {
-        let separator = self.separator();
-        self.marks.keys().any(|marked| {
-            path == marked
-                || path
-                    .strip_prefix(marked.as_str())
-                    .is_some_and(|rest| rest.starts_with(separator))
-        })
-    }
-
-    /// The marks that count: one inside another marked folder counts once, with its folder.
-    pub(crate) fn counted_marks(&self) -> Vec<(&String, &Mark)> {
-        let separator = self.separator();
-        self.marks
-            .iter()
-            .filter(|(path, _)| {
-                !self.marks.keys().any(|other| {
-                    other != *path
-                        && path
-                            .strip_prefix(other.as_str())
-                            .is_some_and(|rest| rest.starts_with(separator))
-                })
-            })
-            .collect()
-    }
-
-    /// What the counted marks free.
-    pub(crate) fn marked_bytes(&self) -> u64 {
-        self.counted_marks()
-            .iter()
-            .map(|(_, mark)| mark.bytes)
-            .sum()
-    }
 }
 
-/// One marked thing: a folder of the map, a Worth a look finding or a Ghostex space item.
+/// One selected thing: a folder of the map, a Worth a look finding or a Ghostex space item.
 #[derive(Clone, Debug)]
-pub(crate) struct Mark {
+pub(crate) struct Pick {
     pub(crate) title: String,
     pub(crate) detail: String,
     pub(crate) bytes: u64,
@@ -187,7 +152,7 @@ impl MapMetric {
 #[derive(Clone, Debug)]
 pub(crate) struct ReviewItem {
     pub(crate) path: String,
-    pub(crate) mark: Mark,
+    pub(crate) pick: Pick,
     pub(crate) checked: bool,
 }
 
@@ -236,6 +201,14 @@ pub(crate) struct StoragePage {
     pub(crate) map_bounds: Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>,
     /// The Ghostex space groups opened to list their items.
     pub(crate) open_groups: BTreeSet<String>,
+    /// The row or folder selected or taken out last: where a Shift click's stretch starts.
+    pub(super) anchor: Option<String>,
+    /// The page's bounds as last painted, for its menu to stay inside.
+    pub(super) page_bounds: crate::app::native_sidebar::menus::MenuOwner,
+    pub(super) menu: Option<super::menu::OpenMenu>,
+    /// What the menu's rows act on, and the folder its Open goes into.
+    pub(super) menu_items: Vec<(String, Pick)>,
+    pub(super) menu_open: Option<Vec<usize>>,
     pub(crate) review: Option<Review>,
     pub(crate) outcome: Option<Outcome>,
     /// Bumped by each new scan request; a poll of an older one stops.
@@ -248,6 +221,7 @@ pub(crate) struct StoragePage {
 
 impl StoragePage {
     pub(crate) fn new(app: WeakEntity<GhostexGpuiApp>, cx: &mut Context<Self>) -> Self {
+        Self::watch_menu(&app, cx);
         Self {
             app,
             focus: cx.focus_handle(),
@@ -260,6 +234,11 @@ impl StoragePage {
             layout_key: None,
             map_bounds: Rc::default(),
             open_groups: BTreeSet::new(),
+            anchor: None,
+            page_bounds: Default::default(),
+            menu: None,
+            menu_items: Vec::new(),
+            menu_open: None,
             review: None,
             outcome: None,
             generation: 0,
@@ -326,6 +305,7 @@ impl StoragePage {
             return;
         }
         self.selected = id;
+        self.anchor = None;
         self.hovered = None;
         self.layout_key = None;
         self.review = None;
@@ -419,62 +399,19 @@ impl StoragePage {
         true
     }
 
-    /// Marks or unmarks a folder of the map.
-    pub(crate) fn toggle_tile_mark(&mut self, index: usize, cx: &mut Context<Self>) {
-        let Some(tile) = self.tiles.get(index).cloned() else {
-            return;
-        };
-        if tile.others.is_some() {
+    /// Opens the review of `picked`, things on the computer on screen.
+    pub(crate) fn open_review(&mut self, picked: Vec<(String, Pick)>, cx: &mut Context<Self>) {
+        if picked.is_empty() {
             return;
         }
-        let Some(path) = self.current().and_then(|data| data.path_of(&tile.crumbs)) else {
-            return;
-        };
-        let detail = tile_detail(&tile);
-        let data = self.current_mut();
-        if data.marks.remove(&path).is_none() {
-            data.marks.insert(
-                path,
-                Mark {
-                    title: tile.name.clone(),
-                    detail,
-                    bytes: tile.bytes,
-                    space_item: false,
-                    worktree: false,
-                    live_pages: false,
-                    removable: true,
-                },
-            );
-        }
-        cx.notify();
-    }
-
-    /// Marks or unmarks a path from the panel (a Ghostex space item or a Worth a look finding).
-    pub(crate) fn toggle_path_mark(&mut self, path: String, mark: Mark, cx: &mut Context<Self>) {
-        let data = self.current_mut();
-        if data.marks.remove(&path).is_none() {
-            data.marks.insert(path, mark);
-        }
-        cx.notify();
-    }
-
-    /// Opens the review of what is marked on the computer on screen.
-    pub(crate) fn open_review(&mut self, cx: &mut Context<Self>) {
-        let Some(data) = self.current() else {
-            return;
-        };
-        let items: Vec<ReviewItem> = data
-            .counted_marks()
+        let items = picked
             .into_iter()
-            .map(|(path, mark)| ReviewItem {
-                path: path.clone(),
-                mark: mark.clone(),
-                checked: mark.removable,
+            .map(|(path, pick)| ReviewItem {
+                checked: pick.removable,
+                path,
+                pick,
             })
             .collect();
-        if items.is_empty() {
-            return;
-        }
         self.review = Some(Review {
             computer: self.selected.clone(),
             items,
@@ -535,6 +472,7 @@ pub(crate) fn tile_detail(tile: &Tile) -> String {
                 Some("media") => "Media",
                 Some("documents") => "Documents",
                 Some("cache") => "Cache",
+                _ if !tile.is_dir => return "File".to_string(),
                 _ => "Folder",
             };
             format!("{kind} · {}", super::format::files(tile.files))

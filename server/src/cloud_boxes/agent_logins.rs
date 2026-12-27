@@ -4,7 +4,15 @@
 //! CDXC:CloudBoxes 2026-11-02 DECISION: the user chose a box token for Claude (D5 "box token"): Allow on cloud boxes runs `claude setup-token` once per account (one browser approval), and boxes get that one-year token as `CLAUDE_CODE_OAUTH_TOKEN`. It never rotates, so the computer's own login is never signed out; claude.ai connectors and Remote Control don't work on a box. Codex accounts are allowed as they are (D6 "copy and send back": `auth.json` refreshed on the computer, copied at boot, refreshed copies written back), so no sign-in runs for them here.
 //!
 //! The tokens are sealed with the vault (`server/src/vault.rs`) in `auth/cloud-box-logins.json`;
-//! nothing here logs them, and they leave this file only through [`injected_claude_accounts`].
+//! nothing here logs them, and they leave this file only through [`injected_claude_accounts`] and,
+//! for the user's other computers, `long_token.rs` (`token_to_send`).
+//!
+//! CDXC:CloudBoxes 2026-12-27 DECISION: user picked a token for computers without a screen (Q2916)
+//! on the page that said "In an account's Manage page you make one token and tick which computers
+//! may use it. Boxes use the same one", with "everyone off by default" (Q2918). So an account has
+//! one token, whichever page made it: allowing boxes takes the token the account already has, a
+//! token made for computers doesn't allow boxes, and removing the account from boxes keeps a token
+//! that computers use.
 //! SEE-ALSO: packages/gx-protocol/src/cloud_box/logins.rs, apps/desktop/src/app/window/settings_modal/tabs/cloud_boxes/logins.rs.
 
 use std::collections::{BTreeMap, HashMap};
@@ -15,12 +23,14 @@ use std::sync::mpsc;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+use chrono::{DateTime, Utc};
 use ghostex_gx_protocol::cloud_box::{
     AgentLoginsResult, BoxInjectedAccount, CloudAgentLogin, CloudAgentLoginState,
 };
 use portable_pty::{native_pty_system, CommandBuilder, PtySize};
 use serde::{Deserialize, Serialize};
 
+use super::long_token::LongToken;
 use super::params::internal;
 use crate::accounts::model::Provider;
 use crate::accounts::setup_terminal::{LoginTerminal, COLS, ROWS};
@@ -50,31 +60,148 @@ const CODEX_NOT_ALLOWED_DETAIL: &str = "Off: Ghostex isn't allowed to read your 
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct StoredLogin {
-    agent: String,
-    allowed_at: String,
+pub(super) struct StoredLogin {
+    pub(super) agent: String,
+    /// When the login was allowed; for Claude, when its token was made, which is what its end day
+    /// is counted from.
+    pub(super) allowed_at: String,
     /// Claude only: the sealed box token.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    sealed_token: Option<String>,
+    pub(super) sealed_token: Option<String>,
 }
 
+/// CDXC:CloudBoxes 2026-12-27 WHY:
+/// An older Ghostex offers every login in `logins` on boxes, so a token made for computers never
+/// goes there unless the user allowed boxes too: it lives in `long_tokens`, which an older Ghostex
+/// skips. Its next save of this file leaves `long_tokens` out, so after going back and forward a
+/// token that only computers used has to be made again.
 #[derive(Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Store {
+pub(super) struct Store {
+    /// The accounts allowed on boxes.
     #[serde(default)]
-    logins: BTreeMap<String, StoredLogin>,
+    pub(super) logins: BTreeMap<String, StoredLogin>,
+    /// The Claude tokens made for the user's other computers (long_token.rs).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(super) long_tokens: BTreeMap<String, LongToken>,
+}
+
+/// A Claude account's token.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Token {
+    pub(super) made_at: String,
+    pub(super) sealed: String,
+}
+
+impl Token {
+    pub(super) fn ends_at(&self) -> Option<DateTime<Utc>> {
+        Some(made(&self.made_at)? + chrono::Duration::days(CLAUDE_TOKEN_DAYS))
+    }
+
+    pub(super) fn ended(&self) -> bool {
+        self.ends_at().is_some_and(|at| at <= Utc::now())
+    }
+}
+
+fn made(at: &str) -> Option<DateTime<Utc>> {
+    Some(DateTime::parse_from_rfc3339(at).ok()?.with_timezone(&Utc))
+}
+
+impl Store {
+    /// The account's one token. An older Ghostex can have made a newer one for boxes only, so the
+    /// newest counts.
+    pub(super) fn token(&self, account_id: &str) -> Option<Token> {
+        let boxes = self.logins.get(account_id).and_then(|login| {
+            Some(Token {
+                made_at: login.allowed_at.clone(),
+                sealed: login.sealed_token.clone()?,
+            })
+        });
+        let computers = self.long_tokens.get(account_id).and_then(|long| {
+            Some(Token {
+                made_at: long.made_at.clone(),
+                sealed: long.sealed_token.clone()?,
+            })
+        });
+        match (boxes, computers) {
+            (Some(boxes), Some(computers)) if made(&boxes.made_at) > made(&computers.made_at) => {
+                Some(boxes)
+            }
+            (boxes, computers) => computers.or(boxes),
+        }
+    }
+
+    /// Saves `token` for boxes, for computers, and wherever the account's token is already used.
+    pub(super) fn put_token(&mut self, account_id: &str, token: &Token, uses: Uses) {
+        if uses.boxes || self.logins.contains_key(account_id) {
+            self.logins.insert(
+                account_id.to_string(),
+                StoredLogin {
+                    agent: "claude".to_string(),
+                    allowed_at: token.made_at.clone(),
+                    sealed_token: Some(token.sealed.clone()),
+                },
+            );
+        }
+        if uses.computers || self.long_tokens.contains_key(account_id) {
+            let long = self.long_tokens.entry(account_id.to_string()).or_default();
+            long.made_at = token.made_at.clone();
+            long.sealed_token = Some(token.sealed.clone());
+        }
+    }
+}
+
+/// What a token is made for: the page (or both pages) that asked for it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) struct Uses {
+    pub(super) boxes: bool,
+    pub(super) computers: bool,
+}
+
+impl Uses {
+    pub(super) const BOXES: Self = Self {
+        boxes: true,
+        computers: false,
+    };
+    pub(super) const COMPUTERS: Self = Self {
+        boxes: false,
+        computers: true,
+    };
+
+    fn with(self, other: Self) -> Self {
+        Self {
+            boxes: self.boxes || other.boxes,
+            computers: self.computers || other.computers,
+        }
+    }
+
+    fn without(self, other: Self) -> Self {
+        Self {
+            boxes: self.boxes && !other.boxes,
+            computers: self.computers && !other.computers,
+        }
+    }
+
+    fn any(self) -> bool {
+        self.boxes || self.computers
+    }
+
+    fn covers(self, other: Self) -> bool {
+        self.with(other) == self
+    }
 }
 
 /// A `claude setup-token` run in progress, or the failure of the last one.
 #[derive(Clone)]
-enum Run {
+pub(super) enum Run {
     Waiting {
+        uses: Uses,
         auth_url: Option<String>,
         /// Set by Cancel; the run's thread stops the process when it sees it. Also tells this run
         /// apart from a newer one for the same account.
         cancel: Arc<AtomicBool>,
     },
-    Failed(String),
+    Failed(String, Uses),
 }
 
 /// What [`run_setup_token`] answers when Cancel stopped it.
@@ -93,6 +220,45 @@ fn set_run(account_id: &str, run: Option<Run>) {
         Some(run) => map.insert(account_id.to_string(), run),
         None => map.remove(account_id),
     };
+}
+
+/// The account's run, where it was asked for by `uses`.
+pub(super) fn run_for(account_id: &str, uses: Uses) -> Option<Run> {
+    let map = runs()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    map.get(account_id)
+        .filter(|run| match run {
+            Run::Waiting { uses: own, .. } | Run::Failed(_, own) => own.covers(uses),
+        })
+        .cloned()
+}
+
+/// Cancel on the page `uses`: a run the other page asked for too goes on for that one. True when
+/// this page was waiting.
+pub(super) fn cancel_run_for(account_id: &str, uses: Uses) -> bool {
+    let waiting = {
+        let mut map = runs()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        match map.get_mut(account_id) {
+            Some(Run::Waiting { uses: own, .. }) => {
+                if !own.covers(uses) {
+                    return false;
+                }
+                let left = own.without(uses);
+                if left.any() {
+                    *own = left;
+                    return true;
+                }
+                true
+            }
+            Some(Run::Failed(..)) => false,
+            None => return false,
+        }
+    };
+    cancel_run(account_id);
+    waiting
 }
 
 /// Cancel: stops the account's waiting `claude setup-token` run (its thread kills the process
@@ -119,16 +285,15 @@ fn settle_run(account_id: &str, cancel: &Arc<AtomicBool>, outcome: Result<(), St
     let mut map = runs()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let current = matches!(
-        map.get(account_id),
-        Some(Run::Waiting { cancel: own, .. }) if Arc::ptr_eq(own, cancel)
-    );
-    if !current {
-        return;
-    }
+    let uses = match map.get(account_id) {
+        Some(Run::Waiting {
+            cancel: own, uses, ..
+        }) if Arc::ptr_eq(own, cancel) => *uses,
+        _ => return,
+    };
     match outcome {
         Err(message) if !cancel.load(Ordering::SeqCst) => {
-            map.insert(account_id.to_string(), Run::Failed(message));
+            map.insert(account_id.to_string(), Run::Failed(message, uses));
         }
         _ => {
             map.remove(account_id);
@@ -146,7 +311,7 @@ fn store_lock() -> &'static Mutex<()> {
     LOCK.get_or_init(|| Mutex::new(()))
 }
 
-fn read_store(paths: &GxserverPaths) -> Store {
+pub(super) fn read_store(paths: &GxserverPaths) -> Store {
     std::fs::read(store_path(paths))
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
@@ -178,7 +343,10 @@ fn write_store(paths: &GxserverPaths, store: &Store) -> Result<(), String> {
     std::fs::rename(&temporary, &path).map_err(|error| error.to_string())
 }
 
-fn update_store(paths: &GxserverPaths, change: impl FnOnce(&mut Store)) -> Result<(), String> {
+pub(super) fn update_store(
+    paths: &GxserverPaths,
+    change: impl FnOnce(&mut Store),
+) -> Result<(), String> {
     let _guard = store_lock()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -208,10 +376,6 @@ fn accounts(state: &AppState) -> Result<Vec<(String, Provider, String)>, DomainS
 pub(super) fn list(state: &AppState) -> Result<AgentLoginsResult, DomainStateError> {
     let store = read_store(&state.paths);
     let sign_ins_allowed = crate::agent_data_access::sign_ins_allowed();
-    let runs = runs()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .clone();
     let logins = accounts(state)?
         .into_iter()
         .map(|(account_id, provider, name)| {
@@ -226,10 +390,10 @@ pub(super) fn list(state: &AppState) -> Result<AgentLoginsResult, DomainStateErr
                 ends_at: saved.and_then(token_end).map(|at| at.to_rfc3339()),
                 account_id: account_id.clone(),
             };
-            match (runs.get(&account_id), saved) {
+            match (run_for(&account_id, Uses::BOXES), saved) {
                 (Some(Run::Waiting { auth_url, .. }), _) => {
                     row.state = CloudAgentLoginState::Waiting;
-                    row.auth_url = auth_url.clone();
+                    row.auth_url = auth_url;
                 }
                 (None, Some(saved)) if token_ended(saved) => {
                     row.state = CloudAgentLoginState::Error;
@@ -249,9 +413,9 @@ pub(super) fn list(state: &AppState) -> Result<AgentLoginsResult, DomainStateErr
                     );
                 }
                 // A failed try says why, also while an ended token is still saved.
-                (Some(Run::Failed(message)), _) => {
+                (Some(Run::Failed(message, _)), _) => {
                     row.state = CloudAgentLoginState::Error;
-                    row.detail = Some(message.clone());
+                    row.detail = Some(message);
                 }
                 _ => {}
             }
@@ -284,7 +448,7 @@ pub(super) fn set(
     if !allowed {
         // Cancel while the approval waits: stop `claude setup-token` and leave the saved login as
         // it was. Remove (nothing waiting) forgets the account's box login.
-        if cancel_run(account_id) {
+        if cancel_run_for(account_id, Uses::BOXES) {
             return list(&state);
         }
         update_store(&state.paths, |store| {
@@ -314,63 +478,88 @@ pub(super) fn set(
             .map_err(internal)?;
         }
         Provider::Claude => {
-            let already_waiting = matches!(
-                runs()
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner())
-                    .get(account_id),
-                Some(Run::Waiting { .. })
-            );
-            if !already_waiting {
-                let argv = {
-                    let db = open_gxserver_database(&state.paths).map_err(|error| {
-                        internal(format!("SQLite gxserver state error: {error}"))
-                    })?;
-                    crate::accounts::launch::claude_account_argv(&db, account_id).map_err(
-                        |error| DomainStateError {
-                            code: error.code,
-                            message: format!(
-                                "Couldn't start Claude on this account to make its box token: {}",
-                                error.message
-                            ),
-                        },
-                    )?
-                };
-                let cancel = Arc::new(AtomicBool::new(false));
-                set_run(
-                    account_id,
-                    Some(Run::Waiting {
-                        auth_url: None,
-                        cancel: cancel.clone(),
-                    }),
-                );
-                let account_id = account_id.to_string();
-                let state = state.clone();
-                std::thread::spawn(move || {
-                    let outcome = run_setup_token(&argv, &account_id, &cancel).and_then(|token| {
-                        // Cancel came as the token arrived: don't keep it.
-                        if cancel.load(Ordering::SeqCst) {
-                            return Err(CANCELLED.to_string());
-                        }
-                        let sealed = crate::vault::seal(&state.paths, &token)?;
-                        update_store(&state.paths, |store| {
-                            store.logins.insert(
-                                account_id.clone(),
-                                StoredLogin {
-                                    agent: "claude".to_string(),
-                                    allowed_at: crate::domain::params::now_iso(),
-                                    sealed_token: Some(sealed),
-                                },
-                            );
-                        })
-                    });
-                    settle_run(&account_id, &cancel, outcome);
-                    super::events::broadcast_scope(&state, &["agentLogins"]);
-                });
+            let store = read_store(&state.paths);
+            // The account's token is already made, for its computers: boxes use the same one.
+            let usable = store
+                .token(account_id)
+                .filter(|token| !token.ended())
+                .filter(|_| !store.logins.contains_key(account_id));
+            match usable {
+                Some(token) => update_store(&state.paths, |store| {
+                    store.put_token(account_id, &token, Uses::BOXES);
+                })
+                .map_err(internal)?,
+                None => make_token(&state, account_id, Uses::BOXES)?,
             }
         }
     }
     list(&state)
+}
+
+/// Starts `claude setup-token` for the account, or joins the run that already waits for it. The
+/// token goes wherever the account's token is used, and to `uses`.
+pub(super) fn make_token(
+    state: &Arc<AppState>,
+    account_id: &str,
+    uses: Uses,
+) -> Result<(), DomainStateError> {
+    if let Some(Run::Waiting { uses: own, .. }) = runs()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .get_mut(account_id)
+    {
+        *own = own.with(uses);
+        return Ok(());
+    }
+    let argv = {
+        let db = open_gxserver_database(&state.paths)
+            .map_err(|error| internal(format!("SQLite gxserver state error: {error}")))?;
+        crate::accounts::launch::claude_account_argv(&db, account_id).map_err(|error| {
+            DomainStateError {
+                code: error.code,
+                message: format!(
+                    "Couldn't start Claude on this account to make its token: {}",
+                    error.message
+                ),
+            }
+        })?
+    };
+    let cancel = Arc::new(AtomicBool::new(false));
+    set_run(
+        account_id,
+        Some(Run::Waiting {
+            uses,
+            auth_url: None,
+            cancel: cancel.clone(),
+        }),
+    );
+    let account_id = account_id.to_string();
+    let state = state.clone();
+    std::thread::spawn(move || {
+        let outcome = run_setup_token(&argv, &account_id, &cancel).and_then(|token| {
+            // Cancel came as the token arrived: don't keep it.
+            if cancel.load(Ordering::SeqCst) {
+                return Err(CANCELLED.to_string());
+            }
+            let token = Token {
+                made_at: crate::domain::params::now_iso(),
+                sealed: crate::vault::seal(&state.paths, &token)?,
+            };
+            // The other page may have joined, or left, while the approval waited.
+            let uses = match run_for(&account_id, Uses::default()) {
+                Some(Run::Waiting { uses, .. }) => uses,
+                _ => uses,
+            };
+            update_store(&state.paths, |store| {
+                store.put_token(&account_id, &token, uses);
+            })
+        });
+        settle_run(&account_id, &cancel, outcome);
+        // The computers that use this account's token need the new one.
+        crate::accounts::long_token::wake();
+        super::events::broadcast_scope(&state, &["agentLogins"]);
+    });
+    Ok(())
 }
 
 /// Where `claude setup-token` hands its approval page: `$BROWSER` is a two-line script that writes
@@ -531,7 +720,7 @@ fn run_setup_token(
             let screen = terminal.text();
             break box_token(&screen).ok_or_else(|| {
                 format!(
-                    "Claude didn't make a box token (exit {}): {}",
+                    "Claude didn't make a token (exit {}): {}",
                     status.exit_code(),
                     last_line(&screen)
                 )
@@ -613,24 +802,11 @@ pub(crate) fn injected_claude_accounts(state: &AppState) -> Vec<BoxInjectedAccou
 
 fn token_end(login: &StoredLogin) -> Option<chrono::DateTime<chrono::Utc>> {
     login.sealed_token.as_ref()?;
-    let made = chrono::DateTime::parse_from_rfc3339(&login.allowed_at).ok()?;
-    Some(made.with_timezone(&chrono::Utc) + chrono::Duration::days(CLAUDE_TOKEN_DAYS))
+    Some(made(&login.allowed_at)? + chrono::Duration::days(CLAUDE_TOKEN_DAYS))
 }
 
 fn token_ended(login: &StoredLogin) -> bool {
     token_end(login).is_some_and(|at| at <= chrono::Utc::now())
-}
-
-/// Every box token's account id and the day it ends, for the reminder
-/// (server/src/accounts/sign_in_ends.rs).
-pub(crate) fn box_tokens_end(
-    paths: &GxserverPaths,
-) -> Vec<(String, chrono::DateTime<chrono::Utc>)> {
-    read_store(paths)
-        .logins
-        .iter()
-        .filter_map(|(account_id, login)| Some((account_id.clone(), token_end(login)?)))
-        .collect()
 }
 
 /// The Codex accounts allowed on boxes (their ids), for the boot path. Blocking.
@@ -702,6 +878,7 @@ mod tests {
         set_run(
             account_id,
             Some(Run::Waiting {
+                uses: Uses::BOXES,
                 auth_url: None,
                 cancel: cancel.clone(),
             }),
@@ -747,13 +924,14 @@ mod tests {
     fn a_run_that_ends_settles_only_its_own_row() {
         let account_id = "test-settle-own-row";
         let waiting = |cancel: &Arc<AtomicBool>| Run::Waiting {
+            uses: Uses::BOXES,
             auth_url: None,
             cancel: cancel.clone(),
         };
         let state = || match runs().lock().unwrap().get(account_id) {
             None => "none".to_string(),
             Some(Run::Waiting { .. }) => "waiting".to_string(),
-            Some(Run::Failed(message)) => format!("failed: {message}"),
+            Some(Run::Failed(message, _)) => format!("failed: {message}"),
         };
 
         // A failure is kept for the row.

@@ -157,6 +157,7 @@ pub(crate) fn handle_publish_visual_page_http(
     if session_ref.is_some() {
         crate::achievements::note(state, "show-me");
     }
+    super::picture_maker::published(&state.paths, &id);
     let mut payload = json!({
         "id": &id,
         "title": title,

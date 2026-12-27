@@ -83,6 +83,12 @@ impl AccountsTab {
                     cx,
                 );
             }
+            state if state.starts_with("accounts-token") => {
+                self.pane = Some(Pane::Account("claude-1".into()));
+                if state == "accounts-token-ending" {
+                    self.preview_token_ending("claude-1");
+                }
+            }
             "accounts-antigravity" | "accounts-antigravity-signed-out" => {
                 self.pane = Some(Pane::Account("antigravity-1".into()))
             }

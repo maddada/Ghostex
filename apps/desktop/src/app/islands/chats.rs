@@ -10,7 +10,7 @@ use ghostex_gx_core::{
     session_claude_cloud_page,
 };
 use ghostex_islands_core::{Content, ContentId, ContentKind};
-use ghostex_settings_catalog::experience::offers_switch_to_terminal_based;
+use ghostex_settings_catalog::agents_in_terminal;
 use gpui::{AppContext as _, Context, Entity, Hsla, SharedString, Window, rgb};
 
 use super::body::Body;
@@ -827,7 +827,7 @@ impl GhostexGpuiApp {
             both: !row.is_draft
                 && self.session_chat_agent(key).is_some()
                 && (!row.non_cli_mode
-                    || offers_switch_to_terminal_based(
+                    || agents_in_terminal::shown(
                         shared_settings::shared_sidebar_settings_snapshot().object(),
                     )),
             body,

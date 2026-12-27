@@ -32,7 +32,7 @@ pub struct NavItem {
 /// keep using that section's own search result (no separate page-title match). `appearance` is
 /// the rail's Interface group, whose four pages have their own tabs.
 pub const GENERAL_GROUPS: &[GeneralGroup] = &[
-    group("experience", "Experience", &["experience"]),
+    group("experience", "General", &["experience"]),
     // The rail's Interface group: four pages with their own tabs (CDXC:Settings 2026-11-18 in
     // general/theme.rs), one section each.
     group(
@@ -60,7 +60,16 @@ pub const GENERAL_GROUPS: &[GeneralGroup] = &[
     group(
         "terminal",
         "Terminal",
-        &["terminal", "terminalBehavior", "terminalScrolling"],
+        &[
+            "terminal",
+            "terminalColours",
+            "terminalText",
+            "terminalWidth",
+            "terminalBehavior",
+            "terminalScrolling",
+            "terminalCommandsPane",
+            "terminalConfig",
+        ],
     ),
     group(
         "tools",
@@ -116,7 +125,7 @@ pub fn general_group(id: &str) -> Option<&'static GeneralGroup> {
 /// Ghostty terminal controls belong in the Settings window's own search so one query can find app settings and terminal settings together.
 pub fn general_navigation() -> Vec<NavItem> {
     vec![
-        nav("experience", "Experience"),
+        nav("experience", "General"),
         nav("chat", "Chat"),
         nav("chatBox", "Chat Box"),
         nav("chatTranscript", "Chat Transcript"),

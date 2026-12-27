@@ -1,7 +1,6 @@
-//! Size & Zoom's Panel sizes (the sidebar's width and the Commands pane's height on double-click)
-//! and Window & Layout's Panels (Animations, Close side panel with its last tab, Commands pane
-//! side). They were rows of Sidebar & Sessions and Terminal, with a link from Size & Zoom that
-//! found nothing, until CDXC:Settings 2026-11-19 in the settings catalog's general/theme.rs.
+//! Size & Zoom's Panel sizes (the sidebar's width on double-click), Window & Layout's Panels
+//! (Animations, Close side panel with its last tab), and the Commands pane's side and height for
+//! Settings > Terminal (CDXC:Settings 2026-12-27 in the settings catalog's general/terminal.rs).
 use super::super::super::catalog::{module, settings_catalog};
 use super::super::super::fields::{
     PageAction, RowSpec, SliderBinding, reset_key, segmented_field, select_field, settings_section,
@@ -35,37 +34,23 @@ impl ThemeTab {
     ) -> Option<AnyElement> {
         let p = t.p;
         let mut rows = Vec::new();
-        for (key, label, description, min, max) in [
-            (
-                SIDEBAR_WIDTH_KEY,
-                "Sidebar width on double-click",
-                "The sidebar's width when you double-click its resize handle. Ghostex still opens with the width you last dragged it to.",
-                number("MIN_SIDEBAR_DEFAULT_WIDTH_PX"),
-                number("MAX_SIDEBAR_DEFAULT_WIDTH_PX"),
-            ),
-            (
-                COMMANDS_HEIGHT_KEY,
-                "Commands pane height on double-click",
-                "The Commands pane's height when it opens (F12 or the sidebar) and when you double-click its top resize rail.",
-                number("MIN_COMMANDS_PANEL_DEFAULT_HEIGHT_PX"),
-                number("MAX_COMMANDS_PANEL_DEFAULT_HEIGHT_PX"),
-            ),
-        ] {
-            if !t.visible(key) {
-                continue;
-            }
+        if t.visible(SIDEBAR_WIDTH_KEY) {
             rows.push(slider_number_field(
                 self,
                 &p,
-                t.spec(key, label, description),
-                Some(reset_key::<Self>(key)),
+                t.spec(
+                    SIDEBAR_WIDTH_KEY,
+                    "Sidebar width on double-click",
+                    "The sidebar's width when you double-click its resize handle. Ghostex still opens with the width you last dragged it to.",
+                ),
+                Some(reset_key::<Self>(SIDEBAR_WIDTH_KEY)),
                 SliderBinding {
-                    key,
-                    min,
-                    max,
+                    key: SIDEBAR_WIDTH_KEY,
+                    min: number("MIN_SIDEBAR_DEFAULT_WIDTH_PX"),
+                    max: number("MAX_SIDEBAR_DEFAULT_WIDTH_PX"),
                     step: 1.0,
                 },
-                t.values.f64(key),
+                t.values.f64(SIDEBAR_WIDTH_KEY),
                 window,
                 cx,
             ));
@@ -199,6 +184,19 @@ impl ThemeTab {
                 cx,
             ));
         }
+        settings_section(&p, t.section_title("panels", "Panels"), None, None, rows)
+            .map(IntoElement::into_any_element)
+    }
+    /// Settings > Terminal's Commands pane: where it docks and how tall it opens.
+    pub(super) fn commands_pane_look_rows(
+        &mut self,
+        t: &ThemeCx,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let p = t.p;
+        let values = &t.values;
+        let mut rows = Vec::new();
         if t.visible(COMMANDS_SIDE_KEY) {
             let options =
                 settings_catalog().options(module::SETTINGS, "COMMANDS_PANEL_SIDE_OPTIONS");
@@ -221,7 +219,27 @@ impl ThemeTab {
                 cx,
             ));
         }
-        settings_section(&p, t.section_title("panels", "Panels"), None, None, rows)
-            .map(IntoElement::into_any_element)
+        if t.visible(COMMANDS_HEIGHT_KEY) {
+            rows.push(slider_number_field(
+                self,
+                &p,
+                t.spec(
+                    COMMANDS_HEIGHT_KEY,
+                    "Commands pane height on double-click",
+                    "The Commands pane's height when it opens (F12 or the sidebar) and when you double-click its top resize rail.",
+                ),
+                Some(reset_key::<Self>(COMMANDS_HEIGHT_KEY)),
+                SliderBinding {
+                    key: COMMANDS_HEIGHT_KEY,
+                    min: number("MIN_COMMANDS_PANEL_DEFAULT_HEIGHT_PX"),
+                    max: number("MAX_COMMANDS_PANEL_DEFAULT_HEIGHT_PX"),
+                    step: 1.0,
+                },
+                values.f64(COMMANDS_HEIGHT_KEY),
+                window,
+                cx,
+            ));
+        }
+        rows
     }
 }
