@@ -525,11 +525,11 @@ Lets any agent apply requested Ghostex changes (settings, features, default mode
 
 ---
 
-## macOS Permissions (screen recording, microphone, folders and the rest)
+## Permissions (what macOS allows: screen recording, microphone, folders and the rest)
 
-Central macOS dashboard for every System Settings permission Ghostex and its helpers require, with a floating drag-and-drop helper.
+Formerly **macOS Permissions**; not **Agent Permissions**, which is how agents ask you. Central macOS dashboard for every System Settings permission Ghostex and its helpers require, with a floating drag-and-drop helper.
 
-- **Open / enable**: **Settings > macOS Permissions** (`ghostex settings open --tab macPermissions`). Phone shows a read-only view under **Settings > Computer > macOS Permissions**.
+- **Open / enable**: **Settings > System > Permissions** (`ghostex settings open --tab macPermissions`). Phone shows a read-only view under **Settings > Computer > Permissions**.
 - **Key capabilities**: Tracks only permissions for features you use (Screenshots, `GhostexScreen`, `Cua Driver`, `spaceo`, Freefall, Microphone, Notifications, Full Disk Access, Login Items) with **Allow** and **Allow all** (restarts once at the end while agents keep running).
 - **CLI & settings**: `ghostex settings open --tab macPermissions`.
 - **Gotchas**: **macOS only**; agents cannot grant permissions, and remote Macs' permissions must be granted physically at that Mac. `GhostexScreen`, `Cua Driver`, and `spaceo` are separate macOS entries from Ghostex.

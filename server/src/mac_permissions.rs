@@ -1,5 +1,5 @@
 //! `POST /api/macPermissions`: what macOS lets Ghostex do on the Mac this gxserver runs on, for
-//! Settings > macOS Permissions there, on another computer, and on the phone.
+//! Settings > System > Permissions there, on another computer, and on the phone.
 //!
 //! CDXC:MacPermissions 2026-12-24 WHY: macOS answers "may I" for the app that asks, and Ghostex.app holds the grants, so gxserver can't read them itself: the app on this Mac reads them and hands the list over (`report`), and gxserver keeps the last one, so it still answers while the app is closed.
 //! SEE-ALSO: packages/gx-protocol/src/mac_permissions.rs (the rows and the user's decision), apps/desktop/src/app/mac_permissions/ (the reads).
@@ -77,7 +77,7 @@ fn refused(message: &str) -> DomainStateError {
 }
 
 /// `op`: `status` (the default), `report` (the app on this Mac, with `permissions`) or `show`
-/// (opens Settings > macOS Permissions on this Mac, where macOS takes the clicks).
+/// (opens Settings > System > Permissions on this Mac, where macOS takes the clicks).
 pub(crate) async fn dispatch(
     state: &AppState,
     caller: &Principal,

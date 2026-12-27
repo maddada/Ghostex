@@ -3110,6 +3110,7 @@
  "Where the main computer stores generated images and videos.": "メインコンピューターが、生成した画像と動画を保存する場所。",
  "Where threads run": "スレッドを実行する場所",
  "Whether macOS lets Fast Computer Use and SpaceO see the screen, click and type, with a button that opens Settings > macOS Permissions.": "macOS が高速コンピューター操作と SpaceO に画面の表示、クリック、入力を許可しているかを表示します。ボタンで設定 > macOS の権限を開きます。",
+ "Whether macOS lets Fast Computer Use and SpaceO see the screen, click and type, with a button that opens Settings > System > Permissions.": "macOS が高速コンピューター操作と SpaceO に画面の表示、クリック、入力を許可しているかを表示します。ボタンで設定 > システム > 権限を開きます。",
  "Whether this computer can share its screen, and the permission it needs.": "このコンピューターが画面を共有できるかどうかと、必要な権限。",
  "Which AI do you already use?": "すでに使っている AI はどれですか？",
  "Which account do you want to add?": "どのアカウントを追加しますか?",
