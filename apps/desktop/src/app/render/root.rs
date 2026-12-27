@@ -330,17 +330,14 @@ impl Render for GhostexGpuiApp {
             .with_islands_keys(root, cx)
             // CDXC:Hotkeys 2026-09-25 DECISION:
             // User: hotkeys go to the Code editor only while it is focused, not whenever it is open. A CEF page keeps AppKit's first responder until something takes it, so clicking the sidebar, a header or the tab strip left Code (or a browser page) receiving every chord. Clicks inside a CEF page never reach GPUI, so a GPUI mouse-down is always a click outside it and hands the keyboard back to the window.
-            .capture_any_mouse_down(cx.listener(|app, _: &MouseDownEvent, window, cx| {
+            .capture_any_mouse_down(cx.listener(|app, _: &MouseDownEvent, _, cx| {
                 crate::app::gx_store::client_presence::note_user_interaction(cx);
                 app.reclaim_gpui_root_for_chrome_input_focus();
-                crate::app::window::popup_dismissal::note_main_window_pointer_press(
-                    gpui::Window::window_handle(window).window_id(),
-                    cx,
-                );
             }))
             .relative()
             .size_full()
             .bg(window_shell_background())
+            .child(crate::app::window::menu_press::watch_main_window_presses())
             .children(art_backdrop)
             .when(
                 self.titlebar_popup_menu.as_ref().is_some_and(|state| {

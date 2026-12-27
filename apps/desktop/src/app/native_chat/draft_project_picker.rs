@@ -10,6 +10,7 @@
 
 use super::{appearance::ChatAppearance, option_menu, reply_popover, state::NativeChatView};
 use crate::app::native_chat::cursor::ChatCursor as _;
+use crate::app::window::menu_press::MenuClosed;
 use crate::app::window::native_modal_kit::ComputerGlyph;
 use ghostex_gx_core::unified_sidebar::{
     ProjectPickerRow, UnifiedChoiceMachine, UnifiedChoiceWorktree, UnifiedProjectChoice,
@@ -52,9 +53,6 @@ const CARD_RADIUS: f32 = 10.0;
 const WORKTREE_INDENT: f32 = 16.0;
 /// The gap between the card and the chip it opens from.
 const CHIP_GAP: f32 = 6.0;
-/// A press on the chip that closed the open card (it took key status from it) is the chip's own
-/// toggle: its click, a moment later, must not open it again.
-const CHIP_PRESS: Duration = Duration::from_millis(400);
 
 /*
 CDXC:Worktrees 2026-10-31 DECISION:
@@ -70,7 +68,7 @@ window, so the main window no longer routes keys to it.
 #[derive(Default)]
 pub(crate) struct DraftProjectPicker {
     handle: Option<gpui::WindowHandle<Root>>,
-    closed_at: Option<Instant>,
+    closed_at: Option<MenuClosed>,
 }
 
 /// The search card in its window.
@@ -763,7 +761,7 @@ impl NativeChatView {
     }
 
     /// A press on a chip while a card is open closes it (also when the press that started this
-    /// click already closed it by taking key status, `CHIP_PRESS`); true when nothing should open.
+    /// click already closed it by taking key status, `MenuClosed`); true when nothing should open.
     pub(super) fn draft_card_toggled_shut(&mut self, cx: &mut Context<Self>) -> bool {
         match self.draft_project_picker.take() {
             Some(DraftProjectPicker {
@@ -778,7 +776,7 @@ impl NativeChatView {
             Some(DraftProjectPicker {
                 closed_at: Some(at),
                 ..
-            }) if at.elapsed() < CHIP_PRESS => true,
+            }) if at.by_this_press() => true,
             _ => false,
         }
     }
@@ -1460,7 +1458,7 @@ impl ProjectPickerCard {
                     .and_then(|picker| picker.handle);
                 chat.draft_project_picker = Some(DraftProjectPicker {
                     handle: None,
-                    closed_at: Some(Instant::now()),
+                    closed_at: Some(MenuClosed::now()),
                 });
                 (handle, chat.main_window)
             }) else {

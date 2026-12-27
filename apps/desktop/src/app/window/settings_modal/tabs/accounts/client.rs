@@ -82,6 +82,10 @@ impl AccountsClient {
         self.store.read(cx).request().gxserver_rpc_available
     }
 
+    pub(crate) fn is_active(&self) -> bool {
+        self.active
+    }
+
     /// The page opened or closed.
     pub(crate) fn set_active(&mut self, active: bool, cx: &mut Context<Self>) {
         if self.active == active {

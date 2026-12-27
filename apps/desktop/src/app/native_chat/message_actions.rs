@@ -302,9 +302,7 @@ impl NativeChatView {
             .on_click(
                 cx.listener(move |chat, event: &gpui::ClickEvent, window, cx| {
                     cx.stop_propagation();
-                    if chat.chat_menu_toggled_shut(MESSAGE_MENU_TRIGGER, cx) {
-                        return;
-                    }
+                    chat.menu_toggle.arm(MESSAGE_MENU_TRIGGER);
                     let Some(rows) = chat.message_menu_rows(&message) else {
                         return;
                     };
