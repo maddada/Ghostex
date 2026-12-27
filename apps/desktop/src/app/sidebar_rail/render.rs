@@ -502,14 +502,18 @@ impl GhostexGpuiApp {
         // An unpinned item opened from ⋯ shows here while its page is on screen. The side panel
         // views and the feed are no rail items (CDXC:Sidebar 2026-11-21 on gx-core's `RAIL_ITEMS`),
         // so an open view never shows here.
-        let temporary = RAIL_ITEMS.iter().filter(|item| {
-            !layout.contains(item.key) && !is_rail_foot_item(item.key) && {
-                let state = self.sidebar_rail_item_state(item.key, cx);
-                state.available && state.showing
-            }
-        });
+        let temporary: Vec<_> = RAIL_ITEMS
+            .iter()
+            .filter(|item| {
+                !layout.contains(item.key) && !is_rail_foot_item(item.key) && {
+                    let state = self.sidebar_rail_item_state(item.key, cx);
+                    state.available && state.showing
+                }
+            })
+            .collect();
         // Classic can be one of them beside a page that is open in it.
         let temporary: Vec<AnyElement> = temporary
+            .into_iter()
             .map(|item| {
                 self.render_sidebar_rail_button(
                     item.key.to_string(),
