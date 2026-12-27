@@ -250,7 +250,7 @@ pub(crate) fn open_workspace_window(
         if activate {
             window.activate_window();
         }
-        let view = GhostexGpuiApp::new_workspace_window(window, &start, cx)
+        let view = GhostexGpuiApp::new_workspace_window(window, &start, false, cx)
             .expect("failed to create Ghostex app");
         view.update(cx, |app, _| app.restore_window_workspace(&start));
         let window_handle = gpui::Window::window_handle(window);

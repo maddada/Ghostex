@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **New on macOS? You start in Ghostex Flow.** Your chats, terminals and web pages sit side by side, and you swipe through them. If you used Ghostex before, your window stays as it is. Flow is no longer a beta.
+- **Say hello to Ghostex Flow.** If you used Ghostex before, a message shows you once how Flow differs from Classic, with a short moving picture. **Try Flow** switches to it, **Stay in Classic** leaves everything as it is.
+- **Classic is in the rail's three dots.** With Ghostex Flow on, Flow is at the top of the rail and Classic is behind the three dots there. You can pin, unpin and drag both like the other icons. New windows open in the one you picked last.
 - **A calmer window to start with.** Agents Hub now starts in the three dots on the left rail, and Open and Commit start in the three dots above a chat. Whatever you pinned or unpinned stays as you set it. To put one back, open its three dots, point at its row and press the pin.
 - **Ghostex AI is only in the sidebar.** It no longer has a second button on the left rail.
 - **No project shows only when it has something in it.** The section appears in the sidebar with its first session and goes with the last one.
@@ -17,6 +20,7 @@
 - **Set an agent's default model from the phone.** On the phone, Settings > Agents > an agent > **Default model** picks the model and effort its new chats start on, from the same list as on the computer. Each computer keeps its own, unless you sync Agent defaults between them. It works from phones you have paired, and a computer with an older Ghostex says it needs an update first. New Claude chats now also start on the effort you saved there, where some started on High instead.
 - **The new chat page is calmer.** The three suggestions (Explore this folder, Plan something new, Fix a bug) are gone, and the tip is folded to one line. Click it to open the tip, click again to fold it. Ghostex remembers which you left it on. The tip about reporting a bug is gone: that is in the sidebar.
 - **Turn features off right from the three dots on the left.** Point at a row in that menu and click its x, then click the red x again. The menu stays open, so you can go through many quickly. Nothing is deleted: Undo shows for a moment, and **Extensions** at the end of the menu opens Settings, where each one can be turned on again.
+- **Switching chats in Ghostex Flow stands still.** The text moved down a bit and up again on every click in the sidebar. Now it is in its place at once, and a chat you come back to is where you left it, also when you had scrolled up.
 - **Ghostex Flow has its own page in Settings.** Settings > Interface > Flow turns Flow on, as Settings > Extensions does, and has the keys that move around it, which were under Hotkeys. Under Power User Flags you can show the Back and Forward buttons in Flow. They go through every pane you were in, web pages and Files too, across projects.
 - **Two quick middle clicks close one tab, not the pane.** In Ghostex Flow, two very fast middle clicks on the first of two tabs closed both of them and the pane.
 - **Back opens the right pane after a restart.** In Ghostex Flow, Back could go to a pane you had just opened instead of passing over one you closed before the restart.
@@ -175,6 +179,7 @@
 - **One clipboard for both computers.** When you open a remote screen, what you copied is there, and every new copy follows, both ways, between Mac, Windows and Linux: text with its formatting, and pictures. What a password manager copied stays where it is. Turn off **Share the clipboard** in Settings > Devices > Remote screen on either computer if you don't want it.
 - **Letters such as é and € arrive in a remote screen of Hyprland.** They were lost before.
 - **Settings > Devices looks like the rest of Settings.** One card per group, one line per setting, and each explanation behind its info icon. **Remote screen** starts with its main switch, then has what counts when this screen is shared apart from what counts when you control another computer.
+- **Sign in again works for threads on your other computers.**
 
 ## 14.2.0 - 2026-12-25
 

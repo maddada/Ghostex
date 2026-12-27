@@ -749,7 +749,9 @@ impl GhostexGpuiApp {
                                 })
                                 .flex_shrink_0()
                                 .rounded(px(4.0 * scale))
-                                .hover(|button| button.bg(hover))
+                                .hover(move |button| {
+                                    button.bg(if armed { gpui::rgb(0xdc2626).into() } else { hover })
+                                })
                                 .map(|button| {
                                     // A two-click button is a session row's hover button, its
                                     // icon centred on the tick's column: half the difference
@@ -775,10 +777,7 @@ impl GhostexGpuiApp {
                                 .when(!icon_only, |button| {
                                     button.px(px(5.0 * scale)).gap(px(3.0 * scale))
                                 })
-                                .when(armed, |button| {
-                                    let red = gpui::rgb(0xdc2626);
-                                    button.bg(red).hover(move |button| button.bg(red))
-                                })
+                                .when(armed, |button| button.bg(gpui::rgb(0xdc2626)))
                                 .map(|button| {
                                     let icon_size =
                                         if confirm { SESSION_HOVER_ICON } else { 14.0 };

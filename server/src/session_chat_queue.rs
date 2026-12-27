@@ -1517,20 +1517,145 @@ pub fn recover_session_chat_queue_after_restart(
             )
             .map_err(sql_error)?;
         }
-        // Model selection is idempotent: the driver reads the current footer before changing anything.
+        // Model selection restart & upgrade recovery (GitHub #2774):
+        // - In-flight `applying` rows return to `queued` with `failingSince` intact.
+        // - Rows already past the 30-second failure limit across a restart, or stuck from an older
+        //   release (already carrying a `sessionChatModelSelectionFailure` marker or a permanent
+        //   error message in `queued` state), transition directly to `failed` so waiting messages
+        //   go out on the running model and the "Model change failed" row appears.
+        let now_ms = chrono::Utc::now().timestamp_millis();
+        let marker_path = format!(
+            "$.{}",
+            crate::session_chat_model_selection_alert::MODEL_SELECTION_FAILURE_KEY
+        );
         let mut selection_sessions = db
-            .prepare("SELECT projectId, sessionId FROM session_chat_model_selections WHERE state = 'applying'")
+            .prepare(
+                r#"
+                SELECT s.projectId, s.sessionId, s.selectionId, s.model, s.effort, s.state,
+                       s.errorMessage, s.failingSince,
+                       json_extract(sess.runtimeSettingsJson, ?1)
+                FROM session_chat_model_selections s
+                LEFT JOIN sessions sess
+                  ON sess.projectId = s.projectId AND sess.sessionId = s.sessionId
+                WHERE s.state IN ('queued', 'applying')
+                "#,
+            )
             .map_err(sql_error)?;
-        let affected_selections = selection_sessions
-            .query_map([], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        let pending_selections = selection_sessions
+            .query_map(params![marker_path], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
+                    row.get::<_, String>(4)?,
+                    row.get::<_, String>(5)?,
+                    row.get::<_, Option<String>>(6)?,
+                    row.get::<_, i64>(7)?,
+                    row.get::<_, Option<String>>(8)?,
+                ))
             })
             .map_err(sql_error)?
             .collect::<Result<Vec<_>, _>>()
             .map_err(sql_error)?;
-        db.execute("UPDATE session_chat_model_selections SET state = 'queued', retryAt = 0 WHERE state = 'applying'", []).map_err(sql_error)?;
-        for (project_id, session_id) in affected_selections {
-            bump_queue_version(db, &project_id, &session_id)?;
+        drop(selection_sessions);
+        let mut sessions_updated = false;
+        for (
+            project_id,
+            session_id,
+            selection_id,
+            model,
+            effort,
+            state,
+            error_message,
+            failing_since,
+            existing_alert,
+        ) in pending_selections
+        {
+            let trimmed_error = error_message
+                .as_deref()
+                .map(str::trim)
+                .filter(|msg| !msg.is_empty());
+            let already_alerted = existing_alert
+                .as_deref()
+                .map(str::trim)
+                .is_some_and(|msg| !msg.is_empty());
+            let permanent_error = trimmed_error.is_some_and(
+                crate::session_chat_model_selection_errors::is_permanent_error_message,
+            );
+            let expired = crate::session_chat_model_selection::failure_deadline_reached(
+                failing_since,
+                now_ms,
+            );
+            if already_alerted || permanent_error || expired {
+                if model.is_empty() && effort.is_empty() {
+                    db.execute(
+                        "DELETE FROM session_chat_model_selections WHERE projectId = ?1 AND sessionId = ?2 AND selectionId = ?3",
+                        params![project_id, session_id, selection_id],
+                    )
+                    .map_err(sql_error)?;
+                } else {
+                    let clean_error = trimmed_error
+                        .map(crate::session_chat_model_selection_errors::plain_reason)
+                        .unwrap_or_else(|| "The model change did not finish in time.".to_string());
+                    let stored_since = if failing_since > 0 {
+                        failing_since
+                    } else {
+                        now_ms
+                    };
+                    db.execute(
+                        "UPDATE session_chat_model_selections SET state = 'failed', errorMessage = ?4, retryAt = 0, failingSince = ?5 WHERE projectId = ?1 AND sessionId = ?2 AND selectionId = ?3",
+                        params![
+                            project_id,
+                            session_id,
+                            selection_id,
+                            clean_error,
+                            stored_since
+                        ],
+                    )
+                    .map_err(sql_error)?;
+                    if !already_alerted {
+                        let reason = ghostex_gx_chat_core::menus::picker::hold_card::model_selection_failure_reason(
+                            &model,
+                            &effort,
+                            &clean_error,
+                        );
+                        let changed = db
+                            .execute(
+                                r#"
+                                UPDATE sessions
+                                SET runtimeSettingsJson = json_set(runtimeSettingsJson, ?3, ?4),
+                                    updatedAt = ?5
+                                WHERE projectId = ?1 AND sessionId = ?2
+                                  AND json_type(runtimeSettingsJson, ?3) IS NULL
+                                "#,
+                                params![project_id, session_id, marker_path, reason, now],
+                            )
+                            .map_err(sql_error)?;
+                        if changed > 0 {
+                            sessions_updated = true;
+                        }
+                    }
+                }
+                bump_queue_version(db, &project_id, &session_id)?;
+            } else if state == "applying" || (trimmed_error.is_some() && failing_since == 0) {
+                let next_since = if failing_since > 0 {
+                    failing_since
+                } else if trimmed_error.is_some() {
+                    now_ms
+                } else {
+                    0
+                };
+                db.execute(
+                    "UPDATE session_chat_model_selections SET state = 'queued', retryAt = 0, failingSince = ?4 WHERE projectId = ?1 AND sessionId = ?2 AND selectionId = ?3",
+                    params![project_id, session_id, selection_id, next_since],
+                )
+                .map_err(sql_error)?;
+                bump_queue_version(db, &project_id, &session_id)?;
+            }
+        }
+        if sessions_updated {
+            crate::domain::note_sessions_written();
         }
         Ok(())
     })?;

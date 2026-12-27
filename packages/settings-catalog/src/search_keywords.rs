@@ -479,7 +479,6 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
             "swipe",
             "side by side",
             "classic",
-            "beta",
             "extension",
         ],
         "claudeWeb" | "claudeWebHidden" => &["claude.ai", "claude web", "browser claude"],
