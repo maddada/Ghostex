@@ -133,6 +133,18 @@ pub(crate) fn dispatch_agent_http_blocking(
     mut params: Map<String, Value>,
 ) -> RoutedResponse {
     let is_hook_event = endpoint_path == "/api/ingestAgentHookEvent";
+    // Capture arrival time before any lock wait (including `session_hook_mutex`) so a
+    // timestamp-less event waiting behind another request keeps its true arrival timestamp and
+    // never stamps itself newer than a later event.
+    if is_hook_event
+        && params
+            .get("statusUpdatedAt")
+            .and_then(Value::as_str)
+            .and_then(crate::session_status::parse_iso_ms)
+            .is_none()
+    {
+        params.insert("statusUpdatedAt".to_string(), json!(now_iso()));
+    }
     // Every `/api/ingestAgentHookEvent` caller (HTTP `spawn_blocking`, hookless observers, card
     // check, self-heal, force-stop) runs off Tokio's async workers, so it may safely queue in
     // `fair_busy`. Other endpoints only mark off-worker at their off-worker entry points (such as
@@ -149,17 +161,6 @@ pub(crate) fn dispatch_agent_http_blocking(
     let _session_hook_guard = hook_mutex
         .as_ref()
         .map(|lock| lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner()));
-    // Capture arrival time before any lock wait so a delayed/retried hook event keeps its original
-    // ordering timestamp against newer events for the same chat (also covering null/empty inputs).
-    if is_hook_event
-        && params
-            .get("statusUpdatedAt")
-            .and_then(Value::as_str)
-            .and_then(crate::session_status::parse_iso_ms)
-            .is_none()
-    {
-        params.insert("statusUpdatedAt".to_string(), json!(now_iso()));
-    }
     let db = match open_gxserver_database_for_agent_http(&state.paths, is_hook_event) {
         Ok(db) => db,
         Err(error) => {

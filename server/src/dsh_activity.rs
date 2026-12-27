@@ -19,6 +19,7 @@ struct Observed {
     modified: SystemTime,
     len: u64,
     running: Option<bool>,
+    pending_event: Option<&'static str>,
 }
 
 pub(crate) fn spawn_dsh_activity_task(state: &Arc<AppState>) -> tokio::task::JoinHandle<()> {
@@ -97,7 +98,10 @@ fn refresh(state: &AppState, observed: &mut HashMap<String, Observed>) {
             continue;
         };
         if observed.get(&key).is_some_and(|seen| {
-            seen.path == path && seen.modified == modified && seen.len == metadata.len()
+            seen.pending_event.is_none()
+                && seen.path == path
+                && seen.modified == modified
+                && seen.len == metadata.len()
         }) {
             continue;
         }
@@ -105,25 +109,29 @@ fn refresh(state: &AppState, observed: &mut HashMap<String, Observed>) {
             continue;
         };
         let next = crate::session_chat_dsh::dsh_turn_running(&log);
-        let previous = observed.get(&key).map(|seen| seen.running);
-        let entry = Observed {
-            path,
-            modified,
-            len: metadata.len(),
-            running: next,
-        };
+        let (previous, pending) = observed
+            .get(&key)
+            .map(|seen| (seen.running, seen.pending_event))
+            .unwrap_or((None, None));
         let event = match (previous, next) {
-            (Some(previous), Some(next)) if previous == Some(next) => {
-                observed.insert(key, entry);
-                continue;
-            }
-            (_, Some(true)) => "UserPromptSubmit",
+            (Some(previous), Some(next)) if previous == next => pending,
+            (_, Some(true)) => Some("UserPromptSubmit"),
             // A turn that was already finished when first seen (a woken session) is not news.
-            (Some(Some(true)), Some(false)) => "Stop",
-            _ => {
-                observed.insert(key, entry);
-                continue;
-            }
+            (Some(true), Some(false)) => Some("Stop"),
+            _ => None,
+        };
+        let Some(event) = event else {
+            observed.insert(
+                key,
+                Observed {
+                    path,
+                    modified,
+                    len: metadata.len(),
+                    running: next,
+                    pending_event: None,
+                },
+            );
+            continue;
         };
         let mut params = Map::new();
         params.insert("projectId".to_string(), json!(project_id));
@@ -143,9 +151,28 @@ fn refresh(state: &AppState, observed: &mut HashMap<String, Observed>) {
             None,
             Some(&state.client_presence),
         ) else {
+            observed.insert(
+                key,
+                Observed {
+                    path,
+                    modified,
+                    len: metadata.len(),
+                    running: next,
+                    pending_event: Some(event),
+                },
+            );
             continue;
         };
-        observed.insert(key, entry);
+        observed.insert(
+            key,
+            Observed {
+                path,
+                modified,
+                len: metadata.len(),
+                running: next,
+                pending_event: None,
+            },
+        );
         if let Some((project_id, session_id)) = output.presentation_session {
             let _ = crate::server::schedule_presentation_session_delta(
                 state,

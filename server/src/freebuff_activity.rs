@@ -25,6 +25,7 @@ struct Observed {
     path: PathBuf,
     modified: SystemTime,
     state: Option<TurnState>,
+    pending_event: Option<&'static str>,
 }
 
 pub(crate) fn spawn_freebuff_activity_task(state: &Arc<AppState>) -> tokio::task::JoinHandle<()> {
@@ -125,10 +126,9 @@ fn refresh(state: &AppState, observed: &mut HashMap<String, Observed>) {
         let Ok(modified) = std::fs::metadata(&path).and_then(|metadata| metadata.modified()) else {
             continue;
         };
-        if observed
-            .get(&key)
-            .is_some_and(|seen| seen.path == path && seen.modified == modified)
-        {
+        if observed.get(&key).is_some_and(|seen| {
+            seen.pending_event.is_none() && seen.path == path && seen.modified == modified
+        }) {
             continue;
         }
         // A torn read mid-rewrite fails to parse; the next pass sees the finished file.
@@ -139,24 +139,28 @@ fn refresh(state: &AppState, observed: &mut HashMap<String, Observed>) {
             continue;
         };
         let next = turn_state(&messages);
-        let previous = observed.get(&key).map(|seen| seen.state);
-        let entry = Observed {
-            path,
-            modified,
-            state: next,
-        };
+        let (previous, pending) = observed
+            .get(&key)
+            .map(|seen| (seen.state, seen.pending_event))
+            .unwrap_or((None, None));
         let event = match (previous, next) {
-            (Some(previous), Some(next)) if previous == Some(next) => {
-                observed.insert(key, entry);
-                continue;
-            }
-            (_, Some(TurnState::Working)) => "UserPromptSubmit",
+            (Some(previous), Some(next)) if previous == next => pending,
+            (_, Some(TurnState::Working)) => Some("UserPromptSubmit"),
             // A turn that was already finished when first seen (a woken session) is not news.
-            (Some(Some(TurnState::Working)), Some(TurnState::Complete)) => "Stop",
-            _ => {
-                observed.insert(key, entry);
-                continue;
-            }
+            (Some(TurnState::Working), Some(TurnState::Complete)) => Some("Stop"),
+            _ => None,
+        };
+        let Some(event) = event else {
+            observed.insert(
+                key,
+                Observed {
+                    path,
+                    modified,
+                    state: next,
+                    pending_event: None,
+                },
+            );
+            continue;
         };
         let mut params = Map::new();
         params.insert("projectId".to_string(), json!(project_id));
@@ -176,9 +180,26 @@ fn refresh(state: &AppState, observed: &mut HashMap<String, Observed>) {
             None,
             Some(&state.client_presence),
         ) else {
+            observed.insert(
+                key,
+                Observed {
+                    path,
+                    modified,
+                    state: next,
+                    pending_event: Some(event),
+                },
+            );
             continue;
         };
-        observed.insert(key, entry);
+        observed.insert(
+            key,
+            Observed {
+                path,
+                modified,
+                state: next,
+                pending_event: None,
+            },
+        );
         if let Some((project_id, session_id)) = output.presentation_session {
             let _ = crate::server::schedule_presentation_session_delta(
                 state,
