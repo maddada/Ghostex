@@ -617,13 +617,13 @@ impl GhostexGpuiApp {
                                         .child(subtitle),
                                 ),
                         })
+                        .when(checked, |this| {
+                            this.child(titlebar_svg_icon("titlebar/check.svg", 14.0, p.muted))
+                        })
                         .children(
                             menu_row_key(letter, None)
                                 .map(|key| menu_key_cell(key, p.foreground.into(), 1.0)),
                         )
-                        .when(checked, |this| {
-                            this.child(titlebar_svg_icon("titlebar/check.svg", 14.0, p.muted))
-                        })
                         .when_some(action.filter(|_| !disabled), |this, action| {
                             this.on_click(cx.listener(move |this, _, window, cx| {
                                 this.press_kanban_menu_row(index, confirm, &action, window, cx);

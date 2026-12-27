@@ -12,6 +12,7 @@ use serde_json::Value;
 use crate::action::{ActionKind, UserAction};
 use crate::composer::delivery_card;
 use crate::effect::Effect;
+use crate::extras::row_snooze;
 use crate::questions::actions::{answer_prompt, close, dismiss_notice};
 use crate::questions::model::TerminalNotice;
 use crate::questions::sync::{settle_cards, sync};
@@ -52,11 +53,20 @@ pub(super) fn press(
                 .param("later")
                 .and_then(Value::as_bool)
                 .unwrap_or(true);
-            later::set(state, id(), later)
+            if later {
+                later::set(state, id(), true)
+            } else {
+                row_snooze::unsnooze(state, action, context.now_millis())
+            }
         }
         ActionKind::SnoozeQuestion => {
             let length = SnoozeFor::from_params(&action.params).unwrap_or(SnoozeFor::Hours(1));
-            later::snooze_at(state, id(), length, context.now_millis())
+            row_snooze::snooze(
+                state,
+                &Value::Object(action.params.clone()),
+                length,
+                context.now_millis(),
+            )
         }
         ActionKind::CancelQuestion => later::cancel(state, id()),
         ActionKind::MarkQuestionAnswered => later::mark_answered(state, id()),

@@ -57,6 +57,11 @@ fn text(params: &Map<String, Value>, key: &str) -> String {
         .to_string()
 }
 
+/// gxserver's state, for a change that starts below its handlers.
+pub(super) fn app_state() -> Option<Arc<AppState>> {
+    STATE.get().and_then(|(state, _)| state.upgrade())
+}
+
 /// Runs `job` on gxserver's runtime, from the synchronous handlers of this module.
 pub(super) fn spawn<F>(job: impl FnOnce(Arc<AppState>) -> F)
 where
@@ -167,8 +172,6 @@ pub(super) fn answer(
         record.keep_handled(handled);
         store::write(db, &project_id, &session_id, &record)?;
         changed(state, db, repository, &project_id, &session_id, &record);
-        drop(_lock);
-        suggestion_queue::send_later((project_id, session_id));
         return Ok(json!({ "item": id, "seen": true, "answer": suggestion_queue::QUEUED }));
     }
     let title = note.plain_title().to_string();
@@ -259,7 +262,7 @@ pub(crate) fn resume(state: Arc<AppState>) {
     let held = state.clone();
     tokio::task::spawn_blocking(move || {
         super::suggestions::resume(&held);
-        suggestion_queue::resume(&held);
+        suggestion_queue::resume(&held.paths, held.metadata.server_id.as_str());
     });
     tokio::spawn(async move {
         let paths = state.paths.clone();
@@ -357,7 +360,8 @@ fn settle(
             return false;
         };
         job.attempts += 1;
-        // The queue's message, whose suggestions are open again when it never arrives.
+        // The message of a gxserver from before the queue at the chat box, still on its way when
+        // this one started: its suggestions are open again when it never arrives.
         let batch = job
             .request_id
             .starts_with(suggestion_queue::REQUEST_PREFIX)

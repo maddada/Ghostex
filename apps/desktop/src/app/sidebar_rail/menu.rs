@@ -7,10 +7,9 @@ use serde_json::{Value, json};
 
 use ghostex_gx_core::custom_links::CUSTOM_LINK_COMMAND_TYPE;
 use ghostex_gx_core::sidebar_rail::{
-    RAIL_ACCOUNT_USAGE_ITEM, RAIL_COMMAND_TYPE, RAIL_ITEMS, RAIL_KEPT_SETTINGS_KEY,
-    RAIL_MENU_GROUPS, RAIL_MENU_PANELS, RailKept, RailLayout, RailSection, is_rail_foot_item,
-    is_rail_separator_key, rail_extension_pin_id, rail_extension_pin_key, rail_item, rail_layout,
-    rail_link_pin_id,
+    RAIL_COMMAND_TYPE, RAIL_ITEMS, RAIL_KEPT_SETTINGS_KEY, RAIL_MENU_GROUPS, RAIL_MENU_PANELS,
+    RailItem, RailKept, RailLayout, RailSection, is_rail_foot_item, is_rail_separator_key,
+    rail_extension_pin_id, rail_extension_pin_key, rail_item, rail_layout, rail_link_pin_id,
 };
 
 use super::model::{RailDropTarget, sidebar_rail_kept};
@@ -53,6 +52,24 @@ fn menu_icon(key: &str) -> (&'static str, Option<&'static str>) {
             (name, None)
         }
     }
+}
+
+/// The name and icon of `item` as a menu row.
+pub(super) fn item_face_row(item: RailItem) -> Value {
+    let (icon, agent_icon) = menu_icon(item.key);
+    let mut row = json!({ "label": item.label, "icon": icon });
+    // The agents' coloured logos, as the agent launcher draws them.
+    if let Some(agent_icon) = agent_icon {
+        row["agentIcon"] = json!(agent_icon);
+        if let Some(logo) = ghostex_gx_core::colored_agent_logo(agent_icon) {
+            row["imageDataUrl"] = json!(logo);
+            // The logo stands in for the glyph; a row draws both when it has both.
+            if let Some(row) = row.as_object_mut() {
+                row.remove("icon");
+            }
+        }
+    }
+    row
 }
 
 fn command(op: &str, key: &str) -> Value {
@@ -134,6 +151,11 @@ impl GhostexGpuiApp {
             let links: Vec<Value> = crate::app::custom_links::custom_link_menu_rows_now()
                 .into_iter()
                 .filter_map(|row| with_link_pin(row, &layout))
+                .map(|row| {
+                    let key = row["rowMenu"]["key"].as_str().unwrap_or_default();
+                    let key = ghostex_gx_core::sidebar_rail::rail_link_pin_key(key);
+                    self.with_rail_turn_off(row, &key)
+                })
                 .collect();
             if !links.is_empty() {
                 rows.push(heading_row("Links"));
@@ -145,6 +167,20 @@ impl GhostexGpuiApp {
             rows.push(heading_row("Add"));
             rows.push(add_link_row());
             rows.push(add_separator_row("Add separator", RailSection::Top));
+            // CDXC:Sidebar 2026-12-27 DECISION:
+            // User, on the "Turned off (2)" row that listed what the x had turned off: "we don't need "turned off" here it's actually there in settings -> extensions so the button should be "Extensions" which takes you to extensions to enable it". The row under Tools that opens the panel of installed extensions is called Installed extensions since, so no two rows have one name.
+            rows.push(json!({ "separator": true }));
+            rows.push(json!({
+                "label": "Extensions",
+                "icon": "puzzle",
+                "command": { "type": SIDEBAR_RAIL_COMMAND_TYPE, "op": "extensions" },
+                "checked": false,
+                "disabled": false,
+            }));
+        }
+        // No letters here (CDXC:ContextMenus 2026-12-27 on `SidebarMenuPanel::letters`).
+        for row in &mut rows {
+            row["noLetters"] = json!(true);
         }
         Value::Array(rows)
     }
@@ -155,19 +191,30 @@ impl GhostexGpuiApp {
         let offered: Vec<_> = RAIL_MENU_PANELS
             .into_iter()
             .filter(|(_, _, panel)| self.sidebar_menu_panel_offered(panel))
+            // With nothing installed its panel only leads to Settings, as the menu's last row does.
+            .filter(|(_, _, panel)| {
+                *panel != ghostex_gx_core::MENU_PANEL_EXTENSIONS
+                    || !self.extensions_snapshot.installed.is_empty()
+            })
             .collect();
         if offered.is_empty() {
             return;
         }
         rows.push(heading_row("Tools"));
         for (label, icon, panel) in offered {
-            rows.push(json!({
+            let row = json!({
                 "label": label,
                 "icon": icon,
                 "command": command("panel", panel),
                 "checked": false,
                 "disabled": false,
-            }));
+            });
+            #[cfg(not(ghostex_web))]
+            let row = self.with_rail_turn_off(
+                row,
+                &ghostex_gx_core::sidebar_rail_off::rail_panel_key(panel),
+            );
+            rows.push(row);
         }
     }
 
@@ -181,23 +228,19 @@ impl GhostexGpuiApp {
         cx: &gpui::App,
     ) {
         // CDXC:Sidebar 2026-11-25 DECISION:
-        // User: "if i pin something pls hide it from inside the 3 dots menu for pinned items (hide the header if all are pinned please)". ⋯ lists only what is not on the rail: a pinned item (Settings, Theme and links too) leaves it, and a heading goes when every item under it is pinned. Unpinning, from the icon's right-click menu, puts the row back. An item pinned but not drawn on the rail stays listed, so it can still be reached and unpinned (Main Hub while the Unified sidebar shows its row, `sidebar_rail_main_hub_in_sidebar`). Supersedes the filled pin on pinned rows.
-        let main_hub_in_sidebar = self.sidebar_rail_main_hub_in_sidebar();
+        // User: "if i pin something pls hide it from inside the 3 dots menu for pinned items (hide the header if all are pinned please)". ⋯ lists only what is not on the rail: a pinned item (Settings, Theme and links too) leaves it, and a heading goes when every item under it is pinned. Unpinning, from the icon's right-click menu, puts the row back. Supersedes the filled pin on pinned rows.
         // Storage is listed, pinned or not, until it is installed (CDXC:Storage 2026-12-19 on
         // gx-core `RAIL_ITEMS`). Not while its page is open: the row would close it.
         let install_storage = crate::app::native_storage::storage_to_install_here(cx)
             && !self.sidebar_rail_item_state("storage", cx).showing;
         let items: Vec<_> = RAIL_ITEMS
             .iter()
-            .filter(|item| item.group == group)
-            .filter(|item| {
-                !layout.contains(item.key)
-                    || (item.key == "mainHub" && main_hub_in_sidebar)
-                    || (item.key == "storage" && install_storage)
-            })
+            // The gear is always on the rail (CDXC:Sidebar 2026-12-27 on gx-core `RAIL_FOOT_ITEM`).
+            .filter(|item| item.group == group && !is_rail_foot_item(item.key))
+            .filter(|item| !layout.contains(item.key) || (item.key == "storage" && install_storage))
             .filter(|item| {
                 self.sidebar_rail_item_state(item.key, cx).available
-                    || (item.key == "storage" && install_storage)
+                    || (item.key == "storage" && install_storage && !super::rail_item_off(item.key))
             })
             .collect();
         if items.is_empty() {
@@ -206,26 +249,11 @@ impl GhostexGpuiApp {
         rows.push(heading_row(group));
         for item in items {
             let pinned = layout.contains(item.key);
-            let (icon, agent_icon) = menu_icon(item.key);
-            let mut row = json!({
-                "label": item.label,
-                "icon": icon,
-                "command": command("run", item.key),
-                "checked": false,
-                "disabled": false,
-                "secondary": pin_button(item.key, pinned),
-            });
-            // The agents' coloured logos, as the agent launcher draws them.
-            if let Some(agent_icon) = agent_icon {
-                row["agentIcon"] = json!(agent_icon);
-                if let Some(logo) = ghostex_gx_core::colored_agent_logo(agent_icon) {
-                    row["imageDataUrl"] = json!(logo);
-                    // The logo stands in for the glyph; a row draws both when it has both.
-                    if let Some(row) = row.as_object_mut() {
-                        row.remove("icon");
-                    }
-                }
-            }
+            let mut row = item_face_row(*item);
+            row["command"] = command("run", item.key);
+            row["checked"] = json!(false);
+            row["disabled"] = json!(false);
+            row["secondary"] = pin_button(item.key, pinned);
             let to_install = item.key == "storage" && install_storage;
             if to_install {
                 // The shared menu draws a suffix as given, so it is translated here.
@@ -236,6 +264,8 @@ impl GhostexGpuiApp {
                     row.remove("secondary");
                 }
             }
+            #[cfg(not(ghostex_web))]
+            let row = self.with_rail_turn_off(row, item.key);
             rows.push(row);
         }
     }
@@ -248,6 +278,11 @@ impl GhostexGpuiApp {
             .sidebar_rail_extension_views()
             .into_iter()
             .filter(|view| !layout.contains(&rail_extension_pin_key(&view.id)))
+            .collect();
+        #[cfg(not(ghostex_web))]
+        let views: Vec<_> = views
+            .into_iter()
+            .filter(|view| self.rail_extension_on(&view.id, true))
             .collect();
         if views.is_empty() {
             return;
@@ -271,6 +306,8 @@ impl GhostexGpuiApp {
                     row.remove("icon");
                 }
             }
+            #[cfg(not(ghostex_web))]
+            let row = self.with_rail_turn_off(row, &key);
             rows.push(row);
         }
     }
@@ -299,14 +336,14 @@ impl GhostexGpuiApp {
     /// - A separator: Remove, plus Move to top for a bottom separator.
     /// - A pinned link: Edit…, Change icon…, Add separator, Unpin from rail.
     /// - A pinned built-in rail item or extension view: Add separator, Unpin from rail.
-    /// - The Account usage switch, which is no pin: nothing more.
+    /// - The Settings gear, which is always there: no menu.
     /// - A temporary (unpinned) rail item: Pin to rail, Pin to bottom.
     pub(crate) fn sidebar_rail_item_menu(&self, key: &str) -> Value {
         let layout = sidebar_rail_layout_now();
         let pos = layout.position(key);
         let keep = keep_row(key, sidebar_rail_kept(&layout).contains(key));
-        if key == RAIL_ACCOUNT_USAGE_ITEM {
-            return json!([keep]);
+        if is_rail_foot_item(key) {
+            return json!([]);
         }
         if is_rail_separator_key(key) {
             let mut rows = vec![keep];
@@ -339,24 +376,11 @@ impl GhostexGpuiApp {
             }));
             return Value::Array(rows);
         }
-        // The Settings gear stays at the rail's very bottom and Usage over the Account usage
-        // switch: their menus only tuck them away and unpin them (CDXC:Sidebar 2026-11-25 on gx-core `RAIL_FOOT_ITEM`,
-        // 2026-12-03 on `RAIL_USAGE_ITEM`); ⋯ pins them again.
-        if is_rail_foot_item(key) {
-            return json!([keep, {
-                "label": "Unpin from rail",
-                "icon": "pin-outline",
-                "command": {
-                    "type": SIDEBAR_RAIL_COMMAND_TYPE,
-                    "op": "pin",
-                    "key": key,
-                    "pinned": false,
-                },
-                "checked": false,
-                "disabled": false,
-            }]);
-        }
         let mut rows = Vec::new();
+        #[cfg(not(ghostex_web))]
+        if key == crate::app::hey_ghostex::rail::RAIL_KEY {
+            rows = crate::app::hey_ghostex::rail::menu_rows();
+        }
         if let Some(id) = rail_link_pin_id(key) {
             rows.push(json!({
                 "label": "Edit…",
@@ -509,6 +533,31 @@ impl GhostexGpuiApp {
             self.dismiss_native_sidebar_menu(cx);
             return true;
         }
+        // A row's x (off.rs).
+        #[cfg(not(ghostex_web))]
+        if op == Some("turnOff") {
+            if let Some(key) = command.get("key").and_then(Value::as_str) {
+                self.turn_rail_entry_off(key, cx);
+            }
+            return true;
+        }
+        // The menu's last row: Settings > Extensions, at what is turned off when something is.
+        #[cfg(not(ghostex_web))]
+        if op == Some("extensions") {
+            self.dismiss_native_sidebar_menu(cx);
+            self.sidebar_rail_picked(cx);
+            let settings = crate::shared_settings::shared_sidebar_settings_snapshot();
+            let some_off =
+                !ghostex_gx_core::sidebar_rail_off::rail_off_keys(settings.object()).is_empty();
+            self.defer_in_main_window(cx, move |app, window, cx| {
+                if some_off {
+                    app.open_gpui_settings_header_buttons(Some(window), cx);
+                } else {
+                    app.open_gpui_settings_extensions_page(Some(window), cx);
+                }
+            });
+            return true;
+        }
         // One of the app's panels, beside ⋯ (`push_sidebar_rail_panel_rows`).
         if op == Some("panel") {
             if let Some(panel) = command.get("key").and_then(Value::as_str) {
@@ -522,7 +571,7 @@ impl GhostexGpuiApp {
             return true;
         }
         // A rail item, a pinned link (`link:<id>`), an extension's view (`ext:<id>`), a separator
-        // (`sep:<id>`), or the Account usage switch.
+        // (`sep:<id>`).
         let Some(key) = command
             .get("key")
             .and_then(Value::as_str)
@@ -531,7 +580,6 @@ impl GhostexGpuiApp {
                     || rail_link_pin_id(key).is_some()
                     || rail_extension_pin_id(key).is_some()
                     || is_rail_separator_key(key)
-                    || *key == RAIL_ACCOUNT_USAGE_ITEM
             })
             .map(str::to_string)
         else {
@@ -556,6 +604,10 @@ impl GhostexGpuiApp {
                 let section = section_from_command(command);
                 let layout = sidebar_rail_layout_now();
                 let next = layout.with_pin(&key, section, pinned);
+                #[cfg(not(ghostex_web))]
+                if !pinned && is_rail_separator_key(&key) {
+                    self.show_rail_pin_undo("Separator removed", &key, &layout, cx);
+                }
                 let mut kept = sidebar_rail_kept(&layout);
                 // A new pin starts behind the arrow, whatever an earlier pin of it was. A removed
                 // separator's key is used again for a new one.
@@ -565,27 +617,12 @@ impl GhostexGpuiApp {
                 self.save_sidebar_rail(&next, &kept, cx);
                 // From the ⋯ menu's own hover pin button, refresh its pins in place. From a
                 // right-click context menu or a link row's own submenu, close the menu.
-                let is_more_menu = self.native_sidebar.menu.as_ref().is_some_and(|menu| {
-                    menu.panels.len() == 1
-                        && menu
-                            .panels
-                            .first()
-                            .is_some_and(|panel| panel.items.iter().any(is_rail_more_menu_row))
-                });
-                if !is_more_menu {
-                    self.dismiss_native_sidebar_menu(cx);
+                #[cfg(not(ghostex_web))]
+                if self.sidebar_rail_more_menu_open() {
+                    self.refresh_sidebar_rail_more_menu(cx);
                     return true;
                 }
-                let rows = self.sidebar_rail_more_menu(cx);
-                if let Some(panel) = self
-                    .native_sidebar
-                    .menu
-                    .as_mut()
-                    .and_then(|menu| menu.panels.first_mut())
-                    && let Value::Array(rows) = rows
-                {
-                    panel.replace_items(rows);
-                }
+                self.dismiss_native_sidebar_menu(cx);
             }
             Some(op @ ("keep" | "tuck")) => {
                 let in_view = op == "keep";
@@ -669,7 +706,7 @@ impl GhostexGpuiApp {
     /// Both are saved together: until the user chooses, what stays in view follows the pins
     /// (gx-core `rail_kept`), so a change of the pins alone could bring another icon into view.
     #[cfg(not(ghostex_web))]
-    fn save_sidebar_rail(
+    pub(crate) fn save_sidebar_rail(
         &mut self,
         layout: &RailLayout,
         kept: &RailKept,
@@ -688,11 +725,6 @@ impl GhostexGpuiApp {
         }
         cx.notify();
     }
-}
-
-/// A row of the rail's ⋯ menu (carries a secondary rail pin toggle).
-fn is_rail_more_menu_row(row: &Value) -> bool {
-    row["secondary"]["command"]["type"] == SIDEBAR_RAIL_COMMAND_TYPE
 }
 
 pub(crate) fn sidebar_rail_layout_now() -> RailLayout {

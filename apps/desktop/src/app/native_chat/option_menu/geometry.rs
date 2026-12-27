@@ -1,6 +1,8 @@
 use super::super::appearance::ChatAppearance;
-use crate::app::helpers::menu_letters::menu_row_key;
-use ghostex_gx_core::menu_letters::MenuRowLetters;
+use crate::app::helpers::menu_letters::{
+    hotkey_waits_for_pointer, menu_row_key, width_with_hidden_hotkeys,
+};
+use ghostex_gx_core::menu_letters::{MenuLetter, MenuRowLetters};
 use gpui::{App, TextRun, WindowTextSystem, px};
 use serde_json::Value;
 
@@ -70,8 +72,15 @@ pub(super) fn fit_width(rows: &[Value], max: f32, appearance: &ChatAppearance, c
     {
         return max;
     }
-    natural_width(rows, rows.iter().any(has_right_mark), appearance, cx)
-        .clamp(178.0_f32.min(max), max)
+    // An ask's answers are as narrow as their words, down to the button they open from
+    // (`MenuSide::Under`).
+    let floor = if rows.iter().any(|row| row["answer"] == true) {
+        0.0
+    } else {
+        178.0_f32
+    };
+    let (resting, lit) = natural_width(rows, rows.iter().any(has_right_mark), appearance, cx);
+    width_with_hidden_hotkeys(resting.clamp(floor.min(max), max), lit).min(max)
 }
 
 /// The width of a panel that is Snooze's Custom… picker, whatever its rows asked for.
@@ -100,18 +109,74 @@ pub(super) fn width_for_details(
     if detailed.is_empty() {
         return width;
     }
-    width.max(natural_width(
-        &detailed,
-        rows.iter().any(has_right_mark),
-        appearance,
-        cx,
-    ))
+    let marks = rows.iter().any(has_right_mark);
+    let (resting, lit) = natural_width(&detailed, marks, appearance, cx);
+    width_with_hidden_hotkeys(width.max(resting), lit)
+}
+
+/// An answer's star after its name: 10px after a 6px gap.
+const STAR_ROOM: f32 = 16.0;
+
+/// Whether a row's name ends in the recommended star (an ask's answers, work_actions.rs).
+pub(super) fn starred(row: &Value) -> bool {
+    row["recommended"] == true && (row["pick"] == true || row["answer"] == true)
+}
+
+/// The height (unscaled) of `text` wrapped at `room` (unscaled), at the menu's zoom.
+fn wrapped_height(
+    text: &str,
+    text_size: f32,
+    line_height: f32,
+    room: f32,
+    appearance: &ChatAppearance,
+    cx: &App,
+) -> anyhow::Result<f32> {
+    let scale = appearance.scale;
+    let run = TextRun {
+        len: text.len(),
+        font: gpui::font(appearance.font.clone()),
+        ..Default::default()
+    };
+    let lines = WindowTextSystem::new(cx.text_system().clone()).shape_text(
+        text.to_owned().into(),
+        px(text_size * scale),
+        &[run],
+        Some(px(room.max(1.0) * scale)),
+        None,
+    )?;
+    Ok(lines
+        .iter()
+        .map(|line| f32::from(line.size(px(line_height * scale)).height) / scale)
+        .sum())
+}
+
+/// How many lines an answer's `description` takes under its name in a menu `width` wide
+/// (unscaled), with or without a tick box before it.
+pub(in crate::app::native_chat) fn answer_description_lines(
+    description: &str,
+    width: f32,
+    pick: bool,
+    appearance: &ChatAppearance,
+    cx: &App,
+) -> usize {
+    let m = MenuMetrics::CONTEXT;
+    let icon = if pick { PICK_BOX + m.row_gap } else { 0.0 };
+    let room = width - m.chrome() - m.row_x * 2.0 - icon;
+    wrapped_height(description, 12.0, 16.0, room, appearance, cx)
+        .map_or(1, |height| (height / 16.0).round() as usize)
 }
 
 /// How wide a `wrap` row's line may make the menu before it wraps (the Inbox header's Clear Inbox).
 const WRAP_LINE_MAX: f32 = 280.0;
 
-/// Whether a row ends in an arrow or a tick, whose column every row of its menu then keeps.
+/// Whether a row opens a submenu: its arrow's column is then kept in every row of its menu, so the
+/// keys line up. Without an arrow they end at the right edge, and a ticked row's tick stands before
+/// its key (helpers/menu_letters.rs `menu_key_cell`).
+pub(super) fn has_arrow(row: &Value) -> bool {
+    row["heading"] != true && row["toggle"] != true && row["children"].is_array()
+}
+
+/// Whether a row ends in an arrow or a tick.
 pub(super) fn has_right_mark(row: &Value) -> bool {
     row["heading"] != true
         && row["toggle"] != true
@@ -124,6 +189,16 @@ pub(super) fn row_hotkey(row: &Value) -> Option<&str> {
     row["detail"]
         .as_str()
         .filter(|_| row["hotkeyAction"].is_string())
+}
+
+/// The key a row shows while the pointer is elsewhere: no hotkey with a modifier.
+fn resting_key(row: &Value, letter: Option<MenuLetter>) -> Option<gpui::SharedString> {
+    let hotkey = row_hotkey(row);
+    if hotkey_waits_for_pointer(hotkey) {
+        None
+    } else {
+        menu_row_key(letter, hotkey)
+    }
 }
 
 /// The value a row shows before its key ("Normal" on View): a `detail` that is no hotkey.
@@ -152,13 +227,19 @@ pub(super) fn letters_width(rows: &[Value]) -> f32 {
     if lettered.peek().is_none() {
         return 0.0;
     }
-    let arrow = rows.iter().any(has_right_mark) && lettered.any(|row| !has_right_mark(row));
+    let arrow = rows.iter().any(has_arrow) && lettered.any(|row| !has_right_mark(row));
     LETTER + KEY_GAP + m.row_gap + if arrow { m.icon + m.row_gap } else { 0.0 }
 }
 
 /// The width that shows every row of `rows` unclipped, with no floor or ceiling. `right_marks`:
-/// the menu has the arrow and tick column (`has_right_mark`).
-fn natural_width(rows: &[Value], right_marks: bool, appearance: &ChatAppearance, cx: &App) -> f32 {
+/// a row of the menu ends in an arrow or a tick (`has_right_mark`). The second width is the one that
+/// also shows the hotkeys that wait for the pointer.
+fn natural_width(
+    rows: &[Value],
+    right_marks: bool,
+    appearance: &ChatAppearance,
+    cx: &App,
+) -> (f32, f32) {
     let letters = MenuRowLetters::new(rows, str::to_owned);
     let m = MenuMetrics::CONTEXT;
     let text_system = WindowTextSystem::new(cx.text_system().clone());
@@ -175,6 +256,7 @@ fn natural_width(rows: &[Value], right_marks: bool, appearance: &ChatAppearance,
                 .width,
         )
     };
+    let mut lit: f32 = 0.0;
     let widest = rows
         .iter()
         .enumerate()
@@ -191,14 +273,13 @@ fn natural_width(rows: &[Value], right_marks: bool, appearance: &ChatAppearance,
             } else {
                 0.0
             };
-            let detail = menu_row_key(letters.letter(index, None), row_hotkey(row))
+            let detail = resting_key(row, letters.letter(index, None))
                 .map_or(0.0, |key| text_width(&key) + KEY_GAP + m.row_gap)
                 + row_value(row).map_or(0.0, |value| text_width(value) + m.row_gap);
             let badge = if row["badge"].is_string() {
                 super::render::BADGE_SIZE + 6.0
-            } else if row["pick"] == true && row["recommended"] == true {
-                // Its star, 10px after a 6px gap.
-                16.0
+            } else if starred(row) {
+                STAR_ROOM
             } else {
                 0.0
             };
@@ -213,6 +294,9 @@ fn natural_width(rows: &[Value], right_marks: bool, appearance: &ChatAppearance,
             // row's line wraps too, past `WRAP_LINE_MAX`, so it widens the menu only up to there.
             let description = if row["toggle"] == true {
                 0.0
+            } else if row["answer"] == true {
+                // Drawn at 12px, one under the label's size it was measured at.
+                (description * 12.0 / m.text).min(WRAP_LINE_MAX)
             } else if row["wrap"] == true {
                 description.min(WRAP_LINE_MAX)
             } else {
@@ -223,11 +307,20 @@ fn natural_width(rows: &[Value], right_marks: bool, appearance: &ChatAppearance,
             } else {
                 0.0
             };
-            m.row_x * 2.0 + icon + (label + badge).max(description) + info + detail + accessory
+            let width =
+                m.row_x * 2.0 + icon + (label + badge).max(description) + info + detail + accessory;
+            if let Some(hotkey) = row_hotkey(row).filter(|key| hotkey_waits_for_pointer(Some(key)))
+            {
+                // It takes the arrow's column in a row with no arrow (`render.rs`).
+                let spare = if has_right_mark(row) { 0.0 } else { accessory };
+                lit = lit.max(width - spare + text_width(hotkey) + KEY_GAP + m.row_gap);
+            }
+            width
         })
         .fold(0.0, f32::max);
     // Room for a trailing glyph's rounding, so the label never ellipsizes at its own width.
-    widest.ceil() + 2.0 + m.chrome()
+    let whole = |width: f32| width.ceil() + 2.0 + m.chrome();
+    (whole(widest), whole(lit))
 }
 
 pub(super) fn measure_rows(
@@ -254,7 +347,7 @@ pub(super) fn measure_rows(
         ) / scale
     };
     let letters = MenuRowLetters::new(rows, str::to_owned);
-    let right_marks = rows.iter().any(has_right_mark);
+    let arrows = rows.iter().any(has_arrow);
     rows.iter()
         .enumerate()
         .map(|(index, row)| {
@@ -335,7 +428,7 @@ pub(super) fn measure_rows(
             let heading = row["heading"] == true;
             let accessory = if row["toggle"] == true {
                 SWITCH_WIDTH + m.row_gap
-            } else if !heading && right_marks {
+            } else if !heading && (arrows || has_right_mark(row)) {
                 m.icon + m.row_gap
             } else {
                 0.0
@@ -349,7 +442,7 @@ pub(super) fn measure_rows(
             } else {
                 0.0
             };
-            let detail = menu_row_key(letters.letter(index, None), row_hotkey(row))
+            let detail = resting_key(row, letters.letter(index, None))
                 .map_or(0.0, |key| text_width(&key) + KEY_GAP + m.row_gap)
                 + row_value(row).map_or(0.0, |value| text_width(value) + m.row_gap);
             let content_width =
@@ -389,10 +482,30 @@ pub(super) fn measure_rows(
             } else {
                 0.0
             };
+            // An answer's name is read whole too, on more lines when it is long.
+            let label_height = if row["answer"] == true {
+                let star = if starred(row) { STAR_ROOM } else { 0.0 };
+                let info = if row["info"].is_string() {
+                    super::render::INFO_ICON + 4.0 + m.row_gap
+                } else {
+                    0.0
+                };
+                wrapped_height(
+                    row["label"].as_str().unwrap_or_default(),
+                    m.text,
+                    m.line,
+                    content_width / scale - star - info,
+                    appearance,
+                    cx,
+                )?
+                .max(m.line)
+            } else {
+                m.line
+            };
             Ok(if heading {
                 (m.line + 6.0 + description_height).max(m.heading_min)
             } else {
-                m.line + m.row_y * 2.0 + description_height
+                label_height + m.row_y * 2.0 + description_height
             })
         })
         .collect()

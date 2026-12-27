@@ -147,11 +147,6 @@ pub enum Intent {
         project: ProjectKey,
         session_ids: Vec<String>,
     },
-    /// The `sidebarOrder` each session takes from a Unified sidebar pinned reorder, written
-    /// locally before the pin calls are awaited so the cards move under the user's finger.
-    SetSessionSidebarOrders {
-        orders: Vec<(SessionKey, i64)>,
-    },
 }
 
 /// An input to the core.
@@ -294,19 +289,20 @@ pub enum Effect {
         session: SessionKey,
         on_screen: bool,
     },
-    /// A live delta moved a session of this computer into unacknowledged attention: play the
-    /// configured sound (`needsYouSound` when `needs_you` is true, else `completionSound`) unless
-    /// the user turned it off.
+    /// A live delta moved a session of this or a connected computer into unacknowledged attention:
+    /// play the configured sound (`needsYouSound` when `needs_you` is true, else
+    /// `completionSound`) unless the user turned it off.
     SessionAttentionRaised {
         session: SessionKey,
         needs_you: bool,
     },
-    /// A live delta showed a session of this computer newly stuck (gxserver's `stuckSince`): play
-    /// the not-moving sound and show a banner unless the user turned those off.
+    /// A live delta showed a session of this or a connected computer newly stuck (gxserver's
+    /// `stuckSince`): play the not-moving sound and show a banner unless the user turned those
+    /// off.
     SessionStuckRaised { session: SessionKey },
-    /// A live delta showed a session of this computer newly blocked (gxserver's `blockedSince`:
-    /// out of usage on every account, or an error recovery could not get past): play the
-    /// not-moving sound and show a banner with `reason` unless the user turned those off.
+    /// A live delta showed a session of this or a connected computer newly blocked (gxserver's
+    /// `blockedSince`: out of usage on every account, or an error recovery could not get past):
+    /// play the not-moving sound and show a banner with `reason` unless the user turned those off.
     SessionBlockedRaised { session: SessionKey, reason: String },
     /// Persist the user's last selected session of a project (it must survive restarts, and the
     /// project being closed and reopened).
@@ -493,6 +489,14 @@ impl Core {
         let live_delta = match &event {
             Event::Frame { machine, frame } => {
                 matches!(**frame, ServerEvent::PresentationDelta(_)).then(|| machine.clone())
+            }
+            // Linked computers (`gx_store/linked.rs`) poll `/api/readPresentationSnapshot`
+            // instead of keeping a WebSocket stream. First connect and reconnect run before
+            // `ConnectionUpdate::Live`, so only a poll while already live raises live alerts.
+            Event::SnapshotRead { machine, .. }
+                if self.is_live(machine) && self.presentation.loaded_live(machine).is_some() =>
+            {
+                Some(machine.clone())
             }
             _ => None,
         };
@@ -1029,9 +1033,6 @@ impl Core {
                 output.changes = self
                     .presentation
                     .reorder_project_sessions(&project, &session_ids);
-            }
-            Intent::SetSessionSidebarOrders { orders } => {
-                output.changes = self.presentation.set_session_sidebar_orders(&orders);
             }
         }
     }

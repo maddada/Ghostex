@@ -2,12 +2,11 @@
 //! all of it: what its page or session has for it, the header's controls that are not in its bar
 //! (`bar_buttons`) and where it goes in its strip. Drawn by the sidebar's menu builder.
 
-use ghostex_islands_core::{Action, ContentId, ContentKind, DragSource, TileId, Width};
+use ghostex_islands_core::{Action, ContentId, ContentKind, DragSource, TileId};
 use gpui::{App, Bounds, ClickEvent, Context, Pixels, Point, Window};
 use serde_json::{Value, json};
 
-use super::bar::menu_trigger;
-use super::bar_buttons::always_in_bar;
+use super::bar::{FILL_KEYS, menu_trigger};
 use super::chats::shell_id;
 use super::page_bar::PageAsked;
 use super::page_menu::{page_rows, wish_of_row};
@@ -15,12 +14,17 @@ use super::stage::{CloseAsked, IslandsStage, OtherViewAsked, PopOutAsked};
 use super::view_menu::ViewAsked;
 use crate::GhostexGpuiApp;
 use crate::app::helpers::{HEADER_MORE_GROUPS, HeaderSlot};
-use crate::app::model::{TabSound, TitlebarMode};
+use crate::app::model::TabSound;
 use crate::app::native_sidebar::menus::{SidebarMenuAlign, SidebarMenuOpener, press_position};
+use crate::app::render::workarea_header::header_pins::header_pin_label;
 use crate::hotkey_label::terminal_overlay_hotkey_chord_label;
 
 /// What a picked row says it is for (native_sidebar/actions.rs).
 pub(super) const TYPE: &str = "islandsMenu";
+
+fn pin_command(slot: HeaderSlot, pinned: bool) -> Value {
+    json!({ "type": TYPE, "do": "pin", "slot": slot.key(), "pinned": pinned })
+}
 
 impl IslandsStage {
     pub(super) fn show_menu(
@@ -34,10 +38,52 @@ impl IslandsStage {
         let Some(items) = self.menu_items(of, cx) else {
             return;
         };
+        self.show_items_at(&items, position, window, cx);
+    }
+
+    /// The same menu, from a right-click on one of the header's controls in the bar: first its pin.
+    pub(super) fn show_slot_menu(
+        &mut self,
+        id: TileId,
+        slot: HeaderSlot,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.put_cards_away(DragSource::Tile(id), cx);
+        // The control's own menu, which a press on its button leaves to that button.
+        let _ = self.app.update(cx, |app, cx| {
+            app.close_gpui_titlebar_popup(None, window, cx);
+        });
+        let (Some(app), Some(tile)) = (self.app.upgrade(), self.scene.lanes.tile(id)) else {
+            return;
+        };
+        let app = app.read(cx);
+        let pinned = app.header_slot_pinned(slot);
+        let in_use = app.island_slot_state(tile.content().id, slot, cx).in_use;
+        let mut items = vec![json!({
+            "label": header_pin_label(pinned, in_use),
+            "icon": "pin-outline",
+            "command": pin_command(slot, !pinned),
+        })];
+        if let Some(Value::Array(rest)) = self.menu_items(DragSource::Tile(id), cx) {
+            items.push(json!({ "separator": true }));
+            items.extend(rest);
+        }
+        self.show_items_at(&json!(items), position, window, cx);
+    }
+
+    fn show_items_at(
+        &self,
+        items: &Value,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let room = Bounds::new(self.origin, self.size);
         // Its corner is at the pointer.
         let opener = SidebarMenuOpener::below(Bounds::new(position, Default::default()));
-        GhostexGpuiApp::show_native_menu_in_region(&items, opener, room, window, cx);
+        GhostexGpuiApp::show_native_menu_in_region(items, opener, room, window, cx);
     }
 
     /// The same menu, hung from the bar's three dots.
@@ -64,7 +110,7 @@ impl IslandsStage {
 
     /// A chat's Work or Session details card hangs from the same three dots, in a window over this
     /// one, and would cover the menu.
-    fn put_cards_away(&self, of: DragSource, cx: &mut Context<Self>) {
+    pub(super) fn put_cards_away(&self, of: DragSource, cx: &mut Context<Self>) {
         let (DragSource::Tile(tile) | DragSource::Tab(tile, _)) = of;
         let content = self.scene.lanes.tile(tile).map(|tile| tile.content().id);
         let app = self.app.upgrade();
@@ -78,7 +124,7 @@ impl IslandsStage {
     }
 
     /// CDXC:Islands 2026-12-26 DECISION:
-    /// User: "we can move everything under the 3 dots tho except for the actual context %", and of the pictures they picked A. So a pane's three dots have every control of Classic's header that its bar does not, with Classic's groups and pins, then fill, and Customize last. Close is a button in the bar (bar.rs), so only an island with tabs has a row here, which closes all of them. Supersedes 2026-12-25, when fill had a button in the bar. From that day stay that the chat's own rows are left out ("ur shownig me the same stuff that's in the chatbox again"), and that the overview, which draws no buttons, has close here and a tab's menu Close tab. Move left, Move right and Join as a tab are gone: "i don't like move left/right items and join as tab we can do those by just drag and drop pls remove those from all the different ones (drop right in the middle of another pane should be join as a tab, and dragging a ta out allows u to untab something". The dragging is islands-core's scene/drag.rs.
+    /// User: "we can move everything under the 3 dots tho except for the actual context %", and of the pictures they picked A. So a pane's three dots have every control of Classic's header that its bar does not, with Classic's groups and pins, and Customize last. Close is a button in the bar, and since 2026-12-27 fill is too (bar.rs), so only an island with tabs has a row here, which closes all of them. From 2026-12-25 stay that the chat's own rows are left out ("ur shownig me the same stuff that's in the chatbox again"), and that the overview, which draws no buttons, has fill and close here and a tab's menu Close tab. Move left, Move right and Join as a tab are gone: "i don't like move left/right items and join as tab we can do those by just drag and drop pls remove those from all the different ones (drop right in the middle of another pane should be join as a tab, and dragging a ta out allows u to untab something". The dragging is islands-core's scene/drag.rs.
     pub(super) fn menu_items(&self, of: DragSource, cx: &App) -> Option<Value> {
         let (tile, tab) = match of {
             DragSource::Tile(tile) => (tile, None),
@@ -147,18 +193,17 @@ impl IslandsStage {
             groups.push(vec![row]);
         }
         let mut place = Vec::new();
-        // Alone in its lane it has the window already.
-        if tab.is_none() && lane.columns.len() > 1 {
-            let column = lane.find(tile).and_then(|at| lane.columns.get(at.col));
-            let filled = column.is_some_and(|column| column.width == Width::Fill);
+        if bare
+            && tab.is_none()
+            && let Some(filled) = self.fills_window(tile)
+        {
             let (label, icon) = if filled {
-                ("Share the window", "layout-columns")
+                ("Share the window", "minimize")
             } else {
                 ("Fill the window", "maximize")
             };
             let mut fill = row(label, icon, json!({ "do": "fill" }));
-            // Its keys are keys.rs's.
-            fill["keyLabel"] = json!(terminal_overlay_hotkey_chord_label("cmd+alt+enter"));
+            fill["keyLabel"] = json!(terminal_overlay_hotkey_chord_label(FILL_KEYS));
             place.push(fill);
         }
         if tab.is_some() {
@@ -213,15 +258,17 @@ impl IslandsStage {
             {
                 row["hotkey"] = json!(popout.hotkey);
             }
-            // One that is pinned is here for want of room in the bar.
-            if slot.can_pin() && !always_in_bar(slot) && !app.header_slot_pinned(slot) {
+            if slot.can_pin() {
+                // One that is pinned is here for want of room in the bar.
+                let pinned = app.header_slot_pinned(slot);
+                let label = header_pin_label(pinned, false);
                 row["secondary"] = json!({
-                    "icon": "pin-outline",
+                    "icon": if pinned { "pin-filled" } else { "pin-outline" },
                     "label": "",
-                    "ariaLabel": "Pin to header",
-                    "tooltip": "Pin to header",
+                    "ariaLabel": label,
+                    "tooltip": label,
                     "hoverOnly": true,
-                    "command": { "type": TYPE, "do": "pin", "slot": slot.key() },
+                    "command": pin_command(slot, !pinned),
                 });
             }
             Some(row)
@@ -232,6 +279,12 @@ impl IslandsStage {
             .collect()
     }
 
+    /// Gives a pane the window, or lets it share it again.
+    pub(super) fn toggle_fill(&mut self, id: TileId, cx: &mut Context<Self>) {
+        self.act(Action::FocusTile(id), cx);
+        self.act(Action::ToggleFill, cx);
+    }
+
     fn run_menu_command(&mut self, command: &Value, cx: &mut Context<Self>) -> Option<()> {
         let id = TileId(command["island"].as_u64()?);
         let island = self.scene.lanes.tile(id)?;
@@ -240,10 +293,7 @@ impl IslandsStage {
             None => None,
         };
         match command["do"].as_str()? {
-            "fill" => {
-                self.act(Action::FocusTile(id), cx);
-                self.act(Action::ToggleFill, cx);
-            }
+            "fill" => self.toggle_fill(id, cx),
             "close" => {
                 let close = tab.map_or(Action::CloseTile(id), |tab| Action::CloseTab(id, tab));
                 cx.emit(CloseAsked(close));
@@ -281,12 +331,9 @@ impl GhostexGpuiApp {
             Some("slot") => {
                 self.run_island_slot(command, window, cx);
             }
-            // New pane's menu (new_pane_menu.rs).
-            Some("openView") => {
-                if let Some(mode) = command["mode"].as_str().and_then(TitlebarMode::from_slug) {
-                    self.islands_show_view(mode, cx);
-                }
-            }
+            Some("newPane") => self.run_new_pane_menu(command, cx),
+            // Unpin, the first row of a control's right-click menu.
+            Some("pin") => _ = self.run_islands_menu_pin(command, cx),
             Some("customize") => self.open_gpui_settings_header_buttons(Some(window), cx),
             _ => {
                 if let Some(stage) = &self.islands.stage {
@@ -296,14 +343,15 @@ impl GhostexGpuiApp {
         }
     }
 
-    /// The pin of a row was pressed: the control goes to the bar, as Classic's goes to its header.
+    /// The pin of a row was pressed, or a control's Unpin: it goes to the bar or to the three dots,
+    /// as Classic's goes to its header or menu.
     /// Returns whether `command` was that.
     pub(crate) fn run_islands_menu_pin(&mut self, command: &Value, cx: &mut Context<Self>) -> bool {
         if command["type"] != TYPE || command["do"] != "pin" {
             return false;
         }
         if let Some(slot) = command["slot"].as_str().and_then(HeaderSlot::from_key) {
-            self.set_header_slot_pinned(slot, true, cx);
+            self.set_header_slot_pinned(slot, command["pinned"] == true, cx);
         }
         self.dismiss_native_sidebar_menu(cx);
         true

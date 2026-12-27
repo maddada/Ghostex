@@ -40,20 +40,3 @@ pub(crate) fn connectors_reload_state(session: &Value) -> ghostex_gx_protocol::C
             .and_then(Value::as_str),
     )
 }
-
-/// The `connectorsReload` a chat frame carries, read from the database.
-pub(crate) fn read_connectors_reload(
-    db: &rusqlite::Connection,
-    project_id: &str,
-    session_id: &str,
-) -> ghostex_gx_protocol::ConnectorsReload {
-    let raw: Option<String> = db
-        .query_row(
-            "SELECT json_extract(runtimeSettingsJson, ?3) FROM sessions WHERE projectId = ?1 AND sessionId = ?2",
-            rusqlite::params![project_id, session_id, format!("$.{RELOAD_KEY}")],
-            |row| row.get(0),
-        )
-        .ok()
-        .flatten();
-    pending_in(raw.as_deref())
-}

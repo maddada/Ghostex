@@ -65,7 +65,7 @@ pub(crate) fn official(platform: Platform) -> Section {
         row("connectors", "Connectors", "Connect Gmail, Slack, Linear and more apps to a workspace so its agents can use them, from the Connectors page and the ghostex connectors commands."),
         row("osIntegration", "Default Apps", "Make Ghostex your default editor, terminal-link handler and script runner, and check how this computer opens its files and links."),
         row("debugging", "Debugging", "The Debugging page in Settings: debug UI controls and the diagnostic logs you turn on while reproducing an issue."),
-        row("extensionsButton", "Extensions", "An entry in the rail's ⋯ menu that lists your installed extensions."),
+        row("extensionsButton", "Installed extensions", "An entry in the rail's ⋯ menu that lists your installed extensions."),
     ];
     // WHY: the hand-written rows above fell behind the descriptor list, so built-in extensions
     // added later (every Experimental switch, Windowless web views among them) were missing from
@@ -82,7 +82,10 @@ pub(crate) fn official(platform: Platform) -> Section {
             let description = crate::help::supplemental_subtitle(key)
                 .or_else(|| entry.get("description").and_then(J::as_str))
                 .unwrap_or("");
-            (!rows.iter().any(|row| row.key == id)).then(|| row(id, title, description))
+            // A switch with a page of its own is a row there.
+            let elsewhere = crate::built_in_extensions::switch_page(id).is_some();
+            (!elsewhere && !rows.iter().any(|row| row.key == id))
+                .then(|| row(id, title, description))
         })
         .collect();
     rows.extend(extra);

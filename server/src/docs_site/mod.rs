@@ -12,7 +12,7 @@
 //! this as a popup just like settings basiscally and i want to have a way to ask an agent inside
 //! this pop up to answer me or take me to a specific piece of info". Picks on "Docs in the sidebar
 //! rail": layout A (like Settings: section icons, a page list, the page), ask A (one box on top
-//! that searches and asks), icon A (rail foot, above Usage), source "Live website" (the window
+//! that searches and asks), icon A (its place on the rail since: CDXC:Sidebar 2026-12-27 in gx-core sidebar_rail.rs), source "Live website" (the window
 //! shows ghostex.dev/docs itself), agent "Ghostex AI" ("we show it popped out in this case (when u
 //! ask question to docs)"). The search reads the live site's own files so it always matches the
 //! pages the window shows.

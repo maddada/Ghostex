@@ -107,8 +107,8 @@ pub(crate) struct NativeSidebarGroup {
     /// The home project (Main Hub).
     #[serde(default)]
     pub(crate) is_home: bool,
-    /// No project (gxserver `isNoProject`): its "Sessions" section reads "Chats" and it always
-    /// shows.
+    /// No project (gxserver `isNoProject`): its "Sessions" section reads "Chats", and it
+    /// shows only while it holds a session.
     #[serde(default)]
     pub(crate) is_no_project: bool,
     #[serde(default)]
@@ -412,7 +412,7 @@ pub(crate) struct NativeSidebarHome {
     /// `local`, or the remote machine's id.
     pub(crate) machine_id: String,
     pub(crate) machine_label: String,
-    /// Its short name (gx-core computer_short_names.rs), which the "Start here" row reads.
+    /// Its short name (gx-core computer_short_names.rs), which the "Ask anything" row reads.
     pub(crate) machine_short_label: String,
     /// That computer's Chief; `None` before its first open.
     pub(crate) chief: Option<NativeSidebarChief>,

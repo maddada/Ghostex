@@ -243,7 +243,8 @@ MAIN COORDINATOR
   Each project has one main coordinator on each computer: the one to contact by
   default when an agent (or Ghostex AI) wants something from that project.
   The first coordinator created in a project gets it; make-main gives it to
-  another coordinator there (right-click > Make main coordinator does the same).
+  another coordinator there (right-click > Coordinator > Make Main Coordinator
+  does the same).
   Closing or deleting the main one passes it to the oldest coordinator left in
   that project. list marks it with "main" (`isMainCoordinator` with --json).
   To reach it without its session ref:
@@ -272,7 +273,15 @@ STATUS
   (and `status --full`) also prints one line per account with each window's
   reset time and any available limit resets with their expiry times (`accountDetails`
   under `usageRoom` with --json). Never spend a limit reset on your own; only run
-  `ghostex accounts use-reset` when the user asks for it.
+  `ghostex accounts use-reset` when the user asks for it. A `scope`-labeled
+  Claude reset like `Fable` (`clears: ["seven_day_overage_included"]`) only
+  clears Fable's weekly bucket and does NOT reset regular weekly (`7d`) usage
+  for Opus or Sonnet. Before running `use-reset` on a scoped reset (even when
+  the user asks), check that bucket's current usage first (`ghostex accounts
+  status` / `--json`): if Fable is at 0% (or only regular weekly `7d` is full),
+  do NOT spend it silently — tell the user plainly that it only clears Fable
+  (currently 0%) and won't give Opus or Sonnet any room, so using it would
+  waste the reset.
 
 THREADS
   start-thread creates an agent session in the coordinator's project, links it,

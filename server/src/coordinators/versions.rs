@@ -308,6 +308,11 @@ pub const V2_RELEASES: &[CoordinatorRelease] = &[
         instructions: "00ed36c6146b9bf5",
         changes: "- **Everything written for the user is on the card:** the Details button is gone. All of `--detail` shows as soon as a card opens, so stop using `--details` and leave out IDs, commits and commands they do not need. Links, work numbers and `--note` are under For agents in the card's three dots, which the user does not read.\n- **Stop putting \"not tested\" only in `--note`:** say in the `item done` summary itself what was not tested (\"Only tested on Linux so far.\"). It is refused otherwise.",
     },
+    CoordinatorRelease {
+        version: "2.48",
+        instructions: "790800c06ddd21fb",
+        changes: "- **Check scoped Claude resets (such as `Fable`) before spending them:** never spend a limit reset (`ghostex accounts use-reset`) on your own. A `scope`-labeled Claude reset like `Fable` (`clears: [\"seven_day_overage_included\"]`) only clears Fable's weekly bucket — it does not reset regular weekly (`7d`) usage for Opus or Sonnet. Before running `use-reset` on a scoped reset (even when the user asks to use a reset), check that bucket's current usage first (`ghostex accounts status` / `--json`); if Fable is at 0% or only regular `7d` is full, do not spend it silently — tell the user plainly that it only clears Fable (currently 0%) and won't give Opus or Sonnet any room, so using it would waste the reset.",
+    },
 ];
 
 /// A `major.minor` coordinator version.

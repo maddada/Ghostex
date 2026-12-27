@@ -341,7 +341,7 @@ The library that draws Mermaid diagrams and maths formulas is not in the app's p
 
 ## Ghostex terminal palettes
 
-The Ghostex terminal palettes (Settings > Themes > Terminal colours), from the theme projects below. The files, their sources and how the adapted ones were written are listed in `.dependencies/theme-presets/README.md`.
+The Ghostex terminal palettes (Settings > Terminal > Customize the terminal), from the theme projects below. The files, their sources and how the adapted ones were written are listed in `.dependencies/theme-presets/README.md`.
 
 ### Catppuccin (Mocha, Macchiato, Frappé, Latte)
 

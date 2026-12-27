@@ -47,11 +47,13 @@ use crate::session_status::TURN_COMPLETE_ATTENTION_SOURCE;
 use crate::storage::open_gxserver_database;
 
 mod answers_sent;
+mod stored;
 mod tag_question;
 pub(crate) use answers_sent::{
     mark as mark_answers_sent, refresh_soon, sent_ids as read_answers_sent_ids,
     take_back as take_back_answers_sent, SENT_KEY as ANSWERS_SENT_KEY,
 };
+use stored::read_setting;
 pub(crate) use tag_question::chat_question;
 
 /// Where a session's open questions are kept.
@@ -60,6 +62,16 @@ pub(crate) const RUNTIME_KEY: &str = "sessionChatOpenQuestions";
 /// answerable but leave the count, so no pink dot, no `answer requested (n)` and no notification
 /// (the SessionStatus 2026-10-27 DECISION in gx-chat-core's questions/later.rs).
 const LATER_KEY: &str = "sessionChatQuestionsForLater";
+/// Serializes the read-modify-writes of `LATER_KEY` and `LATER_UNTIL_KEY`, so a refresh that
+/// started before a click never writes the click away. Taken after the database checkout, as
+/// `REMOVED_WRITE_LOCK` is.
+static LATER_WRITE_LOCK: Mutex<()> = Mutex::new(());
+
+fn lock_later() -> std::sync::MutexGuard<'static, ()> {
+    LATER_WRITE_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
 /// When each snoozed form or page comes back (epoch ms), by id; one put off For later with no end
 /// is not in it.
 ///
@@ -68,7 +80,7 @@ const LATER_KEY: &str = "sessionChatQuestionsForLater";
 /// Snooze is For later with an end: the form or page leaves the counts until then and comes back by
 /// itself, also after a restart (the lists below leave out an end that has passed). The lengths,
 /// and the end of a snooze that has none, are in gx-protocol snooze.rs.
-const LATER_UNTIL_KEY: &str = "sessionChatQuestionsForLaterUntil";
+pub(crate) const LATER_UNTIL_KEY: &str = "sessionChatQuestionsForLaterUntil";
 /// The forms and pages back from a snooze that ended and still waiting (ids): the chat's frames
 /// carry them (`remindedQuestionIds`) and every Inbox draws their rows with a clock, as a
 /// reminder (CDXC:Coordinators 2026-12-07 at `session_needs_you::REMINDER_KIND`).
@@ -459,8 +471,8 @@ pub(crate) fn removed_ids(session: &Value) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// Load the question and page lists for one queue frame together, using
-/// the same read transaction and expiry instant for both snooze fields.
+/// The question and page lists of one queue frame, with the same expiry instant for both snooze
+/// fields.
 pub(crate) struct FrameLists {
     pub later: Vec<String>,
     pub until: Value,
@@ -470,22 +482,7 @@ pub(crate) struct FrameLists {
     pub opened: Vec<String>,
     pub pings: Vec<String>,
 }
-pub(crate) fn frame_lists(
-    db: &rusqlite::Connection,
-    project_id: &str,
-    session_id: &str,
-) -> FrameLists {
-    let runtime: Value = db
-        .prepare_cached(
-            "SELECT runtimeSettingsJson FROM sessions WHERE projectId=?1 AND sessionId=?2",
-        )
-        .ok()
-        .and_then(|mut q| {
-            q.query_row([project_id, session_id], |r| r.get::<_, String>(0))
-                .ok()
-        })
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default();
+pub(crate) fn frame_lists(runtime: &Value) -> FrameLists {
     let list =
         |key: &str| serde_json::from_value::<Vec<String>>(runtime[key].clone()).unwrap_or_default();
     let mut later = list(LATER_KEY);
@@ -550,20 +547,7 @@ pub(crate) fn read_later_until(
 
 /// The snoozes' ends (`LATER_UNTIL_KEY`), an object.
 fn read_until(db: &rusqlite::Connection, project_id: &str, session_id: &str) -> Value {
-    let value: Option<String> = db
-        .query_row(
-            &format!(
-                "SELECT json_extract(runtimeSettingsJson, '$.{LATER_UNTIL_KEY}') FROM sessions WHERE projectId = ?1 AND sessionId = ?2"
-            ),
-            rusqlite::params![project_id, session_id],
-            |row| row.get(0),
-        )
-        .optional()
-        .ok()
-        .flatten()
-        .flatten();
-    value
-        .and_then(|text| serde_json::from_str(&text).ok())
+    read_setting(db, project_id, session_id, LATER_UNTIL_KEY)
         .filter(Value::is_object)
         .unwrap_or_else(|| json!({}))
 }
@@ -599,21 +583,8 @@ fn read_id_list(
     session_id: &str,
     key: &str,
 ) -> Vec<String> {
-    let sql = format!(
-        "SELECT json_extract(runtimeSettingsJson, '$.{key}') FROM sessions WHERE projectId = ?1 AND sessionId = ?2"
-    );
-    let value: Option<String> = db
-        .prepare_cached(&sql)
-        .ok()
-        .and_then(|mut stmt| {
-            stmt.query_row(rusqlite::params![project_id, session_id], |row| row.get(0))
-                .optional()
-                .ok()
-        })
-        .flatten()
-        .flatten();
-    value
-        .and_then(|text| serde_json::from_str(&text).ok())
+    read_setting(db, project_id, session_id, key)
+        .and_then(|list| serde_json::from_value(list).ok())
         .unwrap_or_default()
 }
 
@@ -697,6 +668,13 @@ pub(crate) fn set_later(
     snooze_end: Option<i64>,
 ) -> anyhow::Result<()> {
     let db = open_gxserver_database(&state.paths)?;
+    if later {
+        // A mark on one that is over would be forgotten by the next refresh: say why instead.
+        if let Some(why) = over_already(state, &db, project_id, session_id, id) {
+            anyhow::bail!(why);
+        }
+    }
+    let guard = lock_later();
     // A snooze's end, or none for For later with no end; back to unanswered forgets it.
     let mut until = read_until(&db, project_id, session_id);
     let ends_at = snooze_end.filter(|_| later);
@@ -714,6 +692,8 @@ pub(crate) fn set_later(
     write_until(&db, project_id, session_id, &until)?;
     crate::session_chat_queue::bump_inbox_version(project_id, session_id);
     if let Some(at) = ends_at.filter(|at| !snooze::is_indefinite(*at)) {
+        // Also after a restart, or when the computer slept through this timer.
+        crate::session_snoozed_waits::wake_at(project_id, session_id, at);
         // It comes back by itself: the count and every client's list are brought up to date at
         // its end (after a restart, the lists leave out an end that has passed).
         let (state, project_id, session_id) = (
@@ -761,6 +741,8 @@ pub(crate) fn set_later(
     let mut ids = read_id_list(&db, project_id, session_id, LATER_KEY);
     let known = ids.iter().any(|known| known == id);
     if known == later {
+        drop(guard);
+        crate::notification_feed::broadcast_notification_feed_changed(state);
         // A snooze again on one already put off still updates its end above; tell the clients.
         if ends_at.is_some() {
             let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
@@ -784,6 +766,9 @@ pub(crate) fn set_later(
         ids.retain(|known| known != id);
     }
     write_later(state, &db, project_id, session_id, &ids)?;
+    drop(guard);
+    // The bell and the app icon count without what is snoozed.
+    crate::notification_feed::broadcast_notification_feed_changed(state);
     let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
     let _ = crate::server::schedule_presentation_session_delta(
         state,
@@ -794,6 +779,89 @@ pub(crate) fn set_later(
     );
     refresh(state, project_id, session_id, None);
     Ok(())
+}
+
+/// Why form or page `id` can no longer be put off, or `None` while it can.
+fn over_already(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    project_id: &str,
+    session_id: &str,
+    id: &str,
+) -> Option<&'static str> {
+    let root = &state.paths.root_dir;
+    if crate::visual_pages::page_id_of(id).is_some() {
+        if crate::visual_pages::is_page_retired(root, id) {
+            return Some("The agent replaced or withdrew this page.");
+        }
+        if crate::visual_pages::page_answered(root, id) {
+            return Some("This page is already done.");
+        }
+    }
+    read_removed_ids(db, project_id, session_id)
+        .iter()
+        .any(|known| known == id)
+        .then_some("This was already dismissed.")
+}
+
+/// Takes `dropped` off the session's For later list as it is now, not as the caller read it.
+fn forget_later(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    project_id: &str,
+    session_id: &str,
+    dropped: &HashSet<String>,
+) -> anyhow::Result<()> {
+    let _guard = lock_later();
+    let mut ids = read_id_list(db, project_id, session_id, LATER_KEY);
+    ids.retain(|id| !dropped.contains(id));
+    write_later(state, db, project_id, session_id, &ids)
+}
+
+/// Every session that put page `id` off For later (page ids are 32 random hex characters).
+pub(crate) fn sessions_putting_off(db: &rusqlite::Connection, id: &str) -> Vec<(String, String)> {
+    db.prepare(&format!(
+        "SELECT projectId, sessionId FROM sessions
+        WHERE instr(COALESCE(json_extract(runtimeSettingsJson, '$.{LATER_KEY}'), ''), ?1) > 0"
+    ))
+    .and_then(|mut statement| {
+        statement
+            .query_map(rusqlite::params![id], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect()
+    })
+    .unwrap_or_default()
+}
+
+/// Before page `old` is retired because `newest` replaces it: a session that put `old` off For
+/// later keeps `newest` put off too, with the same end when it was snoozed.
+///
+/// CDXC:SessionChat 2026-12-27 DECISION:
+/// User, of a Live page whose For later went away by itself: "i clickd for later here it switched
+/// to this then switched right back pleas fix". For later stays until the reader takes it back or
+/// answers, also when the agent publishes a new version of the page.
+pub(crate) fn carry_later(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    project_id: &str,
+    session_id: &str,
+    old: &str,
+    newest: &str,
+) -> anyhow::Result<()> {
+    let _guard = lock_later();
+    let mut ids = read_later_ids(db, project_id, session_id);
+    if !ids.iter().any(|id| id == old) || ids.iter().any(|id| id == newest) {
+        return Ok(());
+    }
+    let mut until = read_until(db, project_id, session_id);
+    if let Some(map) = until.as_object_mut() {
+        if let Some(end) = map.remove(old) {
+            map.insert(newest.to_string(), end);
+            write_until(db, project_id, session_id, &until)?;
+        }
+    }
+    ids.retain(|id| id != old);
+    ids.push(newest.to_string());
+    write_later(state, db, project_id, session_id, &ids)
 }
 
 /// `answerSessionChatPrompt` with `kind: "questionRemove"`: removes a form or page without
@@ -981,20 +1049,7 @@ pub(crate) fn read_withdrawn_tags(
     project_id: &str,
     session_id: &str,
 ) -> HashMap<String, i64> {
-    let value: Option<String> = db
-        .query_row(
-            &format!(
-                "SELECT json_extract(runtimeSettingsJson, '$.{WITHDRAWN_TAGS_KEY}') FROM sessions WHERE projectId = ?1 AND sessionId = ?2"
-            ),
-            rusqlite::params![project_id, session_id],
-            |row| row.get(0),
-        )
-        .optional()
-        .ok()
-        .flatten()
-        .flatten();
-    value
-        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+    read_setting(db, project_id, session_id, WITHDRAWN_TAGS_KEY)
         .and_then(|val| val.as_object().cloned())
         .map(|map| {
             map.into_iter()
@@ -1182,10 +1237,12 @@ pub(crate) fn remove_without_refresh(
     if removed.len() > REMOVED_LIMIT {
         removed.drain(..removed.len() - REMOVED_LIMIT);
     }
-    let mut later = read_later_ids(db, project_id, session_id);
-    if later.iter().any(|known| known == id) {
-        later.retain(|known| known != id);
-        write_later(state, db, project_id, session_id, &later)?;
+    if read_later_ids(db, project_id, session_id)
+        .iter()
+        .any(|known| known == id)
+    {
+        let dropped = HashSet::from([id.to_string()]);
+        forget_later(state, db, project_id, session_id, &dropped)?;
     }
     // A removed page is no longer opened either (`set_opened`).
     let mut opened = read_opened_page_ids(db, project_id, session_id);
@@ -1216,20 +1273,7 @@ fn read_timestamp_map(
     session_id: &str,
     key: &str,
 ) -> HashMap<String, i64> {
-    let value: Option<String> = db
-        .query_row(
-            &format!(
-                "SELECT json_extract(runtimeSettingsJson, '$.{key}') FROM sessions WHERE projectId = ?1 AND sessionId = ?2"
-            ),
-            rusqlite::params![project_id, session_id],
-            |row| row.get(0),
-        )
-        .optional()
-        .ok()
-        .flatten()
-        .flatten();
-    value
-        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+    read_setting(db, project_id, session_id, key)
         .and_then(|val| val.as_object().cloned())
         .map(|map| {
             map.into_iter()
@@ -1329,6 +1373,28 @@ pub(crate) fn read_starred_page_ids(
     session_id: &str,
 ) -> Vec<String> {
     read_id_list(db, project_id, session_id, STARRED_KEY)
+}
+
+/// Every chat's starred pages, and every chat's pages (and forms) removed without an answer, in
+/// lower case.
+pub(crate) fn starred_and_removed_pages(
+    db: &rusqlite::Connection,
+) -> rusqlite::Result<(HashSet<String>, HashSet<String>)> {
+    let mut statement = db.prepare(&format!(
+        "SELECT json_extract(runtimeSettingsJson, '$.{STARRED_KEY}'), json_extract(runtimeSettingsJson, '$.{REMOVED_KEY}') FROM sessions"
+    ))?;
+    let mut rows = statement.query([])?;
+    let (mut starred, mut removed) = (HashSet::new(), HashSet::new());
+    while let Some(row) = rows.next()? {
+        for (column, ids) in [&mut starred, &mut removed].into_iter().enumerate() {
+            let list: Vec<String> = row
+                .get::<_, Option<String>>(column)?
+                .and_then(|text| serde_json::from_str(&text).ok())
+                .unwrap_or_default();
+            ids.extend(list.into_iter().map(|id| id.to_ascii_lowercase()));
+        }
+    }
+    Ok((starred, removed))
 }
 
 const STARRED_CACHE_LIMIT: usize = 512;
@@ -2592,23 +2658,12 @@ fn linked_pages(
 /// When this session was forked from another, in epoch ms: the time Ghostex created it. The chat
 /// carries it as `forkedAt`, and questions asked before it belong to the parent
 /// (gx-chat-core's `mark_inherited`). `None` when the session is no fork.
-pub(crate) fn read_forked_at(
-    db: &rusqlite::Connection,
-    project_id: &str,
-    session_id: &str,
-) -> Option<i64> {
-    let created: Option<String> = db
-        .query_row(
-            r#"SELECT createdAt FROM sessions WHERE projectId = ?1 AND sessionId = ?2
-            AND (json_type(runtimeSettingsJson, '$.forkedFromSessionId') = 'text'
-              OR json_type(launchSettingsJson, '$.forkedFromSessionId') = 'text')"#,
-            rusqlite::params![project_id, session_id],
-            |row| row.get(0),
-        )
-        .optional()
-        .ok()
-        .flatten();
-    chrono::DateTime::parse_from_rfc3339(&created?)
+pub(crate) fn forked_at(session: &Value) -> Option<i64> {
+    let forked = ["runtimeSettings", "launchSettings"]
+        .iter()
+        .any(|settings| session[settings]["forkedFromSessionId"].is_string());
+    let created = session["createdAt"].as_str().filter(|_| forked)?;
+    chrono::DateTime::parse_from_rfc3339(created)
         .ok()
         .map(|at| at.timestamp_millis())
 }
@@ -3048,7 +3103,7 @@ fn read_open(
     };
     // Read before the ledger is taken: none of it needs the ledger.
     let queued = queued_answers(db, project_id, session_id);
-    let forked_at = read_forked_at(db, project_id, session_id);
+    let forked_at = forked_at(session);
     let mut cli_withdrawn_sorted: Vec<(String, i64)> =
         cli_withdrawn.iter().map(|(k, v)| (k.clone(), *v)).collect();
     cli_withdrawn_sorted.sort();
@@ -3823,6 +3878,9 @@ fn refresh_with_session(
             Some(chrono::Utc::now().timestamp_millis()),
         );
     }
+    // Every form and page that still waits, before the ones that are only not counted (opened, asked
+    // before the thread resolved) are left out of `open`: their For later marks are kept.
+    let mut waiting_ids: HashSet<String> = HashSet::new();
     let (open, newly) = if is_active_thread {
         // A running thread's questions go to its coordinator, but its pages are indexed.
         let _ = read_open(state, db, session, false, Some(&mut read_flags));
@@ -3876,6 +3934,7 @@ fn refresh_with_session(
                 (unpasted_open, newly)
             }
         };
+        waiting_ids.extend(open.iter().map(|asker| asker.id.to_ascii_lowercase()));
         // A resolved thread's pre-resolve asks were already handed to its coordinator and must not
         // resurrect as pink pings later, while any new questions asked after it resolved (e.g. if
         // the user continues chatting with it directly) still count and notify.
@@ -3913,7 +3972,10 @@ fn refresh_with_session(
     // One whose page no longer waits (answered, its own Mark as read, withdrawn) is forgotten. A
     // coordinator also keeps the opens of its threads' pages its Inbox still lists.
     let opened = opened_ids(session);
-    let mut keep_opened = if is_coordinator {
+    // Its threads' pages are looked through only for an open its own pages do not account for.
+    let mut keep_opened = if is_coordinator
+        && opened_still_open(&opened, &open, &HashSet::new()).len() != opened.len()
+    {
         crate::session_chat_resources::waiting_thread_page_ids(db, project_id, session_id)
     } else {
         HashSet::new()
@@ -3930,21 +3992,32 @@ fn refresh_with_session(
         }
     }
     let (open, newly) = leave_out_removed(open, newly, &still_opened);
-    let raw_later_len = session
-        .pointer(&format!("/runtimeSettings/{LATER_KEY}"))
-        .and_then(Value::as_array)
-        .map_or(0, Vec::len);
     let until_value = session.pointer(&format!("/runtimeSettings/{LATER_UNTIL_KEY}"));
     let later = later_ids(session);
+    // CDXC:SessionChat 2026-12-27 WHY:
+    // For later on a page the reader had opened, or on a coordinator's thread's page, switched back by itself seconds after the click: opened pages were already out of `open` here and thread pages never are in it, so the mark read as settled and was forgotten. What keeps a mark is that its page still waits (`waiting_ids`, `keep_opened`), not that it is counted. A page just published waits too, before this reading (`deferred_by_grace`) or its thread's index lists it.
     let mut keep_later = snoozes_running(until_value);
-    if !read_flags.summary_read_failed_ids.is_empty() {
-        for id in &later {
-            if read_flags
-                .summary_read_failed_ids
-                .contains(&id.to_ascii_lowercase())
-            {
-                keep_later.insert(id.clone());
-            }
+    for id in &later {
+        let lower = id.to_ascii_lowercase();
+        if !removed.contains(id)
+            && (waiting_ids.contains(&lower)
+                || keep_opened.contains(&lower)
+                || (read_flags.deferred_by_grace
+                    && crate::visual_pages::published_page_metadata(
+                        &state.paths.root_dir,
+                        id,
+                        project_id,
+                        session_id,
+                    )
+                    .is_some_and(|page| !page.retired && !page.answered))
+                || (is_coordinator
+                    && crate::visual_pages::another_sessions_page_waits(
+                        &state.paths.root_dir,
+                        id,
+                        (project_id, session_id),
+                    )))
+        {
+            keep_later.insert(id.clone());
         }
     }
     let (open, mut newly, still) = leave_out_later(open, newly, &later, &keep_later);
@@ -4075,21 +4148,29 @@ fn refresh_with_session(
         }
         let expired_until = !ended.is_empty();
         if expired_until {
-            let mut next_until = until_value
-                .and_then(Value::as_object)
-                .cloned()
-                .unwrap_or_default();
+            let _guard = lock_later();
+            let mut next_until = read_until(db, project_id, session_id);
             let now = now_ms();
-            next_until
-                .retain(|id, at| still.contains(id) && at.as_i64().is_some_and(|at| at > now));
-            if write_until(db, project_id, session_id, &Value::Object(next_until)).is_ok() {
+            if let Some(map) = next_until.as_object_mut() {
+                map.retain(|_, at| at.as_i64().is_some_and(|at| at > now));
+            }
+            if write_until(db, project_id, session_id, &next_until).is_ok() {
                 wrote_session = true;
             } else {
                 retry_needed = true;
             }
         }
-        if still.len() != raw_later_len {
-            if write_later(state, db, project_id, session_id, &still).is_ok() {
+        let dropped: HashSet<String> = session
+            .pointer(&format!("/runtimeSettings/{LATER_KEY}"))
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .filter(|id| !still.iter().any(|kept| kept == id))
+            .map(str::to_string)
+            .collect();
+        if !dropped.is_empty() {
+            if forget_later(state, db, project_id, session_id, &dropped).is_ok() {
                 wrote_session = true;
             } else {
                 retry_needed = true;
@@ -4174,8 +4255,8 @@ fn snoozes_running(until: Option<&Value>) -> HashSet<String> {
 }
 
 /// Splits the For later questions off: what is counted, what may notify, and the marks still worth
-/// keeping: those whose question still waits, and every snooze still running (`snoozed`), so a
-/// snooze holds until its end even for a form or page this reading does not hold (a reply a
+/// keeping: those whose question is in `open`, and those `kept` names (it still waits though it is
+/// not counted, or its snooze still runs), so a snooze holds until its end even for a form or page this reading does not hold (a reply a
 /// saved ledger read past, one it never kept); the clients drop an answered one themselves.
 ///
 /// CDXC:Coordinators 2026-11-14 DECISION:
@@ -4185,11 +4266,11 @@ fn leave_out_later(
     open: Vec<OpenAsker>,
     newly: Vec<OpenAsker>,
     later: &[String],
-    snoozed: &HashSet<String>,
+    kept: &HashSet<String>,
 ) -> (Vec<OpenAsker>, Vec<OpenAsker>, Vec<String>) {
     let still: Vec<String> = later
         .iter()
-        .filter(|id| snoozed.contains(*id) || open.iter().any(|asker| asker.id == **id))
+        .filter(|id| kept.contains(*id) || open.iter().any(|asker| asker.id == **id))
         .cloned()
         .collect();
     let counted = |asker: &OpenAsker| !later.contains(&asker.id);

@@ -1,6 +1,5 @@
 use crate::data::*;
 use crate::json::opt;
-use crate::json::Opt;
 use crate::rows::{row, section, Section};
 use crate::Platform;
 
@@ -8,6 +7,8 @@ use crate::Platform;
 /// User (Q4153, after arranging the Interface tab on a page): "let's split interface into multiple tabs also please to make each one more focused", "themes / glass / colors need to be in 1 area. text and fonts need to be in separate page for sure", "close button on the right and frame the main area and other ones like that need to be in separate place", and (Q4154's note) "under a new section in the sidebar called interface". The one `theming` section is four, one per page of the rail's Interface group: Themes (keeps the `theming` id and the `theme` tab, so old deep links and searches land there), Text & Fonts, Size & Zoom and Window & Layout. Every setting keeps its key, default and behaviour; only the page it is on changed.
 /// CDXC:Settings 2026-11-19 DECISION:
 /// User, on Size & Zoom's "Sidebar size" row, whose Open searched Sidebar & Sessions for "Sidebar Interface Size" and found nothing: "why not just move the settings related to size here in interface instead of linking somewhere else? pls bring settings related to each area in interface to that page". Each Interface page holds its own settings and links nowhere: Sidebar width on double-click (from Sidebar & Sessions) and Commands pane height on double-click (from Terminal) are Size & Zoom's Panel sizes; the terminal's Font weight, Bold text uses a heavier font, Line height and Letter spacing (from Terminal) are Text & Fonts' Terminal text; Terminal background, its colour and image, the image opacity and Background opacity (from Terminal) join Themes' Terminal colours; Animations and Close side panel with its last tab (from Sidebar & Sessions) and Commands pane side (from Terminal) are Window & Layout's Panels. Each lives in one place; keys, defaults and behaviour are unchanged. Chat's Transcript width and Terminal's width and padding stay with the view they shape.
+/// CDXC:Settings 2026-12-27 DECISION:
+/// User: "the big support we have for customizing the terminal can be a bit more hidden", then picked "one fold, for everyone": what shapes only the terminal is on Settings > Terminal (general/terminal.rs), so the terminal rows of the 2026-11-19 list above (Terminal colours, Terminal text, the terminal font size, the Commands pane's side and height) left these pages, and the Monospace font with them. Text & Fonts and Size & Zoom each keep a small link row to it, which supersedes "links nowhere" for those two.
 /// SEE-ALSO: layout.rs (`GENERAL_GROUPS`' `appearance`), help/mod.rs (the four tabs), apps/desktop/src/app/window/settings_modal/model.rs (`RailTier::Interface`).
 pub(crate) fn theming() -> Section {
     let rows = vec![
@@ -61,16 +62,6 @@ pub(crate) fn theming() -> Section {
             row("windowGlassWorkAreaTintLight", "Work area tint in light mode", "How much of the desktop the work area hides in light mode, set on its own so either area can be the darker one. Lower shows more of your desktop through it."),
             row("sessionChatTheme", "Chat theme", "Follow the app theme by default, or override chat with Light, Dark, or System.").options(SESSION_CHAT_THEME_OPTIONS),
             row("themeRoles", "Theme colours", "Borders, dividers, text, grey text, the accent, links, cards, controls, menus, selected and hovered rows, the focus ring, your messages, the chat box, code blocks and the status colours, each set apart for dark and light mode as an opacity (4%), a step off the window colour (base+4% or base+4%/80%) or a colour (#7dd3fc), with a colour picker and an opacity slider. Your messages, the chat box, cards and the accent come first under More theme colours. Empty keeps the theme's own; Reset puts it back. Agents change them with `ghostex theme set`."),
-            row("terminalColorScheme", "Terminal theme", "Follow the app theme by default, or override terminals with Light, Dark, or System.").options(SESSION_CHAT_THEME_OPTIONS),
-            row("terminalGhosttyTheme", "Terminal palette in dark mode", "Uses the dark theme set in Ghostex's terminal config, or Ghostex Kanagawa Dragon when none is set.").options(GHOSTTY_THEME_SETTING_OPTIONS),
-            row("terminalGhosttyLightTheme", "Terminal palette in light mode", "Uses the light theme set in Ghostex's terminal config, or GitHub Light when none is set.").options(&ghostty_themes_without_unmanaged()),
-            row("terminalBackgroundMode", "Terminal background", "Only changes the terminal panes. Black / white is pure black in dark mode and pure white in light mode.").options(&[opt("Black / white", "pure"), opt("Follow theme", "theme"), opt("Custom color", "custom")]),
-            row("terminalBackgroundModeLight", "Terminal background in light mode", "Only changes the terminal panes. Black / white is pure black in dark mode and pure white in light mode. Kept apart for the Light setup.").options(&[opt("Black / white", "pure"), opt("Follow theme", "theme"), opt("Custom color", "custom")]),
-            row("workspaceBackgroundColor", "Terminal background color", "Custom terminal background, painted behind terminal text in dark and light mode."),
-            row("workspaceBackgroundColorLight", "Terminal background color in light mode", "Custom terminal background, painted behind terminal text in dark and light mode. Kept apart for the Light setup."),
-            row("terminalBackgroundOpacity", "Terminal background opacity (%)", "How much of the work area's glass tint terminals keep while transparency is on (Transparency, higher on this page). 100% matches the rest of the work area; lower shows more of what is behind the window. Off while transparency is off."),
-            row("terminalBackgroundImage", "Terminal background image", "Absolute path to an image drawn behind terminal panes."),
-            row("terminalBackgroundImageOpacity", "Background image opacity", "Blend the background image toward the terminal background color."),
     ];
     section("theming", "Themes", rows)
 }
@@ -79,11 +70,6 @@ pub(crate) fn theming() -> Section {
 pub(crate) fn text_fonts() -> Section {
     let rows = vec![
             row("sessionChatFontFamily", "App font", "Pick one of the fonts installed on this computer for the whole app: sidebar, chat, menus, dialogs and Settings, then press Apply. App default keeps Ghostex's own fonts. Terminals and code use the Monospace font."),
-            row("terminalFontFamily", "Monospace font", "Font family for terminals, code in the Files view, diffs, code blocks and tool output in chat. Pick an installed monospace font, or type a Ghostty font-family name, then press Apply."),
-            row("terminalFontWeight", "Font weight", "Set terminal text weight."),
-            row("terminalBoldUsesHeavierFont", "Bold text uses a heavier font", "Draw bold terminal text in a heavier weight. Turn off to keep bold text at your normal font weight, so it stands out by color only. A font-style-bold or font-variation-bold line in Ghostex's terminal config takes priority."),
-            row("terminalLineHeight", "Line height", "Adjust terminal row height."),
-            row("terminalLetterSpacing", "Letter spacing", "Adjust spacing between glyphs."),
             row("sessionChatTextStrengthPercent", "Text strength", "How strong agents' replies and your messages read in chat, on the computer and the phone. 0% is the standard colour; 100% is full white in dark mode and full black in light mode. Muted text, links, code blocks and status colours stay as they are."),
             row("sessionChatMutedThinking", "Show thinking in grey", "Show the agent's thinking in grey, so it reads apart from the agent's replies."),
     ];
@@ -93,13 +79,12 @@ pub(crate) fn text_fonts() -> Section {
 /// Settings > Size & Zoom (CDXC:Settings 2026-11-18 at [`theming`]).
 pub(crate) fn size_zoom(platform: Platform) -> Section {
     let mut rows = vec![
-            // CDXC:Settings 2026-11-05 DECISION: User (issue #425): one Interface scale section with Scale and a Scale areas separately switch that reveals the Sidebar, Chat, Files and Terminal font size sliders (interface_scale.rs has the full decision).
+            // CDXC:Settings 2026-11-05 DECISION: User (issue #425): one Interface scale section with Scale and a Scale areas separately switch that reveals the Sidebar, Chat and Files sliders (Terminal's is on the Terminal page since 2026-12-27; interface_scale.rs has the full decision).
             row("interfaceScalePercent", "Scale (%)", "Scale the sidebar, every chat, files open in the Files view and the terminal text together, from 70% to 200%. The header, tabs, menus and dialogs keep their size. Cmd+= and Cmd+- (Ctrl on Windows and Linux) change it from anywhere, and Cmd+0 sets 100%. Default: 100%."),
-            row("interfaceScaleAreasSeparately", "Scale areas separately", "Give the sidebar, chat, Files and terminal text their own sizes instead of one Scale. Cmd+= and Cmd+- then change only the area you are in. Default: off, or on when you had already changed one of those sizes."),
+            row("interfaceScaleAreasSeparately", "Scale areas separately", "Give the sidebar, chat, Files and terminal text their own sizes instead of one Scale. Cmd+= and Cmd+- then change only the area you are in. The terminal's own size is on the Terminal page. Default: off, or on when you had already changed one of those sizes."),
             row("agentManagerZoomPercent", "Sidebar zoom (%)", "Scale the sidebar, from 50% to 200%, when Scale areas separately is on."),
             row("sessionChatZoomPercent", "Chat zoom (%)", "Scale every desktop chat, including messages and the prompt composer, from 70% to 200% in 5% steps, when Scale areas separately is on. Cmd+= and Cmd+- in a chat change it too, and Cmd+0 sets 100%. Default: 100%."),
             row("filesZoomPercent", "Files zoom (%)", "Scale the text of a file open in the Files view (Markdown, text and code, with its line numbers) and the Changes diff, from 70% to 200% in 5% steps, when Scale areas separately is on. Cmd+= and Cmd+- (Ctrl on Windows and Linux) in an open file change it too, and Cmd+0 sets 100%. Default: 100%."),
-            row("terminalFontSize", "Terminal font size", "The terminal text size in points, when Scale areas separately is on. Cmd+= and Cmd+- in a terminal change it for that terminal only until it restarts. Default: 13."),
     ];
     if platform == Platform::Linux {
         // CDXC:PlatformSupport 2026-11-08 DECISION: User (issue #503): a Linux-only Display scale row (interface_scale.rs has the full decision).
@@ -109,10 +94,11 @@ pub(crate) fn size_zoom(platform: Platform) -> Section {
         );
     }
     // Panel sizes, the page's second group (CDXC:Settings 2026-11-19 at [`theming`]).
-    rows.extend([
-        row("sidebarDefaultWidthPx", "Sidebar width on double-click", "Width restored when double-clicking the sidebar resize handle."),
-        row("commandsPanelDefaultHeightPx", "Commands pane height on double-click", "Height used when opening the command pane and when double-clicking its top resize rail."),
-    ]);
+    rows.push(row(
+        "sidebarDefaultWidthPx",
+        "Sidebar width on double-click",
+        "Width restored when double-clicking the sidebar resize handle.",
+    ));
     section("sizeZoom", "Size & Zoom", rows)
 }
 
@@ -128,16 +114,7 @@ pub(crate) fn window_layout() -> Section {
             row("panelAnimationSpeed", "Animations", "Set how fast the sidebar, the side panel, the Agents Panel and the bottom or right panel slide open and closed: Off, Slow, Normal or Fast. Off also stops the sliding in Ghostex Flow. Reduce Motion in your computer settings always turns it off.").options(PANEL_ANIMATION_SPEED_OPTIONS),
             row("sidebarCollapseAnimationDurationMs", "Fold speed", "How many milliseconds sidebar sections, groups and projects take to fold open and closed. 0 turns it off. Animations sets it too."),
             row("closeSidePanelWithLastTab", "Close side panel with its last tab", "Close the side panel when you close its last tab, instead of showing the Open a view picker."),
-            row("commandsPanelSide", "Commands pane side", "Dock the command pane below the workspace or to its right.").options(COMMANDS_PANEL_SIDE_OPTIONS),
+            row("keepPageOpenWhenOpenedOutside", "Keep the page open in Ghostex too", "When you open a page or document outside Ghostex, leave it open here as well. Off closes it here."),
     ];
     section("windowLayout", "Window & Layout", rows)
-}
-
-/// `GHOSTTY_THEME_SETTING_OPTIONS` without "Use terminal config file": the light palette always names a theme.
-fn ghostty_themes_without_unmanaged() -> Vec<Opt> {
-    GHOSTTY_THEME_SETTING_OPTIONS
-        .iter()
-        .filter(|option| option.value != "__ghostex_ghostty_theme_unmanaged__")
-        .copied()
-        .collect()
 }

@@ -15,7 +15,7 @@
 //! CDXC:Languages 2026-12-03 DECISION:
 //! The user picked "English until you pick one" (Q5831) over following the system's language:
 //! Ghostex starts in English whatever the computer's language is, and changes only when the
-//! Language row in Settings > Experience says so ("settings only", Q5830: no prompt offers a
+//! Language row in Settings > General says so ("settings only", Q5830: no prompt offers a
 //! language). So [`Language::from_setting`] never looks at the system.
 //!
 //! CDXC:Languages 2026-12-03 DECISION:

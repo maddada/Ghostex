@@ -25,6 +25,7 @@ use super::data::{
     view_order_items, view_scope, view_scope_description,
 };
 use super::gx_air_card::gx_air_choices;
+use super::place::{INSTALLED_PLACE_LINE, extension_place, open_button, place_row, view_place};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, ClickEvent, Context, FontWeight, InteractiveElement as _, IntoElement,
@@ -132,6 +133,16 @@ impl Render for CustomViewDragView {
     }
 }
 
+/// A card's switch with its Open button before it.
+pub(super) fn with_open(open: Option<AnyElement>, control: AnyElement) -> AnyElement {
+    h_flex()
+        .items_center()
+        .gap(px(10.0))
+        .children(open)
+        .child(control)
+        .into_any_element()
+}
+
 impl ExtensionsTab {
     /// Views: the View order row with Arrange views.
     pub(crate) fn render_views_section(
@@ -223,6 +234,14 @@ impl ExtensionsTab {
             .cloned();
         let mut groups: Vec<AnyElement> = Vec::new();
         let filter = self.page_filter(cx);
+        if self.page_tab(cx) == super::page_tabs::PageTab::PanelsMenus
+            && !self.store.read(cx).is_searching()
+            && !filter.is_active()
+        {
+            groups.extend(self.rail_off_group(p, cx));
+            let first = groups.is_empty();
+            groups.extend(self.header_pins_group(p, first, cx));
+        }
         // CDXC:Settings 2026-11-14 DECISION (AGENTS.md; Q3110, user: "fix all these too but make
         // sure ux makes sense after fix"; supersedes the greyed "Turn on X first" card): a card
         // whose required extension is off (for example, Bot automations without Bots)
@@ -450,17 +469,31 @@ impl ExtensionsTab {
         } else {
             extension.description.clone()
         };
+        let place = enabled
+            .then(|| {
+                extension_place(self, &extension.id, cx)
+                    .or_else(|| (extension.placement == "view").then(|| view_place(&extension.id)))
+            })
+            .flatten();
+        // The ⋯ menu's panels say in their description that they open from it.
+        let extra = place
+            .as_ref()
+            .filter(|_| extension.placement != "titlebar-button")
+            .map(|(_, line)| place_row(p, line));
+        let open = place.map(|(message, _)| {
+            open_button(p, format!("official-{}-open", extension.id), message, cx)
+        });
         let card = grid_card(
             p,
             GridCardSpec {
                 id: SharedString::from(format!("official-{}", extension.id)),
                 icon: tabler_tile(p, official_icon(&extension.id), false),
-                control: Some(control.into_any_element()),
+                control: Some(with_open(open, control.into_any_element())),
                 leading: None,
                 title: extension.title.clone().into(),
                 badge: extension.badge.clone().map(Into::into),
                 description: description.into(),
-                extra: None,
+                extra,
                 scope_summary: scoped
                     .then(|| self.describe_scope(&scope_key, cx))
                     .flatten(),
@@ -781,6 +814,15 @@ impl ExtensionsTab {
             )
         };
         let (control, toggle) = control.into_row_parts();
+        let opens = extension.opens();
+        let open = opens.then(|| {
+            open_button(
+                p,
+                format!("installed-{id}-open"),
+                json!({ "type": "launchExtension", "extensionId": id }),
+                cx,
+            )
+        });
         let editing = self
             .scope_editor
             .as_ref()
@@ -805,11 +847,11 @@ impl ExtensionsTab {
                     .or_else(|| is_new.then(|| SharedString::from("New"))),
                 id: SharedString::from(format!("installed-{id}")),
                 icon: extension_icon_tile(p, icon_bytes, has_source, false),
-                control: Some(control.into_any_element()),
+                control: Some(with_open(open, control.into_any_element())),
                 leading: None,
                 title: title.into(),
                 description: extension.description().into(),
-                extra: None,
+                extra: opens.then(|| place_row(p, INSTALLED_PLACE_LINE)),
                 scope_summary: self.describe_scope(&key, cx),
                 meta: [
                     extension.author(),

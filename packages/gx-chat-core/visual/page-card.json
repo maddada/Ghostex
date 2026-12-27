@@ -11,5 +11,7 @@
   "detailSize": 12,
   "thumbnailWidth": 800,
   "thumbnailHeight": 500,
-  "retryDelaysMs": [5000, 15000, 30000, 60000]
+  "retryDelaysMs": [5000, 15000, 30000, 60000],
+  "comingDelayMs": 2500,
+  "refusedDelayMs": 600000
 }

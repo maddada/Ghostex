@@ -345,7 +345,7 @@ pub(crate) async fn wait_for_account_ready(
                             continue;
                         }
                     }
-                    reason = "The selected account started, but its input box is not ready. Check the terminal for a login or setup prompt.".to_string();
+                    reason = "The selected account started, but it is not ready for messages. Check the chat for a sign-in or setup question.".to_string();
                 }
                 Some(_) => {
                     return Err(
@@ -364,8 +364,7 @@ pub(crate) async fn wait_for_account_ready(
                     .await
                     .and_then(|screen| terminal_tail(&screen))
                 {
-                    reason =
-                        format!("The selected account did not start. The terminal shows: {tail}");
+                    reason = format!("The selected account did not start. The agent said: {tail}");
                 }
             }
             return Err(reason);

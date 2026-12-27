@@ -260,7 +260,6 @@ fn plan_drawn_manual_move(
     model: &SidebarViewModel,
     command: &Value,
 ) -> Option<Option<SessionDrop>> {
-    use crate::sidebar_view::SectionId;
     if inputs.settings.project_session_order != ProjectSessionOrder::Manual
         || command.get("type").and_then(Value::as_str) != Some("moveSession")
     {
@@ -286,36 +285,12 @@ fn plan_drawn_manual_move(
         } => (coordinator, position.to_string()),
     };
     let group = model.view().group(group_id)?;
-    // Threads is a lane's, for its coordinator's.
-    let in_order = |section: SectionId| {
-        matches!(
-            section,
-            SectionId::Working | SectionId::Sessions | SectionId::Threads
-        )
-    };
     let section = group.core.sections.iter().find(|section| {
-        in_order(section.id)
+        is_in_manual_order(section.id)
             && section.session_ids.iter().any(|id| id == session_id)
             && section.session_ids.iter().any(|id| *id == target)
     })?;
-    // Working then Sessions, as drawn, so a row that later starts or stops working keeps its
-    // place among the others.
-    let mut rows: Vec<(String, Option<i64>)> = group
-        .core
-        .sections
-        .iter()
-        .filter(|section| in_order(section.id))
-        .flat_map(|section| section.session_ids.iter())
-        .filter_map(|id| {
-            let row = &group
-                .core
-                .sessions
-                .iter()
-                .find(|session| session.row.sidebar_session_id == *id)?
-                .row;
-            (!row.is_pinned && !row.is_chief).then(|| (id.clone(), row.sidebar_order))
-        })
-        .collect();
+    let mut rows = drawn_manual_rows(&group.core);
     // One local project's rows keep the local order write (`plan_session_move`), which renumbers
     // them the same way. A merged repository (local and remote copies) or a project with its
     // worktrees folded in holds rows of several projects, which that write would refuse or number
@@ -377,6 +352,35 @@ fn plan_drawn_manual_move(
         command: planned,
         place: None,
     }))
+}
+
+/// Threads is a lane's, for its coordinator's.
+fn is_in_manual_order(section: crate::sidebar_view::SectionId) -> bool {
+    use crate::sidebar_view::SectionId;
+    matches!(
+        section,
+        SectionId::Working | SectionId::Sessions | SectionId::Threads
+    )
+}
+
+/// Working then Sessions, as drawn, so a row that later starts or stops working keeps its place
+/// among the others.
+pub(super) fn drawn_manual_rows(
+    group: &crate::sidebar_view::GroupCore,
+) -> Vec<(String, Option<i64>)> {
+    let sections = group.sections.iter();
+    sections
+        .filter(|section| is_in_manual_order(section.id))
+        .flat_map(|section| section.session_ids.iter())
+        .filter_map(|id| {
+            let row = &group
+                .sessions
+                .iter()
+                .find(|session| session.row.sidebar_session_id == *id)?
+                .row;
+            (!row.is_pinned && !row.is_chief).then(|| (id.clone(), row.sidebar_order))
+        })
+        .collect()
 }
 
 /// The pinned sessions linked to the same lead as `moved` and `target`, as drawn under that lead
@@ -535,7 +539,7 @@ fn set_parked(session_id: &str, parked: bool) -> Value {
 /// The pinned rows `group_id` draws (its Pinned section, a parked pinned row aside, and rows a
 /// folded heading or coordinator hides included), in drawn order with their saved `sidebarOrder`,
 /// without `session_id`. Rows of every machine and project the group lists are among them.
-fn drawn_pinned_rows(
+pub(super) fn drawn_pinned_rows(
     model: &SidebarViewModel,
     group_id: &str,
     session_id: &str,

@@ -57,7 +57,7 @@ pub(crate) struct WebHostState {
     /// The links card opened from the chat's links pill: where its bottom left goes, and when a
     /// press outside last closed it (`session_links.rs`).
     pub(crate) links_card_anchor: Option<gpui::Point<gpui::Pixels>>,
-    pub(crate) links_card_closed_at: Option<web_time::Instant>,
+    pub(crate) links_card_closed_at: Option<crate::app::window::menu_press::MenuClosed>,
     /// The sessions being woken for their terminal, so opening one asks once (`web_wake_shown_terminal`).
     pub(crate) waking_terminals: std::collections::HashSet<ghostex_gx_core::SessionKey>,
 }

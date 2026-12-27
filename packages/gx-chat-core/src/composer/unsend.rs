@@ -315,8 +315,14 @@ pub fn intercept(
     let moves_whole = attaching
         && action.kind == ActionKind::Send
         && crate::menus::draft_worktree::moves_on_send(state);
-    if wait.is_none() && state.composer.unsend.waiting.is_empty() && !moves_whole {
+    // And a new chat's first one until it is known where the chat runs.
+    let asks_where =
+        action.kind == ActionKind::Send && crate::menus::draft_worktree_ask::waits(state);
+    if wait.is_none() && state.composer.unsend.waiting.is_empty() && !moves_whole && !asks_where {
         return None;
+    }
+    if asks_where {
+        crate::menus::draft_worktree_ask::begin_wait(state, context);
     }
     let id = match named {
         Some(named) => named.to_string(),
@@ -443,6 +449,11 @@ fn keep_copy(state: &mut ChatState, context: &ChatContext, at: usize) -> Vec<Eff
     }
     let images = images_of(&action);
     let typed = text_of(&action).to_string();
+    // A copy now would start the agent in the project's folder.
+    if crate::menus::draft_worktree_ask::waits(state) {
+        state.composer.unsend.waiting[at].copy = Copy::Owed;
+        return Vec::new();
+    }
     // Asked of a copy of the chat, which only a new chat with a tray pays for.
     if state.session.available_agents.is_some() {
         let mut probe = state.clone();
@@ -623,6 +634,18 @@ fn take_back(state: &mut ChatState, at: Vec<usize>) -> Vec<Effect> {
     effects
 }
 
+/// Takes every waiting message out of the wait: their words, in order, for whoever gives them back.
+pub fn take_all_back(state: &mut ChatState) -> (Vec<String>, Vec<Effect>) {
+    let mut texts = Vec::new();
+    let mut effects = Vec::new();
+    for waiting in std::mem::take(&mut state.composer.unsend.waiting) {
+        effects.extend(drop_waiting(state, &waiting, true));
+        texts.push(text_of(&waiting.action).to_string());
+    }
+    texts.retain(|text| !text.trim().is_empty());
+    (texts, effects)
+}
+
 /// The bubble, the pictures still on their way and gxserver's copy of a message that goes nowhere.
 fn drop_waiting(state: &mut ChatState, waiting: &WaitingMessage, unsend: bool) -> Vec<Effect> {
     if let Some(pending_id) = &waiting.pending_id {
@@ -679,6 +702,14 @@ pub fn send_now(
         return Vec::new();
     };
     let now = context.now_millis();
+    // Its time is over and it only waits to know where the chat runs: that wait ends too.
+    if state.composer.unsend.waiting[..=at]
+        .iter()
+        .all(|waiting| waiting.due_ms <= now)
+        && crate::menus::draft_worktree_ask::waits(state)
+    {
+        crate::menus::draft_worktree_ask::end_wait(state);
+    }
     for waiting in &mut state.composer.unsend.waiting[..=at] {
         waiting.due_ms = waiting.due_ms.min(now);
     }
@@ -798,6 +829,7 @@ fn release(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
         .waiting
         .first()
         .is_some_and(|head| head.due_ms <= now && head.attaching.is_none())
+        && !crate::menus::draft_worktree_ask::waits(state)
     {
         let waiting = state.composer.unsend.waiting.remove(0);
         effects.extend(leave(state, context, waiting));

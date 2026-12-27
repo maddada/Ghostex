@@ -382,7 +382,7 @@ impl TrayPalette {
 
 /// A shape rounded on one side only, as a blur region: the rounded rectangle plus a square half on
 /// the flat side, so their union is square where the shape is.
-pub(super) fn one_side_rounded(
+pub(crate) fn one_side_rounded(
     bounds: Bounds<Pixels>,
     radius: Pixels,
     flat_left: bool,

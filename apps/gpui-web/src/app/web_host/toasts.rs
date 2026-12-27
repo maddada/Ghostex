@@ -94,21 +94,37 @@ impl GhostexGpuiApp {
         }
     }
 
-    /// The notice for a chat that got another place (native_sidebar/undo.rs on the desktop).
-    pub(crate) fn lanes_undo_record(
+    /// The notice for one drop, or a chat that got another place (native_sidebar/undo.rs on the
+    /// desktop).
+    pub(crate) fn selection_undo_record(
         &mut self,
-        change: String,
+        steps: Vec<ghostex_gx_core::SidebarUndoStep>,
+        lanes: Option<String>,
         text: String,
+        stays: Option<String>,
         _row: Option<String>,
         cx: &mut Context<Self>,
     ) {
-        let command = serde_json::json!({ "sidebarUndo": change });
+        let command = serde_json::json!({ "sidebarUndo": lanes });
         self.show_sidebar_undo(
             command,
             text,
-            move |app, cx| app.gx_store_undo_chat_place(&change, cx),
+            stays,
+            move |app, cx| {
+                if let Some(change) = &lanes {
+                    app.gx_store_undo_chat_place(change, cx);
+                }
+                for message in steps.iter().rev().flat_map(|step| &step.reverse) {
+                    app.dispatch_native_sidebar_command(message.clone(), cx);
+                }
+            },
             cx,
         );
+    }
+
+    /// The web build records no Undo of its own for list actions.
+    pub(crate) fn without_sidebar_undo(&mut self, run: impl FnOnce(&mut Self)) {
+        run(self);
     }
 
     /// The notice for a chat that went to another project (native_sidebar/move_to_project.rs).
@@ -123,6 +139,7 @@ impl GhostexGpuiApp {
         self.show_sidebar_undo(
             command,
             text,
+            None,
             move |app, cx| app.dispatch_native_sidebar_command(back.clone(), cx),
             cx,
         );
@@ -132,6 +149,7 @@ impl GhostexGpuiApp {
         &mut self,
         command: serde_json::Value,
         text: String,
+        description: Option<String>,
         undo: impl Fn(&mut Self, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) {
@@ -155,7 +173,7 @@ impl GhostexGpuiApp {
                 copy_text: None,
                 level: GpuiAppToastLevel::Success,
                 title: text,
-                description: None,
+                description,
                 loading: false,
                 persistent: false,
                 duration_ms: 5_000,

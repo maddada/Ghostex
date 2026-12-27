@@ -85,8 +85,11 @@ pub(super) fn listen(stage: &Entity<IslandsStage>, lid: Hitbox, window: &mut Win
     let entity = stage.clone();
     window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
         if phase == DispatchPhase::Capture
-            && event.button == MouseButton::Left
-            && entity.update(cx, |stage, cx| stage.release(event.position, window, cx))
+            && entity.update(cx, |stage, cx| match event.button {
+                MouseButton::Left => stage.release(event.position, window, cx),
+                MouseButton::Middle => stage.middle_release(event.position, cx),
+                _ => false,
+            })
         {
             take(window, cx);
         }
@@ -145,6 +148,9 @@ impl IslandsStage {
         // A swipe goes on when the pointer leaves the stage under it.
         if !here && !self.scene.swiping() {
             return false;
+        }
+        if self.scroll_tabs(event.position, (dx, dy), phase, cx) {
+            return true;
         }
         self.catch_up();
         let keys = event.modifiers;
@@ -245,6 +251,7 @@ impl IslandsStage {
         self.catch_up();
         self.scene.finish_pinch();
         self.scene.stop_coasting();
+        self.middle_pressed = None;
         let at = on_stage(event.position, self.origin);
         let hit = self.scene.hit(at);
         let left = event.button == MouseButton::Left;
@@ -291,12 +298,16 @@ impl IslandsStage {
                 if event.button == MouseButton::Middle
                     && let Some(tab) = self.tab_at(tile, event.position)
                 {
+                    self.middle_closed_tab = Some(event.position);
                     // It closes, and its island doesn't come forward first. The tabs of one that is
                     // only partly in view hear nothing themselves, under its veil.
                     if !whole {
                         cx.emit(CloseAsked(Action::CloseTab(tile, tab)));
                     }
                     return !whole;
+                }
+                if event.button == MouseButton::Middle && self.middle_press(tile, whole, event) {
+                    return true;
                 }
                 let focused = |stage: &Self| stage.scene.focused().map(|tile| tile.id);
                 let before = focused(self);
@@ -343,7 +354,7 @@ impl IslandsStage {
             if window.window_handle().window_id() == here
                 && event.keystroke.key == "escape"
                 && stage
-                    .update(cx, |stage, cx| stage.put_back(cx))
+                    .update(cx, |stage, cx| stage.put_back(cx) && stage.use_escape(cx))
                     .unwrap_or(false)
             {
                 cx.stop_propagation();
@@ -353,6 +364,17 @@ impl IslandsStage {
             what,
             _escape: escape,
         });
+    }
+
+    /// A key that was stopped on its way in still reaches the window's first key listener, which is
+    /// `islands_key_down`, and there Escape also leaves the overview.
+    pub(super) fn use_escape(&mut self, cx: &mut Context<Self>) -> bool {
+        self.escape_used = true;
+        let stage = cx.weak_entity();
+        cx.defer(move |cx| {
+            let _ = stage.update(cx, |stage, _| stage.escape_used = false);
+        });
+        true
     }
 
     fn drag(
@@ -367,6 +389,7 @@ impl IslandsStage {
             self.scene.finish_pinch();
             self.wake(window, cx);
         }
+        self.middle_moved(event.position);
         if self.held.is_none() {
             return false;
         }

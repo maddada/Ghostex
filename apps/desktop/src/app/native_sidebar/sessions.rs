@@ -68,18 +68,33 @@ impl GhostexGpuiApp {
         // CDXC:RemoteMachines 2026-11-09 DECISION:
         // User: "i can't drag sessions from the sidebar onto the main work area to split it if they are remote machine projects pls fix". A session of another machine's project (its own group, as the Separate-by-machine tabs draw it, or a merged project's row) drags onto the Agents panes like a local one, pinned or not, coordinator or plain session; the sidebar still takes no drop of a row that `reorders` refuses, so it moves nowhere in this computer's list.
         let can_drag = !session.is_browser() && !out_of_reach;
+        let selection = match reorders {
+            true => self.native_sidebar_drag_selection(session),
+            false => Default::default(),
+        };
+        // Several go under the name of the first, with how many they are.
+        let first = selection.first().and_then(|id| {
+            let mut groups = self.native_sidebar.listed()?.groups.iter();
+            groups.find_map(|group| {
+                let mut sessions = group.sessions.iter();
+                sessions.find(|session| session.session_id == *id).cloned()
+            })
+        });
+        let first = first.unwrap_or_else(|| session.clone());
         let dragged = SidebarDrag {
             kind: "session",
             preview: super::drag::SidebarDragPreview::Row(super::row_drag::RowDragPreview {
                 identity: super::row_drag::RowDragIdentity::Session {
-                    session: session.clone(),
+                    session: first.clone(),
                 },
+                count: selection.len(),
                 appearance: appearance.clone(),
                 width: px(0.0),
                 pointer_x: px(0.0),
             }),
             id: session_id.clone(),
-            title: session.title().to_owned(),
+            title: first.title().to_owned(),
+            selection,
             scale: appearance.scale,
             refused: Default::default(),
             hint: Default::default(),
@@ -631,11 +646,11 @@ impl GhostexGpuiApp {
                     if unified && (modifiers.shift || modifiers.platform || modifiers.control) { return; }
                     let mode = if modifiers.shift { "range" } else if modifiers.platform || modifiers.control { "additive" } else { "focus" };
                     // A coordinator's thread nested from another computer this app has not connected to yet: connect, then open it.
+                    if mode == "focus" { app.note_row_click(&session_id, modifiers.alt); }
                     if mode == "focus" && borrowed_thread && app.open_borrowed_thread_row_when_connected(&session_id, cx) { return; }
                     // The page Claude's sidebar button opened over the sessions closes first, so the
                     // session shows (CDXC:Extensions 2026-10-25 in app/claude_web/header_buttons.rs).
                     if mode == "focus" { app.close_sidebar_extension_view(window, cx); }
-                    if mode == "focus" && modifiers.alt && app.open_session_popup_beside_lanes(&session_id, cx) { return; }
                     app.dispatch_native_sidebar_ui(json!({"type": "selectSession", "sessionId": session_id, "mode": mode}), cx);
                     if mode == "focus" {
                         let is_pending = ghostex_gx_core::SessionKey::parse_sidebar_session_id(&session_id)
@@ -643,11 +658,6 @@ impl GhostexGpuiApp {
                         if !is_pending {
                             let _ = app.react_to_native_sidebar_session_click(&session_id, cx);
                             app.reveal_floating_sessions(cx);
-                            // Option-click (Alt on Windows and Linux) opens it in its own window too
-                            // (app/session_popup/).
-                            if modifiers.alt {
-                                app.open_session_popup_for_row(&session_id, cx);
-                            }
                         }
                     }
                 }))

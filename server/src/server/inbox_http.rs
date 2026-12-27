@@ -463,7 +463,9 @@ async fn carry_on(
             break;
         }
         let outcome = carry_out(state, headers, body_json, answer, &call).await;
-        if let RpcOutcome::Err { message, .. } = &outcome {
+        // Only quiets the dots, which a computer with an older Ghostex can't: the row is snoozed.
+        let quiets = call.params["kind"] == crate::session_snoozed_waits::SNOOZE_WAIT_KIND;
+        if let (RpcOutcome::Err { message, .. }, false) = (&outcome, quiets) {
             failed = Some(message.clone());
         }
         let id = call.id;

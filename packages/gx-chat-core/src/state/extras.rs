@@ -132,8 +132,6 @@ pub struct PanelsState {
     pub board_toggled: std::collections::BTreeSet<String>,
     /// What this chat did to the Inbox's Being built list (`extras::being_built`).
     pub being_built: crate::extras::being_built::BeingBuiltState,
-    /// The queued suggestions' line (`extras::suggestion_queue`).
-    pub suggestion_queue: crate::extras::suggestion_queue::SuggestionQueueState,
     /// What this chat did to the Inbox's Statuses section (`extras::inbox_statuses`).
     pub inbox_statuses: crate::extras::inbox_statuses::StatusesState,
     /// What this chat did in the Inbox's Review section (`extras::inbox_review`).
@@ -248,6 +246,10 @@ pub struct PanelsState {
     pub last_mark_all_read: Option<MarkAllReadUndo>,
     /// Pings' Dismiss all while it waits out its Undo (`extras::inbox_dismiss_all`).
     pub inbox_dismiss_all: Option<crate::extras::inbox_dismiss_all::DismissAll>,
+    /// The last Snooze all while it can be undone (`extras::inbox_snooze_all`).
+    pub inbox_snooze_all: Option<crate::extras::inbox_snooze_all::SnoozeAll>,
+    /// The calls in flight that tell gxserver a wait is snoozed (`extras::row_snooze`).
+    pub snooze_wait_calls: std::collections::BTreeSet<u64>,
     /// The Autopilot pill's save in flight, and what it showed before it flipped
     /// (`extras::autopilot`).
     pub autopilot_request: Option<(u64, Option<serde_json::Value>)>,
@@ -290,7 +292,6 @@ impl Default for PanelsState {
             background_tasks_open: false,
             board_toggled: Default::default(),
             being_built: Default::default(),
-            suggestion_queue: Default::default(),
             inbox_statuses: Default::default(),
             inbox_review: Default::default(),
             inbox_pings: Default::default(),
@@ -329,6 +330,8 @@ impl Default for PanelsState {
             board_focus_group: None,
             last_mark_all_read: None,
             inbox_dismiss_all: None,
+            inbox_snooze_all: None,
+            snooze_wait_calls: Default::default(),
             autopilot_request: None,
             collab_requests: Vec::new(),
             collab_typing_at: 0.0,
@@ -410,8 +413,6 @@ pub struct WorkSnoozeEntry {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PendingBoardChange {
     Generic,
-    /// The queued suggestions' Send now (`extras::suggestion_queue`).
-    SendQueued,
     /// Review's calls (`extras::inbox_review`).
     Approve,
     UndoApprove,

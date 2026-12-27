@@ -446,6 +446,7 @@ impl Render for DockAskPanel {
         let focus = self.focus.clone();
         let panel = div()
             .id("dock-ask-panel")
+            .child(crate::app::window::menu_press::watch_presses())
             // Its copy keys beyond Ctrl+C / Cmd+C (main.rs: Ctrl+Insert, and Ctrl+Shift+C on
             // Linux, which Omarchy's Super+C sends), answered by `Root`'s copy.
             .key_context("DockAskPanel")
@@ -541,6 +542,14 @@ impl NativeChatView {
             .into_iter()
             .flat_map(|list| dock[list].as_array().into_iter().flatten())
             .chain(dock["statuses"]["rows"].as_array().into_iter().flatten())
+            // The card a message's chip opened, which Recent may have let go (reply_chip.rs).
+            .chain(
+                self.snapshot["replyCards"]
+                    .as_object()
+                    .into_iter()
+                    .flat_map(|cards| cards.values())
+                    .filter(|card| card["readOnly"].is_object()),
+            )
             .find(|row| row["key"].as_str() == Some(key))
             .cloned()
     }

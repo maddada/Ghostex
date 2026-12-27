@@ -1,7 +1,9 @@
 //! The header's pinnable controls and how they look: the 16px icon rule, the icon-only button and
 //! the ⋯ menu's row with its pin. Its own file so the native-modal-demo can draw the app's real
 //! rows and buttons; what pins them and what they do is render/workarea_header/header_pins.rs.
-use crate::app::helpers::menu_letters::{menu_key_cell, menu_row_key};
+use crate::app::helpers::menu_letters::{
+    MENU_KEY_TEXT, menu_key_cell, menu_key_under_pin, menu_row_key,
+};
 use crate::app::native_sidebar::commit_lines::{commit_lines, compact_count};
 use gpui::{
     InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
@@ -29,6 +31,8 @@ pub(crate) enum HeaderSlot {
     Voice,
     BottomPanel,
     SidePanel,
+    /// Only in the bar of a pane in Ghostex Flow (islands/new_pane_menu.rs).
+    NewPane,
 }
 
 /// The ⋯ menu's groups, in order (this chat, the project, agents, panels), with the rows each
@@ -43,11 +47,15 @@ pub(crate) const HEADER_MORE_GROUPS: [&[HeaderSlot]; 4] = [
     ],
     &[HeaderSlot::Start, HeaderSlot::Open, HeaderSlot::Commit],
     &[HeaderSlot::Voice],
-    &[HeaderSlot::BottomPanel, HeaderSlot::SidePanel],
+    &[
+        HeaderSlot::BottomPanel,
+        HeaderSlot::SidePanel,
+        HeaderSlot::NewPane,
+    ],
 ];
 
 impl HeaderSlot {
-    pub(crate) const ALL: [Self; 10] = [
+    pub(crate) const ALL: [Self; 11] = [
         Self::Work,
         Self::SessionDetails,
         Self::Share,
@@ -58,6 +66,7 @@ impl HeaderSlot {
         Self::Voice,
         Self::BottomPanel,
         Self::SidePanel,
+        Self::NewPane,
     ];
 
     pub(crate) fn key(self) -> &'static str {
@@ -72,6 +81,7 @@ impl HeaderSlot {
             Self::Voice => "voice",
             Self::BottomPanel => "bottomPanel",
             Self::SidePanel => "sidePanel",
+            Self::NewPane => "newPane",
         }
     }
 
@@ -81,7 +91,7 @@ impl HeaderSlot {
 
     /// The chat's and project's own controls start in the header; the rest start in ⋯.
     pub(crate) fn pinned_by_default(self) -> bool {
-        self.can_pin() && !matches!(self, Self::Share | Self::Popout | Self::Voice)
+        ghostex_settings_catalog::header_pins::pinned_by_default(self.key())
     }
 
     /// Work is always in ⋯ (CDXC:Titlebar 2026-12-26 in render/workarea_header/header_pins.rs).
@@ -101,6 +111,7 @@ impl HeaderSlot {
             Self::Voice => "Voice Call",
             Self::BottomPanel => "Bottom panel",
             Self::SidePanel => "Side panel",
+            Self::NewPane => "New pane",
         }
     }
 
@@ -117,6 +128,7 @@ impl HeaderSlot {
             Self::Voice => "titlebar/headset.svg",
             Self::BottomPanel => TITLEBAR_ICON_PANEL_BOTTOM,
             Self::SidePanel => TITLEBAR_ICON_PANEL_RIGHT,
+            Self::NewPane => "titlebar/layout-grid.svg",
         }
     }
 }
@@ -235,14 +247,47 @@ pub(crate) struct HeaderMoreRow {
     pub(crate) lines: Option<(u64, u64)>,
 }
 
-/// One ⋯ row: the control's icon and name, what it is doing now, and the pin, shown while the
-/// pointer is on the row.
+/// A row's pin and the button around it.
+const PIN_ICON: f32 = 14.0;
+const PIN_BUTTON: f32 = 24.0;
+
+/// What a ⋯ row's parts take side by side, 8px apart (`header_more_row`); `text` measures a text
+/// at a size.
+pub(crate) fn header_more_row_width(
+    row: &HeaderMoreRow,
+    letter: Option<ghostex_gx_core::menu_letters::MenuLetter>,
+    text: impl Fn(&str, f32) -> f32,
+) -> f32 {
+    let mut width =
+        HEADER_ICON_BOX + 8.0 + text(row.slot.label(), TITLEBAR_POPUP_MENU_ROW_TEXT_SIZE);
+    // The space between the name and what follows it is a part too, however narrow.
+    width += 8.0;
+    if let Some(status) = &row.status {
+        width += 8.0 + text(status, 11.5) + if row.live { 11.0 } else { 0.0 };
+    }
+    if let Some((added, removed)) = row.lines.filter(|(added, removed)| added + removed > 0) {
+        // "+1.3k −184", 6px apart (`commit_lines`); medium weight runs wider.
+        let count = |lines| text(&format!("+{}", compact_count(lines)), 12.0) * 1.04;
+        width += 8.0 + count(added) + 6.0 + count(removed);
+    }
+    let key = menu_row_key(letter, None).map_or(0.0, |key| 8.0 + text(&key, MENU_KEY_TEXT));
+    width + 8.0 + key.max(PIN_ICON)
+}
+
+/// The same for the menu's last row, Customize.
+pub(crate) fn header_more_customize_width(text: impl Fn(&str, f32) -> f32) -> f32 {
+    let label = ghostex_i18n::tr(HEADER_MORE_CUSTOMIZE_LABEL);
+    HEADER_ICON_BOX + 8.0 + text(label, TITLEBAR_POPUP_MENU_ROW_TEXT_SIZE)
+}
+
+/// One ⋯ row: the control's icon and name, what it is doing now, and its letter, whose place the
+/// pin takes while the row is `selected` (under the pointer or the keyboard).
 pub(crate) fn header_more_row(
     row: HeaderMoreRow,
     letter: Option<ghostex_gx_core::menu_letters::MenuLetter>,
+    selected: bool,
 ) -> impl IntoElement {
     let slot = row.slot;
-    let group: gpui::SharedString = format!("header-more-row-{}", slot.key()).into();
     let foreground = titlebar_popup_menu_foreground();
     let muted = titlebar_inactive_text_color();
     let pin = PinWorkareaHeaderSlot {
@@ -250,7 +295,6 @@ pub(crate) fn header_more_row(
         pinned: true,
     };
     h_flex()
-        .group(group.clone())
         .min_w_0()
         .max_w_full()
         .flex_1()
@@ -287,35 +331,43 @@ pub(crate) fn header_more_row(
             row.lines
                 .and_then(|(added, removed)| commit_lines(added, removed, 12.0, compact_count)),
         )
-        .children(menu_row_key(letter, None).map(|key| menu_key_cell(key, foreground.into(), 1.0)))
-        // Its place stays, so every row's letter is in one column.
-        .when(!slot.can_pin(), |this| {
-            this.child(div().flex_shrink_0().size(px(24.0)))
-        })
-        .when(slot.can_pin(), |this| {
-            this.child(
-                h_flex()
-                    .id(gpui::SharedString::from(format!(
-                        "ghostex-gpui-header-pin-{}",
-                        slot.key()
-                    )))
-                    .flex_shrink_0()
-                    .size(px(24.0))
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
-                    .opacity(0.0)
-                    .group_hover(group, |this| this.opacity(1.0))
-                    .hover(|this| this.bg(titlebar_button_hover_color()))
-                    .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                        window.prevent_default();
-                        cx.stop_propagation();
-                        window.dispatch_action(Box::new(pin.clone()), cx);
-                    })
-                    .child(titlebar_svg_icon("titlebar/pin-outline.svg", 14.0, muted))
-                    .tooltip(|window, cx| {
-                        titlebar_tooltip(ghostex_i18n::tr("Pin to header"), window, cx)
-                    }),
+        .child(
+            menu_key_under_pin(
+                menu_row_key(letter, None).map(|key| menu_key_cell(key, foreground.into(), 1.0)),
+                PIN_ICON,
+                selected && slot.can_pin(),
+                None,
             )
-        })
+            .when(slot.can_pin(), |this| {
+                this.child(
+                    h_flex()
+                        .id(gpui::SharedString::from(format!(
+                            "ghostex-gpui-header-pin-{}",
+                            slot.key()
+                        )))
+                        .absolute()
+                        // The button is larger than its icon, which ends where the letter does.
+                        .right(px((PIN_ICON - PIN_BUTTON) / 2.0))
+                        .size(px(PIN_BUTTON))
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
+                        .when(!selected, |this| this.opacity(0.0))
+                        .hover(|this| this.bg(titlebar_button_hover_color()))
+                        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                            window.prevent_default();
+                            cx.stop_propagation();
+                            window.dispatch_action(Box::new(pin.clone()), cx);
+                        })
+                        .child(titlebar_svg_icon(
+                            "titlebar/pin-outline.svg",
+                            PIN_ICON,
+                            muted,
+                        ))
+                        .tooltip(|window, cx| {
+                            titlebar_tooltip(ghostex_i18n::tr("Pin to header"), window, cx)
+                        }),
+                )
+            }),
+        )
 }

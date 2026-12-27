@@ -59,7 +59,7 @@ static LAST_MIC_ACTIVE: std::sync::Mutex<Option<u64>> = std::sync::Mutex::new(No
 /// The eight switches, sharing epoch, quality and notification target mode.
 static LAST_SWITCHES: std::sync::Mutex<
     Option<(
-        [bool; 8],
+        [bool; 9],
         u64,
         super::gate::Quality,
         super::windows::NotificationTargetMode,
@@ -253,6 +253,7 @@ pub(crate) fn note_settings_changed(state: &AppState) {
             super::gate::remote_screen_agent_access_enabled(paths),
             super::gate::remote_screen_sound_enabled(paths),
             super::gate::remote_screen_clipboard_enabled(paths),
+            super::gate::remote_screen_shares_clipboard(paths),
             super::mic::mic_enabled(paths),
             super::gate::remote_screen_lock_on_end_enabled(paths),
         ];

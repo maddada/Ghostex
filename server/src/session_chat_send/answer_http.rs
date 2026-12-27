@@ -864,6 +864,80 @@ async fn answer_session_chat_prompt(
             ),
         };
     }
+    // A snooze of what holds the agent (a permission, a secret, a thread's wait) quiets its dots
+    // and answers nothing (session_snoozed_waits.rs). Only the user's: an agent never hides one.
+    if kind == crate::session_snoozed_waits::SNOOZE_WAIT_KIND {
+        use crate::session_snoozed_waits::Which;
+        let refuse = |message: &str| DomainStateError {
+            code: "invalidParams",
+            message: message.to_string(),
+        };
+        if params.contains_key("agentCaller")
+            || matches!(caller, Some(crate::security::Principal::Session { .. }))
+        {
+            return domain_error_response(
+                endpoint_path,
+                request_id,
+                refuse("Only the user can snooze what waits for them."),
+            );
+        }
+        let mut session = (target.project_id.clone(), target.session_id.clone());
+        let which = match params.get("secret").and_then(Value::as_str) {
+            Some(secret) => {
+                // A thread's secret is snoozed in its coordinator's chat too.
+                match crate::secret_requests::sessions_of(secret) {
+                    Some((owner, shown_in))
+                        if owner == session || shown_in.as_ref() == Some(&session) =>
+                    {
+                        session = owner;
+                        Which::Secret(secret.to_string())
+                    }
+                    _ => {
+                        return domain_error_response(
+                            endpoint_path,
+                            request_id,
+                            refuse("This secret request no longer exists."),
+                        );
+                    }
+                }
+            }
+            None if params.get("all").and_then(Value::as_bool) == Some(true) => Which::All,
+            None => Which::Card,
+        };
+        let later = params.get("later").and_then(Value::as_bool).unwrap_or(true);
+        let until = if later {
+            let length = SnoozeFor::from_params(&params).unwrap_or(SnoozeFor::Hours(1));
+            match length.ends_at(chrono::Utc::now().timestamp_millis()) {
+                Ok(until) => Some(until),
+                Err(message) => {
+                    return domain_error_response(endpoint_path, request_id, refuse(message));
+                }
+            }
+        } else {
+            None
+        };
+        let worker_state = state.clone();
+        let result = tokio::task::spawn_blocking(move || {
+            crate::session_snoozed_waits::set(&worker_state, &session.0, &session.1, &which, until)
+        })
+        .await
+        .unwrap_or_else(|error| Err(error.into()));
+        return match result {
+            Ok(()) => routed_json(
+                Some(endpoint_path),
+                StatusCode::OK,
+                rpc_success(request_id, json!({ "later": later })),
+            ),
+            Err(error) => domain_error_response(
+                endpoint_path,
+                request_id,
+                DomainStateError {
+                    code: "internalError",
+                    message: error.to_string(),
+                },
+            ),
+        };
+    }
     // "For later" and removing a question form or page without answering it are the chat's own
     // bookkeeping: nothing reaches the agent now (session_chat_open_questions.rs, `set_later` and
     // `set_removed`). A removal that is the user's Dismiss names the question (`dismissed`), which
@@ -1251,8 +1325,9 @@ async fn answer_session_chat_prompt(
         // - Sign in, Cancel and "Sign in another way" on a chat's sign-in card open or stop the
         //   agent's sign-in, and its finish restarts the chat (session_chat_agent_sign_in.rs).
         //   Sign in on a terminal sign-in card answers the agent's sign-in menu with Enter. Try
-        //   again on the card of an agent Ghostex can't sign in restarts the chat and sends the
-        //   message the sign-in failure ate once more.
+        //   again on the card of an agent Ghostex can't sign in itself restarts the chat and sends the
+        //   message the sign-in failure ate once more, and that card's Sign in runs the agent's
+        //   sign-in command in a new terminal.
         // - Reconnect and Sign in on a saved account's card (session_chat_account_sign_in.rs).
         // - Move anyway and Leave it here on "This chat didn't move" (no_project/after_turn.rs):
         //   the move ends the chat's background job.
@@ -1265,6 +1340,7 @@ async fn answer_session_chat_prompt(
                     | crate::session_chat_agent_sign_in::ACTION_CANCEL
                     | crate::session_chat_agent_sign_in::ACTION_OTHER_WAY
                     | crate::session_chat_agent_sign_in::ACTION_RETRY
+                    | crate::session_chat_agent_sign_in::ACTION_OPEN_TERMINAL
                     | crate::session_chat_notice::SESSION_CHAT_NOTICE_ACTION_SIGN_IN_TERMINAL
                     | crate::session_chat_notice::SESSION_CHAT_NOTICE_ACTION_RECONNECT
                     | crate::session_chat_notice::SESSION_CHAT_NOTICE_ACTION_SIGN_IN

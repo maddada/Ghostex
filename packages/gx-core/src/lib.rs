@@ -70,6 +70,7 @@ mod sidebar_command_run;
 mod sidebar_drag;
 mod sidebar_menu;
 pub mod sidebar_rail;
+pub mod sidebar_rail_off;
 mod sidebar_ui;
 mod sidebar_view;
 pub mod test_files;
@@ -246,15 +247,15 @@ pub use crate::sidebar_drag::{
     plan_added_project_placement, plan_added_project_space_membership, plan_manual_order_seed,
     plan_merged_project_move, plan_merged_project_order_write, plan_new_project_placement,
     plan_new_project_space_membership, plan_order_write, plan_pinned_reorder, plan_project_move,
-    plan_project_order_write, plan_section_move, plan_session_drop, plan_session_home,
-    plan_session_move, project_body_drop_command, project_drop_command, project_drop_landing,
-    project_list_end_drop_command, session_place_back_to, sidebar_group_membership,
-    sidebar_project_group_order, sidebar_project_order, AddedProjectPlacement,
-    NewProjectPlaceChoice, NewProjectPlacement, OrderWrite, OrderWritePlan, PinnedReorder,
-    ProjectMovePlan, ProjectWrite, SessionDrop, SessionMovePlan, SessionPlace, SessionPlaceCheck,
-    SessionPlaceLands, ORDER_WRITE_MESSAGE_TYPES, PROJECT_MOVE_COMMAND_TYPES,
-    PROJECT_ORDER_MESSAGE_TYPE, SESSION_DROP_ZONE_ABOVE, SESSION_DROP_ZONE_BELOW,
-    SESSION_DROP_ZONE_LIST_END,
+    plan_project_order_write, plan_section_move, plan_selection_drop, plan_session_drop,
+    plan_session_home, plan_session_move, project_body_drop_command, project_drop_command,
+    project_drop_landing, project_list_end_drop_command, session_place_back_to,
+    sidebar_group_membership, sidebar_project_group_order, sidebar_project_order,
+    AddedProjectPlacement, NewProjectPlaceChoice, NewProjectPlacement, OrderWrite, OrderWritePlan,
+    PinnedReorder, ProjectMovePlan, ProjectWrite, SelectionDrop, SelectionStay, SessionDrop,
+    SessionMovePlan, SessionPlace, SessionPlaceCheck, SessionPlaceLands, ORDER_WRITE_MESSAGE_TYPES,
+    PROJECT_MOVE_COMMAND_TYPES, PROJECT_ORDER_MESSAGE_TYPE, SESSION_DROP_ZONE_ABOVE,
+    SESSION_DROP_ZONE_BELOW, SESSION_DROP_ZONE_LIST_END,
 };
 pub use crate::sidebar_menu::{
     agent_launcher_items, agent_launcher_items_with_accounts, agent_logo_color, agent_logo_icons,
@@ -352,6 +353,7 @@ pub use crate::sidebar_view::{
     open_draft_headings, project_draft_rows, project_session_rows, DraftArrival, DraftArrivals,
     DraftRow, DRAFT_ARRIVAL_WINDOW_MS, DRAFT_CLOCK_SLACK_MS, DRAFT_FOCUS_WAIT_MS,
 };
+pub use crate::sidebar_view::{own_row_count, own_rows_by_project, ListedSession};
 pub use crate::sidebar_view::{project_sidebar_icon_data_url, project_sidebar_icon_tile};
 pub use crate::sidebar_view::{tag_choice, tag_choices, TagChoice};
 pub use crate::sidebar_view::{ChiefRowView, HomeHeaderView};

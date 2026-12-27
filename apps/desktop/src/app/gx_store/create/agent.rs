@@ -289,13 +289,10 @@ impl GhostexGpuiApp {
         // already verified hooks as installed/notRequired on this computer.
         let local_native_mode = remote.is_none() && {
             let settings = shared_settings::shared_sidebar_settings_snapshot();
-            settings
-                .object()
-                .get("agentSessionMode")
-                .and_then(Value::as_object)
-                .and_then(|modes| modes.get(hook_agent_id))
-                .and_then(Value::as_str)
-                .is_some_and(|mode| mode.eq_ignore_ascii_case("non-cli"))
+            ghostex_settings_catalog::agents_in_terminal::runs_native(
+                settings.object(),
+                hook_agent_id,
+            ) == Some(true)
         };
         if agent_hooks_declined(hook_agent_id)
             || local_native_mode

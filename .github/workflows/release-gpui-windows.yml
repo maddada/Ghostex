@@ -352,10 +352,11 @@ jobs:
       # per package. The wedges were the opposite — an alive, silent process.
       # Elapsed-time budgets cannot separate the two; silence can.
       #
-      # CDXC:WindowsWedgedRunnerWatchdog 2026-12-21 WHY: The x64 desktop
-      # compiler stopped producing output for 15 minutes at the same point on
-      # four attempts in run 50741785232. Give that step 40 minutes of silence
-      # before retrying. Other phases and ARM64 keep their existing budgets.
+      # CDXC:WindowsWedgedRunnerWatchdog 2026-12-27 WHY: The desktop crate
+      # compiles as one silent rustc run. On x64 it passed 15 minutes on four
+      # attempts in run 50741785232 and failed that release, and ARM64 reached
+      # 12.3 minutes in 14.0.0. Both compile phases of both architectures get
+      # 40 minutes of silence before a retry; the packaging phases keep 15.
       #
       # A watchdog kill is the ONLY thing that retries. A non-zero exit code —
       # a real compile error, a signing failure, a missing artifact — is
@@ -387,7 +388,7 @@ jobs:
           GHOSTEX_CODE_SERVER_COMPONENT_VERSION: ${{ steps.code_server_identity.outputs.component_version }}
           GHOSTEX_WINDOWS_WSL_CODE_SERVER_ARCHIVE: ${{ github.workspace }}\build\runtime-artifacts\${{ inputs.arch }}\${{ steps.code_server_identity.outputs.archive_name }}
           GHOSTEX_WINDOWS_NATIVE_CODE_SERVER_ARCHIVE: ${{ inputs.runtime_artifacts_ready && format('{0}\build\runtime-artifacts\native-editor-{1}\{2}', github.workspace, inputs.arch, steps.code_server_native.outputs.archive_name) || '' }}
-          GHOSTEX_WINDOWS_BUILD_SILENCE_SECONDS: ${{ inputs.arch == 'x64' && '2400' || '900' }}
+          GHOSTEX_WINDOWS_BUILD_SILENCE_SECONDS: '2400'
           # `--timings` only writes apps/desktop/target/cargo-timings/*.html, uploaded below.
           GHOSTEX_CARGO_TIMINGS: '1'
           # CDXC:Release 2026-10-19 WHY: a release run packages the published native editor component and the Linux Source archive, so nothing in this job reads the VS Code source; its clone cost about a minute of the ARM64 compile step. A standalone dispatch builds the editor from source and clones it in the editor-tools step above.
@@ -791,9 +792,10 @@ jobs:
   runtime:
     name: native runtime (${{ inputs.arch }})
     runs-on: ${{ inputs.arch == 'arm64' && 'windows-11-arm' || 'windows-2025' }}
-    # Setup plus ~7 minutes of cargo; the budget leaves room for one watchdog
-    # restart, the same arithmetic as jobs.build.
-    timeout-minutes: 60
+    # CDXC:Release 2026-12-27 WHY: this job took 32 to 54 minutes in the last releases (54 of its old
+    # 60 on x64 in 14.2.0). 120 is that slowest run plus one 40-minute watchdog window and its retry;
+    # tooling/release-workflow-assertions.mjs keeps the limit and the window in step.
+    timeout-minutes: 120
     env:
       GHOSTEX_RELEASE_SOURCE_SHA: ${{ github.sha }}
       GHOSTEX_RELEASE_WORKFLOW_SHA: ${{ github.sha }}
@@ -866,8 +868,8 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
           GH_TOKEN: ${{ github.token }}
-          # CDXC:Release 2026-12-08 WHY: gxserver's own crate compiles as one silent rustc run that grew past 15 minutes on a slow x64 runner (12.12.0: 11 minutes silent; 12.13.0 run 47987973115: killed at 15 minutes twice, then the job failed), so this phase gets 30 minutes. A real wedge was silent for 100+ minutes, so 30 still tells the two apart.
-          GHOSTEX_WINDOWS_BUILD_SILENCE_SECONDS: '1800'
+          # CDXC:Release 2026-12-27 WHY: gxserver's own code compiles as one silent rustc run (12.13.0 run 47987973115: killed at 15 minutes twice, then the job failed). In 14.2.0 it was silent for 23 minutes on x64 and it grows with the code, so this phase gets 40 minutes, like the app's. A real wedge was silent for 100+ minutes, so 40 still tells the two apart.
+          GHOSTEX_WINDOWS_BUILD_SILENCE_SECONDS: '2400'
           GHOSTEX_CARGO_TIMINGS: '1'
         run: |
           & (Join-Path $env:GITHUB_WORKSPACE 'tooling/release-gpui/windows-build-watchdog.ps1') -Phase compile-runtime -Version '${{ inputs.version }}' -Arch '${{ inputs.arch }}'

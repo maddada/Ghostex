@@ -9,7 +9,7 @@ use std::time::Instant;
 use ghostex_islands_core::spring::Spring;
 use ghostex_islands_core::{
     Action, Content, ContentId, Focus, Frame, IslandFrame, LaneId, Lanes, Rect, Row, Scene, Size,
-    TabId, TileId, Was,
+    TileId, Was,
 };
 use gpui::{
     Bounds, Context, EventEmitter, Hsla, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -20,6 +20,7 @@ use super::bar_buttons::DrawnBar;
 use super::body::Body;
 use super::driver::Driver;
 use super::element::StageElement;
+use super::from_sidebar::Carried;
 use super::page_bar::{Address, PageAsked, PageFace};
 use super::page_swipe::Asked;
 use super::picture::Pictures;
@@ -105,8 +106,16 @@ pub(crate) struct IslandsStage {
     pub(super) place: Place,
     pub(super) driver: Driver,
     pub(super) held: Option<Hold>,
-    /// The tab under the pointer, which has its button to close it.
-    pub(super) hovered_tab: Option<TabId>,
+    /// The pane whose bar the middle button went down on.
+    pub(super) middle_pressed: Option<TileId>,
+    /// Where the middle button closed a tab, until the pointer moves away.
+    pub(super) middle_closed_tab: Option<gpui::Point<Pixels>>,
+    /// The last swipe or turn of the wheel was for a bar's tabs.
+    pub(super) tabs_scrolled: bool,
+    /// The sidebar's row that is over the strip.
+    pub(super) carried: Option<Carried>,
+    /// The Escape being handled let go of something, which is all it does.
+    pub(super) escape_used: bool,
     /// Where the stage was last drawn in the window.
     pub(super) origin: gpui::Point<Pixels>,
     pub(super) size: gpui::Size<Pixels>,
@@ -168,7 +177,11 @@ impl IslandsStage {
             place: Place::default(),
             driver: Driver::new(),
             held: None,
-            hovered_tab: None,
+            middle_pressed: None,
+            middle_closed_tab: None,
+            tabs_scrolled: false,
+            carried: None,
+            escape_used: false,
             origin: gpui::Point::default(),
             size: gpui::Size::default(),
             lid: None,
@@ -331,11 +344,13 @@ impl IslandsStage {
 
     /// Goes to it where it is open, or opens it in `row`.
     /// `order` is the lanes' order with this one among them, so it opens in its place.
+    /// Not open yet, it takes the place of the first of `over` that is in front in the strip of `row`.
     pub(super) fn open_content(
         &mut self,
         content: Content,
         row: &Row,
         order: &[LaneId],
+        over: &[ContentId],
         cx: &mut Context<Self>,
     ) {
         self.held = None;
@@ -343,7 +358,7 @@ impl IslandsStage {
         if !order.is_empty() {
             self.scene.arrange(order);
         }
-        self.scene.open(content, row);
+        self.scene.open_over(content, row, over);
         self.note_change();
         self.nudge(cx);
         self.announce(cx);

@@ -305,6 +305,9 @@ pub(crate) struct DiscoveredAccount {
     /// RFC3339: when this Claude sign-in ends and needs a new one (sign_in_ends.rs); `None` when
     /// Claude Swap does not know, and for Codex.
     pub login_ends_at: Option<String>,
+    /// The login is a one-year Claude token (long_token/): it can't read its own usage, and
+    /// working or not never shows in a usage reading.
+    pub long_token: bool,
 }
 impl DiscoveredAccount {
     /// The usage windows whose end stops work on this account.
@@ -405,6 +408,7 @@ mod tests {
             usage_stale: false,
             plan: None,
             login_ends_at: None,
+            long_token: false,
         };
         for (windows, full) in [
             (&[("5h", 20.), ("7d", 30.), ("spend", 100.)][..], false),

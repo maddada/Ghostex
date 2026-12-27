@@ -322,7 +322,17 @@ fn coordinator_playbook_note(
     };
     let digest = {
         let lines = crate::coordinators::untold_coordinator_digest(&db, &key);
-        crate::coordinators::format_coordinator_digest(&lines).map(|note| (lines, note))
+        let note = if coordinator_compaction_noted
+            || drift.as_ref().is_some_and(|drift| drift.shows_rules())
+        {
+            crate::coordinators::format_coordinator_digest_capped(
+                &lines,
+                crate::coordinators::POST_COMPACT_DIGEST_MAX_LINES,
+            )
+        } else {
+            crate::coordinators::format_coordinator_digest(&lines)
+        };
+        note.map(|note| (lines, note))
     };
     let left_over = crate::coordinators::untold_left_over_points(&db, &key);
     (playbook.is_some()
@@ -799,10 +809,11 @@ fn carries_held_notes(text: &str, source: SessionChatMessageSource) -> bool {
     ) && !matches!(text.trim_start().chars().next(), Some('/' | '!'))
 }
 
-/// Whether the held messages and Ghostex system notes go inside the releasing message: Claude Code
-/// and Codex both run a separate follow-up message submitted mid-turn or right after a reply as an
-/// extra turn of its own (GitHub #677 for Claude Code; CDXC:Coordinators 2026-12-13 DECISION Q1115
-/// for Codex, where separate `<ghostex-system>` follow-ups added ~20% extra token overhead on
+/// Whether the held messages and Ghostex system notes go inside the releasing message: Claude Code,
+/// Codex, and Antigravity all run a separate follow-up message submitted mid-turn or right after a
+/// reply as an extra turn of its own (GitHub #677 for Claude Code; CDXC:Coordinators 2026-12-13
+/// DECISION Q1115 for Codex; CDXC:Coordinators 2026-12-27 DECISION Q1135 RT-1 for Antigravity,
+/// where separate `<ghostex-system>` ACP `session/prompt` submits added 39% extra turns on
 /// long-running coordinators). `gx-chat-core` and 11.2.1+ phones already strip `<ghostex-system>`
 /// blocks from the user's visible chat row.
 fn takes_held_notes_inside(state: &AppState, project_id: &str, session_id: &str) -> bool {
@@ -817,7 +828,7 @@ fn takes_held_notes_inside(state: &AppState, project_id: &str, session_id: &str)
         .is_some_and(|session| {
             matches!(
                 session_chat_agent_for_session(&session).as_deref(),
-                Some("claude" | "codex")
+                Some("claude" | "codex" | "antigravity")
             )
         })
 }

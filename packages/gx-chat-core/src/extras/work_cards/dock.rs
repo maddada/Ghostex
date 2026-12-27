@@ -144,30 +144,8 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
                 if ask["withdrawn"] != true {
                     if let Some(at) = at_ms(text(ask, "settledAt")) {
                         if now_ms - at <= super::recent_answers::RECENT_KEPT_MS {
-                            let key = format!(
-                                "answered:work-ask:{}:{}",
-                                text(item, "ref"),
-                                text(ask, "tag")
-                            );
-                            let outcome = super::recent_answers::outcome(text(ask, "answered"));
-                            let mut row = json!({
-                                "key": key,
-                                "kind": "answered",
-                                // An item ask is drawn as a question while it waits (`row_mark`).
-                                "askKind": "question",
-                                "title": text(ask, "text"),
-                                "titleRuns": crate::questions::form_links::word_runs(text(ask, "text")),
-                                "outcome": outcome,
-                                "age": crate::transcript::message_time::age_label(now_ms, at),
-                                "at": at,
-                                "body": crate::transcript::native_markdown::ask_markdown(text(ask, "detail")),
-                                "readOnly": super::recent_answers::read_only(
-                                    &super::recent_answers::labels_of(&ask["answers"]),
-                                    text(ask, "answered"),
-                                ),
-                                "tag": text(ask, "tag"),
-                            });
-                            row["showInChat"] = show_in_chat(turns, at, &key);
+                            let mut row = answered_ask_row(item, ask, at, now_ms);
+                            row["showInChat"] = show_in_chat(turns, at, text(&row, "key"));
                             answered_rows.push((at, row));
                         }
                     }
@@ -817,9 +795,10 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
         }),
         (None, None) => Value::Null,
     };
-    // Dismiss all's own notice, or Take back answer's, when it was the last press.
+    // Dismiss all's own notice, Snooze all's or Take back answer's, when it was the last press.
     let undo_toast = [
         crate::extras::inbox_dismiss_all::undo_toast(state, now_ms),
+        crate::extras::inbox_snooze_all::undo_toast(state, now_ms),
         crate::extras::page_menu::undo_toast(state, now_ms),
     ]
     .into_iter()
@@ -832,8 +811,8 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
     });
     // The Live pages the user asked for that are not shown yet (`being_built`).
     let being_built = super::being_built::dock_value(state, context);
-    // The suggestions the user queued, on their way to the agent (`suggestion_queue`).
-    let queued = crate::extras::suggestion_queue::dock_value(state);
+    // The suggestions in the queue at the chat box, which Catch up can take back.
+    let queued = crate::extras::suggestion_queue::rows(state);
     // What Catch up goes through after the pings: everything under Review, then Finished, pages and
     // to-do style statuses alike (`inbox_catch_up::caught_up_statuses`).
     let catch_up_statuses = super::inbox_catch_up::caught_up_statuses(&statuses);
@@ -845,7 +824,6 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
         && snoozed_rows.is_empty()
         && undo_toast.is_null()
         && being_built.is_null()
-        && queued.is_null()
         // A Catch up run keeps the dock to show its end card (inbox_catch_up.rs).
         && !state.extras.panels.inbox_catch_up.open
     {
@@ -973,7 +951,7 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
         "catchUpButton": super::inbox_catch_up::button(&rows, &catch_up_statuses),
         // The same as two Catch ups, for a client that keeps what finished apart.
         "catchUpParts": super::inbox_catch_up::parts(&rows, &catch_up_statuses, suggestion_asks.len()),
-        "catchUp": super::inbox_catch_up::value(state, context, &catch_up_rows(), &catch_up_statuses, &super::inbox_catch_up::Past { recent: &recent_rows, snoozed: &snoozed_rows, queued: queued["rows"].as_array().map_or(&[], Vec::as_slice) }),
+        "catchUp": super::inbox_catch_up::value(state, context, &catch_up_rows(), &catch_up_statuses, &super::inbox_catch_up::Past { recent: &recent_rows, snoozed: &snoozed_rows, queued: &queued }),
         // How many statuses are unread: the header's gray number beside the pings.
         "statusCount": statuses.len(),
         // How many are for review, which the bar says while the Inbox is closed (`inbox_review`).
@@ -989,9 +967,6 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
         // The Being built row and the list it opens, `null` when nothing is coming
         // (`being_built::dock_value`); a renderer from before it draws nothing for it.
         "beingBuilt": being_built,
-        // "4 queued" over the list, `null` with nothing queued; a renderer from before it
-        // draws nothing for it.
-        "queued": queued,
         // Every renderer reads `recent` (the answered rows were its copy, read only when `recent`
         // was missing); left empty so a day of answers is not carried twice.
         "answered": [],
@@ -1398,4 +1373,30 @@ fn since(mut row: Value, at: i64, now_ms: i64) -> Value {
         row["since"] = json!(at);
     }
     row
+}
+
+/// A settled ask of a work item as a Recent row with its read-only view.
+pub(in crate::extras) fn answered_ask_row(
+    item: &Value,
+    ask: &Value,
+    at: i64,
+    now_ms: i64,
+) -> Value {
+    json!({
+        "key": format!("answered:work-ask:{}:{}", text(item, "ref"), text(ask, "tag")),
+        "kind": "answered",
+        // An item ask is drawn as a question while it waits (`row_mark`).
+        "askKind": "question",
+        "title": text(ask, "text"),
+        "titleRuns": crate::questions::form_links::word_runs(text(ask, "text")),
+        "outcome": super::recent_answers::outcome(text(ask, "answered")),
+        "age": crate::transcript::message_time::age_label(now_ms, at),
+        "at": at,
+        "body": crate::transcript::native_markdown::ask_markdown(text(ask, "detail")),
+        "readOnly": super::recent_answers::read_only(
+            &super::recent_answers::labels_of(&ask["answers"]),
+            text(ask, "answered"),
+        ),
+        "tag": text(ask, "tag"),
+    })
 }

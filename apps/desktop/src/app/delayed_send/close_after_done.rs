@@ -112,7 +112,7 @@ impl GhostexGpuiApp {
                 self.dispatch_gpui_app_modal_toast(
                     "info",
                     "Close After Done enabled",
-                    "The terminal closes 3 minutes after it finishes.",
+                    "It closes 3 minutes after it finishes.",
                     cx,
                 );
                 self.refresh_sidebar_command_pane_sessions_if_changed(cx);

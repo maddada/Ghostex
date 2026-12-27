@@ -519,6 +519,12 @@ pub(super) fn answer_prompt(state: &mut ChatState, answer: &Value) -> Vec<Effect
     if crate::questions::terminal_picker::is_navigation_answer(answer) {
         return send_navigation(state, answer);
     }
+    if let Some(command) = crate::questions::sign_in::terminal_command(state, answer) {
+        return vec![Effect::HostAction {
+            action: "runInTerminal".to_string(),
+            params: Box::new(serde_json::json!({ "command": command })),
+        }];
+    }
     if state.questions.answering
         || crate::questions::pending_approval::holds_notice(state)
         || crate::questions::pending_approval::holds_prompt(state)

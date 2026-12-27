@@ -643,6 +643,7 @@ pub async fn run_gxserver_foreground(
     // New coordinators whose first message waits for Start (session_chat_first_message.rs).
     crate::session_chat_first_message::resume_all(&state);
     crate::collab_shim::migrate_at_start(&paths);
+    crate::accounts::long_token::start(state.clone());
     crate::accounts::recovery::start(state.clone());
     crate::accounts::reset_watch::start(state.clone());
     crate::accounts::usage_warning::start(state.clone());
@@ -662,6 +663,7 @@ pub async fn run_gxserver_foreground(
             });
     }
     session_auto_sleep_sweep::start_session_auto_sleep_sweep(state.clone());
+    crate::session_snoozed_waits::start_wakes(state.clone());
     session_native_release_sweep::start_session_native_release_sweep(state.clone());
     session_idle_compaction_sweep::start_session_idle_compaction_sweep(state.clone());
     crate::chief::start_chief_sweep(state.clone());
@@ -685,6 +687,8 @@ pub async fn run_gxserver_foreground(
     close_after_done_runtime::start_close_after_done_runtime(state.clone());
     // Queued Terminal -> Native switches waiting for an active reply to finish (Q4771).
     crate::acp::pending_switch::start_pending_switch_runtime(state.clone());
+    // Chats still in a terminal while agents in the terminal are hidden.
+    crate::acp::leave_terminal::start_leave_terminal_runtime(state.clone());
     // Account switches waiting for a busy chat's task to finish (accounts/queued_switch.rs).
     crate::accounts::queued_switch::resume_waiting(&state);
     // The Mode menu's "Restart in Bypass when idle" switches that were on when gxserver stopped.

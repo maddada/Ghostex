@@ -2,7 +2,7 @@
 //! in-window rule for floating pieces), never as a window of its own.
 //!
 //! CDXC:Storage 2026-12-16 DECISION:
-//! User (Storage design page, approved): "Marking does nothing by itself. Review lists what will go, checks each worktree again just before it acts, and leaves out anything that still holds work." User (Q1694, "Delete for real, safe items only"): Delete permanently is the primary button and Move to Trash the secondary; Ghostex-space items always delete permanently, so when only those are marked the dialog shows just Delete permanently and says why in one line. An item gxserver can't remove shows unticked with its reason and can't be ticked.
+//! User (Storage design page, approved): "Marking does nothing by itself. Review lists what will go, checks each worktree again just before it acts, and leaves out anything that still holds work." User (Q1694, "Delete for real, safe items only"): Delete permanently is the primary button and Move to Trash the secondary; Ghostex-space items always delete permanently, so when only those are selected the dialog shows just Delete permanently and says why in one line. An item gxserver can't remove shows unticked with its reason and can't be ticked.
 
 use ghostex_gx_protocol::storage_component::RemovalMode;
 use gpui::prelude::FluentBuilder as _;
@@ -32,9 +32,9 @@ impl StoragePage {
         let ticked: Vec<_> = review
             .items
             .iter()
-            .filter(|item| item.checked && item.mark.removable)
+            .filter(|item| item.checked && item.pick.removable)
             .collect();
-        let bytes: u64 = ticked.iter().map(|item| item.mark.bytes).sum();
+        let bytes: u64 = ticked.iter().map(|item| item.pick.bytes).sum();
         let count = ticked.len();
         let title = match count {
             1 => format!("Remove 1 item from {name}?"),
@@ -44,31 +44,43 @@ impl StoragePage {
         let trash_allowed = review
             .items
             .iter()
-            .any(|item| item.checked && item.mark.removable && !item.mark.space_item);
-        let space_ticked = ticked.iter().any(|item| item.mark.space_item);
+            .any(|item| item.checked && item.pick.removable && !item.pick.space_item);
+        let pages_ticked = ticked.iter().any(|item| item.pick.live_pages);
+        let folders_ticked = ticked
+            .iter()
+            .any(|item| item.pick.space_item && !item.pick.live_pages);
+        // Live pages are the one thing here that nothing makes again.
+        let pages_note = " Live pages and recordings are gone for good, and their cards in old chats no longer open. Pages that wait for you or are starred stay.";
         let body = if trash_allowed {
             format!(
-                "Delete permanently gives {} back on {name} at once. Move to Trash keeps them in its Trash, so the space comes back only once the Trash is emptied.{}",
+                "Delete permanently gives {} back on {name} at once. Move to Trash keeps them in its Trash, so the space comes back only once the Trash is emptied.{}{}",
                 format::bytes(bytes),
-                if space_ticked {
+                if folders_ticked {
                     " Ghostex space items delete either way: they come back from git or the next build."
                 } else {
                     ""
-                }
+                },
+                if pages_ticked { pages_note } else { "" }
             )
         } else {
             format!(
-                "Deleting gives {} back on {name} at once. These come back from git or the next build.",
-                format::bytes(bytes)
+                "Deleting gives {} back on {name} at once.{}{}",
+                format::bytes(bytes),
+                match (folders_ticked, pages_ticked) {
+                    (true, true) => " The folders come back from git or the next build.",
+                    (true, false) => " These come back from git or the next build.",
+                    _ => "",
+                },
+                if pages_ticked { pages_note } else { "" }
             )
         };
         let busy = review.busy.clone();
         let rows = review.items.iter().enumerate().map(|(index, item)| {
-            let removable = item.mark.removable;
+            let removable = item.pick.removable;
             let mut title = format!(
                 "{} \u{b7} {}",
-                item.mark.title,
-                format::bytes(item.mark.bytes)
+                item.pick.title,
+                format::bytes(item.pick.bytes)
             );
             if !removable {
                 title.push_str(" \u{b7} kept");
@@ -99,20 +111,22 @@ impl StoragePage {
                                 .text_size(px(12.0))
                                 .line_height(px(16.0))
                                 .text_color(hsla(p.muted))
-                                .child(item.mark.detail.clone()),
+                                .child(item.pick.detail.clone()),
                         )
-                        .child(
-                            div()
-                                .text_size(px(11.0))
-                                .line_height(px(15.0))
-                                .text_color(hsla(p.muted).opacity(0.8))
-                                .overflow_hidden()
-                                .whitespace_nowrap()
-                                .text_ellipsis()
-                                .child(crate::app::screenshot_mode::masked_string(
-                                    item.path.clone(),
-                                )),
-                        ),
+                        .when(!item.pick.live_pages, |this| {
+                            this.child(
+                                div()
+                                    .text_size(px(11.0))
+                                    .line_height(px(15.0))
+                                    .text_color(hsla(p.muted).opacity(0.8))
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .text_ellipsis()
+                                    .child(crate::app::screenshot_mode::masked_string(
+                                        item.path.clone(),
+                                    )),
+                            )
+                        }),
                 );
             if removable && busy.is_none() {
                 row.cursor_pointer()
@@ -143,7 +157,7 @@ impl StoragePage {
         let chats_note = review
             .items
             .iter()
-            .any(|item| item.checked && item.mark.worktree)
+            .any(|item| item.checked && item.pick.worktree)
             .then_some("The chats stay, asleep.");
         let working = busy.is_some();
         let button = |child: AnyElement, width: f32| h_flex().w(px(width)).child(child);

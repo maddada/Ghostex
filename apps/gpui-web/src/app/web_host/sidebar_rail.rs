@@ -21,9 +21,6 @@ impl GhostexGpuiApp {
             "search" | "commands" | "settings" | "theme" | "remote" | "docs" => {
                 state.available = true
             }
-            "mainHub" => {
-                state.available = true;
-            }
             "hermes" => {
                 state.available = snapshot.is_some_and(|snapshot| snapshot.bots_enabled);
                 state.showing = snapshot.is_some_and(|snapshot| snapshot.bots_mode);
@@ -52,6 +49,10 @@ impl GhostexGpuiApp {
             }
             _ => {}
         }
+        // Turned off from ⋯ in the app (app/sidebar_rail/off.rs).
+        if crate::app::sidebar_rail::rail_item_off(key) {
+            state.available = false;
+        }
         state
     }
 
@@ -71,13 +72,6 @@ impl GhostexGpuiApp {
                 json!({"type": "sidebarAction", "action": ghostex_gx_core::COMMANDS_ACTION}),
                 cx,
             ),
-            "mainHub" => self.handle_native_sidebar_action(
-                &crate::app::native_sidebar::actions::NativeSidebarAction {
-                    command: json!({ "type": "chief", "op": "open" }),
-                },
-                window,
-                cx,
-            ),
             "settings" => {
                 self.open_app_modal_from_bridge(json!({ "modal": "settings", "type": "open" }), cx)
             }
@@ -90,6 +84,27 @@ impl GhostexGpuiApp {
             "mediaGen" => self.web_toggle_media_gen(cx),
             "docs" => crate::app::helpers::gpui_open_external_url("https://ghostex.dev/docs", cx),
             _ => {}
+        }
+    }
+
+    /// The desktop's is in apps/desktop/src/app/sidebar_rail/host.rs.
+    pub(crate) fn open_extension_place(
+        &mut self,
+        key: &str,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        match ghostex_gx_core::sidebar_rail::rail_item(key) {
+            Some(item) if self.sidebar_rail_item_state(item.key, cx).showing => {}
+            Some(item) if matches!(item.key, "storage" | "mediaGen" | "gbots" | "hermes") => {
+                self.run_sidebar_rail_item(item.key, None, window, cx)
+            }
+            _ => self.dispatch_gpui_workspace_action_toast(
+                "info",
+                "Not in the browser",
+                "This page opens in the Ghostex desktop app.",
+                cx,
+            ),
         }
     }
 

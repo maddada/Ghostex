@@ -56,7 +56,7 @@ pub(crate) struct GhostexGpuiApp {
     pub(crate) sidebar_rail: crate::app::sidebar_rail::SidebarRailState,
     /// The hidden sidebar floating over the work area (app/floating_reveal/).
     pub(crate) web_reveal: crate::app::floating_reveal::WebFloatingReveal,
-    pub(crate) session_details_dismissed_at: Option<web_time::Instant>,
+    pub(crate) session_details_dismissed_at: Option<crate::app::window::menu_press::MenuClosed>,
     pub(crate) sidebar_usage_visible: bool,
     pub(crate) gpui_reduce_motion_enabled: bool,
     pub(crate) app_modal_window: Option<WindowHandle<GpuiAppModalHostWindow>>,
@@ -111,6 +111,7 @@ pub(crate) struct GhostexGpuiApp {
     pub(crate) shell_focus: crate::app::model::ShellFocusTarget,
     pub(crate) view_picker_focus_pending: bool,
     pub(crate) view_picker_scroll: gpui::ScrollHandle,
+    pub(crate) view_picker_more_open: bool,
     /// Extensions are installed on the computer's disk, so the page offers none of their views.
     pub(crate) extensions_snapshot: crate::app::model::WebExtensionsSnapshot,
     /// The Inbox (the desktop's `app/native_inbox/`), drawn in the work area while `inbox_open`
@@ -132,6 +133,8 @@ pub(crate) struct GhostexGpuiApp {
     /// The side chat in the side panel's tab strip (`web_host/side_chat.rs`), opened by
     /// `openSideChat`, and whether its tab is the one showing.
     pub(crate) side_chat_open: Option<ghostex_gx_core::SessionKey>,
+    /// How wide the side panel's tabs are.
+    pub(crate) view_tabs: crate::app::helpers::even_tabs::TabStrip,
     pub(crate) side_chat_front: bool,
     /// Export's Reveal path; an export never lands on a page's disk, so it stays empty.
     pub(crate) pending_export_transcript_reveal_path: Option<String>,
@@ -206,6 +209,7 @@ impl GhostexGpuiApp {
             shell_focus: Default::default(),
             view_picker_focus_pending: false,
             view_picker_scroll: Default::default(),
+            view_picker_more_open: false,
             extensions_snapshot: Default::default(),
             inbox_takeover: None,
             inbox_open: false,
@@ -216,6 +220,7 @@ impl GhostexGpuiApp {
             native_kanban: Default::default(),
             native_kanban_shown: false,
             side_chat_open: None,
+            view_tabs: Default::default(),
             side_chat_front: false,
             chat_presentations: HashMap::new(),
             terminals: HashMap::new(),
@@ -250,6 +255,11 @@ impl GhostexGpuiApp {
 
     pub(crate) fn account_usage_meters(&self) -> Vec<GpuiAccountUsageMeter> {
         Vec::new()
+    }
+
+    /// The page has no usage tiles, so the rail's switch opens Settings › Accounts.
+    pub(crate) fn has_account_usage(&self) -> bool {
+        false
     }
 
     pub(crate) fn render_account_usage_meter(
@@ -477,17 +487,13 @@ impl GhostexGpuiApp {
     // Native focus and window plumbing the browser has no counterpart for.
     pub(crate) fn reveal_floating_sessions(&mut self, _cx: &mut Context<Self>) {}
 
-    /// Option-click opens a session in a window of its own on the desktop (app/session_popup/);
-    /// a page has no windows, so the click only focuses the session.
+    /// Popout opens a session in a window of its own on the desktop (app/session_popup/); a page
+    /// has no windows.
     pub(crate) fn open_session_popup_for_row(&mut self, _row_id: &str, _cx: &mut Context<Self>) {}
 
-    pub(crate) fn open_session_popup_beside_lanes(
-        &mut self,
-        _row_id: &str,
-        _cx: &mut Context<Self>,
-    ) -> bool {
-        false
-    }
+    /// Option-click opens a session in a pane beside the one in front on the desktop
+    /// (app/row_open.rs); a page has one pane, so the click only shows the session.
+    pub(crate) fn note_row_click(&mut self, _row_id: &str, _beside: bool) {}
 
     /// The desktop connects to a computer a coordinator's nested thread runs on before opening it
     /// (session_chat_fork_branches.rs); this build streams no other computer, so it never nests one.

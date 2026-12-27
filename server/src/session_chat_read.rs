@@ -322,6 +322,7 @@ pub(crate) fn resolve_session_chat_read_state(
     // Same discipline: a secret request card opening or closing wakes the long-poller.
     crate::secret_requests::secret_requests_identity(project_id, session_id).hash(&mut hasher);
     crate::owner_asks::owner_asks_identity(project_id, session_id).hash(&mut hasher);
+    crate::session_snoozed_waits::snoozed_waits_identity(project_id, session_id).hash(&mut hasher);
     // A Needs you to-do opening or closing too (session_needs_you/).
     crate::session_needs_you::needs_you_identity(project_id, session_id).hash(&mut hasher);
     // Autopilot's line on the waiting card and its "Autopilot did" rows (autopilot/card.rs).
@@ -851,7 +852,7 @@ pub(crate) async fn handle_read_session_chat_http(
             coordinators: quiet_switch("chatQuietViewCoordinators", true),
             chats: quiet_switch("chatQuietViewChats", true),
             expand_last: quiet_switch("chatQuietViewExpandLast", true),
-            // Calm Quiet View (Settings > Experience's Chill); an older phone's core ignores it.
+            // Calm Quiet View (`chatQuietViewCalm`); an older phone's core ignores it.
             calm: quiet_switch("chatQuietViewCalm", false),
         }),
     );
@@ -937,9 +938,8 @@ pub(crate) async fn handle_read_session_chat_http(
                 crate::acp::dismissed_native_switch_families(map).contains(&family)
             })),
         );
-        let overrides = settings
-            .get("preferredAgentInterfaceOverrides")
-            .and_then(Value::as_object);
+        let overrides =
+            settings_map.and_then(ghostex_settings_catalog::agents_in_terminal::view_overrides);
         let interface_pref = session_agent_id
             .as_deref()
             .and_then(|id| overrides.and_then(|m| m.get(id)).and_then(Value::as_str))
@@ -949,9 +949,7 @@ pub(crate) async fn handle_read_session_chat_http(
                     .and_then(Value::as_str)
             })
             .or_else(|| {
-                settings
-                    .get("preferredAgentInterface")
-                    .and_then(Value::as_str)
+                settings_map.and_then(ghostex_settings_catalog::agents_in_terminal::default_view)
             })
             .unwrap_or("chat");
         result.insert(
@@ -977,6 +975,7 @@ pub(crate) async fn handle_read_session_chat_http(
         &session_id,
         owner_view,
     );
+    crate::session_snoozed_waits::insert_snoozed_waits(&mut result, &project_id, &session_id);
     crate::owner_asks::insert_owner_asks(&mut result, &project_id, &session_id, owner_view);
     crate::session_needs_you::insert_needs_you(&mut result, &project_id, &session_id);
     crate::session_branch_change::insert_branch_change(&mut result, &project_id, &session_id);

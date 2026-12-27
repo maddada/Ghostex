@@ -11,8 +11,11 @@
 //! Code recorded it has none, and then nothing is shown or said. One bell row, system notification
 //! and phone push per sign-in: what was said is kept by account and end day, so a new sign-in (a
 //! later day) starts fresh and marks the old row read.
+//! An account's one-year token has one reminder too, whichever uses it: cloud boxes, the user's
+//! other computers (long_token/) or both. Only the computer that made it reminds; the ones it was
+//! sent to show its end day.
 //! SEE-ALSO: endpoint_state.rs (`signInEndsAt`, `signInEndsSoon`),
-//! ../cloud_boxes/agent_logins.rs (`box_tokens_end`),
+//! ../cloud_boxes/long_token.rs (`tokens_end`),
 //! apps/desktop/src/app/titlebar/account_reset.rs (where a click lands).
 
 use chrono::{DateTime, Duration as Span, Utc};
@@ -31,7 +34,7 @@ use crate::{
 };
 
 /// The bell row's account id prefixes: a click opens the account in Settings > Accounts, or
-/// Settings > Cloud Boxes for a box token.
+/// Settings > Cloud Boxes for a token that only boxes use.
 pub(crate) const BELL_SIGN_IN_PREFIX: &str = "signin:";
 pub(crate) const BELL_BOX_TOKEN_PREFIX: &str = "boxtoken:";
 
@@ -45,6 +48,8 @@ const SAME_SIGN_IN_HOURS: i64 = 24;
 #[serde(rename_all = "camelCase")]
 enum What {
     SignIn,
+    /// The account's one-year token. Named after boxes, which had it first, so a reminder given
+    /// before computers could use it still counts.
     BoxToken,
 }
 
@@ -64,6 +69,8 @@ struct Ending {
     account_id: String,
     name: String,
     ends_at: DateTime<Utc>,
+    /// A token that computers use, made in Settings > Accounts.
+    on_computers: bool,
 }
 
 fn parse(at: &str) -> Option<DateTime<Utc>> {
@@ -159,6 +166,7 @@ fn endings(state: &AppState, registry: &Registry, snapshot: &Snapshot) -> Vec<En
                 account_id: saved.id.clone(),
                 name: saved.display_name(),
                 ends_at,
+                on_computers: false,
             });
         }
     }
@@ -167,23 +175,24 @@ fn endings(state: &AppState, registry: &Registry, snapshot: &Snapshot) -> Vec<En
         crate::session_lifecycle::read_sidebar_settings(&state.paths).is_some_and(|settings| {
             settings.get("cloudBoxesEnabled").and_then(Value::as_bool) == Some(true)
         });
-    if !boxes_on {
-        return endings;
-    }
-    for (id, ends_at) in crate::cloud_boxes::agent_logins::box_tokens_end(&state.paths) {
+    for token in crate::cloud_boxes::long_token::tokens_end(&state.paths) {
+        if !(token.on_computers || token.boxes && boxes_on) {
+            continue;
+        }
         let Some(saved) = registry
             .accounts
             .iter()
             .filter(|saved| !saved.user_disabled)
-            .find(|saved| saved.id == id)
+            .find(|saved| saved.id == token.account_id)
         else {
             continue;
         };
         endings.push(Ending {
             what: What::BoxToken,
-            account_id: id,
+            account_id: token.account_id,
             name: saved.display_name(),
-            ends_at,
+            ends_at: token.ends_at,
+            on_computers: token.on_computers,
         });
     }
     endings
@@ -205,6 +214,10 @@ fn words(ending: &Ending, now: DateTime<Utc>) -> (String, String) {
         What::SignIn => (
             format!("Claude sign-in ends {left}"),
             format!("Chats on this account stop working {day}. Sign in again before then in Settings › Accounts."),
+        ),
+        What::BoxToken if ending.on_computers => (
+            format!("Claude token ends {left}"),
+            format!("Chats on the computers that use it stop working on this account {day}. Make a new token in Settings › Accounts."),
         ),
         What::BoxToken => (
             format!("Cloud box token ends {left}"),
@@ -234,9 +247,11 @@ pub(super) fn check(
     }
     said.retain(|said| !over.contains(said));
     for ending in fresh {
-        let prefix = match ending.what {
-            What::SignIn => BELL_SIGN_IN_PREFIX,
-            What::BoxToken => BELL_BOX_TOKEN_PREFIX,
+        let in_cloud_boxes = ending.what == What::BoxToken && !ending.on_computers;
+        let prefix = if in_cloud_boxes {
+            BELL_BOX_TOKEN_PREFIX
+        } else {
+            BELL_SIGN_IN_PREFIX
         };
         let session_id = account_notification_session_id(&format!("{prefix}{}", ending.account_id));
         let (title, body) = words(&ending, now);
@@ -256,13 +271,7 @@ pub(super) fn check(
         let id = row["id"].as_str().map(str::to_string);
         if let Some(id) = id.as_deref() {
             changed = true;
-            crate::push::announce_sign_in_ends(
-                state,
-                &title,
-                &session_id,
-                id,
-                ending.what == What::BoxToken,
-            );
+            crate::push::announce_sign_in_ends(state, &title, &session_id, id, in_cloud_boxes);
         }
         said.push(Said {
             what: ending.what,

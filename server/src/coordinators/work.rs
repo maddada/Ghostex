@@ -23,9 +23,7 @@
 //! SEE-ALSO: server/src/coordinators/board.rs (the old board, now drawn from these items for older
 //! clients), server/src/storage/migrations/0074_coordinator_work_items.sql.
 
-use std::collections::hash_map::DefaultHasher;
 use std::collections::HashMap;
-use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -35,9 +33,11 @@ use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
+use super::kept::KeptItems;
 use super::records::{now_iso, sql_error, SessionKey};
 use super::work_prune::prune;
 use crate::domain::DomainStateError;
+use crate::storage::kept_rows::kept;
 
 /// The statuses, in the order the Work panel lists them: Needs you first. `idle` (Not being worked
 /// on) is never stored: it is what an In progress item nobody is on is shown as (`derive`).
@@ -642,7 +642,17 @@ pub fn list_work_items(
     db: &Connection,
     key: &SessionKey,
 ) -> Result<Vec<WorkItem>, DomainStateError> {
+    if let Some(items) = kept_work_items(db, key) {
+        return Ok(items.to_vec());
+    }
     list_work_items_where(db, key, "SELECT * FROM coordinator_work_items WHERE coordinatorProjectId = ?1 AND coordinatorSessionId = ?2 ORDER BY itemNumber")
+}
+
+/// `list_work_items` from memory, or `None` when this connection has to ask the database
+/// (`storage::kept_rows`).
+pub(super) fn kept_work_items(db: &Connection, key: &SessionKey) -> Option<Arc<Vec<WorkItem>>> {
+    let kept = kept::<KeptItems>(db)?;
+    Some(kept.by_coordinator.get(key).cloned().unwrap_or_default())
 }
 
 /// The items of one coordinator that `sql` (a query over `coordinator_work_items` taking the
@@ -666,14 +676,9 @@ fn list_work_items_where(
 static WORK_ITEMS_WRITE_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 /// Number of pooled connections with an uncommitted or not-yet-dropped write to
-/// `coordinator_work_items`. While non-zero, `list_all_work_items` refuses both the fast path and
-/// stamping `verified_at`, so a reader on another connection can never mark a pre-commit WAL
-/// snapshot as fresh.
+/// `coordinator_work_items`.
 static WORK_ITEMS_ACTIVE_WRITERS: std::sync::atomic::AtomicUsize =
     std::sync::atomic::AtomicUsize::new(0);
-
-/// Safety re-verification interval in case an external process edits `state.db` directly.
-const ALL_ITEMS_REVERIFY_EVERY: std::time::Duration = std::time::Duration::from_secs(30);
 
 pub fn note_work_items_write_started() {
     WORK_ITEMS_ACTIVE_WRITERS.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
@@ -697,161 +702,35 @@ pub(crate) fn work_items_active_writers() -> usize {
     WORK_ITEMS_ACTIVE_WRITERS.load(std::sync::atomic::Ordering::Acquire)
 }
 
-#[derive(Default)]
-struct AllItemsCache {
-    db_path: Option<String>,
-    write_gen: u64,
-    verified_at: Option<std::time::Instant>,
-    by_coordinator: HashMap<SessionKey, (u64, Arc<Vec<WorkItem>>)>,
-}
-
-/// What `list_all_work_items` last read: each coordinator's items with a hash of their stored rows,
-/// plus the database path and write generation so unchanged ticks skip full-table scans.
-fn all_items_cache() -> &'static std::sync::Mutex<AllItemsCache> {
-    static CACHE: std::sync::OnceLock<std::sync::Mutex<AllItemsCache>> = std::sync::OnceLock::new();
-    CACHE.get_or_init(Default::default)
-}
-
-fn hash_row_columns(row: &Row<'_>, hasher: &mut impl Hasher) -> rusqlite::Result<()> {
-    use rusqlite::types::ValueRef;
-    for index in 0..row.as_ref().column_count() {
-        match row.get_ref(index)? {
-            ValueRef::Null => 0_u8.hash(hasher),
-            ValueRef::Integer(value) => (1_u8, value).hash(hasher),
-            ValueRef::Real(value) => (2_u8, value.to_bits()).hash(hasher),
-            ValueRef::Text(bytes) => (3_u8, bytes).hash(hasher),
-            ValueRef::Blob(bytes) => (4_u8, bytes).hash(hasher),
-        }
-    }
-    Ok(())
-}
-
 /// Every coordinator's items, for the supervisor's tick. A database without the table (a test
-/// fixture) reads as no items.
-///
-/// CDXC:Coordinators 2026-11-26 WHY:
-/// The tick read and JSON-parsed every work item (1,078 rows, their history lists included) every
-/// two seconds although almost none had changed, which kept gxserver busy on the profiled Mac.
-/// Each coordinator's stored rows are now hashed as read, without parsing, and only a coordinator
-/// whose rows hash differently from last time is parsed again; the others keep the very same list,
-/// so the panels' "built from the same items" check is a pointer comparison.
+/// fixture) reads as no items. While a coordinator's items are unchanged this is the very same
+/// list, so the panels' "built from the same items" check is a pointer comparison.
 pub fn list_all_work_items(db: &Connection) -> HashMap<SessionKey, Arc<Vec<WorkItem>>> {
-    const SQL: &str = "SELECT * FROM coordinator_work_items ORDER BY itemNumber";
-    let db_path = db
-        .path()
-        .filter(|path| !path.is_empty())
-        .map(str::to_string);
-    let active_before = WORK_ITEMS_ACTIVE_WRITERS.load(std::sync::atomic::Ordering::Acquire);
-    let write_gen = WORK_ITEMS_WRITE_GEN.load(std::sync::atomic::Ordering::Acquire);
-    // Fast path: when no writer is active and no write to `coordinator_work_items` occurred since
-    // the last scan on this same file-backed database (within the safety re-check window), reuse
-    // the cached per-coordinator `Arc` lists without scanning and hashing 1,000+ rows every 2 s.
-    if active_before == 0 {
-        if let Some(path) = db_path.as_deref() {
-            let cache = all_items_cache()
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            if cache.db_path.as_deref() == Some(path)
-                && cache.write_gen == write_gen
-                && cache
-                    .verified_at
-                    .is_some_and(|at| at.elapsed() < ALL_ITEMS_REVERIFY_EVERY)
-            {
-                return cache
-                    .by_coordinator
-                    .iter()
-                    .map(|(key, (_, list))| (key.clone(), Arc::clone(list)))
-                    .collect();
-            }
-        }
+    if let Some(kept) = kept::<KeptItems>(db) {
+        return kept.by_coordinator.clone();
     }
-    let mut items: HashMap<SessionKey, Arc<Vec<WorkItem>>> = HashMap::new();
-    let Ok(mut statement) = db.prepare_cached(SQL) else {
-        return items;
+    let mut items: HashMap<SessionKey, Vec<WorkItem>> = HashMap::new();
+    let Ok(mut statement) =
+        db.prepare_cached("SELECT * FROM coordinator_work_items ORDER BY itemNumber")
+    else {
+        return HashMap::new();
     };
-    // The rows as stored, hashed per coordinator in the order they are listed.
-    let mut hashers: HashMap<SessionKey, DefaultHasher> = HashMap::new();
-    {
-        let Ok(mut rows) = statement.query([]) else {
-            return items;
-        };
-        while let Ok(Some(row)) = rows.next() {
-            let (Ok(project_id), Ok(session_id)) = (
-                row.get::<_, String>("coordinatorProjectId"),
-                row.get::<_, String>("coordinatorSessionId"),
-            ) else {
-                continue;
-            };
-            let hasher = hashers.entry((project_id, session_id)).or_default();
-            if hash_row_columns(row, hasher).is_err() {
-                0xff_u8.hash(hasher);
-            }
-        }
-    }
-    let hashes: HashMap<SessionKey, u64> = hashers
-        .into_iter()
-        .map(|(key, hasher)| (key, hasher.finish()))
-        .collect();
-    let mut cache = all_items_cache()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let mut stale: std::collections::HashSet<&SessionKey> = std::collections::HashSet::new();
-    for (key, hash) in &hashes {
-        match cache.by_coordinator.get(key) {
-            Some((cached, list)) if cached == hash => {
-                items.insert(key.clone(), Arc::clone(list));
-            }
-            _ => {
-                stale.insert(key);
-            }
-        }
-    }
-    if !stale.is_empty() {
-        let mut fresh: HashMap<SessionKey, Vec<WorkItem>> = HashMap::new();
-        if let Ok(rows) = statement.query_map([], |row| {
-            let key = (
-                row.get::<_, String>("coordinatorProjectId")?,
-                row.get::<_, String>("coordinatorSessionId")?,
-            );
-            if !stale.contains(&key) {
-                return Ok(None);
-            }
-            Ok(Some((key, item_from_row(row)?)))
-        }) {
-            for (key, item) in rows.flatten().flatten() {
-                fresh.entry(key).or_default().push(item);
-            }
-        }
-        for key in stale {
-            // A coordinator whose every row failed to parse has no items, as before.
-            let Some(list) = fresh.remove(key) else {
-                continue;
-            };
-            items.insert(key.clone(), Arc::new(list));
-        }
-    }
-    cache.by_coordinator.clear();
-    for (key, list) in &items {
-        if let Some(hash) = hashes.get(key) {
-            cache
-                .by_coordinator
-                .insert(key.clone(), (*hash, Arc::clone(list)));
-        }
-    }
-    // Only stamp the fast-path generation when no writer was active before or during our scan
-    // and no write completed concurrently, so a pre-commit WAL snapshot is never marked fresh.
-    if db_path.is_some()
-        && active_before == 0
-        && WORK_ITEMS_ACTIVE_WRITERS.load(std::sync::atomic::Ordering::Acquire) == 0
-        && WORK_ITEMS_WRITE_GEN.load(std::sync::atomic::Ordering::Acquire) == write_gen
-    {
-        cache.db_path = db_path;
-        cache.write_gen = write_gen;
-        cache.verified_at = Some(std::time::Instant::now());
-    } else {
-        cache.verified_at = None;
+    let Ok(rows) = statement.query_map([], |row| {
+        let key = (
+            row.get("coordinatorProjectId")?,
+            row.get("coordinatorSessionId")?,
+        );
+        Ok((key, item_from_row(row)?))
+    }) else {
+        return HashMap::new();
+    };
+    for (key, item) in rows.flatten() {
+        items.entry(key).or_default().push(item);
     }
     items
+        .into_iter()
+        .map(|(key, items)| (key, Arc::new(items)))
+        .collect()
 }
 
 fn read_item(
@@ -5868,6 +5747,7 @@ pub fn handle_work_request(
                     .ends_at(Utc::now().timestamp_millis())
                     .map_err(bad)?;
                 ask.snoozed_until = Some(crate::session_needs_you::snooze_end_iso(until));
+                crate::session_snoozed_waits::wake_at(&key.0, &key.1, until);
             }
         }
         // An ask the user did (a task's Mark done, `item ask W7 --done Q12`) or the coordinator
@@ -6435,14 +6315,7 @@ pub fn withdraw_asks_with(
 /// Whether the coordinator has an open ask or Needs you item naming a tag, so its ledger is worth
 /// asking about tags (`settle_answered_items`).
 pub fn has_question_items(db: &Connection, key: &SessionKey) -> bool {
-    // Only the items that can pass the test below are read: not dropped, and with asks or Needs
-    // you and unfinished (the open-questions sweep asks this every ten seconds).
-    list_work_items_where(
-        db,
-        key,
-        "SELECT * FROM coordinator_work_items WHERE coordinatorProjectId = ?1 AND coordinatorSessionId = ?2 AND droppedAt IS NULL AND (asksJson != '[]' OR (finishedAt IS NULL AND status = 'needs')) ORDER BY itemNumber",
-    )
-    .is_ok_and(|items| {
+    let names_a_tag = |items: &[WorkItem]| {
         items.iter().any(|item| {
             item.dropped_at.is_none()
                 && (item.asks.iter().any(|ask| {
@@ -6456,7 +6329,18 @@ pub fn has_question_items(db: &Connection, key: &SessionKey) -> bool {
                     && item.asks.is_empty()
                     && !item.question_tags(None).is_empty()))
         })
-    })
+    };
+    if let Some(items) = kept_work_items(db, key) {
+        return names_a_tag(&items);
+    }
+    // Only the items that can pass the test above are read: not dropped, and with asks or Needs
+    // you and unfinished.
+    list_work_items_where(
+        db,
+        key,
+        "SELECT * FROM coordinator_work_items WHERE coordinatorProjectId = ?1 AND coordinatorSessionId = ?2 AND droppedAt IS NULL AND (asksJson != '[]' OR (finishedAt IS NULL AND status = 'needs')) ORDER BY itemNumber",
+    )
+    .is_ok_and(|items| names_a_tag(&items))
 }
 
 /// Each item's `tag` turned into its look (`tagLook`: label, glyph, colour), as the board does
@@ -6500,11 +6384,16 @@ pub fn own_ask_holding(db: &Connection, key: &SessionKey, tag: &str) -> Option<S
 
 /// An ask with its own card (`chat_question` false) is not the chat's question, so a form or page
 /// that only shares its tag still counts as its own.
-///
-/// CDXC:Coordinators 2026-11-26 WHY: the open-questions sweep asks this of every running
-/// coordinator every ten seconds; it read and parsed every item whole (858 on the profiled Mac).
-/// Only the asks of items that have any are read now.
 pub fn ask_tags(db: &Connection, key: &SessionKey) -> std::collections::BTreeSet<String> {
+    let tags = |asks: &mut dyn Iterator<Item = &WorkAsk>| {
+        asks.filter(|ask| ask.settles_with_chat())
+            .map(|ask| ask.tag.to_ascii_uppercase())
+            .filter(|tag| !tag.is_empty())
+            .collect()
+    };
+    if let Some(items) = kept_work_items(db, key) {
+        return tags(&mut items.iter().flat_map(|item| &item.asks));
+    }
     let Ok(mut statement) = db.prepare_cached(
         "SELECT asksJson FROM coordinator_work_items WHERE coordinatorProjectId = ?1 AND coordinatorSessionId = ?2 AND asksJson != '[]' ORDER BY itemNumber",
     ) else {
@@ -6518,12 +6407,7 @@ pub fn ask_tags(db: &Connection, key: &SessionKey) -> std::collections::BTreeSet
     else {
         return Default::default();
     };
-    asks.iter()
-        .flatten()
-        .filter(|ask| ask.settles_with_chat())
-        .map(|ask| ask.tag.to_ascii_uppercase())
-        .filter(|tag| !tag.is_empty())
-        .collect()
+    tags(&mut asks.iter().flatten())
 }
 
 #[cfg(test)]

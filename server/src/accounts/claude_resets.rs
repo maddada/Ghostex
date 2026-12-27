@@ -195,7 +195,7 @@ fn usable_tokens(sources: Vec<Option<String>>) -> Vec<String> {
     tokens
 }
 
-fn default_login_matches(home: &Path, email: &str, organization: &str) -> bool {
+pub(super) fn default_login_matches(home: &Path, email: &str, organization: &str) -> bool {
     super::claude_json_cache::read_claude_json_summary(
         &ghostex_paths::agent_homes::claude_json_path(&home),
     )

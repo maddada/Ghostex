@@ -1129,22 +1129,7 @@ pub(crate) fn sanitize_browser_tab_cached_title(title: &str) -> Option<String> {
 }
 
 pub(crate) fn browser_remote_web_url(remote_url: &str) -> Option<String> {
-    let remote = remote_url
-        .trim()
-        .trim_end_matches('/')
-        .trim_end_matches(".git");
-    let web_url = if let Some(path) = remote.strip_prefix("git@") {
-        let (host, repository) = path.split_once(':')?;
-        format!("https://{host}/{repository}")
-    } else if let Some(path) = remote.strip_prefix("ssh://git@") {
-        let (host, repository) = path.split_once('/')?;
-        format!("https://{host}/{repository}")
-    } else if remote.starts_with("https://") || remote.starts_with("http://") {
-        remote.to_string()
-    } else {
-        return None;
-    };
-
+    let web_url = ghostex_gx_core::repository_web_url(remote_url)?;
     sanitize_browser_tab_url_for_state(&web_url)
 }
 

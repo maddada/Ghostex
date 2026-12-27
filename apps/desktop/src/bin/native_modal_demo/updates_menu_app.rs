@@ -70,6 +70,14 @@ pub(crate) mod gx_chat {
         pub(crate) fn machine_icon(_machine_id: &str) -> crate::native_modal_kit::ComputerGlyph {
             crate::native_modal_kit::ComputerGlyph::PLAIN
         }
+
+        pub(crate) fn place_icon(_machine_id: &str) -> crate::native_modal_kit::ComputerGlyph {
+            crate::native_modal_kit::ComputerGlyph::PLAIN
+        }
+
+        pub(crate) fn computer_icon(_server_id: &str) -> crate::native_modal_kit::ComputerGlyph {
+            crate::native_modal_kit::ComputerGlyph::PLAIN
+        }
     }
 }
 
@@ -809,7 +817,7 @@ pub(crate) mod render {
 }
 
 pub(crate) mod window {
-    pub(crate) use crate::{native_modal_kit, space_editor_modal};
+    pub(crate) use crate::{menu_press, native_modal_kit, popup_dismissal, space_editor_modal};
 
     /// app/window/popup_frame.rs without its open animation: a preview shows the settled pop-up.
     pub(crate) mod popup_frame {
@@ -961,7 +969,7 @@ pub(crate) mod gx_store {
         }))
     }
 
-    /// app/gx_store/language_files.rs, which Settings > Experience reads for the Language row's
+    /// app/gx_store/language_files.rs, which Settings > General reads for the Language row's
     /// status line. The preview asks no gxserver for a language file, so nothing is ever
     /// downloading or failed and the row shows no status line.
     pub(crate) mod language_files {

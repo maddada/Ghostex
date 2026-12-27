@@ -36,6 +36,27 @@ use crate::prelude::*;
 use crate::support_logs;
 
 impl GhostexGpuiApp {
+    /// Closes the dropdown hanging from the button being pressed, whichever dropdown that is: the
+    /// header's ⋯ also holds up Commit, Open and Share while their buttons are hidden, and the
+    /// sidebar's menu button the panels its rows open. `true` when it closed one, and the click
+    /// then opens nothing (window/menu_press.rs).
+    pub(crate) fn close_titlebar_popup_of_pressed_button(
+        &mut self,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> bool {
+        use crate::app::window::menu_press::{left_press, pressed_on};
+        let hangs_from_it = left_press()
+            && self
+                .titlebar_popup_menu
+                .as_ref()
+                .is_some_and(|state| pressed_on(state.trigger_bounds, window));
+        if hangs_from_it {
+            self.close_gpui_titlebar_popup(None, window, cx);
+        }
+        hangs_from_it
+    }
+
     /// CDXC:Titlebar 2026-09-14 DECISION:
     /// User: clicking another dropdown's trigger closes the current dropdown and opens the clicked dropdown in the same click.
     pub(crate) fn set_gpui_titlebar_popup_open(
@@ -51,7 +72,9 @@ impl GhostexGpuiApp {
             self.close_gpui_titlebar_popup(Some(kind), window, cx);
             return;
         }
-        if self.titlebar_popup_menu_open(kind) {
+        if self.titlebar_popup_menu_open(kind)
+            || self.close_titlebar_popup_of_pressed_button(window, cx)
+        {
             return;
         }
 
@@ -93,7 +116,13 @@ impl GhostexGpuiApp {
                 .expect("context menu supplied before opening")
                 .content_width(window)
         } else {
-            titlebar_popup_menu_width(kind)
+            match kind {
+                GpuiTitlebarPopupKind::HeaderMore => self.header_more_popup_width(window),
+                GpuiTitlebarPopupKind::OpenTargets => {
+                    self.titlebar_open_targets_popup_width(window)
+                }
+                _ => titlebar_popup_menu_width(kind),
+            }
         };
         let popup_bounds = titlebar_popup_window_bounds_for_trigger_bounds(
             kind,

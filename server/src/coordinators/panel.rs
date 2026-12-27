@@ -20,6 +20,7 @@ use serde_json::{json, Map, Value};
 
 use super::brief::report_headline;
 use super::endpoint::session_title_of;
+use super::kept::KeptRemoteThreads;
 use super::live::{thread_live, ThreadLive};
 use super::records::{
     coordinator_threads_write_generation, list_coordinator_keys_with_lifecycle,
@@ -33,6 +34,7 @@ use super::state::{
 };
 use crate::domain::DomainRepository;
 use crate::presentation::{effective_lifecycle_state, now_iso};
+use crate::storage::kept_rows::kept;
 
 /// How long after its last activity a thread that neither works nor waits is still listed.
 const RECENT_THREAD_MS: i64 = 2 * 60 * 60 * 1000;
@@ -1338,6 +1340,9 @@ fn rebuild_log() -> &'static Mutex<RebuildLog> {
 }
 
 fn read_remote_thread_stamp(db: &Connection) -> (i64, Option<String>) {
+    if let Some(kept) = kept::<KeptRemoteThreads>(db) {
+        return (kept.all.len() as i64, kept.updated_at.clone());
+    }
     db.prepare_cached("SELECT COUNT(*), MAX(updatedAt) FROM coordinator_remote_threads")
         .ok()
         .and_then(|mut stmt| {
@@ -1576,7 +1581,7 @@ fn rebuild_coordinator_panels(
         .iter()
         .map(|coordinator| coordinator.key.clone())
         .collect();
-    // The open threads read now, the resolved ones from memory unless one changed (thread_reads.rs).
+    // From memory, with only the changed ones read again (thread_reads.rs).
     let all_threads = super::read_all_threads(db).ok();
     let threads = all_threads
         .as_ref()

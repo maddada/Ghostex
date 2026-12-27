@@ -679,7 +679,8 @@ pub(super) fn recheck_cards(
         .filter(|thread| {
             let shown = crate::coordinators::remote_thread_card(&thread.key());
             read_thread_wait(&computer, thread).is_some_and(|read| {
-                shown.map(|card| card["key"].clone()).unwrap_or_default() != read["card"]["key"]
+                let shown = shown.as_ref().map(crate::coordinators::card_state);
+                shown.unwrap_or_default() != crate::coordinators::card_state(&read["card"])
             })
         })
         .collect();

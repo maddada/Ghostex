@@ -122,7 +122,7 @@ pub(super) async fn restart_chat(
             return Ok(());
         }
     }
-    Err("its terminal would not start again".to_string())
+    Err("its agent would not start again".to_string())
 }
 
 fn now_ms() -> i64 {
@@ -322,7 +322,7 @@ fn tick(state: &AppState, memory: &Mutex<WatchMemory>) -> Vec<Restart> {
                     &chat,
                     FAILED,
                     &format!(
-                        "Its terminal kept ending under its agent, and Ghostex's {} restarts in {} minutes did not keep it running.",
+                        "Its agent kept stopping, and Ghostex's {} restarts in {} minutes did not keep it running.",
                         crate::session_self_heal::MAX_RESTARTS_PER_WINDOW,
                         crate::session_self_heal::RESTART_WINDOW_MS / 60_000
                     ),
@@ -598,7 +598,7 @@ pub(crate) fn chat_did_not_start(
         bot_id,
         Some(&chat),
         COULD_NOT_START,
-        "Ghostex could not start its agent's terminal.",
+        "Ghostex could not start its agent.",
     );
     problem.ghostex_retried = true;
     let _ = insert_problem(db, &mut problem);

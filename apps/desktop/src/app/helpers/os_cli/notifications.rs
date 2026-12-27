@@ -250,6 +250,13 @@ pub(crate) const GPUI_NOT_MOVING_SOUND_FILE_NAME: &str = "not-moving.mp3";
 /// it is ours to ship. It plays unless agent sounds are off (Agent finished sound set to Off with
 /// Agent needs you sound also Off or following it, or the older `completionBellEnabled` false),
 /// whichever finished sound is picked, since it means something else.
+pub(crate) fn gpui_play_not_moving_sound_at(volume: SoundVolume) -> Result<(), String> {
+    let Some(sound_path) = gpui_completion_sound_path(GPUI_NOT_MOVING_SOUND_FILE_NAME) else {
+        return Err("Ghostex couldn't find the bundled not-moving sound asset.".to_string());
+    };
+    gpui_spawn_completion_sound_player(&sound_path, volume)
+}
+
 pub(crate) fn gpui_play_not_moving_sound() {
     let settings_snapshot = shared_settings::shared_sidebar_settings_snapshot();
     let settings = settings_snapshot.object();
@@ -270,10 +277,7 @@ pub(crate) fn gpui_play_not_moving_sound() {
     {
         return;
     }
-    let Some(sound_path) = gpui_completion_sound_path(GPUI_NOT_MOVING_SOUND_FILE_NAME) else {
-        return;
-    };
-    let _ = gpui_spawn_completion_sound_player(&sound_path, SoundVolume::from_settings());
+    let _ = gpui_play_not_moving_sound_at(SoundVolume::from_settings());
 }
 
 /// CDXC:Clipboard 2026-09-15 DECISION:

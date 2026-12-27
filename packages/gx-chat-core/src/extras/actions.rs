@@ -908,6 +908,47 @@ pub(crate) fn snooze_refused(message: &str) -> Effect {
     }
 }
 
+/// `unsnoozeWorkAsk {key, item, ask}`: a snoozed work ask is back now.
+pub(crate) fn unsnooze_work_ask(
+    state: &mut ChatState,
+    action: &UserAction,
+    request_id: u64,
+) -> Option<Effect> {
+    let key = text(action, "key").to_string();
+    let waking = (state.extras.panels.work_snoozed.get(&key))
+        .is_some_and(|entry| entry.in_flight && entry.until_ms.is_none());
+    if key.is_empty() || waking {
+        return None;
+    }
+    let (version, server_until) = crate::extras::work_cards::ask_snooze_meta(state, &key);
+    let previous = state.extras.panels.work_snoozed.insert(
+        key.clone(),
+        crate::state::WorkSnoozeEntry {
+            op_id: request_id,
+            until_ms: None,
+            version,
+            replaced_server_until: server_until,
+            in_flight: true,
+        },
+    );
+    state.extras.panels.board_change_requests.insert(
+        request_id,
+        crate::state::PendingBoardChange::UnsnoozeWorkAsk { key, previous },
+    );
+    state.core.request_publish();
+    Some(Effect::SendRpc {
+        request_id,
+        method: ChatRpcMethod::CoordinatorBoard,
+        params: Box::new(json!({
+            "projectId": state.identity.project_id,
+            "sessionId": state.identity.session_id,
+            "op": "unsnooze",
+            "item": text(action, "item"),
+            "ask": text(action, "ask"),
+        })),
+    })
+}
+
 /// `command.<name> === true`, which is how every one of these folds is sent.
 pub(super) fn flag(action: &UserAction, name: &str) -> bool {
     action.param(name) == Some(&Value::Bool(true))

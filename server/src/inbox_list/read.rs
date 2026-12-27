@@ -175,6 +175,7 @@ fn print_of(
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     (approval, questions).hash(&mut hasher);
     crate::secret_requests::secret_requests_identity(project_id, session_id).hash(&mut hasher);
+    crate::session_snoozed_waits::snoozed_waits_identity(project_id, session_id).hash(&mut hasher);
     // Every field the user's own marks and the agent's questions are kept in.
     for (name, value) in runtime.as_object().into_iter().flatten() {
         if name.starts_with("sessionChat") || name == crate::session_needs_you::RUNTIME_KEY {
@@ -487,7 +488,7 @@ fn grouped(
         let muted = choice.muted.contains(project_id);
         let left_out = choice.left_out.contains(project_id);
         let (mut pings, mut finished, mut snoozed) = (Vec::new(), Vec::new(), Vec::new());
-        let (mut suggestions, mut queued) = (Vec::new(), Vec::new());
+        let mut suggestions = Vec::new();
         for seen in seen.iter().filter(|seen| seen.key.0 == *project_id) {
             let Some(items) = kept.get(&seen.key).and_then(|kept| kept.items.as_ref()) else {
                 continue;
@@ -497,7 +498,6 @@ fn grouped(
                 ("finished", &mut finished),
                 ("snoozed", &mut snoozed),
                 ("suggestions", &mut suggestions),
-                ("queued", &mut queued),
             ] {
                 for item in items[field].as_array().into_iter().flatten() {
                     let key = (
@@ -541,7 +541,7 @@ fn grouped(
         });
         let known = muted || left_out;
         let nothing = pings.is_empty() && finished.is_empty() && snoozed.is_empty();
-        if nothing && suggestions.is_empty() && queued.is_empty() && !known {
+        if nothing && suggestions.is_empty() && !known {
             continue;
         }
         pings.sort_by_key(ping_order);
@@ -562,7 +562,6 @@ fn grouped(
             "finished": finished,
             "snoozed": snoozed,
             "suggestions": suggestions,
-            "queued": queued,
             "marksPingsRead": true,
         }));
     }

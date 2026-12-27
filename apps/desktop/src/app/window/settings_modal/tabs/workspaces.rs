@@ -26,15 +26,16 @@ mod tracker;
 use super::super::catalog::SettingOption;
 use super::super::fields::notice::{greyed_out, is_service_unreachable, service_unreachable_state};
 use super::super::fields::{
-    ButtonVariant, FieldStates, RowSpec, SettingsPage, setting_row, settings_button, settings_icon,
-    settings_section, settings_segmented, settings_select, settings_text_input, static_note,
-    switch_control,
+    ButtonVariant, ComputerDropdownLook, ComputerOption, FieldStates, RowSpec, SettingsPage,
+    computer_dropdown, setting_row, settings_button, settings_icon, settings_section,
+    settings_segmented, settings_text_input, static_note, switch_control,
 };
 use super::super::model::SettingsTabId;
 use super::super::page::{PageBlock, settings_page};
 use super::super::palette::SettingsPalette;
 use super::super::rail::{rail_pages, render_no_matches};
 use super::super::store::{SettingsStore, post_store_message, store_gxserver_rpc};
+use crate::app::gx_chat::session_directory::machine_icon;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, AnyView, App, AppContext as _, Context, Entity, InteractiveElement as _,
@@ -708,38 +709,42 @@ impl WorkspacesTab {
             return None;
         }
         let local_name = crate::host_name::local_computer_name();
-        let mut options = vec![SettingOption {
-            label: format!("This computer ({local_name})").into(),
-            value: String::new(),
+        let mut options = vec![ComputerOption {
+            id: String::new(),
+            name: local_name,
+            icon: Some(machine_icon(ghostex_gx_core::LOCAL_MACHINE_ID)),
+            this_computer: true,
+            unavailable: None,
         }];
-        for (id, label) in &machines {
-            options.push(SettingOption {
-                label: label.clone().into(),
-                value: id.clone(),
-            });
-        }
+        options.extend(machines.iter().map(|(id, label)| ComputerOption {
+            id: id.clone(),
+            name: label.clone(),
+            icon: Some(machine_icon(id)),
+            this_computer: false,
+            unavailable: None,
+        }));
         if !current_id.is_empty() && !machines.iter().any(|(id, _)| id == &current_id) {
             let fallback = if saved_name.is_empty() {
                 current_id.clone()
             } else {
                 saved_name
             };
-            options.push(SettingOption {
-                label: fallback.into(),
-                value: current_id.clone(),
+            options.push(ComputerOption {
+                id: current_id.clone(),
+                name: fallback,
+                icon: Some(machine_icon(&current_id)),
+                this_computer: false,
+                unavailable: None,
             });
         }
         let names_by_id: HashMap<String, String> = machines.into_iter().collect();
         let target_workspace = workspace_id.clone();
-        let select = settings_select(
-            self,
+        let select = computer_dropdown(
             p,
             format!("workspace-home-machine-{workspace_id}"),
-            &options,
+            options,
             &current_id,
-            Some(260.0),
-            false,
-            None,
+            ComputerDropdownLook::fixed(260.0),
             move |page: &mut Self, value, _window, cx| {
                 if value.is_empty() {
                     page.update_workspace(

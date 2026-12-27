@@ -1,3 +1,6 @@
+//! Automate is one of the six views a new install starts with since 2026-12-27, which its setup
+//! turns on (CDXC:Workarea 2026-12-27 in app/workarea/view_visibility.rs).
+//!
 //! VS Code (`code`), Beads (`kanban`) and Automate (`automate`) became opt-in for new installs on
 //! 2026-11-24. This keeps them enabled for everyone who already had Ghostex set up, unless they
 //! explicitly turned them off.

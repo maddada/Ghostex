@@ -127,22 +127,6 @@ impl GhostexGpuiApp {
         });
     }
 
-    /// Opens a file Files does not show (a PDF, an `.mp4` the embedded browser cannot play, a
-    /// binary) in the system's own app.
-    pub(crate) fn native_docs_open_with_system_app(&mut self, path: &str, cx: &mut Context<Self>) {
-        let request = self.native_docs_request("openWithSystemApp", json!({ "path": path }));
-        self.run_docs_files_request(request.to_string(), cx, move |this, response, cx| {
-            if let Some(error) = response["error"].as_str() {
-                this.dispatch_gpui_workspace_action_toast(
-                    "error",
-                    "Couldn't open the file",
-                    error,
-                    cx,
-                );
-            }
-        });
-    }
-
     /// Opens a Markdown file too large for the Markdown editor in the Code view.
     pub(crate) fn native_docs_open_in_code_view(&mut self, path: &str, cx: &mut Context<Self>) {
         let request = self.native_docs_request("openInCodeView", json!({ "path": path }));

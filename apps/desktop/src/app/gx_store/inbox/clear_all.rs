@@ -13,7 +13,7 @@
 
 use ghostex_gx_chat_core::extras::inbox_dismiss_all::{PressCount, stays};
 use ghostex_gx_core::{InboxProject, MachineId, SessionKey};
-use ghostex_gx_protocol::suggestion_types::{DISMISS_ALL, QUEUE_ALL};
+use ghostex_gx_protocol::suggestion_types::{DISMISS_ALL, QUEUE_ALL, QUEUED};
 use serde_json::{Value, json};
 
 use super::take_many::Picked;
@@ -156,6 +156,19 @@ impl InboxSweep {
                 format!("{count} {} {were} not removed", of("answer", "answers"))
             }
         }
+    }
+}
+
+/// What the Undo line says once `row`, a suggestion, was queued: it waits at its chat's own chat box
+/// (CDXC:Coordinators 2026-12-27 in server/src/session_needs_you/suggestion_queue.rs), which is not
+/// on the screen here, so the line names the chat.
+pub(crate) fn queued_in(row: &Value) -> String {
+    match row["chat"].as_str().map(str::trim) {
+        // ": " starts the item's title in the line (native_inbox/render.rs `render_done`).
+        Some(chat) if !chat.is_empty() => {
+            format!("{QUEUED} in {}", chat.replace(": ", ":\u{a0}"))
+        }
+        _ => QUEUED.to_string(),
     }
 }
 

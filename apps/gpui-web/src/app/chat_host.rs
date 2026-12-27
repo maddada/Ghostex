@@ -74,15 +74,15 @@ impl GhostexGpuiApp {
                     .filter(|row| row.non_cli_mode)
                     .map(|row| row.activity.as_str() == "working");
                 if let Some(is_working) = non_cli_info {
-                    // Regular offers no Switch to Terminal-based (CDXC:Experience 2026-12-03 in
-                    // packages/settings-catalog/src/experience.rs), as on the desktop.
-                    if !ghostex_settings_catalog::experience::offers_switch_to_terminal_based(
+                    // Not offered while agents in the terminal are hidden (CDXC:Experience 2026-12-27
+                    // in packages/settings-catalog/src/agents_in_terminal.rs), as on the desktop.
+                    if !ghostex_settings_catalog::agents_in_terminal::shown(
                         crate::shared_settings::shared_sidebar_settings_snapshot().object(),
                     ) {
                         self.dispatch_gpui_app_modal_toast(
                             "info",
-                            ghostex_settings_catalog::experience::SWITCH_NOT_OFFERED_TITLE,
-                            ghostex_settings_catalog::experience::SWITCH_NOT_OFFERED_DETAIL,
+                            ghostex_settings_catalog::agents_in_terminal::SWITCH_NOT_OFFERED_TITLE,
+                            ghostex_settings_catalog::agents_in_terminal::SWITCH_NOT_OFFERED_DETAIL,
                             cx,
                         );
                         return;
@@ -382,6 +382,34 @@ impl GhostexGpuiApp {
                     );
                     crate::shared_settings::install(settings);
                     cx.refresh_windows();
+                }
+            }
+            // Opening or folding the tip: here at once, and in Settings through the app.
+            Some("setNewChatTipsOpen") => {
+                if let Some(open) = message["open"].as_bool() {
+                    let key =
+                        crate::app::native_chat::new_chat_tips::NEW_CHAT_TIPS_OPEN_SETTINGS_KEY;
+                    let mut settings = crate::shared_settings::shared_sidebar_settings_snapshot()
+                        .object()
+                        .clone();
+                    settings.insert(key.into(), open.into());
+                    crate::shared_settings::install(settings);
+                    cx.refresh_windows();
+                    cx.spawn(async move |_, _| {
+                        let _ = crate::app::gx_store::gx_rpc(
+                            None,
+                            "/api/dispatchRendererCommand",
+                            json!({
+                                "action": "updateSettingsPatch",
+                                "payload": {
+                                    "patch": { key: open },
+                                    "source": "chat:newChatTips",
+                                },
+                            }),
+                        )
+                        .await;
+                    })
+                    .detach();
                 }
             }
             Some("hideNewChatTips") => {
@@ -941,7 +969,8 @@ impl GhostexGpuiApp {
             // (`SessionDetailsChoices::settle`).
             Some("sessionDetailsDismissed") => {
                 let key = session.to_sidebar_session_id();
-                self.session_details_dismissed_at = Some(web_time::Instant::now());
+                self.session_details_dismissed_at =
+                    Some(crate::app::window::menu_press::MenuClosed::now());
                 self.session_details_choices
                     .dismissed(&key, web_time::Instant::now());
                 cx.notify();

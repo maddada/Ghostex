@@ -54,7 +54,7 @@ impl ProjectsTab {
             let header = settings_fold_row(
                 p,
                 FoldRow {
-                    id: "settings-projects-global-fold",
+                    id: "settings-projects-global-fold".into(),
                     label: "Global settings".into(),
                     open,
                     frame: FoldFrame::PanelHeader,

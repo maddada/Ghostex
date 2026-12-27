@@ -10,7 +10,7 @@ use ghostex_gx_core::{
     session_claude_cloud_page,
 };
 use ghostex_islands_core::{Content, ContentId, ContentKind};
-use ghostex_settings_catalog::experience::offers_switch_to_terminal_based;
+use ghostex_settings_catalog::agents_in_terminal;
 use gpui::{AppContext as _, Context, Entity, Hsla, SharedString, Window, rgb};
 
 use super::body::Body;
@@ -46,7 +46,12 @@ impl IslandChat {
         self.shown
     }
 
-    fn show(&mut self, shown: bool, cx: &mut Context<GhostexGpuiApp>) {
+    /// The view was bound to another session, and answers for it from now on.
+    pub(super) fn goes_on_as(&mut self, key: GpuiWorkspaceTerminalSessionKey) {
+        self.key = key;
+    }
+
+    pub(super) fn show(&mut self, shown: bool, cx: &mut Context<GhostexGpuiApp>) {
         if self.shown == shown {
             return;
         }
@@ -98,10 +103,13 @@ impl News {
 
 impl GhostexGpuiApp {
     fn island_chat(&self, shell: TerminalSessionId) -> Option<&IslandChat> {
-        self.islands
-            .chats
-            .values()
-            .find(|chat| chat.shell_session_id == shell)
+        self.live_island_chat(content_id(shell)?)
+    }
+
+    /// The chat of an island, or one that left the strip and still finishes something.
+    fn live_island_chat(&self, id: ContentId) -> Option<&IslandChat> {
+        let chat = self.islands.chats.get(&id);
+        chat.or_else(|| self.islands.finishing.get(id))
     }
 
     pub(crate) fn is_island_shell_session(&self, shell: TerminalSessionId) -> bool {
@@ -113,7 +121,9 @@ impl GhostexGpuiApp {
         &self,
         shell: TerminalSessionId,
     ) -> Option<GpuiWorkspaceTerminalSessionKey> {
-        let key = self.islands.contents.key(content_id(shell)?)?;
+        let id = content_id(shell)?;
+        let key = self.islands.contents.key(id);
+        let key = key.or_else(|| self.islands.finishing.session(id))?;
         Some(workspace_key(key))
     }
 
@@ -151,7 +161,9 @@ impl GhostexGpuiApp {
     }
 
     pub(crate) fn island_chat_views(&self) -> impl Iterator<Item = &Entity<NativeChatView>> {
-        self.islands.chats.values().map(|chat| &chat.view)
+        let finishing = self.islands.finishing.iter().map(|(_, chat)| chat);
+        let chats = self.islands.chats.values().chain(finishing);
+        chats.map(|chat| &chat.view)
     }
 
     pub(crate) fn island_chat_views_by_shell(
@@ -253,15 +265,22 @@ impl GhostexGpuiApp {
         self.keep_island_terminals(&terminals, cx);
         self.keep_island_pages(&kept, cx);
         self.keep_island_views(&views);
-        self.islands.contents.keep(&open);
         let (kept, closed): (HashMap<_, _>, HashMap<_, _>) =
             std::mem::take(&mut self.islands.chats)
                 .into_iter()
                 .partition(|(id, _)| open.contains(id) && !terminals.contains(id));
         self.islands.chats = kept;
-        for mut chat in closed.into_values() {
-            chat.show(false, cx);
+        for (id, chat) in closed {
+            let session = self.islands.contents.key(id).cloned();
+            let known = |session: &SessionKey| {
+                self.gx_store.core.presentation().session(session).is_some()
+                    || self.islands.contents.awaited(id)
+                    || chat.view.read(cx).pending_target_move_in_flight
+            };
+            let session = session.filter(known);
+            self.island_chat_left(id, chat, session, cx);
         }
+        self.islands.contents.keep(&open);
         if self.islands_on() {
             let zoomed = stage.read(cx).scene.away_from_lane();
             let mut shown = shown;
@@ -285,6 +304,9 @@ impl GhostexGpuiApp {
             if self.islands.focused != focused {
                 self.islands.focused = focused;
                 self.islands.last_focused = focused.or(self.islands.last_focused);
+                let by_use = &mut self.islands.by_use;
+                by_use.retain(|id| open.contains(id) && Some(*id) != focused);
+                by_use.extend(focused);
                 self.islands_focus_moved(cx);
             }
             self.islands_follow_project(cx);
@@ -404,6 +426,9 @@ impl GhostexGpuiApp {
     }
 
     fn ensure_island_chat(&mut self, id: ContentId, cx: &mut Context<Self>) {
+        if let Some(chat) = self.islands.finishing.take(id) {
+            self.islands.chats.insert(id, chat);
+        }
         if let Some(chat) = self.islands.chats.get(&id) {
             let view = chat.view.clone();
             let machine_id = {
@@ -513,7 +538,7 @@ impl GhostexGpuiApp {
                     NativeChatEvent::Broker(message) => {
                         if message["method"] == "presentation"
                             && let Some(key) =
-                                this.islands.chats.get(&id).map(|chat| chat.key.clone())
+                                this.live_island_chat(id).map(|chat| chat.key.clone())
                         {
                             this.cache_session_chat_presentation(key, &message["params"]["state"]);
                         }
@@ -546,9 +571,7 @@ impl GhostexGpuiApp {
                                     // A view the island has since replaced or dropped speaks for
                                     // nothing.
                                     if this
-                                        .islands
-                                        .chats
-                                        .get(&id)
+                                        .live_island_chat(id)
                                         .is_none_or(|chat| chat.view.entity_id() != view_id)
                                     {
                                         return;
@@ -804,7 +827,7 @@ impl GhostexGpuiApp {
             both: !row.is_draft
                 && self.session_chat_agent(key).is_some()
                 && (!row.non_cli_mode
-                    || offers_switch_to_terminal_based(
+                    || agents_in_terminal::shown(
                         shared_settings::shared_sidebar_settings_snapshot().object(),
                     )),
             body,

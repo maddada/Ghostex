@@ -72,7 +72,8 @@ pub struct QueuedPrompt {
     /// line (`composer::queue::queue_row_more`).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub more_lines: String,
-    /// The whole message the row's tooltip shows (a press on the phone), set with `more_lines`.
+    /// The whole message the row's tooltip shows (a press on the phone), set with `more_lines`, or
+    /// every title of an entry of suggestions, which needs no count beside it.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub full_text: String,
     /// The queue's own copies of the message's pictures (server/src/session_chat_queue_attachments.rs).
@@ -116,6 +117,13 @@ pub struct QueuedPrompt {
     /// pause rows, this host can update one, and the row is not mid-flight.
     #[serde(default)]
     pub can_pause: bool,
+    /// What an entry of queued suggestions holds, one `{id, title, suggestionType: {id, word,
+    /// icon}, takeBack: {label, command}}` each (`extras::suggestion_queue`); empty for a message.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub suggestions: Vec<Value>,
+    /// What the row's Delete is called when it is not one: an entry's "Take back".
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub remove_label: String,
     #[serde(flatten)]
     pub extra: serde_json::Map<String, Value>,
 }

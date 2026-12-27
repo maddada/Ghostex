@@ -35,6 +35,7 @@ mod idle_compaction;
 mod idle_progress;
 mod idle_wait;
 mod import;
+mod kept;
 mod last_line;
 mod later_hygiene;
 mod launch_env;
@@ -43,6 +44,7 @@ mod link_purpose;
 mod live;
 mod main_coordinator;
 mod open_points;
+mod own_rows;
 mod panel;
 mod playbook;
 mod presentation;
@@ -143,13 +145,11 @@ pub use idle_compaction::*;
 pub use idle_progress::*;
 pub use idle_wait::*;
 pub(crate) use import::{deliver_old_coordinator_note, run_coordinator_import};
-#[cfg(test)]
-pub(crate) use import::{
-    in_flight_summary_reservation_count, run_coordinator_import_in_transaction,
-};
 pub use import::{
     is_reminder_memory_note, ImportOptions, OldCoordinatorNote, IMPORT_COORDINATOR_WORK_ENDPOINT,
 };
+#[cfg(test)]
+pub(crate) use import::{is_summary_reservation_in_flight, run_coordinator_import_in_transaction};
 pub use later_hygiene::*;
 pub use launch_env::*;
 pub use left_over_points::*;
@@ -157,9 +157,11 @@ pub use link_purpose::*;
 pub use live::*;
 pub use main_coordinator::*;
 pub(crate) use open_points::*;
+pub(crate) use own_rows::*;
 pub use panel::*;
 pub use playbook::*;
 pub(crate) use playbook::{read_metadata, write_metadata};
+pub(crate) use presentation::insert_coordinator_presentation_payload_with_raw_sessions;
 pub use presentation::*;
 pub(crate) use progress_row::{
     note_remote_thread_progress, note_thread_progress, set_thread_progress_line,
@@ -177,7 +179,13 @@ pub use relay::*;
 pub(crate) use remote_agent_change::*;
 pub use remote_relay::*;
 pub use remote_stall::*;
+#[cfg(test)]
+pub(crate) use remote_threads::cached_remote_threads_presentation_by_coordinator;
 pub use remote_threads::*;
+pub(crate) use remote_threads::{
+    note_remote_threads_write_finished, note_remote_threads_write_started,
+    note_remote_threads_written,
+};
 pub use remote_undelivered::*;
 pub use rename::*;
 pub use reopen::*;
@@ -185,11 +193,11 @@ pub use restore::*;
 pub use role::*;
 pub(crate) use role_addresses::handle_role_addresses_http;
 pub use role_addresses::{
-    carry_role_addresses_on_restore, is_role_address_ref, is_session_retired_owner,
-    is_verified_successor_of, list_role_addresses, read_role_by_id, read_role_by_scope_slug,
-    repoint_roles_for_handoff, resolve_role_query, resolve_verified_successor,
-    roles_pointing_at_target, slugify_role, sync_chief_role_address, PreviousRoleTarget,
-    RoleAddressRecord, RolePolicy, VerifiedSuccessor, ROLE_ADDRESSES_ENDPOINT,
+    carry_role_addresses_on_restore, ensure_default_coordinator_role_address, is_role_address_ref,
+    is_session_retired_owner, is_verified_successor_of, list_role_addresses, read_role_by_id,
+    read_role_by_scope_slug, repoint_roles_for_handoff, resolve_role_query,
+    resolve_verified_successor, roles_pointing_at_target, slugify_role, sync_chief_role_address,
+    PreviousRoleTarget, RoleAddressRecord, RolePolicy, VerifiedSuccessor, ROLE_ADDRESSES_ENDPOINT,
 };
 pub use rollover::{lookup_rollover_chain, RolloverHop, ROLLOVER_DIVIDER_TEXT};
 pub(crate) use seen_threads::*;

@@ -934,13 +934,34 @@ pub(super) async fn route_sessions_http(
                 let icon_refs = slim_payloads::wants(params, "iconRefs");
                 let sessions_only = slim_payloads::wants(params, "sessionsOnly");
                 if only_sessions.is_none() {
+                    // A linked computer's app asks every three seconds and names the revision it
+                    // shows, the same rule as a socket's `lastRevision` (ws.rs).
+                    // CDXC:StateSync 2026-12-26 WHY:
+                    // Previously `unlessRevision` was checked only AFTER rebuilding the entire
+                    // presentation snapshot on every snapshot cache miss (which happened on every
+                    // unrelated WAL write or 5s repair window), paying ~42 MB of SQLite reads and
+                    // ~110 ms of CPU just to throw the snapshot away and answer `{ unchanged: true }`.
+                    // Checking `presentationRevision` before building skips the snapshot build
+                    // whenever the revision still matches (while still running due repair passes
+                    // once per 5s repair window so an external zmx/sidecar change can bump it).
+                    let holds = params.get("unlessRevision").and_then(Value::as_i64);
+                    let fresh_repair = has_fresh_full_repair(db);
+                    if let Some(holds) = holds {
+                        if has_fresh_full_repair_at_revision(db, holds)
+                            && crate::presentation::read_presentation_revision(db)? == holds
+                        {
+                            return Ok(SnapshotHttpResponse::Owned(
+                                json!({ "unchanged": true, "revision": holds }),
+                            ));
+                        }
+                    }
                     // When all presentation sessions in the cached snapshot were already repaired
                     // within REPAIR_EVERY and the in-memory revision cache hits, serve the
                     // Arc<Value> directly without re-reading SQLite or cloning the full tree.
                     // Verifying every session row in the cached snapshot against `repaired_at()`
                     // ensures a marker from an earlier inventory cannot validate a WS-cached
                     // snapshot containing newly included sessions that still need repair.
-                    let cached = if has_fresh_full_repair(db) {
+                    let cached = if fresh_repair {
                         try_get_cached_full_presentation_snapshot_in_sequence(
                             &state, db, server_id,
                         )?
@@ -953,6 +974,12 @@ pub(super) async fn route_sessions_http(
                         None => {
                             let revision_before =
                                 crate::presentation::read_presentation_revision(db)?;
+                            let clean_before = (db.is_autocommit()
+                                && crate::domain::sessions_active_writers() == 0)
+                                .then_some((
+                                    crate::domain::sessions_write_generation(),
+                                    revision_before,
+                                ));
                             let data_version_before = read_db_data_version(db);
                             let total_changes_before = db.total_changes();
                             let sessions = repository.list_presentation_sessions()?;
@@ -962,7 +989,17 @@ pub(super) async fn route_sessions_http(
                                 repository,
                                 &sessions,
                                 "read-presentation-snapshot",
+                                clean_before,
                             )?;
+                            if let Some(holds) = holds {
+                                if !sessions_changed
+                                    && crate::presentation::read_presentation_revision(db)? == holds
+                                {
+                                    return Ok(SnapshotHttpResponse::Owned(
+                                        json!({ "unchanged": true, "revision": holds }),
+                                    ));
+                                }
+                            }
                             let prefetched = (!sessions_changed
                                 && db.total_changes() == total_changes_before)
                                 .then_some((
@@ -976,9 +1013,6 @@ pub(super) async fn route_sessions_http(
                             )?
                         }
                     };
-                    // A linked computer's app asks every three seconds and names the revision it
-                    // shows, the same rule as a socket's `lastRevision` (ws.rs).
-                    let holds = params.get("unlessRevision").and_then(Value::as_i64);
                     if holds.is_some() && cached.snapshot(false)["revision"].as_i64() == holds {
                         return Ok(SnapshotHttpResponse::Owned(
                             json!({ "unchanged": true, "revision": holds }),
@@ -1011,26 +1045,69 @@ pub(super) async fn route_sessions_http(
                     return Ok(SnapshotHttpResponse::Owned(result));
                 }
                 let keys = only_sessions.as_deref().unwrap_or(&[]);
-                if !sessions_only && has_fresh_full_repair(db) {
-                    if let Some(cached) = try_get_cached_full_presentation_snapshot_in_sequence(
-                        &state, db, server_id,
-                    )?
-                    .filter(|cached| all_snapshot_sessions_fresh(db, &cached.snapshot(false)))
-                    {
-                        let base = if icon_refs {
-                            cached.http_icon_refs_snapshot()
-                        } else {
-                            cached.snapshot(false)
-                        };
-                        if let Some(filtered) =
-                            filter_cached_snapshot_for_sessions(&base, keys, slim)
-                        {
-                            let mut result = json!({ "snapshot": filtered });
-                            if slim {
-                                slim_payloads::slim_presentation_snapshot(&mut result, true, false);
-                            }
-                            return Ok(SnapshotHttpResponse::Owned(result));
+                if !sessions_only {
+                    // CDXC:StateSync 2026-12-26 WHY:
+                    // `sessionsList` stream and `ghostex sessions --mobile-summary` request
+                    // `onlySessions: [...all open sessions...]` with `sessionsOnly: false`. On a
+                    // cache miss or stale `has_fresh_full_repair`, falling through ran N individual
+                    // SQLite queries (`list_presentation_sessions_for`), rebuilt all projects and
+                    // icons uncached, and never refreshed the shared full snapshot cache. Populate
+                    // and filter the shared cached full snapshot instead, falling back to the
+                    // keyed read only when a requested session isn't in the full presentation set.
+                    let cached = if has_fresh_full_repair(db) {
+                        try_get_cached_full_presentation_snapshot_in_sequence(
+                            &state, db, server_id,
+                        )?
+                        .filter(|cached| all_snapshot_sessions_fresh(db, &cached.snapshot(false)))
+                    } else {
+                        None
+                    };
+                    let cached = match cached {
+                        Some(cached) => cached,
+                        None => {
+                            let revision_before =
+                                crate::presentation::read_presentation_revision(db)?;
+                            let clean_before = (db.is_autocommit()
+                                && crate::domain::sessions_active_writers() == 0)
+                                .then_some((
+                                    crate::domain::sessions_write_generation(),
+                                    revision_before,
+                                ));
+                            let data_version_before = read_db_data_version(db);
+                            let total_changes_before = db.total_changes();
+                            let sessions = repository.list_presentation_sessions()?;
+                            let sessions_changed = run_due_full_repair_passes(
+                                &state,
+                                db,
+                                repository,
+                                &sessions,
+                                "read-presentation-snapshot",
+                                clean_before,
+                            )?;
+                            let prefetched = (!sessions_changed
+                                && db.total_changes() == total_changes_before)
+                                .then_some((
+                                    revision_before,
+                                    data_version_before,
+                                    total_changes_before,
+                                    sessions,
+                                ));
+                            read_cached_full_presentation_snapshot_in_sequence_with_prefetched(
+                                &state, db, server_id, prefetched,
+                            )?
                         }
+                    };
+                    let base = if icon_refs {
+                        cached.http_icon_refs_snapshot()
+                    } else {
+                        cached.snapshot(false)
+                    };
+                    if let Some(filtered) = filter_cached_snapshot_for_sessions(&base, keys, slim) {
+                        let mut result = json!({ "snapshot": filtered });
+                        if slim {
+                            slim_payloads::slim_presentation_snapshot(&mut result, true, false);
+                        }
+                        return Ok(SnapshotHttpResponse::Owned(result));
                     }
                 }
                 let if_revision = params

@@ -1,5 +1,5 @@
 //! What the running loops ask of a chat's history file (its newest answer, limits and login errors,
-//! the model it records), kept up to date by reading only the rows the agent added.
+//! the model it records, the size its context last had), kept up to date by reading only the rows the agent added.
 //!
 //! CDXC:ServerDaemon 2026-12-26 WHY:
 //! Six readings (the model and effort, the notice's error, the usage limit, a refused or signed-out login, an open API failure) each read and parsed the last 6 MB of the file again after every new row, because their answers were only kept while the file did not change, and a working agent's file changes every few seconds. With 40 working agents that was a third of everything gxserver read (2,200 MB a minute, 2026-12-26). They now share one pass: a grown file is read from where the last look ended, each row is parsed once and every reading takes its part of it. Each fact keeps the place of its row, so one that has left the last 6 MB no longer counts, as when the whole tail was read. Anything but growth (another file at the path, a shorter one, a new time at the same length, or other bytes before the place) reads the whole tail again.
@@ -28,12 +28,22 @@ const SEAM_BYTES: usize = 512;
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Window {
     start: u64,
+    end: u64,
 }
 
 impl Window {
     fn of(length: u64) -> Self {
         Self {
             start: length.saturating_sub(WINDOW_BYTES),
+            end: length,
+        }
+    }
+
+    /// The last `bytes` of it.
+    pub(crate) fn last(self, bytes: u64) -> Self {
+        Self {
+            start: self.start.max(self.end.saturating_sub(bytes)),
+            ..self
         }
     }
 
@@ -77,6 +87,8 @@ pub(crate) struct HistoryFacts {
     pub(crate) refusals: crate::accounts::disabled::RefusalFacts,
     pub(crate) login: crate::accounts::login_expired::LoginFacts,
     pub(crate) failure: crate::accounts::api_errors::FailureFacts,
+    pub(crate) compaction: crate::coordinators::IdleCompactionFacts,
+    pub(crate) size: crate::acp::claude_last_size::SizeFacts,
 }
 
 impl HistoryFacts {
@@ -85,6 +97,7 @@ impl HistoryFacts {
             return;
         };
         self.selection.row(at, &record);
+        self.compaction.row(at, &record);
         // A subagent's rows say nothing about the chat itself.
         if record["isSidechain"] == true {
             return;
@@ -93,6 +106,7 @@ impl HistoryFacts {
         self.refusals.row(at, &record);
         self.login.row(at, &record);
         self.failure.row(at, &record);
+        self.size.row(at, &record);
     }
 
     fn forget_before(&mut self, window: Window) {
@@ -109,7 +123,8 @@ impl HistoryFacts {
             facts.line(at, line.as_bytes());
             at += line.len() as u64 + 1;
         }
-        (facts, Window { start: 0 })
+        let end = text.len() as u64;
+        (facts, Window { start: 0, end })
     }
 }
 

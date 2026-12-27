@@ -154,6 +154,7 @@ pub(crate) fn handle_publish_visual_page_http(
     // Here, not in `publish_page`: forward.rs also calls that to copy a thread's page to its
     // coordinator, which is not another page. Only the `ghostex` CLI calls this route.
     crate::telemetry::feature_used("live_page", "published", Some("cli"));
+    super::picture_maker::published(&state.paths, &id);
     let mut payload = json!({
         "id": &id,
         "title": title,
@@ -1211,6 +1212,27 @@ pub(crate) fn published_page_metadata(
         PublishedPageSummaryRead::Found(summary) => Some(summary),
         PublishedPageSummaryRead::NotApplicable | PublishedPageSummaryRead::ReadFailed => None,
     }
+}
+
+/// Whether `id` is a page a session other than `chat` published here that is neither taken back nor
+/// answered (a thread's page its coordinator lists).
+pub(crate) fn another_sessions_page_waits(
+    gxserver_state_dir: &std::path::Path,
+    id: &str,
+    chat: (&str, &str),
+) -> bool {
+    let publisher = super::store::read_record_shared(gxserver_state_dir, id).and_then(|record| {
+        let session_ref = record.get("sessionRef")?.as_str()?;
+        Some(crate::agent_hooks::probing::parse_global_session_ref(
+            session_ref,
+        ))
+    });
+    let Some((Some(project_id), Some(session_id))) = publisher else {
+        return false;
+    };
+    (project_id.as_str(), session_id.as_str()) != chat
+        && published_page_metadata(gxserver_state_dir, id, &project_id, &session_id)
+            .is_some_and(|page| !page.retired && !page.answered)
 }
 
 /// Summary of `id` if it was published by `(project_id, session_id)` (not opened from file or

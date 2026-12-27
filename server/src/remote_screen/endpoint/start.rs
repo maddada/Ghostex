@@ -252,6 +252,7 @@ pub(super) async fn handle_start(
         file_transfers: gate::remote_screen_file_transfer_enabled(&state.paths),
         sound: gate::remote_screen_sound_enabled(&state.paths),
         clipboard_setting: gate::remote_screen_clipboard_setting(&state.paths),
+        shares_clipboard: gate::remote_screen_shares_clipboard(&state.paths),
         mic: gate::remote_screen_mic_enabled(&state.paths),
         idle_timeout: gate::remote_screen_idle_timeout(&state.paths),
         display: params

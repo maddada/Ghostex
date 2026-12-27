@@ -74,8 +74,8 @@ pub(crate) struct ProjectContextInput {
     /// Ask Ghostex AI's project (`PresentationProject::is_help_home`): its chats are listed in
     /// Main Hub (`chief.rs` `lift_into_home`) and its own group is never drawn empty.
     pub(crate) is_help_home: bool,
-    /// The No project project (`PresentationProject::is_no_project`): drawn even when empty, and
-    /// its menu offers only New Chat and Hide (Q5282 A).
+    /// The No project project (`PresentationProject::is_no_project`): drawn only while it
+    /// holds a session (`is_empty_no_project` in assemble.rs), and its menu offers only New Chat and Hide (Q5282 A).
     pub(crate) is_no_project: bool,
     /// Autopilot's supervisor system project (`PresentationProject::autopilot_supervisor_project`):
     /// its sessions are listed under Autopilot in Ghostex AI while Main Hub is on, and its own
@@ -182,6 +182,7 @@ pub(crate) fn keep_same_groups(before: &[GroupView], groups: &mut [GroupView]) {
 }
 
 /// Builds one group.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn build_group(
     plan: &GroupPlan,
     focus: &FocusKey,
@@ -191,6 +192,8 @@ pub(crate) fn build_group(
     coordinator_titles: &HashMap<SessionKey, String>,
     home_folder: Option<&str>,
     now_ms: u64,
+    reusable_folded_worktrees: Option<Arc<Vec<FoldedWorktree>>>,
+    skip_folded_worktrees: bool,
 ) -> GroupBuild {
     let rows: Vec<Arc<SessionRow>> = plan.rows.iter().map(|row| row.row.clone()).collect();
     let is_active = focus.active_group_id.as_deref() == Some(plan.group_id.as_str());
@@ -285,7 +288,7 @@ pub(crate) fn build_group(
                 super::project_tooltip::project_title_tooltip(
                     plan,
                     project,
-                    sessions.len(),
+                    super::own_rows::own_row_count(&sessions),
                     home_folder,
                 )
             }),
@@ -318,15 +321,22 @@ pub(crate) fn build_group(
                 project_context: project_context_view(&target.project),
                 remote_machine: target.remote_machine.clone(),
             }),
-            folded_worktrees: plan
-                .folded_worktrees
-                .iter()
-                .map(|folded| FoldedWorktree {
-                    group_id: folded.group_id.clone(),
-                    project_context: project_context_view(&folded.project),
-                    remote_machine: folded.remote_machine.clone(),
-                })
-                .collect(),
+            folded_worktrees: if skip_folded_worktrees {
+                Arc::default()
+            } else if let Some(reused) = reusable_folded_worktrees {
+                reused
+            } else {
+                Arc::new(
+                    plan.folded_worktrees
+                        .iter()
+                        .map(|folded| FoldedWorktree {
+                            group_id: folded.group_id.clone(),
+                            project_context: project_context_view(&folded.project),
+                            remote_machine: folded.remote_machine.clone(),
+                        })
+                        .collect(),
+                )
+            },
         };
     GroupBuild {
         deadline_ms: rows
@@ -523,7 +533,10 @@ pub(crate) fn group_summary(sessions: &[SessionView]) -> GroupSummary {
         if row.lifecycle_state == "running" {
             summary.running_count += 1;
         }
-        if row.lifecycle_state == "running" && is_terminal_or_browser {
+        if row.lifecycle_state == "running"
+            && is_terminal_or_browser
+            && session.nesting.is_own_row()
+        {
             summary.awake_count += 1;
         }
     }

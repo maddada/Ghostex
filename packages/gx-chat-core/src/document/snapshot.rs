@@ -131,7 +131,7 @@ pub struct Document {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub page_open_questions: BTreeMap<String, usize>,
     /// The question pages and forms put off "For later" that still wait for answers, so their
-    /// cards say so and offer "Back to unanswered" (`questions::later`).
+    /// cards say so and offer "Not for later" (`questions::later`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub later_questions: Vec<String>,
     /// The pages the reader starred, by page id, each star on the newest version of its file
@@ -206,7 +206,7 @@ pub struct Document {
     pub sends_taken: Vec<String>,
     pub composer_overflow: ComposerOverflow,
     pub composer_actions: ComposerActions,
-    /// What the chat box row leaves out (Settings > Experience, `composer/row.rs`).
+    /// What the chat box row leaves out (Settings > Chat Box, `composer/row.rs`).
     #[serde(default)]
     pub composer_row: crate::composer::row::ComposerRow,
     pub composer_chrome: ComposerChrome,
@@ -421,6 +421,10 @@ pub struct Document {
     /// a sent message's answering pill reads. Family f.
     #[serde(default, skip_serializing_if = "Tri::is_absent")]
     pub question_states: Tri<SharedValue>,
+    /// The cards the user's messages here answered, by the `ref` of the message's `pageChange`
+    /// chip (`extras::reply_cards`): its title and what a click opens. Family f.
+    #[serde(default, skip_serializing_if = "Tri::is_absent")]
+    pub reply_cards: Tri<SharedValue>,
     /// The background tasks the agent left running (`extras::background_tasks`), which the
     /// Background pill's menu lists, or `null`. Family f.
     pub background_tasks_panel: Tri<Value>,

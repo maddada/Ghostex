@@ -3,7 +3,7 @@
 //! changes `sidebarRailPins`. The desktop and the web build draw it (app/sidebar_rail/).
 //!
 //! CDXC:Sidebar 2026-11-20 DECISION:
-//! User (rail page, Q4297 C; then the build brief for 11.12.0): "add a new static sidebar on Ghostex that allows the user to pin stuff there". A 40px rail of 20px icons at the window's left that stays when the sidebar hides. Pinned by default: Search, Notifications, Main Hub, Agents Hub, All Automations, Hermes, Claude and Grok Bot; everything else is under its ⋯ menu, each row with a pin ("Pin to rail"); pinned icons drag into any order; an unpinned row still opens on a click and its icon shows under a dashed line while its view is showing, then leaves. The account usage toggle and the workspace sit at the rail's foot and are not pins.
+//! User (rail page, Q4297 C; then the build brief for 11.12.0): "add a new static sidebar on Ghostex that allows the user to pin stuff there". A 40px rail of 20px icons at the window's left that stays when the sidebar hides. Pinned by default: Search, Notifications, Main Hub, Agents Hub, All Automations, Hermes, Claude and Grok Bot; everything else is under its ⋯ menu, each row with a pin ("Pin to rail"); pinned icons drag into any order; an unpinned row still opens on a click and its icon shows under a dashed line while its view is showing, then leaves. The account usage toggle sits at the rail's foot and is no pin.
 //!
 //! CDXC:Sidebar 2026-12-07 DECISION:
 //! User: "please fully remove "Classic" rail style we don't need it just keep the newer one." The rail is the only sidebar layout: the Sidebar layout setting (`sidebarLayout`, Rail or Classic) and the Classic sidebar's top row (Toggle sidebar, Search and the bell) are gone, on the desktop and the web build. A settings file that still says `sidebarLayout` "classic" is read as usual and the key is ignored, so it opens on the rail. Supersedes the 2026-11-20 decisions on the Rail and Classic choice and the one-time switch of existing settings files to the rail.
@@ -38,7 +38,7 @@ const fn item(key: &'static str, label: &'static str, group: &'static str) -> Ra
 /// and drop the now-empty "This computer" heading.
 ///
 /// CDXC:Sidebar 2026-11-25 DECISION:
-/// User: "please add by default settings as a button to the bottom of the left side rail of the app" and "please add theme to the 3 dots so i click on it and it shows the mini theming thingy we have", then picked from the rail-settings mockups: the gear fixed at the very bottom of the rail under the Account usage switch, on by default (Q4953 B); Theme in ⋯, opening the compact Theme editor beside ⋯ (its place: 2026-12-19 below); and both pinnable (Q4955): Theme gets a pin like every other row, so it can sit on the rail too, and Settings comes back to ⋯ (last in Go to) with its pin, so a gear that was unpinned can be pinned again. Pinned, the gear shows at the very bottom whatever its place in `sidebarRailPins` (`RAIL_FOOT_ITEM`); unpinned, it is hidden. Supersedes the 2026-11-22 removal of Settings from ⋯; Connect a Phone stays out.
+/// User: "please add by default settings as a button to the bottom of the left side rail of the app" and "please add theme to the 3 dots so i click on it and it shows the mini theming thingy we have", then picked from the rail-settings mockups: the gear fixed at the very bottom of the rail under the Account usage switch (Q4953 B); Theme in ⋯, opening the compact Theme editor beside ⋯ (its place: 2026-12-19 below), with a pin like every other row (Q4955), so it can sit on the rail too. The gear's own pin, and its row in ⋯ that brought an unpinned gear back, went on 2026-12-27 (`RAIL_FOOT_ITEM`).
 ///
 /// CDXC:Sidebar 2026-12-19 DECISION:
 /// User (screenshot of ⋯): "move the add ones under a line / and move theme up please / also let's please move the ones under "Tools" down here in the rail instead of under tools". Theme is the menu's first row, without the Appearance heading (supersedes Q4954 B of 2026-11-25); Extensions, Dev servers and Resources (`RAIL_MENU_PANELS`) left the ☰ menu's Tools submenu, which is gone, for rows after the General items; Add link… and Add separator end the menu under a line. Then: "please add labels for each section like you have for "Agents" there", so every section has its heading: General, Tools, Agents, Extensions, Links and Add (supersedes the 2026-12-13 removal of the Go to and Links headings).
@@ -48,43 +48,26 @@ pub const RAIL_MENU_GROUPS: [&str; 2] = ["General", "Agents"];
 /// icon and panel id. They open a panel beside ⋯ and are no rail items, so they have no pin: the
 /// 2026-11-21 DECISION on `RAIL_ITEMS` keeps them off the rail itself.
 pub const RAIL_MENU_PANELS: [(&str, &str, &str); 3] = [
-    ("Extensions", "puzzle", crate::MENU_PANEL_EXTENSIONS),
+    (
+        "Installed extensions",
+        "puzzle",
+        crate::MENU_PANEL_EXTENSIONS,
+    ),
     ("Dev servers", "world", crate::MENU_PANEL_DEV_SERVERS),
     ("Resources", "device-desktop", crate::MENU_PANEL_RESOURCES),
 ];
 
-/// The item that, while pinned, sits at the very bottom of the rail under the Account usage switch
-/// rather than among the pins (CDXC:Sidebar 2026-11-25 above): it is never dragged or moved, and
-/// its own menu only unpins it.
+/// The Settings gear: always the rail's very last button, with the Account usage switch, which is no
+/// item, always right above it. Its key in `sidebarRailPins`, which older versions read, changes
+/// nothing.
+///
+/// CDXC:Sidebar 2026-12-27 DECISION:
+/// User: "and in the rail let's please move docs and usage to be up with the others above in the rail, just keep usage at the bottom and keep usage always shown like setting (right abovesetting". So Docs and the Usage page's button are ordinary icons at the end of the upper ones, Docs then Usage: dragged, pinned, unpinned and tucked away like any other. The foot holds two buttons, the Account usage switch right above the gear, which are always there: never unpinned, tucked away or dragged, no right-click menu, no row in ⋯. With no account to show, the switch opens Settings › Accounts. Saved pins get the move once (`move_docs_and_usage_up_on_saved_rail_pins` in packages/settings-catalog). Supersedes Usage as "3rd from bottom" (2026-12-03, Q5862), Docs at the foot above it (2026-12-18, icon A) and the gear that could be unpinned (2026-11-25, Q4955).
 pub const RAIL_FOOT_ITEM: &str = "settings";
-
-/// The Usage button (app/window/usage_window/), which while pinned sits at the rail's foot above
-/// the Account usage switch and the gear, third from the bottom, rather than among the pins.
-///
-/// CDXC:Sidebar 2026-12-03 DECISION:
-/// User (Q5862 "foot", Q5863 "line"): "Should be pinned by default but this one when pinned
-/// appears as 3rd from bottom not at top area". So Usage is pinned by default (and on saved pins
-/// once, `pin_usage_on_saved_rail_pins` in packages/settings-catalog), drawn with the line chart at
-/// the foot over the Account usage switch whatever its place in `sidebarRailPins`, never dragged,
-/// and its own menu only unpins it, like the gear. Unpinned it is hidden; ⋯ (General) opens the
-/// window and pins it again.
-pub const RAIL_USAGE_ITEM: &str = "usage";
-
-/// The Docs button (apps/desktop/src/app/window/docs_window/), which while pinned sits at the
-/// rail's foot right above Usage, so Usage stays third from the bottom.
-///
-/// CDXC:GhostexDocs 2026-12-18 DECISION:
-/// User: "we need to add ghostex docs as one of the default sidebar rail icons" and, on the "Docs
-/// in the sidebar rail" page, icon A: at the rail's foot above Usage. Like Settings it opens a
-/// window of its own ("a popup just like settings"), so it never shows as on. Pinned by default
-/// and on saved pins once (`pin_docs_on_saved_rail_pins` in packages/settings-catalog); drawn
-/// whatever its place in `sidebarRailPins`, never dragged, and its own menu only unpins it, like
-/// Usage and the gear. Unpinned it is hidden; ⋯ (General) opens the window and pins it again.
-pub const RAIL_DOCS_ITEM: &str = "docs";
 
 /// Whether `key` is drawn at the rail's foot rather than among the pins.
 pub fn is_rail_foot_item(key: &str) -> bool {
-    key == RAIL_FOOT_ITEM || key == RAIL_USAGE_ITEM || key == RAIL_DOCS_ITEM
+    key == RAIL_FOOT_ITEM
 }
 
 /// Every item, in ⋯ menu order.
@@ -97,8 +80,6 @@ pub const RAIL_ITEMS: &[RailItem] = &[
     item("search", "Search", "General"),
     // CDXC:Sessions 2026-11-27 DECISION: Search by Prompt left the rail with its window; the
     // Sessions search finds chats by what was said in them (gx-core quick_access/sessions.rs).
-    // Opens Ask Ghostex AI's chat (CDXC:Chief 2026-11-21 in server/src/chief/mod.rs); the key stays.
-    item("mainHub", "Ask Ghostex AI", "General"),
     item("agentsHub", "Agents Hub", "General"),
     item("allAutomations", "All Automations", "General"),
     item("commands", "Commands", "General"),
@@ -108,6 +89,8 @@ pub const RAIL_ITEMS: &[RailItem] = &[
     // CDXC:RemoteScreen 2026-12-14 DECISION:
     // User (Q1567): "i want to have a "Remote screen" button in the rail when i click on it you show me a dropdown that lists the machines that have remote screen control availabe". Pinned by default and on saved pins once (`pin_remote_screen_on_saved_rail_pins` in packages/settings-catalog); drawn while another computer is saved. Its click opens a menu beside it: each connected computer with Remote screen on opens its screen; one that is off but can be switched from here offers Turn on.
     item("remoteScreen", "Remote screen", "General"),
+    // CDXC:Sidebar 2026-12-03 DECISION:
+    // User (Q5862 note, Q5863 "line"): "Should be pinned by default", with the line chart. On saved pins once (`pin_usage_on_saved_rail_pins` in packages/settings-catalog). Its place: `RAIL_FOOT_ITEM`, 2026-12-27.
     item("usage", "Usage", "General"),
     // CDXC:Storage 2026-12-16 DECISION:
     // User (Storage design page, approved): "a Storage button on the rail that opens a map of what fills each of your computers", next to Usage, "and only once the extension is installed". A hub page like Usage, so it fits the 2026-11-21 rule above. Pinned by default and on saved pins once (`pin_storage_on_saved_rail_pins` in packages/settings-catalog), drawn only while the Storage scanner is installed on this computer (`/api/storageState`, apps/desktop/src/app/native_storage/presence.rs); a click opens the Storage page in the work area (claude_web/place.rs `TakeoverPage::Storage`).
@@ -115,6 +98,8 @@ pub const RAIL_ITEMS: &[RailItem] = &[
     // User: "also I don't see the way to check storage used". Until the scanner is installed, ⋯ lists Storage with "Install" (pinned or not) wherever this computer can install it; the row opens the Storage page, whose card installs it, and the button then takes its place on the rail.
     item("storage", "Storage", "General"),
     item("mediaGen", "Media Gen", "General"),
+    // CDXC:GhostexDocs 2026-12-18 DECISION:
+    // User: "we need to add ghostex docs as one of the default sidebar rail icons". Like Settings it opens a window of its own ("a popup just like settings"), so it never shows as on. Pinned by default and on saved pins once (`pin_docs_on_saved_rail_pins` in packages/settings-catalog). Its place: `RAIL_FOOT_ITEM`, 2026-12-27.
     item("docs", "Docs", "General"),
     item("settings", "Settings", "General"),
     // The GBots space (CDXC:GBots 2026-12-10 in packages/settings-catalog/src/lib.rs
@@ -132,7 +117,101 @@ pub const RAIL_ITEMS: &[RailItem] = &[
     // CDXC:Freefall 2026-12-15 DECISION:
     // User: "show it as a new button in the rail i can click to activate this mode (similar ui to the voice agent we already have)". Pinned by default and on saved pins once (`pin_freefall_on_saved_rail_pins` in packages/settings-catalog), drawn only while the Freefall built-in extension is on (Mac, Linux and Windows). A click turns Freefall on or off; the button stays lit while it is on.
     item("freefall", "Freefall", "Agents"),
+    // CDXC:HeyGhostex 2026-12-27 DECISION in apps/desktop/src/app/hey_ghostex/rail.rs: one click turns
+    // Hey Ghostex on or off. Pinned by default and on saved pins once
+    // (`pin_hey_ghostex_on_saved_rail_pins` in packages/settings-catalog); it stays in view for
+    // whoever has set Hey Ghostex up. A page has no such button.
+    item("heyGhostex", "Hey Ghostex", "General"),
 ];
+
+/// A rail item, or a panel of its ⋯ menu, that belongs to an extension or a Settings page.
+///
+/// CDXC:Extensions 2026-12-27 DECISION:
+/// User: "how do i access storage view where i see what is using how much? i installed the extension but i can't access it in settings i'm lost". Whatever has a page of its own gets Open in Settings, where it is installed or turned on, with a line that says where it lives from then on.
+pub struct ExtensionPlace {
+    /// The built-in extension's id, or the id of its Settings page.
+    pub owner: &'static str,
+    /// A `RAIL_ITEMS` key, or a `RAIL_MENU_PANELS` id.
+    pub key: &'static str,
+    /// What the app's search finds the page by besides its name; empty for a page it does not list
+    /// (All Automations has a command of its own).
+    pub search_words: &'static str,
+}
+
+const fn place(
+    owner: &'static str,
+    key: &'static str,
+    search_words: &'static str,
+) -> ExtensionPlace {
+    ExtensionPlace {
+        owner,
+        key,
+        search_words,
+    }
+}
+
+pub const EXTENSION_PLACES: &[ExtensionPlace] = &[
+    place(
+        "storage",
+        "storage",
+        "disk space usage what uses space using how much free up full drive clean up folders",
+    ),
+    place(
+        "mediaGen",
+        "mediaGen",
+        "generate images pictures video gallery",
+    ),
+    place("gbots", "gbots", "ghostex bots"),
+    place("allAutomations", "allAutomations", ""),
+    place("bots", "hermes", ""),
+    place("claudeWeb", "claude", ""),
+    place("codexWeb", "codexWeb", ""),
+    place("hermesWeb", "hermesWeb", ""),
+    place("grokWeb", "grok", ""),
+    place("extensionsButton", crate::MENU_PANEL_EXTENSIONS, ""),
+    place("devServers", crate::MENU_PANEL_DEV_SERVERS, ""),
+    place("resources", crate::MENU_PANEL_RESOURCES, ""),
+];
+
+/// What the key of a built-in side panel view's place starts with; its extension id follows.
+pub const SIDE_PANEL_VIEW_PLACE: &str = "view:";
+
+/// Where every built-in side panel view is, for the line beside its Open button.
+pub const SIDE_PANEL_VIEW_LINE: &str = "Also under + in the side panel.";
+
+/// The place of the extension or Settings page `owner`.
+pub fn extension_place(owner: &str) -> Option<&'static ExtensionPlace> {
+    EXTENSION_PLACES.iter().find(|place| place.owner == owner)
+}
+
+/// Whether rail item `key` exists in this version: `false` while its extension is `unreleased` or
+/// not made for this platform (packages/settings-catalog/src/data/official_extensions.rs). All
+/// Automations, for now (CDXC:Automations 2026-12-27 there). Its pins are kept, not drawn.
+pub fn rail_item_ready(key: &str) -> bool {
+    EXTENSION_PLACES
+        .iter()
+        .find(|place| place.key == key)
+        .is_none_or(|place| {
+            ghostex_settings_catalog::built_in_extensions::available_on(
+                place.owner,
+                ghostex_settings_catalog::Platform::current(),
+            )
+        })
+}
+
+/// Where rail item or panel `key` is now, for the line beside its Open button.
+pub fn rail_place_line(settings: &Map<String, Value>, key: &str) -> &'static str {
+    let layout = rail_layout(settings);
+    if crate::sidebar_rail_off::rail_is_off(settings, key) {
+        "Hidden from the rail. Turn it on under Panels & menus."
+    } else if !layout.contains(key) {
+        "Also in the rail's ⋯ menu."
+    } else if rail_kept(settings, &layout).contains(key) {
+        "Also on the left rail."
+    } else {
+        "Also behind the arrow on the left rail."
+    }
+}
 
 /// Pinned when `sidebarRailPins` is missing.
 ///
@@ -140,9 +219,8 @@ pub const RAIL_ITEMS: &[RailItem] = &[
 /// User (Q4318 B): with the rail on, the notifications bell sits in the sidebar's top bar at its top left, the corner Toggle sidebar left for the rail's foot. So the bell is no longer pinned by default; it stays in ⋯ for anyone who wants it on the rail too, and a saved `sidebarRailPins` that has it keeps it (coordinator's call).
 pub const RAIL_DEFAULT_PINS: &[&str] = &[
     "search",
-    "mainHub",
     "gbots",
-    "agentsHub",
+    "heyGhostex",
     "allAutomations",
     "remoteScreen",
     "hermes",
@@ -167,20 +245,21 @@ pub const RAIL_DEFAULT_PINS: &[&str] = &[
 /// The settings key holding the keys that stay in view while the rail's other icons are tucked away.
 ///
 /// CDXC:Sidebar 2026-12-22 DECISION:
-/// User: "i wanna live page with lots of options on how to show much less icons in the rail until i hit a button then like the rail shows more for a bit then automatically it closes that space"; then picked on that page (Q2309 to Q2318): 6 icons stay (Toggle sidebar, Search, Ask Ghostex AI, Agents Hub, an arrow and Settings), and a click on the arrow opens the other pinned icons in place, with ⋯ and a pin that keeps them open. They close after a pick or 8 seconds after the pointer leaves the rail. The user chooses what stays by dragging across the arrow or with Keep in rail and Tuck away in an icon's right-click menu. A tucked icon that needs the user puts its dot on the arrow. The rest slides open in the panels' motion. This tucks away Docs, Usage, the Account usage switch and GBots, which earlier decisions keep on the rail by default: they are still pinned, one click further.
+/// User: "i wanna live page with lots of options on how to show much less icons in the rail until i hit a button then like the rail shows more for a bit then automatically it closes that space"; then picked on that page (Q2309 to Q2318): 6 icons stay (Toggle sidebar, Search, Ask Ghostex AI, Agents Hub, an arrow and Settings), and a click on the arrow opens the other pinned icons in place, with ⋯. They close after a pick or 8 seconds after the pointer leaves the rail, unless the arrow's second click pins them open (2026-12-27 in apps/desktop/src/app/sidebar_rail/fold.rs). The user chooses what stays by dragging across the arrow or with Keep in rail and Tuck away in an icon's right-click menu. A tucked icon that needs the user puts its dot on the arrow. The rest slides open in the panels' motion. This tucks away Docs, Usage and GBots, which earlier decisions keep on the rail by default: they are still pinned, one click further; the Account usage switch is always in view since 2026-12-27 (`RAIL_FOOT_ITEM`).
 /// WHY: what stays is a list of its own beside `sidebarRailPins`, so the pins and their one-time steps mean what they always did, an older version shows every pin, and an icon that a new feature pins starts out tucked away.
 pub const RAIL_KEPT_SETTINGS_KEY: &str = "sidebarRailKept";
 
 /// What stays in view until the user chooses (`RAIL_KEPT_SETTINGS_KEY`). The same list is the
 /// setting's default in packages/settings-catalog/src/data/defaults.rs.
-pub const RAIL_DEFAULT_KEPT: &[&str] = &["search", "mainHub", "agentsHub", "settings"];
+///
+/// CDXC:Sidebar 2026-12-27 DECISION:
+/// User: "also please remove ghostex ai from sidebar i feel it doesn't need to be pinned in the rail or even ever shown in the rail since in the sidebar anyways / and unpin agents hub in the rail, it should be under the 3 dots". So Ghostex AI is no rail item at all, pinned or in ⋯, for anyone (a saved `mainHub` pin is dropped as the pins are read), and Agents Hub is a row of ⋯ until it is pinned. Agents Hub moves only on a rail nobody has changed: saved pins stay, and so does a saved choice to keep it in view (`rail_layout`). Supersedes both among the icons that stay, in the 2026-12-22 decision above, and the 2026-11-21 decision that showed Main Hub's button while the sidebar had no row for it.
+pub const RAIL_DEFAULT_KEPT: &[&str] = &["search", "settings"];
 
-/// How many top icons stay in view until the user chooses.
-const RAIL_DEFAULT_KEPT_TOP: usize = 3;
-
-/// The Account usage switch's key in `sidebarRailKept`. It is no pin: it shows while there are
-/// usage meters.
-pub const RAIL_ACCOUNT_USAGE_ITEM: &str = "accountUsage";
+/// What stays in view on a rail whose pins the user changed before choosing what stays: the
+/// defaults of 2026-12-22 without Ghostex AI, and as many of the other top icons as they had.
+const RAIL_KEPT_BESIDE_SAVED_PINS: &[&str] = &["search", "agentsHub", "settings"];
+const RAIL_TOP_BESIDE_SAVED_PINS: usize = 2;
 
 /// The item with `key`.
 pub fn rail_item(key: &str) -> Option<RailItem> {
@@ -268,7 +347,7 @@ fn pinnable(key: &str) -> bool {
 }
 
 /// The section of the rail where a pinned entry sits: top (below Toggle sidebar, above ⋯) or
-/// bottom (above the foot's workspace and account usage buttons).
+/// bottom (above the foot's two buttons).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RailSection {
     Top,
@@ -440,11 +519,18 @@ pub fn rail_layout(settings: &Map<String, Value>) -> RailLayout {
         .get(RAIL_PINS_SETTINGS_KEY)
         .and_then(Value::as_array)
     else {
+        let mut top: Vec<String> = RAIL_DEFAULT_PINS
+            .iter()
+            .map(|key| key.to_string())
+            .collect();
+        // Chosen to stay in view while it was still pinned by default (2026-12-27 above).
+        let kept = settings.get(RAIL_KEPT_SETTINGS_KEY);
+        let kept = kept.and_then(Value::as_array);
+        if kept.is_some_and(|kept| kept.iter().any(|key| key == "agentsHub")) {
+            top.insert(1, "agentsHub".to_string());
+        }
         return RailLayout {
-            top: RAIL_DEFAULT_PINS
-                .iter()
-                .map(|key| key.to_string())
-                .collect(),
+            top,
             bottom: Vec::new(),
         };
     };
@@ -516,10 +602,14 @@ pub fn rail_kept(settings: &Map<String, Value>, layout: &RailLayout) -> RailKept
                 .collect(),
         );
     }
-    let mut kept: Vec<String> = RAIL_DEFAULT_KEPT
-        .iter()
-        .map(|key| key.to_string())
-        .collect();
+    let list = |keys: &[&str]| keys.iter().map(|key| key.to_string()).collect::<Vec<_>>();
+    let pins_saved = settings
+        .get(RAIL_PINS_SETTINGS_KEY)
+        .is_some_and(Value::is_array);
+    if !pins_saved {
+        return RailKept(list(RAIL_DEFAULT_KEPT));
+    }
+    let mut kept = list(RAIL_KEPT_BESIDE_SAVED_PINS);
     let of_top = |kept: &[String]| {
         layout
             .top
@@ -528,7 +618,7 @@ pub fn rail_kept(settings: &Map<String, Value>, layout: &RailLayout) -> RailKept
             .count()
     };
     for key in &layout.top {
-        if of_top(&kept) >= RAIL_DEFAULT_KEPT_TOP {
+        if of_top(&kept) >= RAIL_TOP_BESIDE_SAVED_PINS {
             break;
         }
         if !kept.contains(key) && !is_rail_separator_key(key) && !is_rail_foot_item(key) {
@@ -647,25 +737,25 @@ pub fn rail_pins_value<S: AsRef<str>>(pins: &[S]) -> Value {
 mod tests {
     use super::*;
 
-    const PINS: &[&str] = &["search", "notifications", "mainHub"];
+    const PINS: &[&str] = &["search", "notifications", "docs"];
 
     #[test]
     fn a_pin_dropped_on_a_later_pin_takes_its_place() {
         assert_eq!(
             rail_pins_dropped(PINS, "search", 2),
-            ["notifications", "search", "mainHub"]
+            ["notifications", "search", "docs"]
         );
         assert_eq!(
             rail_pins_dropped(PINS, "search", 1),
-            ["search", "notifications", "mainHub"]
+            ["search", "notifications", "docs"]
         );
     }
 
     #[test]
     fn a_pin_dropped_on_an_earlier_pin_takes_its_place() {
         assert_eq!(
-            rail_pins_dropped(PINS, "mainHub", 0),
-            ["mainHub", "search", "notifications"]
+            rail_pins_dropped(PINS, "docs", 0),
+            ["docs", "search", "notifications"]
         );
     }
 
@@ -673,7 +763,7 @@ mod tests {
     fn a_pin_dropped_after_the_last_one_ends_the_rail() {
         assert_eq!(
             rail_pins_dropped(PINS, "search", PINS.len()),
-            ["notifications", "mainHub", "search"]
+            ["notifications", "docs", "search"]
         );
     }
 
@@ -706,7 +796,7 @@ mod tests {
         assert_eq!(rail_extension_pin_key("mobile-pane"), "ext:mobile-pane");
         assert_eq!(
             rail_pins_with(PINS, "ext:mobile-pane", true),
-            ["search", "notifications", "mainHub", "ext:mobile-pane"]
+            ["search", "notifications", "docs", "ext:mobile-pane"]
         );
     }
 
@@ -714,11 +804,11 @@ mod tests {
     fn pinning_adds_at_the_end_and_unpinning_removes() {
         assert_eq!(
             rail_pins_with(PINS, "grok", true),
-            ["search", "notifications", "mainHub", "grok"]
+            ["search", "notifications", "docs", "grok"]
         );
         assert_eq!(
             rail_pins_with(PINS, "search", false),
-            ["notifications", "mainHub"]
+            ["notifications", "docs"]
         );
     }
 }

@@ -18,6 +18,7 @@ use gpui::{
 
 use super::card::stand_in;
 use super::doorstep::{doorstep, undrawn_keyboard};
+use super::from_sidebar;
 use super::overview::floating;
 use super::picture::{Coming, Look};
 use super::pointer::{self, Held};
@@ -123,6 +124,8 @@ impl Element for StageElement {
         self.stage
             .update(cx, |stage, _| stage.lid = Some(lid.clone()));
         strip.paint(window, cx);
+        // After them, so a row let go of here reaches none of them.
+        from_sidebar::listen(&self.stage, lid.clone(), window);
         let stage = self.stage.read(cx);
         match stage.held.as_ref().map(|hold| hold.what) {
             Some(Held::Gap(edge)) => window.set_window_cursor_style(gap_cursor(edge)),
@@ -175,12 +178,14 @@ impl IslandsStage {
     fn strip(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let frame = self.scene.frame();
         let mut strip = div().relative().size_full().overflow_hidden();
-        if self.scene.lanes.list().is_empty() && frame.islands.is_empty() {
+        if self.takes_whole_strip() {
+            strip = strip.child(self.slot(self.scene.view(), 1.0));
+        } else if self.scene.lanes.list().is_empty() && frame.islands.is_empty() {
             let there = 1.0 - frame.overview;
             strip = strip.child(
                 at(self.scene.view())
                     .opacity(there)
-                    .child(self.nothing_open()),
+                    .child(self.nothing_open(cx)),
             );
         }
         if let Some((slot, shown)) = frame.slot {
@@ -253,7 +258,7 @@ impl IslandsStage {
     /// The empty window gets a message box by itself, so for a moment this says nothing.
     ///
     /// CDXC:Islands 2026-12-24 WHY: it said "Pick a chat or a terminal in the sidebar" while an agent's first chat was still being made, which takes seconds, so a new person read that before the message box they should see alone (Q17).
-    fn nothing_open(&self) -> impl IntoElement {
+    fn nothing_open(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let (id, says) = match self.chat_comes {
             true => ("islands-chat-comes", "Starting a chat…"),
             false => ("islands-no-chat", "Click New chat to start"),
@@ -261,11 +266,14 @@ impl IslandsStage {
         div()
             .size_full()
             .flex()
+            .flex_col()
+            .gap(px(12.0))
             .items_center()
             .justify_center()
             .text_size(px(14.0))
             .text_color(titlebar_text_color().opacity(0.6))
             .child(ghostex_i18n::tr(says).to_string())
+            .children((!self.chat_comes).then(|| self.first_pane_button(cx)))
             .with_animation(id, Animation::new(SAYS_SO_AFTER), |words, t| {
                 words.opacity(smoothstep(0.75, 1.0, t))
             })

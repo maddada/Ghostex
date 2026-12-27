@@ -171,6 +171,8 @@ impl ClaudeTransport {
         let tool_use_id = request.tool_use_id.as_deref();
         let _ = if model_switch_question::is_model_switch_id(tool_use_id) {
             self.control_respond_dialog(&request.request_id, model_switch_question::cancelled())
+        } else if request.elicitation.is_some() {
+            self.control_respond_dialog(&request.request_id, elicitation::cancelled())
         } else {
             self.control_respond_deny(&request.request_id, message, false, tool_use_id)
         };

@@ -1595,7 +1595,7 @@ pub(super) fn decide_prompt(
                                 "approval",
                                 saw,
                                 PromptAct::Leave {
-                                    note: "Its terminal doesn't show this request for Autopilot to answer, so it waits for you.".to_string(),
+                                    note: "Autopilot can't see this request's choices, so it waits for you.".to_string(),
                                 },
                             ),
                         }
@@ -1757,7 +1757,7 @@ pub(super) fn decide_prompt(
                 "Autopilot couldn't read what it asks to run, so it waits for you.".to_string(),
             ),
             _ if !trust && labels.is_empty() => Verdict::Leave(
-                "It can only be answered in the terminal, so it waits for you.".to_string(),
+                "Its card has no choice Autopilot can pick, so it waits for you.".to_string(),
             ),
             judged => judged,
         };

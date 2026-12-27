@@ -163,7 +163,7 @@ pub(crate) async fn wake_missing_acp_session(
                 .await;
             });
             return Some(starting(
-                "The Native host is restarting; Ghostex delivers the message once it is ready.",
+                "The agent is restarting; Ghostex delivers the message once it is ready.",
             ));
         }
     }
