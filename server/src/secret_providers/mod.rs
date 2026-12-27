@@ -12,6 +12,11 @@ mod store;
 pub(crate) use api::{handle_secret_providers_http, SECRET_PROVIDER_ENDPOINTS};
 pub(crate) use store::{resolve, SecretReference};
 
+/// Whether the user added a secret provider here. Asks nothing of 1Password.
+pub(crate) fn any_added(paths: &crate::paths::GxserverPaths) -> bool {
+    !store::list(paths).is_empty()
+}
+
 use crate::paths::GxserverPaths;
 
 /// The first 1Password provider: what a bare `op://…` reference typed into a field is read with.

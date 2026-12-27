@@ -44,19 +44,31 @@ pub(crate) fn cleanup_applies(paths: &crate::paths::GxserverPaths, new_session: 
     {
         return false;
     }
-    fn view(value: Option<&Value>) -> Option<&str> {
-        value
-            .and_then(Value::as_str)
-            .filter(|value| matches!(*value, "chat" | "terminal"))
+    use ghostex_settings_catalog::agents_in_terminal;
+    fn view(value: Option<&str>) -> Option<&str> {
+        value.filter(|value| matches!(*value, "chat" | "terminal"))
     }
-    let overrides = settings.pointer("/preferredAgentInterfaceOverrides");
+    let overrides = settings
+        .as_object()
+        .and_then(agents_in_terminal::view_overrides);
     let agent_override = crate::session_chat_composer::session_chat_composer_agent_id(new_session)
         .and_then(|agent_id| {
-            view(overrides.and_then(|map| map.get(&agent_id))).map(str::to_string)
+            view(
+                overrides
+                    .and_then(|map| map.get(&agent_id))
+                    .and_then(Value::as_str),
+            )
+            .map(str::to_string)
         });
     agent_override
         .as_deref()
-        .or_else(|| view(settings.get("preferredAgentInterface")))
+        .or_else(|| {
+            view(
+                settings
+                    .as_object()
+                    .and_then(agents_in_terminal::default_view),
+            )
+        })
         .is_none_or(|view| view == "chat")
 }
 

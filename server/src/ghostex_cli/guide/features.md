@@ -3,7 +3,9 @@
 Compact companion to `ghostex guide settings` (generated), `ghostex guide hotkeys` (generated), and `ghostex guide connectors`. For exhaustive CLI flags run `ghostex <command> --help`; for all settings keys run `ghostex settings list`.
 
 - **Turning features on/off**: Many optional features and views live in **Settings > Extensions** and are off by default. Turn them on there or with `ghostex features on <name>` (asks the user to approve) / `ghostex features off <name>` (immediate).
-- **Power User Flags**: Less-common rows live in **Power User Flags** at the bottom of a Settings page and appear only when **Settings > Experience** is **Advanced** (or when changed/searched).
+- **Power User Flags**: Less-common rows live in **Power User Flags** at the bottom of a Settings page in a closed fold (on the Terminal page that fold is called **Customize the terminal**); Settings search finds them too.
+- **Settings pages**: The list on the left of Settings leaves out pages about things that aren't turned on or set up: extensions that are off, and **Dictation**, **Voice Agent**, **Media Gen**, **Autopilot**, **Secrets**, **Computer Use**, **Grok Bot**, **Remote screen**, **Sync**, **Share Links**, **Storage**, **Browser Profiles**, **Broadcast Mode** and **Debugging** until they are used or one of their settings is changed. Settings search finds every page, **Settings > Extensions > More settings** (at the end of Staff picks and Built-in) opens the ones not listed, and `ghostex settings open --tab <id>` opens any page. The page of an extension that is off has a **Turn on** button.
+- **Hotkeys page**: **Settings > Hotkeys** opens with the 25 most used and every hotkey the user changed (**Most used**). The other categories are listed under **Hotkeys** in the Settings sidebar, each with its own hotkeys, and search looks through all of them.
 - **Settings writes**: `ghostex settings set <key> <value>` saves through the running desktop app (or directly via `gxserver` on headless computers).
 - **Menus & hotkeys**: Right-click and `⋯` menus (not the rail's `⋯`) show single-letter mnemonics on the right (`S` Snooze, `D` Dismiss, `A` Approve, `R` Rename, `C` Copy); they never skip confirmations. Hotkeys render side-by-side without `+`.
 
@@ -14,8 +16,8 @@ Compact companion to `ghostex guide settings` (generated), `ghostex guide hotkey
 Project-scoped side panel beside your agent sessions. Each project remembers its open tabs, split width, and open/closed state.
 
 - **Open / enable**: Toggle panel with `Cmd+Option+B` (`toggleViewPanel`) or the header toggle; expand over sessions with `Cmd+Ctrl+E`, expand fully with `Cmd+Ctrl+Shift+E`, or pop the whole panel out with the header button. Empty panel shows **Open a view** (single-letter keys: `C` VS Code, `B` Browser, `K` Beads, `U` Automate, `D` Files, `G` Changes, `T` Terminal, `W` Issues, `V` Canvas, `S` Storybook). Switch tabs with `Option/Alt+1–9`.
-  - **On by default**: Agents, Browser, Files, Changes, Terminal, Linear, Jira, GitHub (auto on GitHub repos), Storybook (auto when project has Storybook), Issues (auto once Linear key, Jira, or `gh` is set up).
-  - **Off by default** (**Settings > Extensions > Views** or `ghostex features on <name>`): **VS Code**, **Beads**, **Automate**, **Sentry**, **Figma**, **Vercel**, **Supabase**, **GitHub Actions**, **PostHog**, **Custom Website**.
+  - **On by default**: Files, Changes, Browser, Automate, Linear and GitHub (on GitHub repos) show at once. **More views** has Terminal, Jira, Storybook (when the project has one) and Issues (once a Linear key, Jira or `gh` is set up).
+  - **Off by default** (**Settings > Extensions > Views** or `ghostex features on <name>`): **VS Code**, **Beads**, **Sentry**, **Figma**, **Vercel**, **Supabase**, **GitHub Actions**, **PostHog**, **Custom Website**.
 - **Built-in views**:
   - **Agents**: The session grid. Split panes by dragging sidebar rows onto pane edges (`Cmd+D` / `Option+Shift+D`); `Cmd+N` opens a one-click chat draft with the setup bar above the box, in Classic and Ghostex Flow (project, where it starts and branch at the left, computer at the right; click one to change it, or `Option+O` project, `Option+W` folder/worktree/Cloud Box, `Option+B` branch, `Option+M` computer; `Option+P`/`Option+A` agent & model, plus **No project** and **Coordinator** toggles).
   - **Changes**: Whole-project diff (**Whole branch**, **Uncommitted only**, **Against a branch**, **One commit**), Unified/Split, **Hide test files**, **Viewed** checkboxes, line/range **Comment** (attached as a pill to the last-clicked chat), hunk/file revert, and bottom Commit / Push / PR / Merge bar (blank message uses AI). Keyboard: `J`/`K` hunks, `]`/`[` files, `C` comment, `V` viewed, `O` open in Files.
@@ -82,8 +84,8 @@ Manages projects, workspaces, Spaces, connected computers, session groups, and s
 
 Dedicated command-terminal pane docked below the workspace (or on the right), separate from agent sessions and the side-panel Terminal view.
 
-- **Open / enable**: Always on. Toggle with `Cmd+J` (Mac), `F12`, `Shift+Esc`, or the header button. Change dock side in **Settings > Window & Layout > Panels > Commands pane side** (requires Experience: Advanced).
-- **Key capabilities**: Auto-minimizes after 1 min idle by default (configurable in **Settings > Terminal > Power User Flags**); lock icon (**Keep open**) pauses auto-minimize per project; middle-click closes a tab (or all tabs on empty bar space).
+- **Open / enable**: Always on. Toggle with `Cmd+J` (Mac), `F12`, `Shift+Esc`, or the header button. Change dock side in **Settings > Terminal > Customize the terminal > Commands pane side**.
+- **Key capabilities**: Auto-minimizes after 1 min idle by default (configurable in **Settings > Terminal > Customize the terminal**); lock icon (**Keep open**) pauses auto-minimize per project; middle-click closes a tab (or all tabs on empty bar space).
 - **CLI & settings**: `ghostex run-in-terminal --project-id <id> -- <cmd>`, `ghostex terminal`. Settings: `commandsPanelAutoMinimize`, `commandsPanelAutoMinimizeDelaySeconds`, `commandsPanelSide`, `commandsPanelDefaultHeightPx`.
 - **Gotchas**: Independent from the side-panel **Terminal** view—tabs are not shared between them.
 
@@ -138,11 +140,11 @@ Native chat interface for every supported agent: composer, prompt queue, Unsend,
 
 Embedded Ghostty terminal surfaces with independent config, Kitty inline images, prompt editor integration, dev-server detection, and Windows PowerShell/WSL backends.
 
-- **Open / enable**: Always built-in. Config lives at `~/.config/ghostex/ghostty/config.ghostty` (`%APPDATA%\Ghostex\ghostty\config.ghostty` on Windows). **Import from Ghostty** copies fonts/spacing/cursor only (never colors). **Terminal shaders** (macOS only) are off by default in **Settings > Extensions > Beta** (`terminalShadersEnabled`).
+- **Open / enable**: Always built-in. Config lives at `~/.config/ghostex/ghostty/config.ghostty` (`%APPDATA%\Ghostex\ghostty\config.ghostty` on Windows). **Import from Ghostty** copies fonts/spacing/cursor only (never colors). **Terminal shaders** (macOS only) are off by default in **Settings > Terminal > Customize the terminal** (`terminalShadersEnabled`).
 - **Key capabilities**:
   - **Windows environment** (**Settings > Terminal**): Native PowerShell (default; PowerShell 7 if installed, else 5.1) or WSL (requires restart).
   - **Editing & links**: `Cmd+Click` / `Ctrl+Click` opens links (non-web protocols prompt first); `Cmd+V` / `Ctrl+Shift+V` pastes text or clipboard images as links; `Ctrl+G` / `Ctrl+Shift+G` opens Prompt Editor; auto-detects localhost dev servers into **Dev servers**.
-  - **Theming & font**: Independent Light/Dark/System override and palettes (default Everforest Light / Nord), background mode/opacity/image, and one **Monospace font** (default JetBrains Mono) shared across terminals, code, diffs, and chat.
+  - **Theming & font**: Independent Light/Dark/System override and palettes (default Everforest Light / Nord), background mode/opacity/image, and one **Monospace font** (default JetBrains Mono) shared across terminals, code, diffs, and chat. The font, its size and the cursor are at the top of **Settings > Terminal**; everything else is in **Customize the terminal** at the bottom of that page. Changing the size there turns on **Scale areas separately** and leaves the other areas as they are.
 - **CLI & settings**: `ghostex send-text`, `ghostex read-text`, `ghostex wait-for-text`, `ghostex ports`. Settings: `windowsTerminalBackend`, `windowsWslDistribution`, `terminalFontFamily`, `terminalFontSize`, `terminalGhosttyTheme`, `terminalColorScheme`, `terminalGhosttyLightTheme`, `terminalBackgroundMode`, `terminalBackgroundOpacity`, `terminalScrollbackLimitMb`, `terminalCopyOnSelect`, `terminalDevServerDetectionEnabled`, `terminalShadersEnabled`, `terminalViewWidthMode`.
 - **Gotchas**:
   - Windows sessions always run with standard user rights (Codex refuses admin); use Windows `sudo` for elevation.
@@ -155,7 +157,7 @@ Embedded Ghostty terminal surfaces with independent config, Kitty inline images,
 
 Configures built-in, custom, and ACP agents, Native vs. Terminal-based mode, CLI updates/hooks, saved Actions, Agents Hub & Agent Sync, subworkers, and cross-agent CLI messaging.
 
-- **Open / enable**: **Settings > Agents** (`Option+A` picks agent in a new chat).
+- **Open / enable**: **Settings > Agents** (`Option+A` picks agent in a new chat). Built-in agents show only when their CLI is on this computer; the others are under **More agents**, where turning one on offers to install it. An agent's row opens to its permission mode and default model; its name, command, memory, hooks and the rest are under **More settings** there.
   - **Actions**: Off by default (**Settings > Extensions > Built-in** or `ghostex features on Actions`, `actionsHidden`).
   - **Lean Codex workers**: Off by default (**Settings > Agents > Power User Flags**, `leanCodexWorkers`).
   - **Claude in Chrome**: On by default for Claude chats (`claudeInChrome`; user-only to turn back on).
@@ -163,7 +165,7 @@ Configures built-in, custom, and ACP agents, Native vs. Terminal-based mode, CLI
   - **Supported agents**: Claude Code, Codex, Grok Build, OpenCode (v2 only), Pi, OMP, Antigravity, Hermes, Kiro CLI, Muse Code, fx, ZCode, Freebuff, DeepSeek Harness, Empryo, Neon Hub, plus Custom agents and **Any ACP agent** (`ghostex acp-agents add`). (Cursor CLI and Gemini CLI are retired.)
   - **Hermes's model**: New Hermes chats start on the model in Hermes's own settings (`model.default` in its `config.yaml`), unless a default is set for it in Ghostex (`agentDefaultModels`). Switching the model in one chat changes that chat only.
   - **Neon Hub**: OpenCode on Neon's AI Gateway (neon.com), with its own default model (Kimi K3); off by default (**Settings > Agents > More agents**). First set the gateway up in OpenCode 2 (https://neon.com/guides/opencode-neon-ai-gateway): the token goes in OpenCode's settings, the address in `opencode service set env NEON_AI_GATEWAY_BASE_URL <address>`. Variables set that way reach every Native OpenCode chat. Not the same as Gemini 4 Neon, Antigravity's model.
-  - **Native vs. Terminal-based (`agentSessionMode`)**: Native is default for new installs on supported agents (needs no resume hooks, supports in-chat permission modes and Rewind on Claude/Codex). Switch via `•••` menu (hidden when Experience is Regular). Native Claude checks ask rules and blocks catastrophic `rm -rf`; Native Codex enforces `.codex/config.toml` sandboxes and Ghostex secret folders.
+  - **Native vs. Terminal-based (`agentSessionMode`)**: Native is default for new installs on supported agents (needs no resume hooks, supports in-chat permission modes and Rewind on Claude/Codex). Switch via `•••` menu (only when **Settings > General > How often do you use agents in the terminal?** is **Daily**). Native Claude checks ask rules and blocks catastrophic `rm -rf`; Native Codex enforces `.codex/config.toml` sandboxes and Ghostex secret folders.
   - **CLI install/update & hooks**: Uses official installers (or `mise` if already mise-managed). Claude, Codex, and OpenCode need no hooks (native files read directly); other agents use `ghostex agent-hooks`.
   - **Actions**: Per-project and Global saved terminal commands or browser URLs (Start button + hotkeys Start Action 1–5).
   - **Agents Hub & Agent Sync**: Unified view of instructions (`AGENTS.md`, `CLAUDE.md`, `~/.agents/main.md`), skills (`skills.sh`, GitHub), hooks, subagents, and MCP/Connectors. **Sharing between agents** (`ghostex agent-sync`) symlinks `~/.agents` across agents safely (backs up conflicts to `~/.local/state/ghostex/agent-sync-backups/`).
@@ -284,7 +286,7 @@ Project issue tracker backed by the repository's `.beads` workspace and the `bd`
 Scheduled (timer, once, interval, daily, weekly, cron with timezone) and event-triggered agent runs, plus self-scheduled agent reminders.
 
 - **Open / enable**:
-  - **Automate view** (per-project): **Off by default** on new installs (**Settings > Extensions > Views** or `ghostex features on Automate`, `automateViewTabHidden`).
+  - **Automate view** (per-project): on for new installs (switch: **Settings > Extensions > Views** or `ghostex features on Automate`, `automateViewTabHidden`).
   - **All Automations** (project-less, on rail): **Preview, off by default** (**Settings > Extensions > Staff picks / Beta**, `allAutomationsEnabled`).
   - Phone: `Menu > More > Automations`.
 - **Key capabilities**: Event triggers fire on turn end, needs input, linked PR changes, or manual CI/script calls (`ghostex automation-fire`). Runs in local checkout, fresh worktree (with optional setup script), or an existing Thread, reporting to Ghostex AI, a coordinator, or a chosen chat. Agents schedule self-reminders (`ghostex reminder add`) that wake sleeping or closed sessions.
@@ -595,7 +597,7 @@ Repo cloning, single- and multi-repo worktrees, branch switching, Issues Workflo
 Central hub for built-in feature toggles, third-party extensions, Usage meters, embedded AI web views, Open In, skills, Computer Use, Browser Use, developer tools, and Connectors.
 
 - **Open / enable**: **Settings > Extensions** (tabs: Staff picks, On, Built-in, Views, Panels & menus, Installed, Community, Beta) or `ghostex features [on|off <name>]`.
-  - **Key off-by-default built-ins**: **Actions**, **Cloud Boxes**, **Connectors**, **Workspaces**, **GBots**, **Freefall**, **Beads**, **Automate**, **VS Code**, **Gx Air**, **Ghostex Flow** (macOS), **Ghostex Apps**, **Floating Capture**, **Delayed Send**, **Close After Done**, **Session Tags**, **Session notes**, **Read aloud**, **Chat Status Line**, **Tool call lines**, **Catch Me Up**, **All Automations**, **Low memory & disk warnings**, **Terminal shaders** (macOS), **Default Apps**, **CLIProxyAPI**, **Claude**, **Codex Web**, **Hermes Web**, **Grok Bot Embed**, **Bots**.
+  - **Key off-by-default built-ins**: **Actions**, **Cloud Boxes**, **Connectors**, **Workspaces**, **GBots**, **Freefall**, **Beads**, **VS Code**, **Gx Air**, **Ghostex Flow** (macOS), **Ghostex Apps**, **Floating Capture**, **Delayed Send**, **Close After Done**, **Session Tags**, **Session notes**, **Read aloud**, **Chat Status Line**, **Tool call lines**, **Catch Me Up**, **All Automations**, **Low memory & disk warnings**, **Default Apps**, **CLIProxyAPI**, **Claude**, **Codex Web**, **Hermes Web**, **Grok Bot Embed**, **Bots**.
   - **On by default**: **Open In**, **Voice agent**, **Grok Bot Integration**, **Debugging**, **Quick Compact**.
 - **Key capabilities**:
   - **Extensions & scoping**: Explicit install permissions, **Install from folder…**, per-project/Space visibility rules, and four extension types: Sidebar (e.g., Workbench), Chat (Prompt Enhancer, Follow-ups), View (Canvas, Tower, Mobile Emulators), and Terminal-pane (Lazygit, btop; local only). **Work items** extension gives ordinary sessions a Work panel.
@@ -652,7 +654,7 @@ A much simpler outside for the same Ghostex window: your projects with their coo
   - **Details**: click the chat's name at the top. It has what stands around the message box in Gx Max (Autopilot, helpers, tasks, the model, Boost, More actions), the messages you sent, and the chat's Live pages. The message box itself has only a **+** for a photo or file, dictation and Send.
   - **Live pages**: they open in the floating window or beside the chat. The button next to the **X** moves a page between the two, and the edge between the chat and the page can be dragged.
 - **Its settings**: **Settings and more > Settings** opens five short pages, which change the very same settings as Gx Max. **General**: look, language, notifications, sounds, voice, opening at login, asking before anything big, when quiet projects go under Archived, whether the ghost or the icon is big, and where Live pages open. **Accounts**: what is left of each plan, adding one, and going on with the next account when one runs out. **Computers**: your computers, adding one, and the main computer. **Cloud boxes**: connect Instabox, Agent 37 or Boat, the most a day may cost, and the accounts a box may use. **Phone**: connect or remove a phone. **Switch to Gx Max** there leads to every other setting.
-- **On the phone**: its own switch, whatever the computer shows. Turn on **Gx Air (beta)** in the phone's **Settings > Experience**, then pick **Switch to Gx Air** in the ☰ menu; the gear at the top has **Switch to Gx Max**. The projects of all connected computers are in one list, a tap on a chat's name opens its details, and long presses open the same menus as before. The last line under a project shows while Gx Air is on at its computer.
+- **On the phone**: its own switch, whatever the computer shows. Turn on **Gx Air (beta)** in the phone's **Settings > General**, then pick **Switch to Gx Air** in the ☰ menu; the gear at the top has **Switch to Gx Max**. The projects of all connected computers are in one list, a tap on a chat's name opens its details, and long presses open the same menus as before. The last line under a project shows while Gx Air is on at its computer.
 - **CLI & settings**: On Gx Air's card in **Settings > Extensions > Beta**, while it is on, and under General in its own settings: `gxAirShowBig` (whether a project's ghost or its icon is the big one), `gxAirOpenPages` (`popup` or `beside`) and `gxAirArchiveAfter` (days without a message from you before a project goes under Archived: `1`, `3`, `7`, `14`, `30` or `never`). The switch itself is `gxAirEnabled`. Every other setting is shared with Gx Max.
 - **Gotchas**: Gx Air has no built-in browser, terminal panel, Git or view tabs: links open in your default browser, and the rest is one switch away in Gx Max, where it is as you left it. A page opens in the floating window when there is no room beside the chat. There is no Gx Air in the browser version.
 
@@ -675,22 +677,23 @@ Ghostex keeps the previous version on self-updates so **Settings > Updates > Go 
 
 ---
 
-## Experience (Settings > Experience: Chill, Regular, Advanced)
+## Agents in the terminal (Settings > General)
 
-Presets (**Chill**, **Regular** default, **Advanced**, or **Custom** per area) controlling how much detail the chat box, chat transcript, sessions list, and Settings show—with a live interactive preview on desktop.
+**How often do you use agents in the terminal?** decides whether Ghostex shows agents that run in a terminal.
 
-- **Open / enable**: **Settings > Experience** (`ghostex settings open --tab experience`; independent on desktop and phone).
-- **Key capabilities**: **Chill** = minimal chat box, one-line working status, clean names-only sidebar. **Regular** = balanced default with live tool calls and full sidebar icons. **Advanced** = adds last-active times, phone context ring, and reveals all **Power User Flags** across Settings pages.
-- **CLI & settings**: `experienceLevel`, `chatComposerTerminalButton`, `chatComposerContextRing`, `chatComposerMaximize`, `chatQuietViewCalm`.
-- **Gotchas**: While the whole app is on **Regular**, Native chats hide **Switch to Terminal-based** (Chill, Advanced, and Custom show it). Power User Flags modified from defaults stay visible even if you switch back to Chill/Regular.
+- **Open / enable**: **Settings > General** (`ghostex settings open --tab experience`).
+- **Key capabilities**: **Daily** shows everything about them: the agents that only run in a terminal (Copilot, Droid, Amp, Rovo Dev, CodeBuddy, Qoder, Kimi, OpenClaude, Command Code, Devin, Mastra, ZCode, Freebuff, Empryo, DeepSeek Harness), **Switch to Terminal-based** in a chat, and their settings. **Rarely** and **Sometimes** hide all of that and every chat is a native chat; we recommend chat, because Coordinators, the Inbox and Live pages work much better there. New chats start as chats with every answer. After you pick Rarely or Sometimes, each chat that still runs in a terminal moves to chat by itself once it is idle: it keeps its whole conversation and any text you had not sent, and a line in the chat shows where it moved. Picking Daily later leaves those chats as chats.
+- **On the phone**: the phone follows each computer's own answer: with Rarely or Sometimes, that computer's native chats have no Terminal View or Switch to Terminal-based, and its agents have no Session mode. Answer it for a computer in the phone's **Settings > Computer > Agents**. The chat box's context ring, Calm Quiet View and Queue while working are in the phone's **Settings > This phone > Chat**; project icons, agent icons and last active times in **Settings > This phone > Sessions**.
+- **CLI & settings**: `agentsInTerminal` (`rarely`, `sometimes`, `daily`).
+- **Gotchas**: Terminals themselves always stay: New Terminal, the Commands panel, the Terminal view, Actions and Run in terminal. Someone who updated and had no agent in a terminal was set to Rarely, with a notice at the bottom of the sidebar. The levels Chill, Regular and Advanced are gone; what they set are ordinary settings now, and everyone keeps the values they had.
 
 ---
 
-## Language (Settings > Experience > Language)
+## Language (Settings > General > Language)
 
 Translates Ghostex's UI into 11 languages: English (`en`, built in), Indonesian (`id`), Russian (`ru`), Simplified Chinese (`zh-CN`), Japanese (`ja`), French (`fr`), German (`de`), Brazilian Portuguese (`pt-BR`), Spanish (`es`), Polish (`pl`), and Turkish (`tr`).
 
-- **Open / enable**: **Settings > Experience > Language** (phone: **Settings > This phone > Experience > Language**). Downloads ~150–200 KB signed language pack on demand.
+- **Open / enable**: **Settings > General > Language** (phone: **Settings > This phone > General > Language**). Downloads ~150–200 KB signed language pack on demand.
 - **CLI & settings**: `ghostex settings set language <code>`.
 - **Gotchas**: Chats, agent replies, and project/file names are never translated; Settings search still matches English terms. Behind a proxy, set **Download proxy** in **Settings > Updates** (and `ghostex server restart` if you changed `HTTPS_PROXY`/`NO_PROXY`).
 
@@ -700,11 +703,11 @@ Translates Ghostex's UI into 11 languages: English (`en`, built in), Indonesian 
 
 Themes, dual Dark/Light setups, artwork, window transparency, animated backgrounds, fonts, zoom/scaling, Broadcast Mode, power/sleep, windowless web views, and Debugging.
 
-- **Open / enable**: **Settings > Interface** group: **Themes** (`--tab theme`), **Text & Fonts** (`--tab textFonts`), **Size & Zoom** (`--tab sizeZoom`), **Window & Layout** (`--tab windowLayout`, Advanced), **Sidebar**, **Sessions**, and **Broadcast Mode** (`--tab broadcastMode`). Also **Settings > Power & Sleep**, **Settings > About** (Reset all settings to defaults), and **Settings > Extensions > Debugging** (`--tab debugging`).
+- **Open / enable**: **Settings > Interface** group: **Themes** (`--tab theme`), **Text & Fonts** (`--tab textFonts`), **Size & Zoom** (`--tab sizeZoom`), **Window & Layout** (`--tab windowLayout`), **Sidebar**, **Sessions**, and **Broadcast Mode** (`--tab broadcastMode`). Also **Settings > Power & Sleep**, **Settings > About** (Reset all settings to defaults), and **Settings > Extensions > Debugging** (`--tab debugging`).
 - **Key capabilities**:
   - **Dual Dark/Light setups & Themes**: Separate Dark and Light setups (**Ghostex uses**: Dark / Light / Auto). Built-in **Default**, 8 Dark Art themes, 4 Light Art themes, 4 Agent-made looks, **Community themes** (Catppuccin, Tokyo Night, Solarized, Nord… loaded from GitHub; share yours via **Submit to Community themes…**), **Your themes** (synced via `savedThemes`), **Floating Editor** for live tweaking, and **Design a theme** with Ghostex AI (`ghostex chief design-theme`).
   - **Artwork, Transparency & Fine-tune colours**: Per-setup Artwork (None, theme art, **Your image…**, **Animated** shaders or Your video) with Picture/ASCII/Dither styles, Dimming, and Blur. Window glass transparency (Fully transparent or Wallpaper) pauses while artwork is shown. **Fine-tune colours** (Power User Flag) customizes borders, text, accent, bubbles, and status colors with readability warnings; any agent can restyle via `ghostex theme` with 20-step undo/redo.
-  - **Fonts & Scale**: One **App font** (`sessionChatFontFamily`) plus one **Monospace font** (`terminalFontFamily`); themes never change fonts. **Scale** (`interfaceScalePercent`, `Cmd+`/`-`/`0`) scales sidebar, chat, Files, and terminals together unless **Scale areas separately** (`interfaceScaleAreasSeparately`) is on. Linux reads desktop display scale automatically (`linuxDisplayScale` overrides).
+  - **Fonts & Scale**: One **App font** (`sessionChatFontFamily`) plus one **Monospace font** (`terminalFontFamily`, for terminals and code, set in **Settings > Terminal**); themes never change fonts. **Scale** (`interfaceScalePercent`, `Cmd+`/`-`/`0`) scales sidebar, chat, Files, and terminals together unless **Scale areas separately** (`interfaceScaleAreasSeparately`) is on. Linux reads desktop display scale automatically (`linuxDisplayScale` overrides).
   - **Draw web pages in the window** (`windowlessWebViews`, **Settings > Browser > Pages**, off by default): Renders web views inside the main window so menus/tooltips float over them (requires restart; auto-disables if graphics acceleration fails).
   - **Debugging** (**Settings > Extensions > Debugging**): Holds **Show debug UI controls** and expiring **Diagnostic logs** areas (15m / 1h / 3d max; errors/crashes always log).
 - **CLI & settings**: `ghostex theme list|apply|community|background|read|set|save|submit|undo|redo|history`, `ghostex chief design-theme`. Key settings: `sidebarTheme`, `darkThemePreset`, `lightThemePreset`, `windowArt*`, `windowGlass*`, `themeRoles`, `sessionChatFontFamily`, `terminalFontFamily`, `interfaceScalePercent`, `scrollbars`, `closeButtonsOnRight`, `windowlessWebViews`, `debuggingMode`.
@@ -795,7 +798,7 @@ Unified image generation, image editing, and video generation for you and every 
 - **"Update everything" / "update my agents"**: **Settings > Updates > Update all** (`ghostex settings open --tab updates`), or `ghostex agent-cli update <agent-id>` for one CLI.
 - **"Use Ghostex from my phone or another computer"**: See **Remote machines, web, and mobile**, then `ghostex settings open --tab remote`.
 - **"Have my coordinator run work on my other computer"**: Connect that computer (**Settings > Devices > Saved computers**, **Agent access** on), then tell the coordinator `"run this on <computer name>"` (or `ghostex coordinator start-thread --computer <name>`).
-- **"Run an agent on a schedule"**: Turn on **Automate** (**Settings > Extensions > Views**) or drive `ghostex automation-save` (`ghostex automations --help`).
+- **"Run an agent on a schedule"**: Open the **Automate** view (switch: **Settings > Extensions > Views**) or drive `ghostex automation-save` (`ghostex automations --help`).
 - **"Play a sound and notify me when an agent finishes"**: Set `completionSound` (not `off`), optional `needsYouSound`, `notificationSoundVolume` (0–100, default 30), `showMacOSAttentionNotifications true`, and optional sidebar bell (`notificationsTitlebarButtonHidden false`).
 - **"What does the Beads view do, and how do I start work on a bead?"** (also "Kanban board"): Enable **Beads** (**Settings > Extensions > Views**); click **Send to coordinator** or **Start new session** on a card, or run `ghostex board start-work <bead-id> [--coordinator --project-id <id>]`.
 - **"Does a coordinator use the Kanban board?"**: Not automatically. A coordinator tracks its own **Work panel** items (`W<n>`); tell it `"use Beads to manage the work"` (it reads `ghostex board guide`) or send a card from Beads with **Send to coordinator**. Docs: `ghostex.dev/docs/workflows/coordinators`.

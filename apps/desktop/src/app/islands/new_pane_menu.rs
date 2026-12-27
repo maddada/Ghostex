@@ -18,6 +18,7 @@ use super::bar::{BUTTON, RADIUS, button_that_says};
 use super::menu::TYPE;
 use super::stage::IslandsStage;
 use crate::GhostexGpuiApp;
+use crate::app::helpers::titlebar::mode_switcher::view_shown_at_once;
 use crate::app::helpers::{
     HeaderSlot, titlebar_active_text_color, titlebar_button_hover_color, titlebar_icon_color,
     titlebar_svg_icon, titlebar_tooltip, titlebar_tooltip_label,
@@ -147,8 +148,15 @@ impl GhostexGpuiApp {
             let views = views.filter(|view| {
                 !matches!(view.mode, TitlebarMode::Browser | TitlebarMode::Terminal)
             });
-            let views = views.map(|view| app.new_pane_menu_row(view, tile));
-            views.collect::<Vec<_>>()
+            let (views, more): (Vec<_>, Vec<_>) =
+                views.partition(|view| view_shown_at_once(view.mode));
+            let row = |view| app.new_pane_menu_row(view, tile);
+            let mut rows: Vec<Value> = views.into_iter().map(row).collect();
+            if !more.is_empty() {
+                let more: Vec<Value> = more.into_iter().map(row).collect();
+                rows.push(json!({ "label": "More views", "icon": "dots", "children": more }));
+            }
+            rows
         });
         if !views.is_empty() {
             rows.push(json!({ "separator": true }));

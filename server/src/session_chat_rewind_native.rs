@@ -119,7 +119,7 @@ fn host_error(error: ChannelError, label: &str) -> DomainStateError {
                 eprintln!("[gxserver] native rewind failed: {detail}");
                 DomainStateError {
                     code: "rewindFailed",
-                    message: format!("{label} couldn't go back to that message, so nothing changed. Try again, or do it in Terminal view."),
+                    message: format!("{label} couldn't go back to that message, so nothing changed. Try again."),
                 }
             }
         },

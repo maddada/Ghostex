@@ -135,6 +135,11 @@ impl SyncStore {
             .unwrap_or_default())
     }
 
+    /// Whether this computer ever synced with another one.
+    pub(crate) fn met_a_computer(&self) -> bool {
+        !self.peers.is_empty()
+    }
+
     /// Whether this computer has ever saved settings sync state (an install older than this one).
     pub(crate) fn exists(db: &Connection) -> Result<bool, DomainStateError> {
         db.query_row(

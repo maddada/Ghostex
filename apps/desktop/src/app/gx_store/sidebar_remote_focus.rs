@@ -200,9 +200,7 @@ impl GhostexGpuiApp {
         // to read, and it reads it from the machine's own presentation. The value filter is the one
         // `gpui_preferred_agent_interface_override_from_settings` applies, so an unknown string is
         // an absent override on both paths.
-        let overrides = settings
-            .get("preferredAgentInterfaceOverrides")
-            .and_then(serde_json::Value::as_object)
+        let overrides = ghostex_settings_catalog::agents_in_terminal::view_overrides(settings)
             .map(|overrides| {
                 overrides
                     .iter()

@@ -126,7 +126,7 @@ pub fn toggle(
         });
     if !is_terminal {
         return Err(DomainStateError::not_found(
-            "Close After Done is only available for terminal sessions.",
+            "Close After Done works only on chats and terminals.",
         ));
     }
     let key = (project_id.clone(), session_id.clone());

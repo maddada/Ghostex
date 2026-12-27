@@ -24,3 +24,9 @@ mod settings_tests;
 pub(crate) use http::handle_dictate_http;
 pub(crate) use retired::spawn_startup_delete as spawn_old_speech_models_delete;
 pub(crate) use settings::uses_hex as dictate_uses_hex;
+
+/// Whether a dictation app Dictate can use without a key (Hex or Superwhisper) is on this
+/// computer. Starts neither.
+pub(crate) fn local_dictation_installed(home: &std::path::Path) -> bool {
+    crate::managed_tools::hex::find(home).is_some() || superwhisper::binary(home).is_some()
+}

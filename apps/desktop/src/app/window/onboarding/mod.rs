@@ -383,7 +383,7 @@ impl GpuiOnboardingWindow {
     /// User: "if it's first run ever browser/docs is actually applied as default enabled; for regular current users if they revisit the onboarding by clicking on the setup button in the tips dropdown this shouldn't happen."
     ///
     /// CDXC:Onboarding 2026-11-24 DECISION:
-    /// User: "pls make native chat default for all new useres and dont even offerthem anything about terminal based chat which we're taking out soon". Brand-new users start straight in Native Chat (`preferredAgentInterface = "chat"`) with the first-run Experience preset, while any explicit preference an existing user already saved is kept.
+    /// User: "pls make native chat default for all new useres and dont even offerthem anything about terminal based chat which we're taking out soon". Brand-new users start straight in Native Chat (`preferredAgentInterface = "chat"`) while any explicit preference an existing user already saved is kept.
     ///
     /// CDXC:Spaces 2026-12-12 DECISION:
     /// User: "no need for spaces to be enabled by default". Only a brand-new profile starts
@@ -395,7 +395,7 @@ impl GpuiOnboardingWindow {
             (model::ViewKey::Docs, true),
             (model::ViewKey::Code, false),
             (model::ViewKey::Kanban, false),
-            (model::ViewKey::Automate, false),
+            (model::ViewKey::Automate, true),
         ]);
         if !self.settings.preferred_interface_explicit {
             patch.insert(
@@ -416,11 +416,6 @@ impl GpuiOnboardingWindow {
             {
                 patch.insert("agentSessionMode".to_string(), modes);
             }
-        }
-        for (key, value) in ghostex_settings_catalog::experience::writes_all(
-            ghostex_settings_catalog::experience::FIRST_RUN_PRESET,
-        ) {
-            patch.insert(key.to_string(), value);
         }
         self.update_settings(patch, cx);
     }
