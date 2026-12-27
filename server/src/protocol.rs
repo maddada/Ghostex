@@ -1690,6 +1690,7 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         // CDXC:RemotePairing 2026-11-10 WHY: a paired computer registers Easy Connect keys of its own the same way, signed with its pairing device key, since a computer never holds a device token (remote_access/pair_device.rs `register_computer_keys_signed`).
         "/api/pairDevice"
         | "/api/pairingStatus"
+        | "/api/cancelPairing"
         | "/api/renewDeviceToken"
         | crate::remote_access::COMPUTER_EASY_CONNECT_KEYS_ENDPOINT
         // CDXC:ServerLinks 2026-11-19 WHY: a computer linked as a server asks for its agents'
