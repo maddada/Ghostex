@@ -73,14 +73,46 @@ fn version_dir(name: &str, version: &str) -> PathBuf {
         .join(ANY_PLATFORM)
 }
 
-/// Whether a downloaded language folder is intact: matches its recorded size/SHA-256 when a
-/// record is present, or (for installs from before records existed) still parses as a JSON object.
-fn language_dir_intact(dir: &std::path::Path) -> bool {
+enum LanguageDirState {
+    Intact,
+    Missing,
+    Damaged,
+    Unreadable,
+}
+
+/// Checks a downloaded language folder: matches its recorded size/SHA-256 when a record is
+/// present, or (for installs from before records existed) still parses as a JSON object.
+/// Transient open/read errors return `Unreadable` rather than `Damaged` so we never delete a good
+/// copy because of a short lock.
+fn inspect_language_dir(dir: &std::path::Path) -> LanguageDirState {
     match components::integrity::verify_installed_dir(dir, false, true) {
-        components::integrity::IntegrityOutcome::Intact => dir.join(FILE_NAME).is_file(),
-        components::integrity::IntegrityOutcome::Damaged(_) => false,
-        components::integrity::IntegrityOutcome::MissingRecord => check_staging(dir).is_ok(),
+        components::integrity::IntegrityOutcome::Intact => {
+            if dir.join(FILE_NAME).is_file() {
+                LanguageDirState::Intact
+            } else {
+                LanguageDirState::Damaged
+            }
+        }
+        components::integrity::IntegrityOutcome::Damaged(_) => LanguageDirState::Damaged,
+        components::integrity::IntegrityOutcome::Unreadable(_) => LanguageDirState::Unreadable,
+        components::integrity::IntegrityOutcome::MissingRecord => {
+            let file = dir.join(FILE_NAME);
+            match components::integrity::retry_transient_io(|| std::fs::read_to_string(&file)) {
+                Ok(text) => match serde_json::from_str::<Value>(&text) {
+                    Ok(Value::Object(_)) => LanguageDirState::Intact,
+                    _ => LanguageDirState::Damaged,
+                },
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    LanguageDirState::Missing
+                }
+                Err(_) => LanguageDirState::Unreadable,
+            }
+        }
     }
+}
+
+fn language_dir_intact(dir: &std::path::Path) -> bool {
+    matches!(inspect_language_dir(dir), LanguageDirState::Intact)
 }
 
 /// The file in use for `language`: the sealed version's when it is there, else the newest other
@@ -158,17 +190,23 @@ pub(crate) fn ensure(language: Language, retry: bool) {
         return;
     };
     let destination = version_dir(&name, &sealed.component_version);
-    if language_dir_intact(&destination) {
-        components::prune_other_versions(&name, &destination);
-        set_phase(language, Phase::Idle);
-        return;
-    }
-    if destination.symlink_metadata().is_ok() {
-        components::integrity::remove_owned_install(
-            &components::component_root(&name),
-            &sealed.component_version,
-            ANY_PLATFORM,
-        );
+    match inspect_language_dir(&destination) {
+        LanguageDirState::Intact => {
+            components::prune_other_versions(&name, &destination);
+            set_phase(language, Phase::Idle);
+            return;
+        }
+        LanguageDirState::Unreadable => {
+            return;
+        }
+        LanguageDirState::Damaged => {
+            components::integrity::remove_owned_install(
+                &components::component_root(&name),
+                &sealed.component_version,
+                ANY_PLATFORM,
+            );
+        }
+        LanguageDirState::Missing => {}
     }
     {
         let mut downloads = downloads();

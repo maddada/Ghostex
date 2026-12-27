@@ -11,6 +11,8 @@ use std::{
     fs::{self, File, OpenOptions},
     io::{self, Read, Write},
     path::{Component, Path, PathBuf},
+    thread,
+    time::Duration,
 };
 
 use serde::{Deserialize, Serialize};
@@ -27,16 +29,58 @@ pub(crate) struct InstalledFileRecord {
     pub(crate) sha256: String,
 }
 
+const TRANSIENT_IO_RETRY_DELAYS_MS: &[u64] = &[50, 100, 200];
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum IntegrityOutcome {
     Intact,
     MissingRecord,
+    /// Confirmed damage: missing file, non-regular file, wrong size, wrong checksum, or malformed
+    /// record.
     Damaged(String),
+    /// Transient open/read/metadata failure (e.g., virus scanner holding file): NOT proven
+    /// damaged; callers must not delete the installed copy.
+    Unreadable(String),
 }
 
 impl IntegrityOutcome {
     pub(crate) fn is_damaged(&self) -> bool {
         matches!(self, Self::Damaged(_))
+    }
+}
+
+fn is_transient_io_error(error: &io::Error) -> bool {
+    if matches!(
+        error.kind(),
+        io::ErrorKind::PermissionDenied
+            | io::ErrorKind::WouldBlock
+            | io::ErrorKind::Interrupted
+            | io::ErrorKind::ResourceBusy
+    ) {
+        return true;
+    }
+    #[cfg(windows)]
+    if matches!(error.raw_os_error(), Some(5 | 32 | 33)) {
+        return true;
+    }
+    false
+}
+
+/// Runs `op`, retrying briefly on transient open/read/lock errors before returning the last error.
+pub(crate) fn retry_transient_io<T>(mut op: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+    let mut attempt = 0;
+    loop {
+        match op() {
+            Ok(value) => return Ok(value),
+            Err(error) if is_transient_io_error(&error) => {
+                let Some(&delay_ms) = TRANSIENT_IO_RETRY_DELAYS_MS.get(attempt) else {
+                    return Err(error);
+                };
+                attempt += 1;
+                thread::sleep(Duration::from_millis(delay_ms));
+            }
+            Err(error) => return Err(error),
+        }
     }
 }
 
@@ -160,13 +204,14 @@ pub(crate) fn record_and_flush_staging(staging: &Path) -> Result<(), String> {
 }
 
 /// Checks an installed gxserver component folder against `.ghostex-component-files.json`.
+/// Transient open/read/metadata errors retry briefly and return `Unreadable` rather than `Damaged`.
 pub(crate) fn verify_installed_dir(
     dir: &Path,
     require_record: bool,
     verify_hashes: bool,
 ) -> IntegrityOutcome {
     let record_path = dir.join(INSTALLED_FILES_RECORD_NAME);
-    let data = match fs::read(&record_path) {
+    let data = match retry_transient_io(|| fs::read(&record_path)) {
         Ok(data) => data,
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
             return if require_record {
@@ -175,7 +220,9 @@ pub(crate) fn verify_installed_dir(
                 IntegrityOutcome::MissingRecord
             };
         }
-        Err(error) => return IntegrityOutcome::Damaged(format!("could not read record: {error}")),
+        Err(error) => {
+            return IntegrityOutcome::Unreadable(format!("could not read record: {error}"));
+        }
     };
     let records: Vec<InstalledFileRecord> = match serde_json::from_slice(&data) {
         Ok(records) => records,
@@ -193,10 +240,16 @@ pub(crate) fn verify_installed_dir(
             return IntegrityOutcome::Damaged("installed file record has an invalid entry".into());
         }
         let target = dir.join(&record.path);
-        let meta = match fs::symlink_metadata(&target) {
+        let meta = match retry_transient_io(|| fs::symlink_metadata(&target)) {
             Ok(meta) => meta,
-            Err(error) => {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
                 return IntegrityOutcome::Damaged(format!("{} is missing ({error})", record.path));
+            }
+            Err(error) => {
+                return IntegrityOutcome::Unreadable(format!(
+                    "{} could not be inspected ({error})",
+                    record.path
+                ));
             }
         };
         if !meta.is_file() {
@@ -211,16 +264,11 @@ pub(crate) fn verify_installed_dir(
             ));
         }
         if verify_hashes {
-            let mut opened = match File::open(&target) {
-                Ok(opened) => opened,
-                Err(error) => {
-                    return IntegrityOutcome::Damaged(format!(
-                        "{} could not be opened ({error})",
-                        record.path
-                    ));
-                }
-            };
-            match digest_file(&mut opened) {
+            let result = retry_transient_io(|| {
+                let mut opened = File::open(&target)?;
+                digest_file(&mut opened)
+            });
+            match result {
                 Ok((size, sha256)) if size == record.size && sha256 == record.sha256 => {}
                 Ok(_) => {
                     return IntegrityOutcome::Damaged(format!(
@@ -228,8 +276,14 @@ pub(crate) fn verify_installed_dir(
                         record.path
                     ));
                 }
-                Err(error) => {
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {
                     return IntegrityOutcome::Damaged(format!(
+                        "{} is missing ({error})",
+                        record.path
+                    ));
+                }
+                Err(error) => {
+                    return IntegrityOutcome::Unreadable(format!(
                         "{} could not be read ({error})",
                         record.path
                     ));

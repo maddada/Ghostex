@@ -19,8 +19,10 @@
 use std::{
     collections::HashMap,
     fs::{self, File, OpenOptions},
-    io::{self, Read, Write},
+    io::{self, Read, Seek, SeekFrom, Write},
     path::{Component, Path, PathBuf},
+    thread,
+    time::Duration,
 };
 
 use serde::{Deserialize, Serialize};
@@ -37,12 +39,26 @@ pub(crate) const INSTALLED_FILES_RECORD_NAME: &str = ".ghostex-component-files.j
 /// every file and flush executables, native libraries, archives and manifests plus the records.
 const FULL_SYNC_FILE_LIMIT: usize = 500;
 
+/// Size of each window hashed by `sample_digest_file` (5 windows: start, 25%, 50%, 75%, end =
+/// at most 320 KiB read, catching both truncation and right-size power-cut zeroed extents in ~1 ms
+/// instead of reading 285 MB on every app run).
+const SAMPLE_WINDOW_BYTES: u64 = 64 * 1024;
+const SAMPLE_WINDOWS: u64 = 5;
+
+/// Short backoff delays used when a file is momentarily held open or unreadable (e.g., antivirus
+/// scanning `libcef.dll` on Windows). Zero delay when the first attempt succeeds.
+const TRANSIENT_IO_RETRY_DELAYS_MS: &[u64] = &[50, 100, 200];
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub(crate) struct InstalledFileRecord {
     /// Relative path below the component's `<platform>` folder, using `/` on every platform.
     pub(crate) path: String,
     pub(crate) size: u64,
     pub(crate) sha256: String,
+    /// Sampled SHA-256 over five 64 KiB windows (start, 25%, 50%, 75%, end) plus the file size.
+    /// Optional so installs recorded without it remain readable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) sample_sha256: Option<String>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -51,9 +67,78 @@ pub(crate) enum IntegrityOutcome {
     Intact,
     /// No `.ghostex-component-files.json` exists yet (an install from before this record).
     MissingRecord,
-    /// A file is missing, is not a regular file, has a wrong size or checksum, or the record is
-    /// missing/unreadable when required.
+    /// Confirmed damage: a file is missing, is not a regular file, has a wrong size or checksum /
+    /// sample digest, or the record is missing/malformed when required.
     Damaged(String),
+    /// The file could not be inspected right now (e.g., held open by a virus scanner or transient
+    /// permission/I/O error). Not proven damaged: callers must NOT delete the installed copy.
+    Unreadable(String),
+}
+
+fn is_transient_io_error(error: &io::Error) -> bool {
+    if matches!(
+        error.kind(),
+        io::ErrorKind::PermissionDenied
+            | io::ErrorKind::WouldBlock
+            | io::ErrorKind::Interrupted
+            | io::ErrorKind::ResourceBusy
+    ) {
+        return true;
+    }
+    #[cfg(windows)]
+    if matches!(error.raw_os_error(), Some(5 | 32 | 33)) {
+        // ERROR_ACCESS_DENIED (5), ERROR_SHARING_VIOLATION (32), ERROR_LOCK_VIOLATION (33)
+        return true;
+    }
+    false
+}
+
+/// Runs `op`, retrying briefly on transient open/read/lock errors (such as a virus scanner holding
+/// a newly opened library on Windows) before returning the last error.
+pub(crate) fn retry_transient_io<T>(mut op: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+    let mut attempt = 0;
+    loop {
+        match op() {
+            Ok(value) => return Ok(value),
+            Err(error) if is_transient_io_error(&error) => {
+                let Some(&delay_ms) = TRANSIENT_IO_RETRY_DELAYS_MS.get(attempt) else {
+                    return Err(error);
+                };
+                attempt += 1;
+                thread::sleep(Duration::from_millis(delay_ms));
+            }
+            Err(error) => return Err(error),
+        }
+    }
+}
+
+/// Computes a fast sampled SHA-256 over up to 5 fixed 64 KiB windows (start, 25%, 50%, 75%, end)
+/// plus the byte length. Catches right-size files with missing/zeroed contents (header, middle, or
+/// tail unwritten extents after a power cut) while reading at most 320 KiB.
+pub(crate) fn sample_digest_file(file: &mut File, size: u64) -> io::Result<String> {
+    let mut hasher = Sha256::new();
+    hasher.update(size.to_le_bytes());
+    if size == 0 {
+        return Ok(hex::encode(hasher.finalize()));
+    }
+    if size <= SAMPLE_WINDOW_BYTES * SAMPLE_WINDOWS {
+        file.seek(SeekFrom::Start(0))?;
+        let mut buf = vec![0_u8; size as usize];
+        file.read_exact(&mut buf)?;
+        hasher.update(0_u64.to_le_bytes());
+        hasher.update(&buf);
+        return Ok(hex::encode(hasher.finalize()));
+    }
+    let span = size - SAMPLE_WINDOW_BYTES;
+    let offsets = [0_u64, span / 4, span / 2, (span * 3) / 4, span];
+    let mut buf = vec![0_u8; SAMPLE_WINDOW_BYTES as usize];
+    for offset in offsets {
+        file.seek(SeekFrom::Start(offset))?;
+        file.read_exact(&mut buf)?;
+        hasher.update(offset.to_le_bytes());
+        hasher.update(&buf);
+    }
+    Ok(hex::encode(hasher.finalize()))
 }
 
 /// Computes `(size, lowercase hex SHA-256)` for `file`.
@@ -226,6 +311,12 @@ pub(crate) fn record_and_flush_staging(staging: &Path) -> Result<(), String> {
                 file_path.display()
             )
         })?;
+        let sample_sha256 = sample_digest_file(&mut opened, size).map_err(|error| {
+            format!(
+                "Could not sample-hash unpacked component file {}: {error}",
+                file_path.display()
+            )
+        })?;
         if can_sync {
             opened.sync_all().map_err(|error| {
                 format!(
@@ -238,6 +329,7 @@ pub(crate) fn record_and_flush_staging(staging: &Path) -> Result<(), String> {
             path: relative,
             size,
             sha256,
+            sample_sha256: Some(sample_sha256),
         });
     }
     records.sort_by(|left, right| left.path.cmp(&right.path));
@@ -252,24 +344,72 @@ pub(crate) fn record_and_flush_staging(staging: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn read_records(dir: &Path) -> Result<Option<Vec<InstalledFileRecord>>, String> {
+enum RecordReadError {
+    Damaged(String),
+    Unreadable(String),
+}
+
+fn read_records(dir: &Path) -> Result<Option<Vec<InstalledFileRecord>>, RecordReadError> {
     let record_path = dir.join(INSTALLED_FILES_RECORD_NAME);
-    let data = match fs::read(&record_path) {
+    let data = match retry_transient_io(|| fs::read(&record_path)) {
         Ok(data) => data,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(format!("could not read file record: {error}")),
+        Err(error) => {
+            return Err(RecordReadError::Unreadable(format!(
+                "could not read file record: {error}"
+            )));
+        }
     };
     let records: Vec<InstalledFileRecord> = serde_json::from_slice(&data)
-        .map_err(|error| format!("file record is malformed: {error}"))?;
+        .map_err(|error| RecordReadError::Damaged(format!("file record is malformed: {error}")))?;
     if records.is_empty() {
-        return Err("file record lists no files".to_string());
+        return Err(RecordReadError::Damaged(
+            "file record lists no files".to_string(),
+        ));
     }
     for record in &records {
-        if !safe_relative_path(&record.path) || !valid_sha256(&record.sha256) {
-            return Err("file record contains an invalid entry".to_string());
+        let sample_valid = record.sample_sha256.as_deref().is_none_or(valid_sha256);
+        if !safe_relative_path(&record.path) || !valid_sha256(&record.sha256) || !sample_valid {
+            return Err(RecordReadError::Damaged(
+                "file record contains an invalid entry".to_string(),
+            ));
         }
     }
     Ok(Some(records))
+}
+
+fn inspect_file_metadata(dir: &Path, record: &InstalledFileRecord) -> Result<(), IntegrityOutcome> {
+    let target = dir.join(&record.path);
+    let meta = match retry_transient_io(|| fs::symlink_metadata(&target)) {
+        Ok(meta) => meta,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return Err(IntegrityOutcome::Damaged(format!(
+                "{} is missing ({error})",
+                record.path
+            )));
+        }
+        Err(error) => {
+            return Err(IntegrityOutcome::Unreadable(format!(
+                "{} could not be inspected ({error})",
+                record.path
+            )));
+        }
+    };
+    if !meta.is_file() {
+        return Err(IntegrityOutcome::Damaged(format!(
+            "{} is not a regular file",
+            record.path
+        )));
+    }
+    if meta.len() != record.size {
+        return Err(IntegrityOutcome::Damaged(format!(
+            "{} has {} bytes, expected {}",
+            record.path,
+            meta.len(),
+            record.size
+        )));
+    }
+    Ok(())
 }
 
 /// Verifies an installed component folder against `.ghostex-component-files.json`.
@@ -277,6 +417,8 @@ fn read_records(dir: &Path) -> Result<Option<Vec<InstalledFileRecord>>, String> 
 /// - When `require_record` is `true` (`code-grammars`), a missing record counts as `Damaged`.
 /// - When `verify_hashes` is `true`, every recorded file's SHA-256 is verified; otherwise only
 ///   file existence, regular-file type (no symlinks), and exact byte size are verified.
+/// - Transient open/read/metadata failures retry briefly and return `Unreadable` rather than
+///   `Damaged` so a locked file (e.g., virus scanner) never causes Ghostex to delete a good copy.
 pub(crate) fn verify_recorded_files(
     dir: &Path,
     require_record: bool,
@@ -291,38 +433,20 @@ pub(crate) fn verify_recorded_files(
                 IntegrityOutcome::MissingRecord
             };
         }
-        Err(reason) => return IntegrityOutcome::Damaged(reason),
+        Err(RecordReadError::Damaged(reason)) => return IntegrityOutcome::Damaged(reason),
+        Err(RecordReadError::Unreadable(reason)) => return IntegrityOutcome::Unreadable(reason),
     };
     for record in &records {
-        let target = dir.join(&record.path);
-        let meta = match fs::symlink_metadata(&target) {
-            Ok(meta) => meta,
-            Err(error) => {
-                return IntegrityOutcome::Damaged(format!("{} is missing ({error})", record.path));
-            }
-        };
-        if !meta.is_file() {
-            return IntegrityOutcome::Damaged(format!("{} is not a regular file", record.path));
-        }
-        if meta.len() != record.size {
-            return IntegrityOutcome::Damaged(format!(
-                "{} has {} bytes, expected {}",
-                record.path,
-                meta.len(),
-                record.size
-            ));
+        if let Err(outcome) = inspect_file_metadata(dir, record) {
+            return outcome;
         }
         if verify_hashes {
-            let mut opened = match File::open(&target) {
-                Ok(opened) => opened,
-                Err(error) => {
-                    return IntegrityOutcome::Damaged(format!(
-                        "{} could not be opened ({error})",
-                        record.path
-                    ));
-                }
-            };
-            match digest_file(&mut opened) {
+            let target = dir.join(&record.path);
+            let result = retry_transient_io(|| {
+                let mut opened = File::open(&target)?;
+                digest_file(&mut opened)
+            });
+            match result {
                 Ok((size, sha256)) if size == record.size && sha256 == record.sha256 => {}
                 Ok((size, _)) if size != record.size => {
                     return IntegrityOutcome::Damaged(format!(
@@ -336,8 +460,14 @@ pub(crate) fn verify_recorded_files(
                         record.path
                     ));
                 }
-                Err(error) => {
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {
                     return IntegrityOutcome::Damaged(format!(
+                        "{} is missing ({error})",
+                        record.path
+                    ));
+                }
+                Err(error) => {
+                    return IntegrityOutcome::Unreadable(format!(
                         "{} could not be read ({error})",
                         record.path
                     ));
@@ -348,63 +478,62 @@ pub(crate) fn verify_recorded_files(
     IntegrityOutcome::Intact
 }
 
-/// Checks every recorded file's size and verifies the SHA-256 of the named relative paths (used for
-/// `cef`, where hashing `libcef.so` / `libcef.dll` before `dlopen` / `LoadLibrary` catches
-/// same-size corruption without hashing every `.pak`/locale file).
-pub(crate) fn verify_recorded_sizes_and_hashes(
+/// Checks every recorded file's size and verifies the sampled digest (`sample_sha256`, at most
+/// 320 KiB across start/25%/50%/75%/end) of the named relative paths. Used for `cef`, where a full
+/// 285 MB SHA-256 on every launch would add 150-450+ ms, while size alone would miss a right-size
+/// file with unwritten/zeroed power-cut extents.
+pub(crate) fn verify_recorded_sizes_and_sample(
     dir: &Path,
-    hashed_paths: &[&str],
+    sampled_paths: &[&str],
 ) -> IntegrityOutcome {
     let records = match read_records(dir) {
         Ok(Some(records)) => records,
         Ok(None) => return IntegrityOutcome::MissingRecord,
-        Err(reason) => return IntegrityOutcome::Damaged(reason),
+        Err(RecordReadError::Damaged(reason)) => return IntegrityOutcome::Damaged(reason),
+        Err(RecordReadError::Unreadable(reason)) => return IntegrityOutcome::Unreadable(reason),
     };
     let by_path: HashMap<&str, &InstalledFileRecord> = records
         .iter()
         .map(|record| (record.path.as_str(), record))
         .collect();
     for record in &records {
-        let target = dir.join(&record.path);
-        let meta = match fs::symlink_metadata(&target) {
-            Ok(meta) => meta,
-            Err(error) => {
-                return IntegrityOutcome::Damaged(format!("{} is missing ({error})", record.path));
-            }
-        };
-        if !meta.is_file() || meta.len() != record.size {
-            return IntegrityOutcome::Damaged(format!(
-                "{} is missing or truncated ({} != {})",
-                record.path,
-                meta.len(),
-                record.size
-            ));
+        if let Err(outcome) = inspect_file_metadata(dir, record) {
+            return outcome;
         }
     }
-    for rel in hashed_paths {
+    for rel in sampled_paths {
         let Some(record) = by_path.get(rel) else {
             continue;
         };
-        let target = dir.join(&record.path);
-        let mut opened = match File::open(&target) {
-            Ok(opened) => opened,
-            Err(error) => {
-                return IntegrityOutcome::Damaged(format!(
-                    "{} could not be opened ({error})",
-                    record.path
-                ));
-            }
+        let Some(expected_sample) = record.sample_sha256.as_deref() else {
+            continue;
         };
-        match digest_file(&mut opened) {
-            Ok((size, sha256)) if size == record.size && sha256 == record.sha256 => {}
+        let target = dir.join(&record.path);
+        let result = retry_transient_io(|| {
+            let mut opened = File::open(&target)?;
+            sample_digest_file(&mut opened, record.size)
+        });
+        match result {
+            Ok(actual) if actual == expected_sample => {}
             Ok(_) => {
                 return IntegrityOutcome::Damaged(format!(
-                    "{} checksum does not match what was installed",
+                    "{} content sample does not match what was installed",
+                    record.path
+                ));
+            }
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::NotFound | io::ErrorKind::UnexpectedEof
+                ) =>
+            {
+                return IntegrityOutcome::Damaged(format!(
+                    "{} is missing or truncated ({error})",
                     record.path
                 ));
             }
             Err(error) => {
-                return IntegrityOutcome::Damaged(format!(
+                return IntegrityOutcome::Unreadable(format!(
                     "{} could not be read ({error})",
                     record.path
                 ));
@@ -868,26 +997,78 @@ mod tests {
                 .installed
         );
 
-        // Once the file record is written, both size truncation and same-size corruption of
-        // libcef.so are caught.
+        // Once the file record is written, both size truncation and right-size power-cut zeroing
+        // (unwritten extents at header/middle/tail) of libcef.so are caught cheaply by sample_sha256.
+        let lib_large: Vec<u8> = (0..(1024 * 1024)).map(|i| ((i * 31) % 251) as u8).collect();
+        fs::write(dir.join("libcef.so"), &lib_large).unwrap();
         record_and_flush_staging(&dir).unwrap();
         assert!(
             store
                 .installed_current_for_platform("cef", "linux-x64")
                 .unwrap()
         );
+        assert!(
+            store
+                .query_for_platform("cef", "158.0.6-test", "linux-x64")
+                .unwrap()
+                .installed
+        );
 
-        let mut corrupted = lib_bytes.clone();
-        corrupted[100] ^= 0xff;
-        fs::write(dir.join("libcef.so"), &corrupted).unwrap();
+        // Right-size file with zeroed tail (simulates ext4/NTFS power cut where size updated
+        // before data blocks flushed): size alone would miss this, sample_sha256 catches it.
+        let mut zeroed_tail = lib_large.clone();
+        let tail_start = zeroed_tail.len() - 64 * 1024;
+        zeroed_tail[tail_start..].fill(0);
+        fs::write(dir.join("libcef.so"), &zeroed_tail).unwrap();
         assert!(
             !store
                 .query_for_platform("cef", "158.0.6-test", "linux-x64")
                 .unwrap()
                 .installed,
-            "same-size corruption of libcef.so must be caught"
+            "right-size zeroed-tail libcef.so must be caught by sampled digest"
         );
 
+        // Restoring good copy + attempting reinstall while offline must NEVER delete the working
+        // browser before a checked replacement is ready.
+        fs::write(dir.join("libcef.so"), &lib_large).unwrap();
+        assert!(
+            store
+                .query_for_platform("cef", "158.0.6-test", "linux-x64")
+                .unwrap()
+                .installed
+        );
+        let _guard = ENV_LOCK.lock().unwrap();
+        let previous_base = std::env::var_os("GHOSTEX_ON_DEMAND_BASE_URL");
+        let closed_port = TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        unsafe {
+            std::env::set_var(
+                "GHOSTEX_ON_DEMAND_BASE_URL",
+                format!("http://127.0.0.1:{closed_port}"),
+            )
+        };
+        assert!(
+            store
+                .reinstall_for_platform("cef", "linux-x64", &mut |_| {})
+                .is_err(),
+            "offline reinstall must fail"
+        );
+        assert!(
+            store
+                .query_for_platform("cef", "158.0.6-test", "linux-x64")
+                .unwrap()
+                .installed,
+            "working browser must stay intact on disk after an offline reinstall fails"
+        );
+        match previous_base {
+            Some(value) => unsafe { std::env::set_var("GHOSTEX_ON_DEMAND_BASE_URL", value) },
+            None => unsafe { std::env::remove_var("GHOSTEX_ON_DEMAND_BASE_URL") },
+        }
+
+        // Truncated libcef.so is caught by status checks too.
         fs::write(dir.join("libcef.so"), &lib_bytes[..100]).unwrap();
         assert!(
             !store
@@ -895,6 +1076,143 @@ mod tests {
                 .unwrap(),
             "truncated libcef.so must be caught by status checks too"
         );
+    }
+
+    #[test]
+    fn transient_unreadable_file_retries_and_never_deletes_install() {
+        let root = TempDir::new("unreadable-retry");
+        let archive = b"dummy-cef-archive";
+        let manifest = test_manifest(
+            "cef",
+            "158.0.6-test",
+            "linux-x64",
+            "cef-158.0.6-test-linux-x64.tar.gz",
+            archive,
+        );
+        let store = ComponentStore::with_root(manifest, root.0.clone());
+        let dir = root.0.join("cef").join("158.0.6-test").join("linux-x64");
+        fs::create_dir_all(&dir).unwrap();
+        let lib_path = dir.join("libcef.so");
+        let lib_bytes = vec![0x42u8; 512 * 1024];
+        fs::write(&lib_path, &lib_bytes).unwrap();
+        crate::component_store::write_install_marker(
+            &dir,
+            "cef",
+            "158.0.6-test",
+            "linux-x64",
+            &sha256_hex(archive),
+        )
+        .unwrap();
+        record_and_flush_staging(&dir).unwrap();
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            // 1. Briefly unreadable (~100 ms): retry succeeds and returns Intact.
+            fs::set_permissions(&lib_path, fs::Permissions::from_mode(0o000)).unwrap();
+            let unlock_path = lib_path.clone();
+            let unlocker = thread::spawn(move || {
+                thread::sleep(Duration::from_millis(100));
+                let _ = fs::set_permissions(&unlock_path, fs::Permissions::from_mode(0o644));
+            });
+            let outcome = verify_recorded_sizes_and_sample(&dir, &["libcef.so"]);
+            unlocker.join().unwrap();
+            // Skip permission assertions only if running as root (where mode 000 is still readable).
+            let still_readable_as_root = {
+                fs::set_permissions(&lib_path, fs::Permissions::from_mode(0o000)).unwrap();
+                let ok = File::open(&lib_path).is_ok();
+                fs::set_permissions(&lib_path, fs::Permissions::from_mode(0o644)).unwrap();
+                ok
+            };
+            assert_eq!(outcome, IntegrityOutcome::Intact);
+
+            if !still_readable_as_root {
+                // 2. Sustained unreadable: returns Unreadable (NOT Damaged), query returns Err,
+                //    and install() fails without deleting the working browser on disk.
+                fs::set_permissions(&lib_path, fs::Permissions::from_mode(0o000)).unwrap();
+                let sustained = verify_recorded_sizes_and_sample(&dir, &["libcef.so"]);
+                assert!(
+                    matches!(sustained, IntegrityOutcome::Unreadable(_)),
+                    "unreadable file must not count as Damaged: {sustained:?}"
+                );
+                assert!(
+                    store
+                        .query_for_platform("cef", "158.0.6-test", "linux-x64")
+                        .is_err()
+                );
+                assert!(
+                    store
+                        .install_for_platform("cef", "linux-x64", &mut |_| {})
+                        .is_err()
+                );
+                assert!(
+                    lib_path.exists(),
+                    "unreadable browser must NEVER be deleted from disk"
+                );
+                fs::set_permissions(&lib_path, fs::Permissions::from_mode(0o644)).unwrap();
+                assert!(
+                    store
+                        .query_for_platform("cef", "158.0.6-test", "linux-x64")
+                        .unwrap()
+                        .installed,
+                    "browser works again immediately once readable"
+                );
+            }
+        }
+
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt as _;
+            // 1. Briefly held with FILE_SHARE_NONE (~100 ms): retry succeeds and returns Intact.
+            let lock_file = OpenOptions::new()
+                .read(true)
+                .write(true)
+                .share_mode(0)
+                .open(&lib_path)
+                .unwrap();
+            let unlocker = thread::spawn(move || {
+                thread::sleep(Duration::from_millis(100));
+                drop(lock_file);
+            });
+            let outcome = verify_recorded_sizes_and_sample(&dir, &["libcef.so"]);
+            unlocker.join().unwrap();
+            assert_eq!(outcome, IntegrityOutcome::Intact);
+
+            // 2. Held open continuously past retry window: Unreadable (NOT Damaged), never deleted.
+            let _held = OpenOptions::new()
+                .read(true)
+                .write(true)
+                .share_mode(0)
+                .open(&lib_path)
+                .unwrap();
+            let sustained = verify_recorded_sizes_and_sample(&dir, &["libcef.so"]);
+            assert!(
+                matches!(sustained, IntegrityOutcome::Unreadable(_)),
+                "locked file must not count as Damaged: {sustained:?}"
+            );
+            assert!(
+                store
+                    .query_for_platform("cef", "158.0.6-test", "linux-x64")
+                    .is_err()
+            );
+            assert!(
+                store
+                    .install_for_platform("cef", "linux-x64", &mut |_| {})
+                    .is_err()
+            );
+            assert!(
+                lib_path.exists(),
+                "locked browser must NEVER be deleted from disk"
+            );
+            drop(_held);
+            assert!(
+                store
+                    .query_for_platform("cef", "158.0.6-test", "linux-x64")
+                    .unwrap()
+                    .installed,
+                "browser works again immediately once lock is released"
+            );
+        }
     }
 
     #[test]

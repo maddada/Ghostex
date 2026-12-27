@@ -248,12 +248,15 @@ impl ComponentStore {
         let previous = self
             .previous_install_for_platform(&component.name, platform)
             .filter(|previous| previous.sha256 == asset.sha256)?;
-        if !self.verify_component_integrity(
-            &component.name,
-            &previous.version,
-            platform,
-            &previous.path,
-            false,
+        if !matches!(
+            self.verify_component_integrity(
+                &component.name,
+                &previous.version,
+                platform,
+                &previous.path,
+                false,
+            ),
+            Ok(true)
         ) {
             return None;
         }
@@ -385,9 +388,13 @@ impl ComponentStore {
     /// - `code-grammars`: requires the record and checks every file's SHA-256 (or sizes on cheap
     ///   status checks), so a half-written or corrupted library is never passed to `dlopen`.
     /// - `cef`: keeps existing pre-record installs working without a forced re-download; when the
-    ///   record is present, checks all file sizes and (outside `sizes_only`) hashes `libcef`.
+    ///   record is present, checks all file sizes and (outside `sizes_only`) checks `libcef`'s
+    ///   320 KiB sampled digest (`sample_sha256`), catching both truncation and right-size
+    ///   power-cut zeroed extents in ~1 ms without reading 285 MB at each run.
     /// - `code-server` and others: keeps pre-record installs working; when the record is present
     ///   and not a cheap status read, checks recorded file sizes.
+    /// - Transient open/read errors return `Err(...)` (never `Ok(false)`) so a momentarily locked
+    ///   file is never treated as damaged or deleted.
     fn verify_component_integrity(
         &self,
         name: &str,
@@ -395,30 +402,33 @@ impl ComponentStore {
         platform: &str,
         path: &Path,
         sizes_only: bool,
-    ) -> bool {
+    ) -> Result<bool, String> {
         let outcome = if name == CODE_GRAMMARS_COMPONENT_NAME {
             verify_recorded_files(path, true, !sizes_only)
         } else if name == CEF_COMPONENT_NAME {
             if sizes_only {
                 verify_recorded_files(path, false, false)
             } else if let Some(main_lib) = cef_main_library_relpath(platform) {
-                verify_recorded_sizes_and_hashes(path, &[main_lib])
+                verify_recorded_sizes_and_sample(path, &[main_lib])
             } else {
                 verify_recorded_files(path, false, false)
             }
         } else if sizes_only {
             // Avoid walking thousands of code-server files on periodic UI status checks
             // (CDXC:Updates 2026-12-19).
-            return true;
+            return Ok(true);
         } else {
             verify_recorded_files(path, false, false)
         };
         match outcome {
-            IntegrityOutcome::Intact | IntegrityOutcome::MissingRecord => true,
+            IntegrityOutcome::Intact | IntegrityOutcome::MissingRecord => Ok(true),
             IntegrityOutcome::Damaged(reason) => {
                 report_damaged_component(name, version, &reason);
-                false
+                Ok(false)
             }
+            IntegrityOutcome::Unreadable(reason) => Err(format!(
+                "Could not verify installed component {name} {version}: {reason}"
+            )),
         }
     }
 
@@ -432,7 +442,7 @@ impl ComponentStore {
         platform: &str,
     ) -> Result<(bool, PathBuf), String> {
         let (mut installed, path) = self.marked_at(name, version, platform)?;
-        if installed && !self.verify_component_integrity(name, version, platform, &path, false) {
+        if installed && !self.verify_component_integrity(name, version, platform, &path, false)? {
             installed = false;
         }
         if installed && name == CODE_SERVER_COMPONENT_NAME && platform.starts_with("windows-") {
@@ -451,7 +461,7 @@ impl ComponentStore {
         platform: &str,
     ) -> Result<(bool, PathBuf), String> {
         let (mut installed, path) = self.marked_at(name, version, platform)?;
-        if installed && !self.verify_component_integrity(name, version, platform, &path, true) {
+        if installed && !self.verify_component_integrity(name, version, platform, &path, true)? {
             installed = false;
         }
         if installed && name == CODE_SERVER_COMPONENT_NAME && platform.starts_with("windows-") {
@@ -531,11 +541,42 @@ impl ComponentStore {
         self.install_for_platform(name, &platform, progress)
     }
 
+    /// Downloads a fresh copy of `name` and swaps it over any existing copy only AFTER the new
+    /// download has been verified, unpacked, and flushed. If the download fails (e.g., offline),
+    /// the existing copy stays intact on disk.
+    pub fn reinstall(
+        &self,
+        name: &str,
+        progress: &mut dyn FnMut(ComponentStoreProgress),
+    ) -> Result<InstalledComponent, String> {
+        let platform = current_platform()?;
+        self.reinstall_for_platform(name, &platform, progress)
+    }
+
     pub fn install_for_platform(
         &self,
         name: &str,
         platform: &str,
         progress: &mut dyn FnMut(ComponentStoreProgress),
+    ) -> Result<InstalledComponent, String> {
+        self.install_for_platform_inner(name, platform, progress, false)
+    }
+
+    pub fn reinstall_for_platform(
+        &self,
+        name: &str,
+        platform: &str,
+        progress: &mut dyn FnMut(ComponentStoreProgress),
+    ) -> Result<InstalledComponent, String> {
+        self.install_for_platform_inner(name, platform, progress, true)
+    }
+
+    fn install_for_platform_inner(
+        &self,
+        name: &str,
+        platform: &str,
+        progress: &mut dyn FnMut(ComponentStoreProgress),
+        replace_existing: bool,
     ) -> Result<InstalledComponent, String> {
         require_identifier(platform, "component platform")?;
         let component = self
@@ -560,33 +601,35 @@ impl ComponentStore {
             asset.size_bytes,
             ComponentStoreProgressPhase::Checking,
         );
-        let current =
-            self.query_for_platform(&component.name, &component.component_version, platform)?;
-        if current.installed {
-            prune_temporary_install_artifacts(&version_root);
-            prune_other_versions(&component_root, &version_dir_name);
-            emit(
-                progress,
-                component,
-                platform,
-                asset.size_bytes,
-                ComponentStoreProgressPhase::Ready,
-            );
-            return Ok(current);
-        }
-        if let Some(adopted) =
-            self.adopt_previous_install(component, platform, asset, &version_root)
-        {
-            prune_temporary_install_artifacts(&version_root);
-            prune_other_versions(&component_root, &version_dir_name);
-            emit(
-                progress,
-                component,
-                platform,
-                asset.size_bytes,
-                ComponentStoreProgressPhase::Ready,
-            );
-            return Ok(adopted);
+        if !replace_existing {
+            let current =
+                self.query_for_platform(&component.name, &component.component_version, platform)?;
+            if current.installed {
+                prune_temporary_install_artifacts(&version_root);
+                prune_other_versions(&component_root, &version_dir_name);
+                emit(
+                    progress,
+                    component,
+                    platform,
+                    asset.size_bytes,
+                    ComponentStoreProgressPhase::Ready,
+                );
+                return Ok(current);
+            }
+            if let Some(adopted) =
+                self.adopt_previous_install(component, platform, asset, &version_root)
+            {
+                prune_temporary_install_artifacts(&version_root);
+                prune_other_versions(&component_root, &version_dir_name);
+                emit(
+                    progress,
+                    component,
+                    platform,
+                    asset.size_bytes,
+                    ComponentStoreProgressPhase::Ready,
+                );
+                return Ok(adopted);
+            }
         }
 
         fs::create_dir_all(&version_root).map_err(|error| {
@@ -602,9 +645,17 @@ impl ComponentStore {
             version_root.join(format!(".download-{}-{unique}.sha256", std::process::id()));
         let install_path = version_root.join(format!(".install-{}-{unique}", std::process::id()));
         let destination = version_root.join(platform);
-        // Throw away a damaged Ghostex-owned download before fetching so a broken file never
-        // lingers on disk even if this download fails offline.
-        if destination.symlink_metadata().is_ok() {
+        // Throw away a confirmed-damaged Ghostex-owned code-grammars download before fetching so a
+        // broken language file never lingers on disk even offline. Never delete other components
+        // (such as the 285 MB browser) or any copy that was merely unreadable before a new,
+        // checked download is ready: AtomicPathReplacement swaps them safely once checked.
+        if component.name == CODE_GRAMMARS_COMPONENT_NAME
+            && destination.symlink_metadata().is_ok()
+            && (matches!(
+                verify_recorded_files(&destination, true, true),
+                IntegrityOutcome::Damaged(_)
+            ) || marker_is_malformed(&destination))
+        {
             if let Err(error) = remove_owned_component_install(
                 &self.root,
                 &component.name,

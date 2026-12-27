@@ -103,6 +103,14 @@ pub(crate) fn read_install_marker(path: &Path) -> Option<InstallMarker> {
     })
 }
 
+pub(crate) fn marker_is_malformed(path: &Path) -> bool {
+    let marker_path = path.join(".ghostex-component.json");
+    match retry_transient_io(|| fs::read_to_string(&marker_path)) {
+        Ok(data) => serde_json::from_str::<serde_json::Value>(&data).is_err(),
+        Err(_) => false,
+    }
+}
+
 pub(crate) fn installed_marker_matches(
     path: &Path,
     name: &str,
@@ -110,11 +118,19 @@ pub(crate) fn installed_marker_matches(
     platform: &str,
     expected_sha256: Option<&str>,
 ) -> Result<bool, String> {
-    if !path.symlink_metadata().is_ok_and(|meta| meta.is_dir()) {
-        return Ok(false);
+    match retry_transient_io(|| path.symlink_metadata()) {
+        Ok(meta) if meta.is_dir() => {}
+        Ok(_) => return Ok(false),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => {
+            return Err(format!(
+                "Could not inspect component directory {}: {error}",
+                path.display()
+            ));
+        }
     }
     let marker_path = path.join(".ghostex-component.json");
-    let data = match fs::read_to_string(&marker_path) {
+    let data = match retry_transient_io(|| fs::read_to_string(&marker_path)) {
         Ok(data) => data,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
         Err(error) => {

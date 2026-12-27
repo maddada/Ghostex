@@ -135,18 +135,36 @@ fn download_url(artwork: &Artwork) -> String {
     )
 }
 
-fn artwork_file_intact(path: &Path, artwork: &Artwork) -> bool {
-    let Ok(meta) = std::fs::symlink_metadata(path) else {
-        return false;
+enum ArtworkState {
+    Intact,
+    Missing,
+    Damaged,
+    Unreadable(String),
+}
+
+fn inspect_artwork_file(path: &Path, artwork: &Artwork) -> ArtworkState {
+    let meta = match crate::components::integrity::retry_transient_io(|| {
+        std::fs::symlink_metadata(path)
+    }) {
+        Ok(meta) => meta,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return ArtworkState::Missing,
+        Err(error) => return ArtworkState::Unreadable(error.to_string()),
     };
     if !meta.is_file() || meta.len() != artwork.size_bytes {
-        return false;
+        return ArtworkState::Damaged;
     }
-    let Ok(mut opened) = std::fs::File::open(path) else {
-        return false;
-    };
-    crate::components::integrity::digest_file(&mut opened)
-        .is_ok_and(|(size, sha256)| size == artwork.size_bytes && sha256 == artwork.sha256)
+    let result = crate::components::integrity::retry_transient_io(|| {
+        let mut opened = std::fs::File::open(path)?;
+        crate::components::integrity::digest_file(&mut opened)
+    });
+    match result {
+        Ok((size, sha256)) if size == artwork.size_bytes && sha256 == artwork.sha256 => {
+            ArtworkState::Intact
+        }
+        Ok(_) => ArtworkState::Damaged,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => ArtworkState::Missing,
+        Err(error) => ArtworkState::Unreadable(error.to_string()),
+    }
 }
 
 /// The kept file of artwork `id`, downloading it first when it is not here. Blocking: run it off
@@ -154,11 +172,15 @@ fn artwork_file_intact(path: &Path, artwork: &Artwork) -> bool {
 pub(crate) fn ensure_artwork(id: &str) -> Result<PathBuf, String> {
     let artwork = artwork_by_id(id).ok_or_else(|| format!("There is no artwork \"{id}\"."))?;
     let path = kept_path(artwork);
-    if artwork_file_intact(&path, artwork) {
-        return Ok(path);
-    }
-    if std::fs::symlink_metadata(&path).is_ok_and(|meta| !meta.is_dir()) {
-        let _ = std::fs::remove_file(&path);
+    match inspect_artwork_file(&path, artwork) {
+        ArtworkState::Intact => return Ok(path),
+        ArtworkState::Unreadable(error) => {
+            return Err(format!(
+                "Could not read the {} artwork right now: {error}",
+                artwork.name
+            ));
+        }
+        ArtworkState::Missing | ArtworkState::Damaged => {}
     }
     let dir = art_dir();
     std::fs::create_dir_all(&dir)
