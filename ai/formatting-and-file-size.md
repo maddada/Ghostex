@@ -7,7 +7,7 @@ Read this when the format check fails, or before you split a file.
 - `bun tooling/format/format-edited-file.mjs <files>` formats the files you name; `cargo xtask format` formats everything of ours. What counts as ours: `tooling/format/scope.json`. Rust goes through `rustfmt` with its crate's edition, the rest through oxfmt, pinned in `package.json` with `.oxfmtrc.json`.
 - `cargo xtask typecheck` ends with the format check (`cargo xtask format-check` runs it alone) and lists the files to fix.
 - Files inside a submodule are formatted in that submodule's own commit.
-- The repository ships no edit hook. CDXC:Formatting 2026-10-29 DECISION: User: "Can we make those agent hooks just for me here locally and not for all users? so we don't scare them from contributing to ghostex basically".
+- The repository ships no edit hook. For your own, run `bun "$CLAUDE_PROJECT_DIR/tooling/format/format-edited-file.mjs" || true` as a PostToolUse hook on `Edit|Write|MultiEdit` in `.claude/settings.local.json` (Codex: `apply_patch|Edit|Write` in an untracked `.codex/hooks.json`). CDXC:Formatting 2026-10-29 DECISION: User: "Can we make those agent hooks just for me here locally and not for all users? so we don't scare them from contributing to ghostex basically".
 
 ## File size
 

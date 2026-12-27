@@ -28,5 +28,5 @@ The gxserver binary embeds the reference files with `include_str!`, so `ghostex 
 
 The public docs are one MDX page per feature under `ghostex-docs/docs/<section>/` in the website's repository, `maddada/maddada-com`. When something a user sees lands, changes, or enters or leaves beta, update its page in the same piece of work; add a page only for a new feature area.
 
-- **It waits for the release:** open a draft pull request there and say its number in your report. It goes live with the release that has the feature, with `vp run deploy`; then check that `https://ghostex.dev/docs/<section>/<page>` loads.
+- **It waits for the release:** open a draft pull request there and say its number in your report. The release that has the feature merges it and puts it live (the ghostex-release skill, "Website docs").
 - Keep pages short and plain: what it is, how to use it, the commands, nothing internal. Edit the page instead of adding to its end, and check claims against `guide/features.md`.

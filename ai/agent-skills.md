@@ -1,12 +1,18 @@
 ---
 trigger: model_decision
-description: "Read before you touch skills/: a push to main reaches every installed Ghostex."
+description: "Read before you touch skills/ or the instructions Ghostex gives its agents: skills reach installed apps without a new release."
 paths:
   - "skills/**"
 ---
 
-# Bundled agent skills ship from GitHub main, not only from releases
+# Bundled agent skills reach installed apps between releases
 
 Read this before you touch `skills/**`, the code that installs skills, or the instructions Ghostex gives its agents.
 
-gxserver installs the bundled skills under `skills/` by downloading them from this repository's `main` branch (verified against git blob shas, app-bundle copy as the offline source) and refreshes installed skills that differ from `main` on every start (`server/src/agent_skills_remote.rs`, `server/src/agent_skills.rs`). So a push to `main` touching `skills/**` reaches every installed Ghostex on its next start: treat skill edits as customer-facing and never push a half-finished skill. A skill must keep working with the CLI verbs of the oldest release still in use; when it needs a new verb, say so in the skill text and prefer `ghostex guide` over copying details in. `bundled_cli_skill_assets` in `apps/desktop/scripts/build-macos-app.sh` still needs every skill name for offline installs. `GHOSTEX_AGENT_SKILLS_REMOTE=off` (or `gxserver agent-skills install --offline` for one command) turns the download off; use it when testing local skill edits so a Reinstall does not fetch `main` over them. Every bundled skill ships `disable-model-invocation: true` and `allow_implicit_invocation: false` (user decision 2026-11-17): no agent, in Ghostex or not, picks one up on its own. Ghostex names a skill where a session needs it (Claude loads a manual-only skill when the message says `/name`, Codex on `$name`) and teaches the rest through the launch note (`server/src/agents/ghostex_note.rs`) or a thread's brief. An extension's skill without the flag is kept slash-only outside Ghostex through Claude's `skillOverrides` and turned back on for Ghostex's Claude launches (`server/src/agent_skills_session.rs`). Since 2026-11-20 (user decision Q4262) `skills/` holds one skill, `ghostex`, a pointer to `ghostex agent-guide`: Ghostex's own playbooks are built into the CLI (`ghostex coordinator|gbots|agents|board|secret|help guide`, `ghostex visual guide`, `ghostex guide`) so they always match the installed app. Put agent instructions there, not in a new skill; a retired skill's shipped revisions go in `server/src/agent_skills_retired_sha256.txt` so the startup pass removes installed copies.
+- **How they reach people:** gxserver downloads the bundled skills at its start, but takes only files on the list Ghostex signed (user decision 2026-11-08, `server/src/agent_skills_remote.rs`). A change on `main` reaches nobody until the "Publish agent skills" workflow signs it, which every release does (the ghostex-release skill). From then on every installed Ghostex has it at its next start: treat a skill edit as customer-facing and never merge a half-finished one.
+- **Old apps read new skills:** a skill keeps working with the CLI of the oldest release still in use. When it needs a new command, say so in its text, and prefer `ghostex guide` over copying details in.
+- **Manual only** (user decision 2026-11-17): every bundled skill has `disable-model-invocation: true` and `allow_implicit_invocation: false`. Ghostex names a skill where a session needs it.
+- **Agent instructions go in the CLI guides, not in a new skill** (user decision Q4262, 2026-11-20): `ghostex coordinator|gbots|agents|board|secret|help guide`, `ghostex visual guide`, `ghostex guide`, `ghostex agent-guide`. They always match the installed app. `skills/` holds one skill, `ghostex`, which points there.
+- **A retired skill's** shipped revisions go in `server/src/agent_skills_retired_sha256.txt`, so the start removes installed copies.
+- `bundled_cli_skill_assets` in `apps/desktop/scripts/build-macos-app.sh` needs every skill's name for offline installs.
+- **Testing local skill edits:** `GHOSTEX_AGENT_SKILLS_REMOTE=off` (or `gxserver agent-skills install --offline` for one command) keeps the download from replacing them.

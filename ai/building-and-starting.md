@@ -31,7 +31,7 @@ A small edit rebuilds and relaunches in about 10 seconds on macOS and 20 on Linu
 
 ## `cargo xtask rebuild`: the coordinator's unattended start
 
-A coordinator runs it in the background from its own shell, not with a thread. It writes a numbered log, retries kache's known flake once, checks gxserver's health a minute after the start, and prints a short summary.
+A coordinator runs it in the background from its own shell, not with a thread, in the checkout of `main` the app is always built from, never in a branch's worktree: it installs what that checkout holds, and a fresh one builds from cold. It writes a numbered log, retries kache's known flake once, checks gxserver's health a minute after the start, and prints a short summary.
 
 - **It builds committed code only** and lists the files that stop it. `--wait[=<minutes>]` waits for them; `--allow-dirty` builds them anyway. `--dry-run` shows everything without building.
 - **Exit codes:** 2 uncommitted files, 3 this shell can't sign (macOS) or can't build or open the app (Linux), 4 unhealthy after the start, otherwise the start's own. For 3 it says where to run it instead.
