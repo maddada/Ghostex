@@ -29,6 +29,8 @@ pub(crate) enum HeaderSlot {
     Voice,
     BottomPanel,
     SidePanel,
+    /// Only in the bar of a pane in Ghostex Flow (islands/new_pane_menu.rs).
+    NewPane,
 }
 
 /// The ⋯ menu's groups, in order (this chat, the project, agents, panels), with the rows each
@@ -43,11 +45,15 @@ pub(crate) const HEADER_MORE_GROUPS: [&[HeaderSlot]; 4] = [
     ],
     &[HeaderSlot::Start, HeaderSlot::Open, HeaderSlot::Commit],
     &[HeaderSlot::Voice],
-    &[HeaderSlot::BottomPanel, HeaderSlot::SidePanel],
+    &[
+        HeaderSlot::BottomPanel,
+        HeaderSlot::SidePanel,
+        HeaderSlot::NewPane,
+    ],
 ];
 
 impl HeaderSlot {
-    pub(crate) const ALL: [Self; 10] = [
+    pub(crate) const ALL: [Self; 11] = [
         Self::Work,
         Self::SessionDetails,
         Self::Share,
@@ -58,6 +64,7 @@ impl HeaderSlot {
         Self::Voice,
         Self::BottomPanel,
         Self::SidePanel,
+        Self::NewPane,
     ];
 
     pub(crate) fn key(self) -> &'static str {
@@ -72,6 +79,7 @@ impl HeaderSlot {
             Self::Voice => "voice",
             Self::BottomPanel => "bottomPanel",
             Self::SidePanel => "sidePanel",
+            Self::NewPane => "newPane",
         }
     }
 
@@ -101,6 +109,7 @@ impl HeaderSlot {
             Self::Voice => "Voice Call",
             Self::BottomPanel => "Bottom panel",
             Self::SidePanel => "Side panel",
+            Self::NewPane => "New pane",
         }
     }
 
@@ -117,6 +126,7 @@ impl HeaderSlot {
             Self::Voice => "titlebar/headset.svg",
             Self::BottomPanel => TITLEBAR_ICON_PANEL_BOTTOM,
             Self::SidePanel => TITLEBAR_ICON_PANEL_RIGHT,
+            Self::NewPane => "titlebar/layout-grid.svg",
         }
     }
 }

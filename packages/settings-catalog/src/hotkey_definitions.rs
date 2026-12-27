@@ -773,7 +773,7 @@ pub const HOTKEY_DEFINITIONS: &[HotkeyDefinition] = &[
     HotkeyDefinition {
         id: "toggleViewPanel",
         title: "Toggle View Panel",
-        description: "Open or close the view panel beside your sessions.",
+        description: "Open or close the view panel beside your sessions. In Ghostex Flow it opens a new pane.",
         default_key: "cmd+alt+b",
         windows_linux_default_key: None,
         alternate_default_keys: &[],

@@ -273,6 +273,8 @@ impl GhostexGpuiApp {
                 state.available = shown(HeaderControl::PanelToggles);
                 state.status = self.view_panel_open().then(|| "Shown".into());
             }
+            // Its panes know that they have it (islands/bar_buttons.rs).
+            HeaderSlot::NewPane => {}
         }
         state
     }
@@ -547,6 +549,8 @@ impl GhostexGpuiApp {
                 self.header_pins.voice_unpin_row.set(false);
                 self.toggle_voice_agent_menu(cx);
             }
+            // The pane it is in opens its menu (islands/bar_buttons.rs).
+            HeaderSlot::NewPane => {}
             HeaderSlot::BottomPanel => self.handle_command_pane_control_action(
                 CommandPaneControlAction::ToggleExpanded,
                 None,
