@@ -787,6 +787,7 @@ fn reply_of(id: &str, key: &str, title: &str) -> Value {
         "key": key,
         "tag": "",
         "name": super::work_cards::reply_name(title),
+        "title": super::work_cards::reply_title(title),
         "send": { "type": "inboxStatuses", "op": "answer", "id": id, "answer": "reply" },
     })
 }

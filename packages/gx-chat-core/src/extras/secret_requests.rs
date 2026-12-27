@@ -190,6 +190,7 @@ fn reply_of(row: &Value) -> Value {
     }
     json!({
         "name": crate::extras::work_cards::reply_name(text(row, "label")),
+        "title": crate::extras::work_cards::reply_title(text(row, "label")),
         "send": { "type": "answerSecretRequest", "requestId": row["id"] },
         // Only sent on its own: it goes to the command that waits, not into the chat.
         "sendOnly": true,
