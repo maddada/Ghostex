@@ -84,6 +84,15 @@ impl GhostexGpuiApp {
                     window,
                 );
             }
+            Some(super::place::TakeoverPage::Achievements) => {
+                let achievements = self.achievements_takeover_view(window, cx);
+                return self.render_takeover_native_column(
+                    "ghostex-gpui-achievements-takeover",
+                    gpui::AnyView::from(achievements).into_any_element(),
+                    layout,
+                    window,
+                );
+            }
             Some(super::place::TakeoverPage::Inbox) => {
                 let inbox = self.render_inbox_page(window, cx);
                 return self.render_takeover_native_column(

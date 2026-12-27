@@ -213,7 +213,7 @@ impl GhostexGpuiApp {
         if let Some(client) = self.gx_store.client.as_ref() {
             client.request_resubscribe();
         }
-        if cfg!(target_os = "windows")
+        if self.gx_store_creates_the_windows_way()
             && let Some(request_id) = request_id
         {
             let payload = if agent_id == "terminal" {

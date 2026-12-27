@@ -16,7 +16,7 @@ pub(crate) fn page(platform: Platform) -> Page {
                 "flow",
                 "Flow",
                 vec![
-                    row("islandsEnabled", "Ghostex Flow", "A new way to work: chats, terminals and web pages sit side by side, and you swipe through them. Every project in the sidebar has a strip of its own. Adds two buttons at the top of the sidebar's rail, Classic for the window you know and Flow for the new one. An early version."),
+                    row("islandsEnabled", "Ghostex Flow", "Your chats, terminals and web pages sit side by side, and you swipe through them. Every project in the sidebar has a strip of its own. Turn it off for Classic, the window with one chat and its tabs."),
                     row(super::FLOW_BACK_FORWARD, "Back and forward buttons", "Show Back and Forward in Flow, as in Classic. They go to the pane you were in before, in any project. They are at the top of the sidebar, or of the pane you are in while the sidebar is closed."),
                 ],
             ),

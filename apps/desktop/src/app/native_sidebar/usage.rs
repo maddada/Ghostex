@@ -497,32 +497,29 @@ impl GhostexGpuiApp {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
+        // CDXC:Sidebar 2026-12-27 DECISION: User, picking "One hint at a time": the sidebar shows
+        // one card, never three. The most important one that applies shows: the update's notice
+        // about agents in the terminal (agents_in_terminal_card.rs), a phone's update or away card,
+        // else the star request (github_star.rs). The import card of an empty list (import_card.rs)
+        // waits for the first two and goes before the star. While one shows, Getting started folds
+        // to its one line (getting_started/card.rs).
+        let notice = self
+            .render_native_sidebar_agents_in_terminal_card(appearance, cx)
+            .or_else(|| self.render_native_sidebar_phone_notice(appearance, cx))
+            .or_else(|| {
+                if super::import_card::showing() {
+                    return None;
+                }
+                self.render_native_sidebar_star_request(appearance, cx)
+            });
         v_flex()
             .relative()
             .w_full()
             .flex_shrink_0()
-            // CDXC:Sidebar 2026-12-27 DECISION: User, picking "One hint at a time": the sidebar shows
-            // one card, never three. The most important one that applies shows, and the slim
-            // feedback row takes the spot only when no other card wants it. The import card of an
-            // empty list (import_card.rs) waits for the first two and goes before the rest.
-            // The one card above the meters: the update's notice about agents in the terminal
-            // (agents_in_terminal_card.rs), a phone's update or away card, else the star request (github_star.rs), else the slim Connect a Phone
-            // entry (phone_card.rs), else Report a bug or send feedback, until its × hides it
-            // (feedback_bar.rs).
-            .children(
-                self.render_native_sidebar_agents_in_terminal_card(appearance, cx)
-                    .or_else(|| self.render_native_sidebar_phone_notice(appearance, cx))
-                    .or_else(|| {
-                        if super::import_card::showing() {
-                            return None;
-                        }
-                        self.render_native_sidebar_star_request(appearance, cx)
-                            .or_else(|| {
-                                self.render_native_sidebar_connect_phone_entry(appearance, cx)
-                            })
-                            .or_else(|| self.render_native_sidebar_feedback_bar(appearance, cx))
-                    }),
-            )
+            // A new badge, for a few seconds (achievement_notice.rs).
+            .children(self.render_native_sidebar_achievement_notice(appearance, cx))
+            // The steps, Connect phone and Feedback or Bug (getting_started/).
+            .children(self.render_native_sidebar_getting_started(notice, appearance, window, cx))
             // A computer short of memory or disk, one row each (bottom_rows.rs).
             .children(self.render_native_sidebar_computer_load_rows(appearance, cx))
             .children(self.render_native_sidebar_usage(appearance, pinned_meters, window, cx))

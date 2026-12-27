@@ -32,6 +32,7 @@ pub(crate) struct GpuiCloseSessionsConfirmModalWindow {
     title: SharedString,
     message: SharedString,
     confirm_label: SharedString,
+    cancel_label: SharedString,
     checkbox_label: Option<SharedString>,
     checkbox_checked: bool,
     primary_tone: bool,
@@ -71,12 +72,18 @@ impl GpuiCloseSessionsConfirmModalWindow {
             title: confirmation.title.into(),
             message: confirmation.message.into(),
             confirm_label: confirmation.confirm_label.into(),
+            cancel_label: "Cancel".into(),
             checkbox_label,
             checkbox_checked,
             primary_tone,
             fit: ModalFit::new(),
             focus_handle,
         }
+    }
+
+    pub(crate) fn cancel_label(mut self, label: &'static str) -> Self {
+        self.cancel_label = label.into();
+        self
     }
 
     fn close_window_and_send(
@@ -180,7 +187,7 @@ impl Render for GpuiCloseSessionsConfirmModalWindow {
             modal_action_button(
                 &p,
                 "close-sessions-confirm-cancel",
-                "Cancel",
+                self.cancel_label.clone(),
                 None,
                 ModalButtonTone::Neutral,
                 false,

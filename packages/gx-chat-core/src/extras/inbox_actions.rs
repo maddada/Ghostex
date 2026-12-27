@@ -229,6 +229,11 @@ pub(super) fn press(
                 .into_iter()
                 .collect()
         }
+        ActionKind::DismissThreadCard => {
+            crate::extras::relayed_approvals::dismiss(state, action, next_request_id())
+                .into_iter()
+                .collect()
+        }
         _ => Vec::new(),
     }
 }

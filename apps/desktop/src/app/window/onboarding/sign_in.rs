@@ -607,6 +607,7 @@ impl GpuiOnboardingWindow {
                 .mt(px(6.0)),
             )
             .child(div().mt(px(28.0)).w_full().child(panel))
+            .children(self.render_accounts_row(cx))
             .into_any_element();
         let back = ui::back_button(
             &p,
@@ -658,6 +659,56 @@ impl GpuiOnboardingWindow {
     }
 
     /// The code box with Finish sign-in, and gxserver's refusal of the last code under it.
+    /// Signed in to Claude Code or Codex: more accounts can be added now or later.
+    fn render_accounts_row(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let about = match self.sign_in.agent_id.as_str() {
+            "claude" => {
+                "Use as many Claude accounts as you want, and switch between them any time."
+            }
+            "codex" => "Use as many Codex accounts as you want, and switch between them any time.",
+            _ => return None,
+        };
+        if self.sign_in.signed_in != Some(true) {
+            return None;
+        }
+        let p = self.palette;
+        Some(
+            div()
+                .mt(px(14.0))
+                .w_full()
+                .px(px(20.0))
+                .py(px(14.0))
+                .rounded(px(12.0))
+                .border_1()
+                .border_color(hsla(p.hairline))
+                .bg(hsla(p.panel))
+                .flex()
+                .items_center()
+                .gap(px(14.0))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_size(px(14.0))
+                        .line_height(px(20.0))
+                        .text_color(hsla(p.muted))
+                        .child(tr_text(about)),
+                )
+                .child(ui::big_button(
+                    &p,
+                    "onboarding-sign-in-accounts",
+                    "Add account…",
+                    ModalButtonTone::Neutral,
+                    false,
+                    false,
+                    bind_press(cx, |this: &mut Self, _, cx| {
+                        this.send(OnboardingCommand::OpenAccounts, cx)
+                    }),
+                ))
+                .into_any_element(),
+        )
+    }
+
     pub(super) fn render_sign_in_code_row(
         &mut self,
         window: &mut Window,

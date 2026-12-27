@@ -149,6 +149,18 @@ fn send(args: &[String]) -> CliResult<()> {
     if github_user.trim().is_empty() {
         return Err(usage_error("feedback send requires --github-user."));
     }
+    let dry_run = flags.truthy("dryRun");
+    if !dry_run {
+        if let Some(reason) = crate::feedback::feedback_send_blocked_reason() {
+            print_json(&json!(crate::protocol::rpc_error(
+                crate::feedback::TEST_COPY_FEEDBACK_BLOCKED_CODE,
+                reason,
+                None,
+            )));
+            crate::ghostex_cli::set_exit_code(1);
+            return Ok(());
+        }
+    }
     let images = image_params(args)?;
     let payload = json!({
         "app": "desktop",
@@ -158,7 +170,7 @@ fn send(args: &[String]) -> CliResult<()> {
         "images": images,
         "attachments": attachment_params(args)?,
         "collectedByAgent": true,
-        "dryRun": flags.truthy("dryRun"),
+        "dryRun": dry_run,
     });
     let mut rpc_flags = flags.clone();
     if rpc_flags.text("timeout").is_none() {
@@ -208,6 +220,18 @@ fn comment(args: &[String]) -> CliResult<()> {
             "feedback comment requires --body-file or --body.",
         ));
     };
+    let dry_run = flags.truthy("dryRun");
+    if !dry_run {
+        if let Some(reason) = crate::feedback::feedback_send_blocked_reason() {
+            print_json(&json!(crate::protocol::rpc_error(
+                crate::feedback::TEST_COPY_FEEDBACK_BLOCKED_CODE,
+                reason,
+                None,
+            )));
+            crate::ghostex_cli::set_exit_code(1);
+            return Ok(());
+        }
+    }
     let mut payload = json!({
         "app": "desktop",
         "issue": issue,
@@ -215,7 +239,7 @@ fn comment(args: &[String]) -> CliResult<()> {
         "images": image_params(args)?,
         "attachments": attachment_params(args)?,
         "collectedByAgent": true,
-        "dryRun": flags.truthy("dryRun"),
+        "dryRun": dry_run,
     });
     if let Some(github_user) = flags
         .text("githubUser")

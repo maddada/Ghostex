@@ -33,11 +33,12 @@ use crate::paths::GxserverPaths;
 /// way, so a computer whose app is closed still follows the switch from its other computers and the
 /// phone (its agents' note, its pushes, its Live pages and tray), and the app takes the value when
 /// it opens (settings_sync/engine.rs `undelivered`).
-pub(crate) const HELD_KEYS: [&str; 4] = [
+pub(crate) const HELD_KEYS: [&str; 5] = [
     SIGN_INS_SETTING,
     OUTSIDE_CHATS_SETTING,
     crate::session_chat_notice::BROADCAST_MODE_SETTING,
     crate::session_chat_notice::BROADCAST_MODE_AUTO_SETTING,
+    crate::agents::picture_rule::PICTURES_SETTING,
 ];
 
 const HELD_FILE_NAME: &str = "held-settings.json";

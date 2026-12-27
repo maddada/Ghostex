@@ -509,7 +509,8 @@ pub fn handle_with_ids(
         | ActionKind::MarkAllInboxRead
         | ActionKind::MarkInboxUnread
         | ActionKind::CoordinatorBoardAnswer
-        | ActionKind::AnswerRelayedApproval => {
+        | ActionKind::AnswerRelayedApproval
+        | ActionKind::DismissThreadCard => {
             crate::extras::inbox_actions::press(state, action, context, &mut next_request_id)
         }
         ActionKind::InboxReview => {

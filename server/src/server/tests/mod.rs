@@ -2,6 +2,7 @@
 //! (`test_app_state`, git helpers, RPC helpers) live in `helpers.rs`.
 mod account_login_thread;
 mod agent_controls;
+mod agent_default_model_saves;
 mod approval_cards;
 mod attention_stint;
 mod built_in_switch_routes;
@@ -23,6 +24,7 @@ pub(crate) mod helpers;
 mod inbox_after_start;
 mod limit_carry_on;
 mod limit_hold;
+mod live_page_gone;
 mod live_page_linked_rows;
 mod live_page_pings;
 mod moved_chat_asks;

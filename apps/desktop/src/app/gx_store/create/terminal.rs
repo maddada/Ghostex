@@ -302,7 +302,7 @@ impl GhostexGpuiApp {
             );
             return;
         }
-        if !cfg!(target_os = "windows") {
+        if !self.gx_store_creates_the_windows_way() {
             self.gx_store_create_terminal(group_id, cx).detach();
             return;
         }
@@ -320,6 +320,19 @@ impl GhostexGpuiApp {
             .to_string(),
             cx,
         );
+    }
+
+    /// Whether a new chat or terminal is made with its attach plan, into a tab of Classic
+    /// (`receive_sidebar_create_project_agent_payload`).
+    ///
+    /// CDXC:Islands 2026-12-27 WHY:
+    /// Windows made every new chat and terminal that way in Flow too, so it opened in a tab of the Classic window nobody sees: New session seemed to do nothing, and a new user looked at "Starting a chat…" for good. Flow attaches what is in its strip itself, on Windows as elsewhere.
+    pub(super) fn gx_store_creates_the_windows_way(&self) -> bool {
+        #[cfg(not(ghostex_web))]
+        let in_strip = self.islands_on();
+        #[cfg(ghostex_web)]
+        let in_strip = false;
+        cfg!(target_os = "windows") && !in_strip
     }
 
     /// `ensureLocalProjectPathAvailable(projectId)`: a folder the daemon reports as gone opens the

@@ -32,6 +32,10 @@ pub(crate) static GPUI_GHOSTTY_WORKSPACE_BACKGROUND_RGB: AtomicU64 = AtomicU64::
 pub(crate) static GPUI_WORKSPACE_BACKGROUND_RGB: AtomicU64 = AtomicU64::new(0x050505);
 pub(crate) static GPUI_TERMINAL_PADDING_BACKGROUND_RGB: AtomicU64 = AtomicU64::new(0x000000);
 
+/// The solid colour around a running terminal whose palette keeps its own background
+/// (`palette_kept_background`), or `u64::MAX` when the palette suits the look.
+pub(crate) static GPUI_TERMINAL_KEPT_BACKGROUND_RGB: AtomicU64 = AtomicU64::new(u64::MAX);
+
 pub(crate) static GPUI_TITLEBAR_BACKGROUND_RGB: AtomicU64 = AtomicU64::new(0x0e0e0e);
 
 pub(crate) static GPUI_TITLEBAR_GRADIENT_LEFT_RGB: AtomicU64 = AtomicU64::new(0x0e0e0e);
@@ -454,10 +458,10 @@ pub(crate) const TITLEBAR_ICON_TERMINAL: &str = "titlebar/terminal-2.svg";
 #[cfg(any(target_os = "windows", target_os = "linux"))]
 pub(crate) const TITLEBAR_ICON_WINDOW_MINIMIZE: &str = "titlebar/window-minimize.svg";
 
-#[cfg(any(target_os = "windows", target_os = "linux"))]
+#[cfg(not(ghostex_web))]
 pub(crate) const TITLEBAR_ICON_WINDOW_MAXIMIZE: &str = "titlebar/window-maximize.svg";
 
-#[cfg(any(target_os = "windows", target_os = "linux"))]
+#[cfg(not(ghostex_web))]
 pub(crate) const TITLEBAR_ICON_WINDOW_RESTORE: &str = "titlebar/window-restore.svg";
 
 #[cfg(any(target_os = "windows", target_os = "linux"))]

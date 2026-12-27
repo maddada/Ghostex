@@ -9,6 +9,7 @@
 //! same Rust functions directly, and the same status payloads are handed to it as they are
 //! produced, so first run no longer needs CEF at all.
 //! SEE-ALSO: apps/desktop/src/app/window/onboarding/ (the window), apps/desktop/src/app/modals/modal_window.rs (`open_gpui_first_launch_setup_with_sidebar_state`, `complete_first_launch_setup`), apps/desktop/src/app/os_integration/first_run_onboarding.rs (the first-run pass), apps/desktop/src/app/native_app_modal_lifecycle.rs (the shared window path).
+use crate::app::helpers::sidebar::settings_messages_and_width::gpui_app_modal_sidebar_state_message_for_active_project_id;
 use crate::app::helpers::*;
 use crate::app::window::onboarding::{
     AIR_START_HEIGHT, AIR_START_WIDTH, AgentCliRequest, FinishTarget, GpuiOnboardingWindow,
@@ -27,10 +28,9 @@ pub(crate) fn gpui_onboarding_settings() -> OnboardingSettings {
     OnboardingSettings::from_object(snapshot.object())
 }
 
-fn open_message_has_projects(message: &serde_json::Value) -> bool {
-    message
-        .get("latestSidebarStateMessage")
-        .and_then(|state| state.get("hud"))
+pub(crate) fn sidebar_state_has_projects(state: &serde_json::Value) -> bool {
+    state
+        .get("hud")
         .and_then(|hud| hud.get("projectSettingsProjects"))
         .and_then(serde_json::Value::as_array)
         .is_some_and(|projects| !projects.is_empty())
@@ -79,7 +79,9 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) {
         let first_run = message.get("firstRun").and_then(serde_json::Value::as_bool) == Some(true);
-        let has_projects = open_message_has_projects(message);
+        let has_projects = message
+            .get("latestSidebarStateMessage")
+            .is_some_and(sidebar_state_has_projects);
         let resume = if first_run {
             let state = load_gpui_first_run_onboarding_state();
             if state.first_launch_setup_complete {
@@ -257,6 +259,27 @@ impl GhostexGpuiApp {
                 let settings = gpui_onboarding_settings();
                 self.update_gpui_onboarding(cx, |view, cx| view.receive_settings(settings, cx));
             }
+            OnboardingCommand::ReadProjects => {
+                let active_project_id = self.gpui_app_modal_active_project_id();
+                let background = cx.background_executor().clone();
+                cx.spawn(async move |this, cx| {
+                    let has_projects = background
+                        .spawn(async move {
+                            sidebar_state_has_projects(
+                                &gpui_app_modal_sidebar_state_message_for_active_project_id(
+                                    active_project_id.as_deref(),
+                                ),
+                            )
+                        })
+                        .await;
+                    let _ = this.update(cx, |app, cx| {
+                        app.update_gpui_onboarding(cx, |view, cx| {
+                            view.receive_has_projects(has_projects, cx)
+                        });
+                    });
+                })
+                .detach();
+            }
             OnboardingCommand::RescanAgents => {
                 self.run_gpui_progressive_agent_hook_status_task(None, cx);
             }
@@ -311,6 +334,29 @@ impl GhostexGpuiApp {
                     })
                     .detach();
             }
+            OnboardingCommand::DisableAgents(agent_ids) => {
+                cx.background_executor()
+                    .spawn(async move {
+                        let _ = gpui_apply_sidebar_agent_metadata_write(
+                            GpuiSidebarAgentMetadataWrite::SetEnabled {
+                                agent_ids,
+                                enabled: false,
+                            },
+                            None,
+                        );
+                    })
+                    .detach();
+            }
+            OnboardingCommand::OpenAccounts => {
+                self.open_app_modal_from_bridge(
+                    serde_json::json!({
+                        "type": "open",
+                        "modal": "settings",
+                        "initialTab": "accounts",
+                    }),
+                    cx,
+                );
+            }
             OnboardingCommand::OpenExternalUrl(url) => {
                 if let Err(error) = gpui_open_external_http_url(url.trim()) {
                     self.show_gpui_onboarding_app_toast(
@@ -344,25 +390,11 @@ impl GhostexGpuiApp {
                 self.close_gpui_onboarding_window(cx);
                 self.open_app_modal_from_bridge(GpuiAppModalKind::AddProject.open_message(), cx);
             }
-            OnboardingCommand::Finish(target, after) => {
+            OnboardingCommand::Finish(target) => {
                 let has_projects = self.gpui_onboarding_has_projects(cx);
                 self.complete_first_launch_setup();
                 self.close_gpui_onboarding_window(cx);
-                // Pair on the phone step (CDXC:Onboarding 2026-12-10 in
-                // window/onboarding/phone_step.rs): Connect a phone opens now when there is a
-                // project; without one Add Project opens instead, and Connect a phone waits for
-                // the first reply (os_integration/first_run_onboarding.rs).
-                if after.pair_phone && has_projects {
-                    self.defer_in_main_window(cx, |app, _window, cx| {
-                        app.open_app_modal_from_bridge(
-                            serde_json::json!({ "modal": "remoteSetup", "type": "open" }),
-                            cx,
-                        );
-                    });
-                } else {
-                    self.queue_after_setup_devices(after);
-                }
-                // The Ghostex way Live page (onboarding_wrap_up.rs).
+                // How Ghostex works (onboarding_wrap_up.rs).
                 crate::app::onboarding_wrap_up::queue_onboarding_wrap_up();
                 // The picked agent is the one new chats start with, wherever the last pick was
                 // (CDXC:Onboarding 2026-12-09 in window/onboarding/pick.rs).
@@ -374,6 +406,7 @@ impl GhostexGpuiApp {
                     // exists. It opens once the main window has focus again, so the composer the
                     // launch focuses is the one the user types into.
                     FinishTarget::Chat(agent_id) if has_projects => {
+                        self.islands_expect_chat();
                         self.defer_in_main_window(cx, move |app, _window, cx| {
                             app.launch_agent_in_group(agent_id, None, None, None, false, cx);
                         });

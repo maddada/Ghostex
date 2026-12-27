@@ -215,6 +215,13 @@ impl NativeChatView {
             )];
         }
         footer_start.extend(autopilot);
+        let trailing = card["dismiss"]
+            .is_object()
+            .then(|| {
+                self.dismiss_card_button(&format!("{place}:{key}"), card["dismiss"].clone(), p, cx)
+            })
+            .into_iter()
+            .collect();
         // As wide as the footer, so the footer's own words wrap under them.
         footer_start.splice(0..0, pinned_answers);
         self.tone_card_with_displays(
@@ -231,7 +238,7 @@ impl NativeChatView {
                 },
                 title: text(card, "title"),
                 detail,
-                trailing: Vec::new(),
+                trailing,
                 body,
                 footer_start,
                 footer_note: None,
@@ -553,6 +560,31 @@ impl NativeChatView {
             .collect()
     }
 
+    /// The × that puts a thread's card away without answering it (`dismiss_command` in gx-chat-core
+    /// extras/relayed_approvals.rs, which holds the user's decision).
+    pub(super) fn dismiss_card_button(
+        &self,
+        id: &str,
+        command: Value,
+        p: &ChatAppearance,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        self.tone_icon_button(
+            gpui::SharedString::from(format!("dismiss-card:{id}")),
+            "titlebar/x.svg",
+            "Dismiss",
+            p,
+        )
+        .tooltip(|window, cx| {
+            crate::app::screenshot_mode::tooltip("Dismiss without answering").build(window, cx)
+        })
+        .on_click(cx.listener(move |this, _, _, cx| {
+            cx.stop_propagation();
+            this.invoke(command.clone(), cx);
+        }))
+        .into_any_element()
+    }
+
     /// An ended card as the shared one-line card (`SINGLE_LINE_CARD`): the approvals shield in the
     /// tile with how it ended as the badge (a green check, a red cross, an amber clock), how it
     /// ended as the title and when; it opens to the whole question, the sentence and the command it
@@ -655,6 +687,28 @@ impl NativeChatView {
                         .text_size(px(crate::app::window::native_modal_kit::UI_TEXT_TIME * s))
                         .text_color(p.muted)
                         .child(time),
+                )
+            })
+            // A dismissed card's way back.
+            .when(card["restore"].is_object(), |row| {
+                let command = card["restore"]["command"].clone();
+                let label = text(&card["restore"], "label");
+                row.child(
+                    div()
+                        .id(gpui::SharedString::from(format!("{key}:restore")))
+                        .role(gpui::Role::Button)
+                        .aria_label(gpui::SharedString::from(label.clone()))
+                        .flex_shrink_0()
+                        .whitespace_nowrap()
+                        .text_size(px(crate::app::window::native_modal_kit::UI_TEXT_TIME * s))
+                        .text_color(p.muted)
+                        .chat_cursor_pointer()
+                        .hover(|style| style.text_color(p.foreground))
+                        .child(label)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.invoke(command.clone(), cx);
+                        })),
                 )
             });
         let opened = (open || motion.is_some()).then(|| {

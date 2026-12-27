@@ -653,7 +653,7 @@ pub(crate) fn hydrate_page_resource_entry(root_dir: &Path, entry: &mut ResourceE
     if entry.kind != "page" || !is_page_id(&entry.id) {
         return;
     }
-    let Some(record) = read_record_shared(root_dir, &entry.id) else {
+    let Some(record) = super::gone::record_or_note(root_dir, &entry.id) else {
         return;
     };
     if let Some(rep) = record.get("replacedBy").and_then(Value::as_object) {
@@ -1214,6 +1214,22 @@ pub(crate) async fn submit_request_changes_http(
     };
     // The page's id is what lets this in, so nothing is read for a page that isn't there.
     if !super::store::page_exists(&state.paths.root_dir, &id) {
+        // The one thing a deleted page can still ask for is to be made again (gone.rs).
+        if super::gone::has_note(&state.paths.root_dir, &id) {
+            let wants_it = to_bytes(body, 1024)
+                .await
+                .ok()
+                .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+                .is_some_and(|asked| asked["showAgain"] == true);
+            if wants_it {
+                return match super::gone::ask_again(&state, &id).await {
+                    Ok(()) => json_page_reply(StatusCode::OK, json!({"ok": true})),
+                    Err(error) => {
+                        json_page_reply(StatusCode::CONFLICT, json!({"ok": false, "error": error}))
+                    }
+                };
+            }
+        }
         return json_page_reply(
             StatusCode::NOT_FOUND,
             json!({"ok": false, "error": "No such page."}),
@@ -1496,6 +1512,7 @@ fn prepare_change_request_sync(
             .ok_or_else(|| conflict("Could not record the change request on this page."));
     };
     note_active_change_request(dir, id, req_ms);
+    crate::achievements::note(state, "second-draft");
 
     // Move coordinator work item back to In progress and note an Updating coming page.
     let chats = chats_for_page(&db, id, &updated);

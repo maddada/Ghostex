@@ -1,10 +1,11 @@
 //! What follows onboarding once it closes: the "How Ghostex works" window
 //! (window/ghostex_way_modal/), from a draw with Ghostex in front and nothing else open
-//! (render/root.rs, and `release_popups_held_for_return` when the user comes back). Also remembers
-//! that onboarding was hidden while Settings is open.
+//! (render/root.rs, and `release_popups_held_for_return` when the user comes back). It also opens
+//! from the sidebar menu's Ghostex rows and Quick Access. Also remembers that onboarding was hidden
+//! while Settings is open.
 //!
-//! CDXC:Onboarding 2026-12-10 DECISION:
-//! User (onboarding v2 brief, 2026-12-09): "After onboarding closes, open a short Live page that explains the Ghostex way of working: sessions and chat, coordinators and threads, the Inbox, Live pages." Since 2026-12-12 it is a GPUI window, not a Live page (CDXC:Onboarding 2026-12-12 in window/ghostex_way_modal/window.rs). The "Change how Ghostex looks?" question that came before it is gone: the look is picked on onboarding's own Customize how Ghostex looks screen since the 2026-12-10 reference flow (window/onboarding/look_step.rs).
+//! CDXC:Onboarding 2026-12-27 DECISION:
+//! User, after a day's build without it: "i want a simpler page that explains coordinators like the one we had before. i dont know why u removed it ... please bring back maybe simplify a tiny bit focus on 1 flow". So it opens after setup again (first asked for in the onboarding v2 brief, 2026-12-09), and keeps its menu row. It is a GPUI window, not a Live page (CDXC:Onboarding 2026-12-12 in window/ghostex_way_modal/window.rs).
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use gpui::{AppContext as _, Context};

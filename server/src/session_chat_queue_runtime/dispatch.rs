@@ -221,9 +221,25 @@ impl SessionChatQueueRuntime {
             return;
         }
         if let Some(selection) = ready.model_selection {
-            (self.model_selector)(ready.project_id, ready.session_id, selection).await;
+            (self.model_selector)(
+                ready.project_id.clone(),
+                ready.session_id.clone(),
+                selection,
+            )
+            .await;
             self.reset_gate(&key);
             self.finish_delivery(&key);
+            let still_pending = open_gxserver_database(&self.paths).ok().is_some_and(|db| {
+                crate::session_chat_model_selection::read_pending(
+                    &db,
+                    &ready.project_id,
+                    &ready.session_id,
+                )
+                .is_some_and(|current| current.state != "failed")
+            });
+            if !still_pending {
+                kick_session_chat_queue();
+            }
             return;
         }
         let sender = (self.sender_factory)(&ready.project_id, &ready.session_id);

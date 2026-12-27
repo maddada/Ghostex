@@ -85,9 +85,13 @@ impl GhostexGpuiApp {
     /// Closes its tab, as the tab's x does.
     pub(super) fn close_island_page(&mut self, id: ContentId, cx: &mut Context<Self>) {
         let stage = self.islands_stage(cx);
-        let at = stage.read(cx).scene.lanes.place(id);
-        if let Some(at) = at {
-            self.islands_close(Action::CloseTab(at.tile, at.tab), "page", cx);
+        let lanes = &stage.read(cx).scene.lanes;
+        let tab = lanes.place(id).and_then(|at| {
+            let tab = lanes.tile(at.tile)?.tabs.get(at.tab)?;
+            Some(Action::CloseTab(at.tile, tab.id))
+        });
+        if let Some(close) = tab {
+            self.islands_close(close, "page", cx);
         }
     }
 
@@ -640,6 +644,7 @@ impl GhostexGpuiApp {
             terminal: false,
             page: tab.map(|tab| PageFace::of(tab, self.island_page_surface(id).is_some())),
             dot: None,
+            doing: None,
             both: false,
             body: self
                 .islands

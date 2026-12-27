@@ -1,3 +1,4 @@
+mod achievement_notice;
 pub(crate) mod actions;
 mod active_projects;
 mod agent_launcher_menu;
@@ -31,6 +32,7 @@ mod gbots_departments;
 mod gbots_main_card;
 pub(crate) mod gbots_rows;
 pub(crate) mod gbots_space;
+pub(crate) mod getting_started;
 pub(crate) mod github_star;
 mod hint_rows;
 mod host;

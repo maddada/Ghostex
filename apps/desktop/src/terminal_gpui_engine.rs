@@ -14,8 +14,11 @@ use std::sync::Mutex;
 use gpui::{App, Entity, FontWeight, SharedString, px};
 
 use crate::AgentsTerminalRuntimeSessionId;
+use crate::app::helpers::window_glass::terminal_default_background_alpha;
 use crate::ghostty_vt::VtOptionAsAlt;
-use crate::shared_settings::{SharedGpuiTerminalEngineSettings, SharedTerminalConfirmCloseSurface};
+use crate::shared_settings::{
+    SharedGpuiTerminalEngineSettings, SharedTerminalBackground, SharedTerminalConfirmCloseSurface,
+};
 use crate::terminal_element::{
     TerminalBackgroundImage, TerminalBackgroundImageFit, TerminalConfiguredColor,
     TerminalFontConfig, TerminalView, TerminalViewSettings,
@@ -129,16 +132,28 @@ impl GpuiTerminalEngineConfig {
         theme_background: [u8; 3],
     ) {
         let light = settings.uses_light_theme(system_is_light);
-        self.view.light_theme = light;
+        let kept_background = palette_kept_background(settings, light);
+        // The terminal's own controls and selection follow what is behind the text.
+        self.view.light_theme = light != kept_background.is_some();
+        self.view.background_alpha = if kept_background.is_some() {
+            1.0
+        } else {
+            terminal_default_background_alpha()
+        };
         if light {
             self.apply_ghostty_theme(&settings.light_theme);
+        }
+        if self.view.light_theme {
             // CDXC:Theming 2026-09-13 WHY:
             // GPUI retains ANSI foreground colors in selected text; Ghostty's opaque selection background assumes a separate selection foreground.
             // Use the renderer's adaptive translucent selection tint so light palettes remain readable.
             self.view.selection_foreground = None;
             self.view.selection_background = None;
         }
-        self.apply_terminal_background(settings.grid_background_rgb(light, theme_background));
+        self.apply_terminal_background(
+            kept_background
+                .unwrap_or_else(|| settings.grid_background_rgb(light, theme_background)),
+        );
     }
 
     pub(crate) fn apply_terminal_background(&mut self, [r, g, b]: [u8; 3]) {
@@ -169,6 +184,60 @@ pub(crate) fn split_cursor_color(
         Some(TerminalConfiguredColor::Rgb(color)) => (Some(color), None),
         color => (None, color),
     }
+}
+
+/// The background a palette made for the other look keeps: a dark palette in the light look, or a
+/// light one in the dark look. `None` when the palette suits the look.
+///
+/// CDXC:Theming 2026-12-27 DECISION:
+/// User (S794): a palette chosen in the terminal config "stays theirs. If that one is dark, the terminal keeps its own dark background with it, instead of pale words on a light one." It goes for a palette picked in Settings too, and the other way around. The background is solid even while the window is see-through, because the glass behind it has the look's colour. A Custom terminal background stays when the palette's text reads on it. An exception to the 2026-09-28 Terminal background decision on `apply_color_scheme`.
+pub(crate) fn palette_kept_background(
+    settings: &SharedGpuiTerminalEngineSettings,
+    light: bool,
+) -> Option<[u8; 3]> {
+    let (name, background) = if light {
+        (&settings.light_theme, settings.terminal_background_light)
+    } else {
+        (&settings.ghostty_theme, settings.terminal_background)
+    };
+    let theme = gpui_terminal_theme(name)?;
+    if theme.is_light()? == light {
+        return None;
+    }
+    let theme = theme.colors(!light);
+    if let SharedTerminalBackground::Custom(custom) = background {
+        let [r, g, b] = custom;
+        if contrast_ratio(theme.foreground, Rgb { r, g, b }) >= READABLE_CONTRAST {
+            return Some(custom);
+        }
+    }
+    let Rgb { r, g, b } = theme.background;
+    Some([r, g, b])
+}
+
+/// Whether the palette `name` has light text on a dark background; `false` for an unknown name.
+pub(crate) fn terminal_palette_is_dark(name: &str) -> bool {
+    gpui_terminal_theme(name).is_some_and(|theme| theme.is_light() == Some(false))
+}
+
+/// WCAG's contrast for ordinary text.
+const READABLE_CONTRAST: f32 = 4.5;
+
+fn relative_luminance(color: Rgb) -> f32 {
+    let channel = |value: u8| {
+        let value = f32::from(value) / 255.0;
+        if value <= 0.04045 {
+            value / 12.92
+        } else {
+            ((value + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * channel(color.r) + 0.7152 * channel(color.g) + 0.0722 * channel(color.b)
+}
+
+fn contrast_ratio(a: Rgb, b: Rgb) -> f32 {
+    let (a, b) = (relative_luminance(a), relative_luminance(b));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
 }
 
 /// An empty path leaves the pane on its solid background, which is the default.
@@ -225,6 +294,13 @@ impl GpuiTerminalTheme {
             cursor: split_cursor_color(self.cursor).0,
             palette: self.palette,
         }
+    }
+
+    /// Dark text on a brighter background. `None` when the theme leaves either out: the look fills
+    /// it in (`colors`), so such a theme suits both.
+    fn is_light(&self) -> Option<bool> {
+        let (foreground, background) = (self.foreground?, self.background?);
+        Some(relative_luminance(background) > relative_luminance(foreground))
     }
 }
 

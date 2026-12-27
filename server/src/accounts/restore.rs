@@ -225,6 +225,16 @@ fn attempt(home: &Path, selector: &str) -> Plan {
     if !crate::agent_data_access::sign_ins_allowed() {
         return Plan::Unknown;
     }
+    // The slot holds the account's long-lasting token because its sign-in is over, and every
+    // sign-in reads newer than a token, which carries no end (long_token/night_cover.rs).
+    if ClaudeSlot::read(home, selector).is_ok_and(|slot| {
+        super::long_token::night_cover::owns_slot(&super::endpoint::id_of(
+            Provider::Claude,
+            &slot.identity(),
+        ))
+    }) {
+        return Plan::Unknown;
+    }
     {
         let last = LAST.lock().unwrap_or_else(|e| e.into_inner());
         if let Some((at, plan)) = last.get(selector) {
@@ -348,6 +358,11 @@ fn profile_names_account(session: &Path, slot: &ClaudeSlot) -> bool {
             let organization = account["organizationUuid"].as_str().unwrap_or_default();
             format!("{}:{organization}", email.to_lowercase()) == slot.identity()
         })
+}
+
+/// Whether a Claude runs on slot `selector`'s session profile.
+pub(super) fn slot_profile_live(home: &Path, selector: &str) -> bool {
+    ClaudeSlot::read(home, selector).is_ok_and(|slot| profile_live(Path::new(&slot.session_dir())))
 }
 
 /// A Claude runs on the profile: Claude writes `sessions/<pid>.json` there while it runs. A record

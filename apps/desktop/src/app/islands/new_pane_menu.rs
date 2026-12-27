@@ -66,6 +66,8 @@ impl IslandsStage {
         let tip = titlebar_tooltip_label(slot.label(), HOTKEY);
         div()
             .id("first-pane")
+            // The ground it lies on moves the window, and Windows gives the press to that.
+            .when(cfg!(target_os = "windows"), |button| button.occlude())
             .role(Role::Button)
             .aria_label(name.clone())
             .flex()
@@ -154,7 +156,12 @@ impl GhostexGpuiApp {
             let mut rows: Vec<Value> = views.into_iter().map(row).collect();
             if !more.is_empty() {
                 let more: Vec<Value> = more.into_iter().map(row).collect();
-                rows.push(json!({ "label": "More views", "icon": "dots", "children": more }));
+                rows.push(json!({
+                    "label": "More views",
+                    "icon": "dots",
+                    "presentation": "beside",
+                    "children": more,
+                }));
             }
             rows
         });

@@ -107,6 +107,10 @@ pub(crate) async fn handle_worktree_session_http(
                         if let Some(created) = created.as_ref().ok().filter(|_| makes_subworker) {
                             note_created_subworker(state, caller, created);
                         }
+                        // An agent's own worktree is not the user trying one.
+                        if created.is_ok() && caller.is_user_device() {
+                            crate::achievements::note(state, "room-of-its-own");
+                        }
                         created
                     }
                     Err(error) => Err(error.into()),

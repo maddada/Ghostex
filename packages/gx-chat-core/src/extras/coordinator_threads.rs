@@ -156,6 +156,9 @@ fn row_stats(row: &Value, status: &str) -> Vec<RowStat> {
             let label = phase_label(&phase).to_string();
             Some((phase, label))
         }
+        "paused" if row["dismissed"] == true => {
+            Some(("snoozed".to_string(), "Dismissed".to_string()))
+        }
         "paused" if row["snoozed"] == true => Some(("snoozed".to_string(), "Snoozed".to_string())),
         "paused" => {
             let kind = "usageLimit".to_string();

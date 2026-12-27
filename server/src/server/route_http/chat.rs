@@ -586,6 +586,10 @@ pub(super) async fn route_chat_http(
                                 &body,
                             );
                             log_chat_form_send_if_answers(&queue_state, &queue_caller, &body);
+                            // `noted`: the user's own words, never an agent's message.
+                            if noted.is_some() {
+                                crate::achievements::note(&queue_state, "next-in-line");
+                            }
                         }
                         response
                     },

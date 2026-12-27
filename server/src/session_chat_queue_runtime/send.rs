@@ -189,6 +189,9 @@ struct CoordinatorNotes {
     /// What finished workers left open when they closed (`coordinators/left_over_points.rs`). It
     /// never goes on its own: a coordinator nobody writes to is woken once for all of it.
     left_over: Option<(Vec<crate::coordinators::LeftOverPoint>, String)>,
+    /// Whether pictures go in as they are, when this session was not told yet or it changed
+    /// (agents/picture_rule.rs). Any session, and it never wakes one.
+    pictures: Option<crate::agents::picture_rule::PictureNote>,
 }
 
 impl CoordinatorNotes {
@@ -230,6 +233,7 @@ impl CoordinatorNotes {
             .chain(self.unlinked_pages.as_deref())
             .chain(self.left_over.as_ref().map(|(_, note)| note.as_str()))
             .chain(self.digest.as_ref().map(|(_, note)| note.as_str()))
+            .chain(self.pictures.as_ref().map(|note| note.line))
             .collect()
     }
 }
@@ -335,6 +339,9 @@ fn coordinator_playbook_note(
         note.map(|note| (lines, note))
     };
     let left_over = crate::coordinators::untold_left_over_points(&db, &key);
+    let pictures = session.as_ref().and_then(|session| {
+        crate::agents::picture_rule::picture_note_due(&db, &state.paths, &key, session)
+    });
     (playbook.is_some()
         || drift.is_some()
         || standing_role.is_some()
@@ -343,7 +350,8 @@ fn coordinator_playbook_note(
         || withdrawn_pages.is_some()
         || unlinked_pages.is_some()
         || digest.is_some()
-        || left_over.is_some())
+        || left_over.is_some()
+        || pictures.is_some())
     .then_some(CoordinatorNotes {
         playbook,
         drift,
@@ -354,6 +362,7 @@ fn coordinator_playbook_note(
         unlinked_pages,
         digest,
         left_over,
+        pictures,
     })
 }
 
@@ -569,6 +578,9 @@ fn record_coordinator_playbook_note(
         }
         if let Some((points, _)) = &notes.left_over {
             crate::coordinators::forget_left_over_points(&db, &key, points);
+        }
+        if let Some(note) = &notes.pictures {
+            crate::agents::picture_rule::record_picture_note(&db, &key, note);
         }
     }
 }
@@ -1178,6 +1190,14 @@ async fn send_session_chat_message_to_agent(
     } else {
         (Vec::new(), expanded)
     };
+    for (boost, badge) in [
+        ("fix-and-prove", "prove-it"),
+        ("second-opinion", "second-opinion"),
+    ] {
+        if boosts_built_in.contains(&boost) {
+            crate::achievements::note(state, badge);
+        }
+    }
     let without_notes = expanded.clone();
     let send_began_ms = chrono::Utc::now().timestamp_millis();
     // Ghostex's notes and the held `--with-next` messages for Claude Code, in the block every chat

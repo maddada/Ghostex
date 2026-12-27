@@ -412,6 +412,10 @@ fn main() {
         shared_settings::ghostty_config_migration::migrate_terminal_config_from_ghostty_once();
         // Queue the one-time Native mode announcement modal for existing installs after updating.
         shared_settings::native_mode_intro::migrate_native_mode_intro_once();
+        // The steps below are for rails saved before them, not for one gxserver has just started new.
+        shared_settings::sidebar_rail_bell::skip_rail_steps_on_a_new_rail();
+        // Who used Ghostex before is told about Flow once (shared_settings/flow_hello.rs).
+        shared_settings::flow_hello::queue_for_existing_install_once();
         // With the rail on, the bell is in the sidebar's top bar; the bell 11.12.0 saved with the
         // rail's pins comes off them once (shared_settings/sidebar_rail_bell.rs).
         shared_settings::sidebar_rail_bell::migrate_sidebar_rail_bell_once();
@@ -433,6 +437,8 @@ fn main() {
         // Docs and Usage left the rail's foot for its upper icons; after both are pinned (the same file).
         shared_settings::sidebar_rail_bell::migrate_sidebar_rail_docs_and_usage_up_once();
         shared_settings::sidebar_rail_bell::migrate_sidebar_rail_hey_ghostex_once();
+        // Classic and Flow are ordinary rail icons; Flow goes first (the same file).
+        shared_settings::sidebar_rail_bell::migrate_sidebar_rail_flow_once();
         // The 2026-11-21 dark look is the default for a new install; an existing, set-up settings file
         // keeps the look it had (shared_settings/dark_look_default.rs). Before the first settings read too.
         shared_settings::dark_look_default::keep_old_dark_look_once();
@@ -445,6 +451,11 @@ fn main() {
         // The look settings that were one value for both appearances get a Light setup twin holding the
         // same value, once, after the steps above filled in old defaults (shared_settings/setups_split.rs).
         shared_settings::setups_split::split_setups_once();
+        // The dark terminal palette Ghostex saved as the light one by mistake is taken back once
+        // (shared_settings/light_palette_repair.rs). After the split, before the first settings read.
+        shared_settings::light_palette_repair::repair_light_palette_once(
+            terminal_gpui_engine::terminal_palette_is_dark,
+        );
         // Fresh installs whose preferred view is Chat default Native mode for Antigravity, Claude Code
         // and Codex; existing installs and Terminal-preferred installs keep what they have.
         shared_settings::native_mode_intro::seed_fresh_install_native_mode_once();

@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use ghostex_gx_core::settings_sync::{
     category_setting_values, hlc_wall_ms, key_category, seed_hlc, setting_of_sync_key,
-    SyncConflict, SyncEntry, PRIMARY_KEY,
+    SyncConflict, SyncEntry, ALWAYS_CATEGORY, PRIMARY_KEY,
 };
 use serde_json::{Map, Value};
 
@@ -49,10 +49,7 @@ fn value_categories() -> impl Iterator<Item = &'static str> {
     [ghostex_gx_core::settings_sync::PRIMARY_CATEGORY]
         .into_iter()
         .chain(VALUE_CATEGORIES)
-        .chain([
-            SIDEBAR_ORGANIZATION,
-            ghostex_gx_core::settings_sync::ALWAYS_CATEGORY,
-        ])
+        .chain([SIDEBAR_ORGANIZATION, ALWAYS_CATEGORY])
 }
 
 /// A key of category `prefix` that this file reads and writes: for Sidebar organization only its
@@ -267,6 +264,7 @@ impl Engine<'_> {
             prefix if LIST_CATEGORIES.contains(&prefix) => values.extend(self.list_values(prefix)?),
             SIDEBAR_ORGANIZATION => values.extend(self.session_tag_values()?),
             BOOSTS_CATEGORY => values.extend(self.boost_values()?),
+            ALWAYS_CATEGORY => values.extend(crate::achievements::synced_values(self.db)),
             AUTOPILOT_CATEGORY => {
                 let (value, default) = super::autopilot_bridge::autopilot_value(self.state);
                 values.insert(AUTOPILOT_KEY.to_string(), value);
@@ -645,6 +643,17 @@ impl Engine<'_> {
                     }) {
                         patch.insert(setting.to_string(), value);
                     }
+                } else if key.starts_with(crate::achievements::SYNC_PREFIX) {
+                    crate::achievements::write_synced(
+                        self.db,
+                        &self.state.paths,
+                        key,
+                        value.as_ref(),
+                    )
+                    .map_err(|error| DomainStateError {
+                        code: "internalError",
+                        message: format!("A badge could not be saved: {error}"),
+                    })?;
                 } else if let Some(family) = key.strip_prefix(MODEL_PIN_PREFIX) {
                     crate::agent_model_pins::set_synced_default(family, value.as_ref());
                 } else if key == PLAYBOOK_OVERRIDES {

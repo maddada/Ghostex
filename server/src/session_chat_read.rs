@@ -1199,6 +1199,13 @@ pub(crate) async fn handle_read_session_chat_http(
             result.insert("screenProbed".to_string(), json!(true));
         }
     } else {
+        // A chat stopped while its account's sign-in is checked: nothing else says why it waits
+        // (accounts/long_token/night_cover.rs).
+        if let Some(notice) =
+            crate::accounts::long_token::night_cover::card(&project_id, &session_id)
+        {
+            result.insert("terminalNotice".to_string(), notice.to_value());
+        }
         /*
         CDXC:AgentScreenDetection 2026-08-22: a session that is not running
         has no screen, so detection is skipped entirely above — but the answer

@@ -892,7 +892,8 @@ impl SidebarMenuPanel {
         let key_width = key.map(|key| 8.0 + self.text_width(key, MENU_KEY_TEXT));
         let turn_off = item.get("turnOff").is_some();
         if turn_off && hover_pin {
-            part(ROW_END_ICON);
+            // Beside the x the pin is a button of its own: 22px, 4px of it in the row's padding.
+            part(18.0);
         }
         match key_width {
             // Its x stands in the key's place, right of its pin.

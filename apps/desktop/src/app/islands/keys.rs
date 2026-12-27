@@ -16,6 +16,9 @@ use crate::app::hotkeys::RunConfiguredGhostexHotkey;
 use crate::app::model::GpuiFocusedSurfaceZoomCommand;
 use crate::app::page_find_bar::PageFindCommand;
 
+/// Command is the key the strip's own shortcuts start with, and Ctrl anywhere else.
+const MAC_KEYS: bool = cfg!(target_os = "macos");
+
 /// What a configured hotkey does in the strip; `None` for one that has nothing to do there.
 fn hotkey(id: &str) -> Option<Option<Action>> {
     Some(match id {
@@ -27,6 +30,8 @@ fn hotkey(id: &str) -> Option<Option<Action>> {
         "focusNextPaneTab" => Some(Action::NextTab),
         "toggleAgentsFocusMode" => Some(Action::ToggleFill),
         "closeFocusedSurface" => Some(Action::Close),
+        // The chord of the strip's own Merge everywhere but on a Mac.
+        "mergeAllTabs" if !MAC_KEYS => Some(Action::Merge),
         "mergeAllTabs"
         | "rotatePanesClockwise"
         | "focusPreviousGroup"
@@ -58,6 +63,7 @@ fn on_a_page(id: &str) -> Option<PageWish> {
     })
 }
 
+/// With Command and Option held on a Mac, Ctrl and Alt anywhere else.
 fn with_command_and_option(key: &str, shift: bool) -> Option<Action> {
     Some(match (key, shift) {
         ("left", true) => Action::MoveLeft,
@@ -66,7 +72,18 @@ fn with_command_and_option(key: &str, shift: bool) -> Option<Action> {
         ("down", true) => Action::MoveDown,
         ("enter", false) => Action::ToggleFill,
         ("m", false) => Action::Merge,
-        ("o", false) => Action::ToggleOverview,
+        ("o", false) if MAC_KEYS => Action::ToggleOverview,
+        _ => return None,
+    })
+}
+
+/// With Alt and Shift held, on Windows and Linux.
+///
+/// CDXC:Islands 2026-12-27 WHY:
+/// Ctrl+Alt+O pops a pane out there, so the overview has its O here. Alt+Shift+arrows stay a text field's, which selects words with them. Ctrl+Alt+1 to 9 are the Spaces' there (CDXC:Spaces in hotkey_definitions.rs), and Jump to Project 1 to 9 goes to the strips.
+fn with_alt_and_shift(key: &str) -> Option<Action> {
+    Some(match key {
+        "o" => Action::ToggleOverview,
         _ => return None,
     })
 }
@@ -156,7 +173,7 @@ impl GhostexGpuiApp {
             // Named, so it is still this one after a question.
             let focused = stage.read(cx).scene.lanes.current();
             let focused = focused.and_then(|lane| lane.focused());
-            if let Some((tile, tab)) = focused.map(|tile| (tile.id, tile.active)) {
+            if let Some((tile, tab)) = focused.map(|tile| (tile.id, tile.tab().id)) {
                 self.islands_close(Action::CloseTab(tile, tab), "tabShortcut", cx);
             }
             return;
@@ -224,7 +241,9 @@ impl GhostexGpuiApp {
         let root = on::<SplitFocusedTerminalDown>(root, cx, Self::islands_new_terminal);
         let root = on::<NewBrowserTab>(root, cx, |this, cx| this.islands_new_page(None, cx));
         let root = on::<OpenCommandPane>(root, cx, Self::islands_terminal);
-        let root = on::<MergeAllTabs>(root, cx, nothing);
+        let root = on::<MergeAllTabs>(root, cx, |this, cx| {
+            this.islands_run_hotkey("mergeAllTabs", cx);
+        });
         let root = on::<SleepFocusedSession>(root, cx, nothing);
         let root = on::<WakeFocusedSession>(root, cx, |this, cx| {
             this.wake_focused_island_terminal(cx);
@@ -256,6 +275,10 @@ impl GhostexGpuiApp {
         if let Some(wish) = on_a_page(id)
             && self.ask_focused_island_page(wish, cx).is_some()
         {
+            return true;
+        }
+        if !MAC_KEYS && let Some(Ok(lane)) = id.strip_prefix("jumpToProject").map(str::parse) {
+            self.islands_go_to_lane(lane, cx);
             return true;
         }
         match (hotkey(id), id) {
@@ -322,16 +345,29 @@ impl GhostexGpuiApp {
             .is_none_or(|focused| focused == self.root_action_focus_handle);
         let stage = self.islands_stage(cx);
         let overview = stage.read(cx).scene.in_overview();
-        let with_command = keys.platform && keys.number_of_modifiers() == 1;
+        let command = keys.secondary(cx);
+        let with_command = command && keys.number_of_modifiers() == 1;
         if key == "l" && with_command {
             return self.edit_focused_island_address(window, cx);
         }
         // Without a text field its Undo is no action, so render/root_actions.rs never hears of it.
-        if key == "z" && with_command {
+        // Ctrl+Z is a terminal's own.
+        if key == "z" && with_command && (MAC_KEYS || free) {
             return self.run_sidebar_undo(None, cx);
         }
-        let with_option_too = keys.platform && keys.alt && !keys.control && !keys.function;
-        if with_option_too
+        let others = keys.function
+            || if MAC_KEYS {
+                keys.control
+            } else {
+                keys.platform
+            };
+        // AltGr comes as Ctrl and Alt on Windows, and what it types goes to the text: AltGr+M is a µ
+        // on a German keyboard.
+        let with_option_too = command && keys.alt && !others && !event.prefer_character_input;
+        let with_shift_only = !MAC_KEYS && keys.alt && keys.shift && !command && !others;
+        let of_the_strip = with_option_too || with_shift_only && with_alt_and_shift(key).is_some();
+        if MAC_KEYS
+            && with_option_too
             && !keys.shift
             && let Ok(lane @ 1..=9) = key.parse()
         {
@@ -339,15 +375,17 @@ impl GhostexGpuiApp {
             return true;
         }
         // It has keys of its own, and its fields.
-        if self.islands_full_page().is_some() && !with_option_too {
+        if self.islands_full_page().is_some() && !of_the_strip {
             return false;
         }
-        if self.islands_inbox().is_some() && !with_option_too {
+        if self.islands_inbox().is_some() && !of_the_strip {
             let leaves = free && key == "escape" && !keys.modified();
             return leaves && self.islands_leave_inbox(cx);
         }
         let action = if with_option_too {
             with_command_and_option(key, keys.shift)
+        } else if with_shift_only {
+            with_alt_and_shift(key)
         } else if free && overview && !keys.modified() {
             in_overview(key)
         } else {

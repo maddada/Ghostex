@@ -31,6 +31,10 @@ const PADDING: f32 = 8.0;
 /// The menu's padding and border around the panel row.
 const MENU_CHROME: f32 = 6.0 * 2.0 + 2.0;
 
+/// A labelled button's side padding, and the waiting box's button that ends the wait.
+const BUTTON_PADDING: f32 = 10.0;
+const STOP_RECOVERY: &str = "Stop automatic recovery";
+
 const PARAGRAPH: (f32, f32) = (11.0, 17.6);
 const STRONG: (f32, f32) = (12.0, 19.2);
 
@@ -74,9 +78,11 @@ enum Block {
         /// The button at the end of the row for a problem Settings can fix.
         action: Option<String>,
         account_id: Option<String>,
+        /// What is wrong with it, or that its usage is unavailable.
+        message: Option<String>,
+        /// Its limits as compact columns, three to a line.
+        usage: Vec<UsageColumn>,
     },
-    /// An account's limits as compact columns, three to a line.
-    Usage(Vec<UsageColumn>),
     Heading(String),
     Account {
         row: Value,
@@ -151,22 +157,34 @@ fn usage_height(columns: usize) -> f32 {
     lines * USAGE_LINE + (lines - 1.0).max(0.0) * USAGE_LINE_GAP
 }
 
-/// An other account's row: the name line, then its usage error (`error_height` tall, it wraps) or
-/// its usage row.
-fn account_row_height(row: &Value, error_height: f32) -> f32 {
-    let usage = row["usage"].as_array().map_or(0, Vec::len);
-    let below = if row["usageError"].is_string() {
-        4.0 + error_height
-    } else if usage > 0 {
-        4.0 + usage_height(usage)
+/// An account's box around its name line, then its message (`message` tall, it wraps) and its usage.
+fn account_box_height(message: Option<f32>, usage: usize) -> f32 {
+    let message = message.map_or(0.0, |height| ACCOUNT_GAP + height);
+    let usage = if usage > 0 {
+        ACCOUNT_GAP + usage_height(usage)
     } else {
         0.0
     };
-    ACCOUNT_ROW_PADDING * 2.0 + 18.0 + below
+    ACCOUNT_PADDING_Y * 2.0 + 2.0 + ACCOUNT_NAME_LINE + message + usage
 }
 
-const ACCOUNT_ROW_PADDING: f32 = 6.0;
-const ACCOUNT_ROW_PADDING_X: f32 = 8.0;
+/// An account's box: its inner space, the gap between its lines, and the gap between two boxes.
+///
+/// CDXC:AgentProviders 2026-12-27 DECISION: User, of the accounts in this panel: "very hard
+/// differentiate 1 acc from the other wish each one had an outline around it so it's clear please
+/// (square with bit rounded corners fitting the rest of the app". Every account is a box with the
+/// waiting box's outline, corners and side padding, on the edges the headings have, so all logos
+/// and names line up ("please make sure we align 1 with 2 here", the same day). The active
+/// account's outline is stronger and its box lightly filled.
+/// SEE-ALSO: apps/mobile/app/src/chat/native/composer/AccountsPanel.tsx (the phone's panel).
+const ACCOUNT_PADDING_X: f32 = 12.0;
+const ACCOUNT_PADDING_Y: f32 = 9.0;
+const ACCOUNT_GAP: f32 = 5.0;
+const ACCOUNT_NAME_LINE: f32 = 20.0;
+const ACCOUNT_SPACING: f32 = 8.0;
+
+/// How far a text button's hover fill reaches past the edge its words end on.
+const HOVER_REACH: f32 = 8.0;
 
 fn text(value: &Value, key: &str) -> String {
     value[key].as_str().unwrap_or_default().to_owned()
@@ -266,6 +284,7 @@ fn blocks(panel: &Value, customize: bool) -> Vec<Block> {
     // it is active and shows its error on that row (`current_account_problem` in the core), and the
     // Context row and the "Switching resumes the same conversation" sentence go.
     let problem = &session["problem"];
+    let usage = usage_columns(&session["usage"]);
     out.push(Current {
         identity: session["current"].clone(),
         name: text(session, "name"),
@@ -273,39 +292,30 @@ fn blocks(panel: &Value, customize: bool) -> Vec<Block> {
         active: session["activeLabel"].as_str().map(str::to_owned),
         action: problem["action"].as_str().map(str::to_owned),
         account_id: session["accountId"].as_str().map(str::to_owned),
+        message: problem["message"].as_str().map(str::to_owned).or_else(|| {
+            (usage.is_empty() && problem.is_null())
+                .then(|| "Usage is unavailable for this login.".to_owned())
+        }),
+        usage,
     });
-    out.push(Gap(6.0));
-    if let Some(message) = problem["message"].as_str() {
-        out.push(Text {
-            text: message.to_owned(),
-            strong: false,
-            dim: false,
-        });
-        out.push(Gap(6.0));
-    }
-    let usage = usage_columns(&session["usage"]);
-    if !usage.is_empty() {
-        out.push(Usage(usage));
-        out.push(Gap(12.0));
-    } else if problem.is_null() {
-        out.push(Text {
-            text: "Usage is unavailable for this login.".into(),
-            strong: false,
-            dim: false,
-        });
-        out.push(Gap(12.0));
-    } else {
-        out.push(Gap(6.0));
-    }
+    out.push(Gap(12.0));
     out.push(Heading(text(session, "switchHeading")));
-    out.push(Gap(2.0));
-    for row in session["others"].as_array().into_iter().flatten() {
+    out.push(Gap(6.0));
+    for (index, row) in session["others"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .enumerate()
+    {
+        if index > 0 {
+            out.push(Gap(ACCOUNT_SPACING));
+        }
         out.push(Account {
             row: row.clone(),
             busy,
         });
     }
-    out.push(Gap(8.0));
+    out.push(Gap(12.0));
     out.push(Divider);
     out.push(Gap(8.0));
     let policy_state = &session["policy"];
@@ -389,6 +399,26 @@ struct Measure {
 }
 
 impl Measure {
+    /// The height of the message in an account's box `width` wide.
+    fn account_message(&self, message: Option<&str>, width: f32) -> anyhow::Result<Option<f32>> {
+        message
+            .map(|message| self.lines(message, PARAGRAPH, width - ACCOUNT_PADDING_X * 2.0 - 2.0))
+            .transpose()
+    }
+
+    /// `text` on one line.
+    fn width(&self, text: &str, size: f32) -> anyhow::Result<f32> {
+        let run = TextRun {
+            len: text.len(),
+            font: self.font.clone(),
+            ..Default::default()
+        };
+        let line =
+            self.system
+                .shape_line(text.to_owned().into(), px(size * self.scale), &[run], None);
+        Ok(f32::from(line.width) / self.scale)
+    }
+
     fn lines(&self, text: &str, (size, line): (f32, f32), width: f32) -> anyhow::Result<f32> {
         if text.is_empty() {
             return Ok(line);
@@ -428,9 +458,21 @@ impl Block {
                 reason,
                 detail,
                 next,
+                action,
                 fixes,
                 ..
             } => {
+                // "Continue with … on …" and Stop share a line while both fit (`flex_wrap`).
+                let stacked = match action {
+                    Some((label, _)) => {
+                        measure.width(label, 12.0)?
+                            + measure.width(STOP_RECOVERY, 12.0)?
+                            + BUTTON_PADDING * 4.0
+                            + 8.0
+                            > width - 26.0
+                    }
+                    None => false,
+                };
                 let next = match next {
                     Some(next) => 12.0 + measure.lines(next, PARAGRAPH, width - 26.0)?,
                     None => 0.0,
@@ -444,19 +486,21 @@ impl Block {
                     + next
                     + 12.0
                     + 28.0
+                    + if stacked { 36.0 } else { 0.0 }
                     + 36.0 * fixes.len() as f32
             }
-            Current { .. } => 20.0,
-            Usage(columns) => usage_height(columns.len()),
+            Current { message, usage, .. } => {
+                let message = measure.account_message(message.as_deref(), width)?;
+                account_box_height(message, usage.len())
+            }
             Heading(_) => 16.0,
             Account { row, .. } => {
-                let error = match row["usageError"].as_str() {
-                    Some(error) => {
-                        measure.lines(error, PARAGRAPH, width - ACCOUNT_ROW_PADDING_X * 2.0)?
-                    }
-                    None => 0.0,
+                let error = row["usageError"].as_str();
+                let usage = match error {
+                    Some(_) => 0,
+                    None => row["usage"].as_array().map_or(0, Vec::len),
                 };
-                account_row_height(row, error)
+                account_box_height(measure.account_message(error, width)?, usage)
             }
             Divider => 1.0,
             Toggle { .. } => 20.0,
@@ -492,6 +536,8 @@ struct Colors {
     foreground: Hsla,
     muted: Hsla,
     border: Hsla,
+    /// The active account's outline.
+    active_border: Hsla,
     hover: Hsla,
     track: Hsla,
     fill: Hsla,
@@ -521,6 +567,7 @@ impl Colors {
             foreground,
             muted: appearance.muted,
             border: gpui::rgba(if light { 0x0000001f } else { 0xffffff1f }).into(),
+            active_border: foreground.opacity(0.45),
             hover: foreground.opacity(0.05),
             // The React chat's `--gx-account-meter-*` on light chat (chat.css until 2026-09-25);
             // accounts.css defaults on dark.
@@ -581,7 +628,7 @@ fn name_line(
         .flex()
         .items_center()
         .gap(px(8.0 * s))
-        .h(px(18.0 * s))
+        .h(px(ACCOUNT_NAME_LINE * s))
         .min_w_0()
         .when_some(account, |this, account| {
             this.child(logo(account, appearance))
@@ -615,8 +662,9 @@ fn name_line(
         })
         .when_some(email, |this, email| {
             this.child(
+                // It gives way before the name does.
                 div()
-                    .flex_shrink(1.0)
+                    .flex_shrink(1000.0)
                     .min_w_0()
                     .text_size(px(11.0 * s))
                     .line_height(px(18.0 * s))
@@ -625,6 +673,44 @@ fn name_line(
                     .child(email),
             )
         })
+}
+
+/// An account's box, holding its name line; `account_box_height` tall.
+fn account_box(
+    id: impl Into<gpui::ElementId>,
+    active: bool,
+    name: gpui::Div,
+    message: Option<String>,
+    usage: Option<AnyElement>,
+    colors: &Colors,
+    s: f32,
+) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .flex()
+        .flex_col()
+        .gap(px(ACCOUNT_GAP * s))
+        .px(px(ACCOUNT_PADDING_X * s))
+        .py(px(ACCOUNT_PADDING_Y * s))
+        .rounded(px(8.0 * s))
+        .border_1()
+        .border_color(if active {
+            colors.active_border
+        } else {
+            colors.border
+        })
+        .when(active, |this| this.bg(colors.hover))
+        .child(name)
+        .when_some(message, |this, message| {
+            this.child(
+                div()
+                    .text_size(px(PARAGRAPH.0 * s))
+                    .line_height(px(PARAGRAPH.1 * s))
+                    .text_color(colors.muted)
+                    .child(message),
+            )
+        })
+        .children(usage)
 }
 
 /// A thin meter bar `percent` full.
@@ -870,8 +956,9 @@ impl ChatOptionMenuPanel {
                     .id(id.into())
                     .role(gpui::Role::Button)
                     .aria_label(label.clone())
+                    .max_w_full()
                     .h(px(28.0 * s))
-                    .px(px(10.0 * s))
+                    .px(px(BUTTON_PADDING * s))
                     .flex()
                     .items_center()
                     .gap(px(6.0 * s))
@@ -888,7 +975,7 @@ impl ChatOptionMenuPanel {
                     .when_some(icon_path, |this, path| {
                         this.child(icon(path, 14.0 * s, colors.foreground))
                     })
-                    .child(label),
+                    .child(div().min_w_0().truncate().child(label)),
             )
             .into_any_element()
     }
@@ -970,6 +1057,8 @@ impl ChatOptionMenuPanel {
                     .h(px(28.0 * s))
                     .child(
                         div()
+                            .min_w_0()
+                            .truncate()
                             .text_size(px(14.0 * s))
                             .line_height(px(20.0 * s))
                             .font_weight(FontWeight::SEMIBOLD)
@@ -978,6 +1067,8 @@ impl ChatOptionMenuPanel {
                     .child(
                         div()
                             .flex()
+                            .flex_shrink_0()
+                            .mr(px(-6.5 * s))
                             .gap(px(8.0 * s))
                             .child(icon_button(
                                 "account-refresh",
@@ -1085,7 +1176,7 @@ impl ChatOptionMenuPanel {
                         })
                         .child(self.button(
                             "account-stop-recovery",
-                            "Stop automatic recovery",
+                            STOP_RECOVERY,
                             None,
                             busy,
                             Action::Keep(
@@ -1104,41 +1195,56 @@ impl ChatOptionMenuPanel {
                 active,
                 action,
                 account_id,
-            } => name_line(
-                account.is_object().then_some(&account),
-                name,
-                active,
-                email,
-                appearance,
-                colors,
-            )
-            .h(px(20.0 * s))
-            .when_some(action, |this, action| {
-                let open_settings = Action::Close(reconnect_command(
-                    account_id.as_deref().filter(|_| action == "Reconnect"),
-                ));
-                this.child(div().flex_1()).child(
-                    div()
-                        .id("account-current-action")
-                        .role(gpui::Role::Button)
-                        .aria_label(action.clone())
-                        .flex_shrink_0()
-                        .h_full()
-                        .px(px(8.0 * s))
-                        .flex()
-                        .items_center()
-                        .rounded(px(6.0 * s))
-                        .whitespace_nowrap()
-                        .chat_cursor_pointer()
-                        .hover(|style| style.bg(colors.hover))
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.account_action(&open_settings, window, cx)
-                        }))
-                        .child(action),
+                message,
+                usage,
+            } => {
+                let is_active = active.is_some();
+                let line = name_line(
+                    account.is_object().then_some(&account),
+                    name,
+                    active,
+                    email,
+                    appearance,
+                    colors,
                 )
-            })
-            .into_any_element(),
-            Block::Usage(columns) => usage_row(("account-usage-row", index), columns, colors, s),
+                .when_some(action, |this, action| {
+                    let open_settings = Action::Close(reconnect_command(
+                        account_id.as_deref().filter(|_| action == "Reconnect"),
+                    ));
+                    this.child(div().flex_1()).child(
+                        div()
+                            .id("account-current-action")
+                            .role(gpui::Role::Button)
+                            .aria_label(action.clone())
+                            .flex_shrink_0()
+                            .h_full()
+                            .mr(px(-HOVER_REACH * s))
+                            .px(px(HOVER_REACH * s))
+                            .flex()
+                            .items_center()
+                            .rounded(px(6.0 * s))
+                            .whitespace_nowrap()
+                            .chat_cursor_pointer()
+                            .hover(|style| style.bg(colors.hover))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.account_action(&open_settings, window, cx)
+                            }))
+                            .child(action),
+                    )
+                });
+                let usage = (!usage.is_empty())
+                    .then(|| usage_row(("account-usage-row", index), usage, colors, s));
+                account_box(
+                    "account-current",
+                    is_active,
+                    line,
+                    message,
+                    usage,
+                    colors,
+                    s,
+                )
+                .into_any_element()
+            }
             Block::Heading(heading) => div()
                 .h(px(16.0 * s))
                 .text_size(px(11.0 * s))
@@ -1164,58 +1270,44 @@ impl ChatOptionMenuPanel {
                     .whitespace_nowrap()
                     .child(text(&row, "action"))
                     .into_any_element();
-                div()
-                    .id(("account-row", index))
-                    .role(gpui::Role::Button)
-                    .aria_label(format!("{} {}", text(&row, "name"), text(&row, "action")))
-                    .flex()
-                    .flex_col()
-                    .gap(px(4.0 * s))
-                    .px(px(ACCOUNT_ROW_PADDING_X * s))
-                    .py(px(ACCOUNT_ROW_PADDING * s))
-                    .rounded(px(6.0 * s))
-                    .when(busy, |this| this.opacity(0.45))
-                    .when(!busy, |this| {
-                        this.chat_cursor_pointer()
-                            .hover(|style| style.bg(colors.hover))
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.account_action(&action, window, cx)
-                            }))
-                    })
-                    .when(!ready, |this| {
-                        this.tooltip(|window, cx| {
-                            crate::app::screenshot_mode::tooltip(
-                                "Reconnect this account in Settings",
-                            )
+                let line = name_line(
+                    Some(&row),
+                    text(&row, "name"),
+                    None,
+                    row["email"].as_str().map(str::to_owned),
+                    appearance,
+                    colors,
+                )
+                .child(div().flex_1())
+                .child(action_label);
+                let usage = (usage_error.is_none() && !usage.is_empty())
+                    .then(|| usage_row(("account-usage-row", index), usage, colors, s));
+                account_box(
+                    ("account-row", index),
+                    false,
+                    line,
+                    usage_error,
+                    usage,
+                    colors,
+                    s,
+                )
+                .role(gpui::Role::Button)
+                .aria_label(format!("{} {}", text(&row, "name"), text(&row, "action")))
+                .when(busy, |this| this.opacity(0.45))
+                .when(!busy, |this| {
+                    this.chat_cursor_pointer()
+                        .hover(|style| style.bg(colors.hover))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.account_action(&action, window, cx)
+                        }))
+                })
+                .when(!ready, |this| {
+                    this.tooltip(|window, cx| {
+                        crate::app::screenshot_mode::tooltip("Reconnect this account in Settings")
                             .build(window, cx)
-                        })
                     })
-                    .child(
-                        name_line(
-                            Some(&row),
-                            text(&row, "name"),
-                            None,
-                            row["email"].as_str().map(str::to_owned),
-                            appearance,
-                            colors,
-                        )
-                        .child(div().flex_1())
-                        .child(action_label),
-                    )
-                    .map(|this| match usage_error {
-                        Some(error) => this.child(
-                            div()
-                                .text_size(px(PARAGRAPH.0 * s))
-                                .line_height(px(PARAGRAPH.1 * s))
-                                .text_color(colors.muted)
-                                .child(error),
-                        ),
-                        None if !usage.is_empty() => {
-                            this.child(usage_row(("account-usage-row", index), usage, colors, s))
-                        }
-                        None => this,
-                    })
-                    .into_any_element()
+                })
+                .into_any_element()
             }
             Block::Divider => div().h(px(1.0)).bg(colors.border).into_any_element(),
             Block::PolicyHeading { customize } => div()
@@ -1226,6 +1318,8 @@ impl ChatOptionMenuPanel {
                 .h(px(24.0 * s))
                 .child(
                     div()
+                        .min_w_0()
+                        .truncate()
                         .text_size(px(13.0 * s))
                         .line_height(px(20.0 * s))
                         .font_weight(FontWeight::SEMIBOLD)
@@ -1238,7 +1332,9 @@ impl ChatOptionMenuPanel {
                             .role(gpui::Role::Button)
                             .aria_label("Customize this session")
                             .h(px(24.0 * s))
-                            .px(px(10.0 * s))
+                            .flex_shrink_0()
+                            .mr(px(-HOVER_REACH * s))
+                            .px(px(HOVER_REACH * s))
                             .flex()
                             .items_center()
                             .gap(px(6.0 * s))
@@ -1454,7 +1550,7 @@ mod tests {
         let usage: Vec<&Vec<UsageColumn>> = blocks
             .iter()
             .filter_map(|block| match block {
-                Block::Usage(columns) => Some(columns),
+                Block::Current { usage, .. } => Some(usage),
                 _ => None,
             })
             .collect();
@@ -1503,7 +1599,10 @@ mod tests {
         let blocks = blocks(&panel, false);
         assert!(matches!(
             &blocks[2],
-            Block::Current { action: Some(action), .. } if action == "Reconnect"
+            // Its own words replace "Usage is unavailable for this login."
+            Block::Current { action: Some(action), message: Some(message), .. }
+                if action == "Reconnect"
+                    && message == "The saved login expired. Reconnect this account."
         ));
         let texts: Vec<&str> = blocks
             .iter()
@@ -1512,14 +1611,7 @@ mod tests {
                 _ => None,
             })
             .collect();
-        // Its own words replace "Usage is unavailable for this login."
-        assert_eq!(
-            texts,
-            [
-                "The saved login expired. Reconnect this account.",
-                "Session defaults · Switch when eligible",
-            ]
-        );
+        assert_eq!(texts, ["Session defaults · Switch when eligible"]);
     }
 
     #[test]
@@ -1529,16 +1621,17 @@ mod tests {
     }
 
     #[test]
-    fn other_account_rows_are_no_taller_than_the_old_two_line_rows() {
-        let panel = panel();
-        let others = panel["session"]["others"].as_array().unwrap();
-        // The old row: 12px padding around the 26px identity or the name and detail lines.
-        let old = 24.0 + 34.0;
-        assert!(account_row_height(&others[0], 0.0) <= old);
-        // An error wraps, so the row is as tall as its measured lines.
+    fn an_account_box_holds_its_name_message_and_usage() {
+        let empty = ACCOUNT_PADDING_Y * 2.0 + 2.0 + ACCOUNT_NAME_LINE;
+        assert_eq!(account_box_height(None, 0), empty);
         assert_eq!(
-            account_row_height(&others[1], PARAGRAPH.1 * 2.0),
-            ACCOUNT_ROW_PADDING * 2.0 + 18.0 + 4.0 + PARAGRAPH.1 * 2.0
+            account_box_height(None, 3),
+            empty + ACCOUNT_GAP + USAGE_LINE
+        );
+        // A message wraps, so the box is as tall as its measured lines.
+        assert_eq!(
+            account_box_height(Some(PARAGRAPH.1 * 2.0), 3),
+            empty + ACCOUNT_GAP + PARAGRAPH.1 * 2.0 + ACCOUNT_GAP + USAGE_LINE
         );
     }
 }

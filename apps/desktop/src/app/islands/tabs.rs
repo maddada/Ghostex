@@ -1,7 +1,7 @@
 //! The tabs in the bar of an island that holds several.
 
 use ghostex_islands_core::metrics::{HEADER_H, RADIUS as ISLAND_RADIUS};
-use ghostex_islands_core::{Action, DragSource, Hit, Phase, Tile, TileId};
+use ghostex_islands_core::{Action, DragSource, Hit, Phase, TabId, Tile, TileId};
 use gpui::{
     AnyElement, ClickEvent, Context, InteractiveElement as _, IntoElement as _, MouseButton,
     MouseDownEvent, ParentElement as _, Pixels, Point, Role, StatefulInteractiveElement as _,
@@ -55,7 +55,12 @@ impl IslandsStage {
             let drawn = bars.entry(tile.id).or_default();
             let shown = tile.tabs.get(tile.active).map(|tab| tab.id);
             let before = drawn.revealed;
-            drawn.revealed = shown.map(|id| (id, tile.active, room));
+            // Before it was laid out once, it does not know that it scrolls and forgets what to show.
+            let new = room > 0.0 && drawn.scroll.bounds().size.width <= px(0.0);
+            if new {
+                window.request_animation_frame();
+            }
+            drawn.revealed = shown.filter(|_| !new).map(|id| (id, tile.active, room));
             drawn.strip.begin(count);
             // After the mouse closed a tab they stay where they are.
             let held = drawn.strip.held_width().is_some();
@@ -137,7 +142,7 @@ impl IslandsStage {
     }
 
     /// The tab of `tile` that is drawn there.
-    pub(super) fn tab_at(&self, tile: TileId, position: Point<Pixels>) -> Option<usize> {
+    pub(super) fn tab_at(&self, tile: TileId, position: Point<Pixels>) -> Option<TabId> {
         let bars = self.bars.borrow();
         let tabs = bars.get(&tile)?.tabs.borrow();
         let (tab, _) = tabs.iter().find(|(_, at)| at.contains(&position))?;
@@ -187,7 +192,7 @@ impl IslandsStage {
                 let close = button("tab-close", "titlebar/x.svg", 11.0, CLOSE, "Close tab", "")
                     .on_click(cx.listener(move |_, _, _, cx| {
                         strip.closing(last);
-                        cx.emit(CloseAsked(Action::CloseTab(island, i)));
+                        cx.emit(CloseAsked(Action::CloseTab(island, id)));
                     }));
                 end.child(
                     div()
@@ -241,14 +246,14 @@ impl IslandsStage {
             .on_prepaint(move |bounds, window, _| {
                 // Only what is in sight of one that is partly scrolled away.
                 let seen = bounds.intersect(&window.content_mask().bounds);
-                places.borrow_mut().push((i, seen));
+                places.borrow_mut().push((id, seen));
             })
             .on_aux_click(cx.listener(move |_, event: &ClickEvent, window, cx| {
                 if event.is_middle_click() {
                     window.prevent_default();
                     cx.stop_propagation();
                     by_middle.closing(last);
-                    cx.emit(CloseAsked(Action::CloseTab(island, i)));
+                    cx.emit(CloseAsked(Action::CloseTab(island, id)));
                 }
             }))
             .when_some(cut, |tab, whole| {

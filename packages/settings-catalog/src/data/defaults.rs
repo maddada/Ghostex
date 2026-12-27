@@ -454,6 +454,8 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("screenshotMode", J::Bool(false)),
     ("screenshotModeAuto", J::Str("")),
     ("broadcastAutoOn", J::Bool(true)),
+    // CDXC:ScreenshotMode 2026-12-27 DECISION in server/src/agents/picture_rule.rs: off by default.
+    ("agentsHideInPictures", J::Bool(false)),
     // CDXC:AgentDataAccess 2026-11-29 DECISION in server/src/agent_data_access.rs: the sign-ins
     // choice (`{}` until someone picks Allow or Don't allow, then `{choice, computer, at}`) and the
     // Read chats from outside Ghostex switch, on by default; both sync to every computer.
@@ -611,6 +613,7 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     (
         "sidebarRailPins",
         J::Arr(&[
+            J::Str("flow"),
             J::Str("search"),
             J::Str("heyGhostex"),
             J::Str("allAutomations"),
@@ -628,10 +631,12 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     // CDXC:Sidebar 2026-12-22 SEE-ALSO: gx-core sidebar_rail.rs (`RAIL_DEFAULT_KEPT`, the same list): the rail's icons that stay in view while the others are tucked away.
     (
         "sidebarRailKept",
-        J::Arr(&[J::Str("search"), J::Str("settings")]),
+        J::Arr(&[J::Str("flow"), J::Str("search"), J::Str("settings")]),
     ),
     // CDXC:Sidebar 2026-12-27 SEE-ALSO: gx-core sidebar_rail_off.rs: what the x in the rail's ⋯ menu turned off, by key. Per computer, like the pins.
     ("sidebarRailOff", J::Obj(&[])),
+    // Saved on for a new install only (new_rail.rs).
+    (crate::new_rail::NEW_RAIL_KEY, J::Bool(false)),
     // One-time desktop first-launch modal announcing Native mode (`""` | `"pending"` | `"done"`).
     ("nativeModeIntro", J::Str("")),
     ("unifiedWorkingSection", J::Bool(true)),
@@ -848,8 +853,7 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("chatMessageSpacing", J::Str("default")),
     // CDXC:SessionChat 2026-11-13 SEE-ALSO: Quiet View's user decisions are in packages/gx-chat-core/src/transcript/quiet_view.rs: coordinators on (2026-11-11), and since the chat modes page (Q2771, Q2776) every other chat and the expanded last turn on too, for new users and for anyone who never saved these.
     ("chatQuietViewCoordinators", J::Bool(true)),
-    // CDXC:Coordinators 2026-12-07 SEE-ALSO: "Use Coordinator v2" is off by default for everyone; the user decision is on `new_coordinator_generation` in server/src/coordinators/versions.rs.
-    ("coordinatorUseV2", J::Bool(false)),
+    // CDXC:Coordinators 2026-12-27 SEE-ALSO: every new coordinator starts on v2; `coordinatorUseV2` is retired and ignored (the user decision is on `new_coordinator_generation` in server/src/coordinators/versions.rs).
     ("coordinatorContinueWorkersAfterRestart", J::Bool(false)),
     // CDXC:Coordinators 2026-12-24 SEE-ALSO: finished workers close by themselves unless this is turned off; the user decision is in server/src/coordinators/finished_workers.rs.
     ("closeFinishedWorkers", J::Bool(true)),
@@ -1012,8 +1016,10 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     // precision/discrete mouse scrolling.
     ("terminalCursorStyle", J::Str("bar")),
     ("terminalCursorStyleBlink", J::Bool(true)),
-    // Ghostex Flow and its two rail buttons (macOS).
-    ("islandsEnabled", J::Bool(false)),
+    // Ghostex Flow (`READY_ON` in flow.rs). A new install there saves it on: flow.rs, which says why this stays off.
+    (crate::flow::SWITCH_KEY, J::Bool(false)),
+    (crate::flow::OPENS_WINDOWS_KEY, J::Bool(false)),
+    (crate::flow::WAY_BACK_SHOWN_KEY, J::Bool(false)),
     // Flow's Back and Forward buttons (pages/flow.rs).
     (crate::pages::FLOW_BACK_FORWARD, J::Bool(false)),
     ("gxAirEnabled", J::Bool(false)),

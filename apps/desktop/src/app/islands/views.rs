@@ -229,6 +229,7 @@ impl GhostexGpuiApp {
             terminal: false,
             page: None,
             dot: None,
+            doing: None,
             both: false,
             body: self.islands.views.get(&id).cloned().map(Body::View),
         }

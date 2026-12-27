@@ -14,6 +14,7 @@ use gpui::{
 
 use super::stage::{CloseAsked, IslandsStage, on_stage};
 use crate::GhostexGpuiApp;
+use crate::app::swipe_keys::WHOLE_NOTCH;
 
 /// What the pressed pointer is dragging.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -30,8 +31,16 @@ pub(super) struct Hold {
     _escape: Subscription,
 }
 
-/// Points per notch of a mouse wheel.
-const NOTCH: f32 = 48.0;
+/// How far the strip goes for the points two fingers scroll. X11 has a touchpad scroll three lines
+/// where a wheel turns one notch, which suits a long chat: the strip shot past every pane but the
+/// last.
+const FINGERS: f32 = if cfg!(target_os = "linux") {
+    1.0 / 3.0
+} else {
+    1.0
+};
+/// Points per line of a mouse wheel.
+const LINE: f32 = 48.0;
 /// The pointer moving this long after the last of a pinch says its end got lost.
 const PINCH_LOST: Duration = Duration::from_millis(250);
 
@@ -138,11 +147,15 @@ impl IslandsStage {
         cx: &mut Context<Self>,
     ) -> bool {
         let mut phase = gesture_phase(event.touch_phase);
-        let (dx, dy) = match event.delta {
-            ScrollDelta::Pixels(delta) => (delta.x.as_f32(), delta.y.as_f32()),
+        let (dx, dy, notch) = match event.delta {
+            ScrollDelta::Pixels(delta) => {
+                (delta.x.as_f32() * FINGERS, delta.y.as_f32() * FINGERS, 0.0)
+            }
             ScrollDelta::Lines(delta) => {
                 phase = Phase::Wheel;
-                (delta.x * NOTCH, delta.y * NOTCH)
+                let sideways = delta.x.abs() > delta.y.abs();
+                let notch = crate::terminal_wheel::lines_per_notch(sideways) * WHOLE_NOTCH;
+                (delta.x * LINE, delta.y * LINE, notch * LINE)
             }
         };
         // A swipe goes on when the pointer leaves the stage under it.
@@ -162,6 +175,7 @@ impl IslandsStage {
             dy,
             phase,
             shift: keys.shift,
+            notch,
             always: false,
             sideways,
             at: self.driver.scrolled_at(),
@@ -189,13 +203,15 @@ impl IslandsStage {
         }
         self.catch_up();
         self.asked = None;
-        let delta = event.delta.pixel_delta(gpui::px(NOTCH));
+        let delta = event.delta.pixel_delta(gpui::px(LINE));
+        let fingers = if event.delta.precise() { FINGERS } else { 1.0 };
         self.scene.scroll(Scroll {
             pos: on_stage(event.position, self.origin),
-            dx: delta.x.as_f32(),
-            dy: delta.y.as_f32(),
+            dx: delta.x.as_f32() * fingers,
+            dy: delta.y.as_f32() * fingers,
             phase,
             shift: event.modifiers.shift,
+            notch: 0.0,
             always: true,
             sideways: Sideways::Strip,
             at: self.driver.scrolled_at(),

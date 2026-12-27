@@ -110,6 +110,14 @@ impl HeadlessChat {
         };
         match serde_json::from_value::<UserAction>(command.clone()) {
             Ok(action) => {
+                self.refusal = crate::extras::relayed_approvals::only_in_the_chat(
+                    self.chat.state(),
+                    &action,
+                    &self.context,
+                );
+                if self.refusal.is_some() {
+                    return Vec::new();
+                }
                 let effects = inbox_turn::press(self.chat.state_mut(), &action, &self.context);
                 self.calls(effects)
             }

@@ -97,7 +97,7 @@ impl GpuiGhostexWayModalWindow {
             }
         })
         .detach();
-        for name in ["delegate", "page-bank", "inbox", "phones"] {
+        for name in ["delegate", "page-bank", "inbox"] {
             let fetched = load_picture(name);
             cx.spawn(async move |this, cx| {
                 if let Some(bytes) = fetched.await {

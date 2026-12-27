@@ -66,6 +66,14 @@ impl IslandChat {
             }
         });
     }
+
+    /// Off the screen, and up to date for a while yet: finishing.rs pauses it.
+    pub(super) fn leave(&mut self, cx: &mut Context<GhostexGpuiApp>) {
+        if std::mem::replace(&mut self.shown, false) {
+            self.view
+                .update(cx, |view, cx| view.dismiss_windows_for_hidden_pane(cx));
+        }
+    }
 }
 
 pub(super) fn shell_id(id: ContentId) -> TerminalSessionId {
@@ -106,7 +114,7 @@ impl GhostexGpuiApp {
         self.live_island_chat(content_id(shell)?)
     }
 
-    /// The chat of an island, or one that left the strip and still finishes something.
+    /// The chat of an island, or one that left the strip and is kept (finishing.rs).
     fn live_island_chat(&self, id: ContentId) -> Option<&IslandChat> {
         let chat = self.islands.chats.get(&id);
         chat.or_else(|| self.islands.finishing.get(id))
@@ -280,6 +288,7 @@ impl GhostexGpuiApp {
             let session = session.filter(known);
             self.island_chat_left(id, chat, session, cx);
         }
+        self.islands.finishing.forget_idle(&terminals, cx);
         self.islands.contents.keep(&open);
         if self.islands_on() {
             let zoomed = stage.read(cx).scene.away_from_lane();
@@ -793,22 +802,23 @@ impl GhostexGpuiApp {
                 terminal: false,
                 page: None,
                 dot: None,
+                doing: None,
                 both: false,
                 body,
             };
         };
         // The order the sidebar's row draws them in (native_sidebar/rows.rs).
         let activity = row.activity.as_str();
-        let dot: Option<Hsla> = if row.awaiting_approval {
-            Some(rgb(APPROVAL_COLOR).into())
+        let state: Option<(Hsla, &str)> = if row.awaiting_approval {
+            Some((rgb(APPROVAL_COLOR).into(), "Waiting for approval"))
         } else if row.has_question() {
-            Some(rgb(QUESTION_COLOR).into())
+            Some((rgb(QUESTION_COLOR).into(), "Question"))
         } else if activity == "working" {
-            Some(rgb(WORKING_COLOR).into())
+            Some((rgb(WORKING_COLOR).into(), "Working"))
         } else if activity == "attention" {
-            Some(rgb(ATTENTION_COLOR).into())
+            Some((rgb(ATTENTION_COLOR).into(), "Done"))
         } else if row.background_work_detected_at.is_some() {
-            Some(background_work_color().into())
+            Some((background_work_color().into(), "Working"))
         } else {
             None
         };
@@ -823,7 +833,8 @@ impl GhostexGpuiApp {
             view_rows: Vec::new(),
             terminal: matches!(body, Some(Body::Terminal(_))),
             page: None,
-            dot,
+            dot: state.map(|(color, _)| color),
+            doing: state.map(|(_, doing)| doing),
             both: !row.is_draft
                 && self.session_chat_agent(key).is_some()
                 && (!row.non_cli_mode

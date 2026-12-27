@@ -35,8 +35,8 @@ pub(crate) fn terminal(platform: Platform) -> Section {
 pub(crate) fn terminal_colours() -> Section {
     let rows = vec![
         row("terminalColorScheme", "Terminal theme", "Follow the app theme by default, or override terminals with Light, Dark, or System.").options(SESSION_CHAT_THEME_OPTIONS),
-        row("terminalGhosttyTheme", "Terminal palette in dark mode", "Uses the dark theme set in Ghostex's terminal config, or Ghostex Kanagawa Dragon when none is set.").options(GHOSTTY_THEME_SETTING_OPTIONS),
-        row("terminalGhosttyLightTheme", "Terminal palette in light mode", "Uses the light theme set in Ghostex's terminal config, or GitHub Light when none is set.").options(&ghostty_themes_without_unmanaged()),
+        row("terminalGhosttyTheme", "Terminal palette in dark mode", "Uses the dark theme set in Ghostex's terminal config, or Ghostex Nord when none is set.").options(GHOSTTY_THEME_SETTING_OPTIONS),
+        row("terminalGhosttyLightTheme", "Terminal palette in light mode", "Uses the light theme set in Ghostex's terminal config, or Ghostex Everforest Light when none is set.").options(&ghostty_themes_without_unmanaged()),
         row("terminalBackgroundMode", "Terminal background", "Only changes the terminal panes. Black / white is pure black in dark mode and pure white in light mode.").options(&[opt("Black / white", "pure"), opt("Follow theme", "theme"), opt("Custom color", "custom")]),
         row("terminalBackgroundModeLight", "Terminal background in light mode", "Only changes the terminal panes. Black / white is pure black in dark mode and pure white in light mode. Kept apart for the Light setup.").options(&[opt("Black / white", "pure"), opt("Follow theme", "theme"), opt("Custom color", "custom")]),
         row("workspaceBackgroundColor", "Terminal background color", "Custom terminal background, painted behind terminal text in dark and light mode."),

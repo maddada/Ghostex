@@ -420,8 +420,14 @@ impl Render for NativeChatView {
         // and window glass, with or without artwork, via paint-time clipping in
         // `TranscriptGlassClip`). That keeps `TranscriptHost`'s bounds, content mask and list
         // position stable while only the box changes.
-        let can_overlay =
-            !covered && !maximized && rows > 0 && self.composer_outer_height.get() > 0.0;
+        //
+        // CDXC:SessionChat 2026-12-27 WHY: overlaid, the rows end where the box began in the frame before. The first rows come together with the box's row of pills and its cards, so they were drawn that much too low, behind the box, and moved up a frame later. In their first frame the box therefore takes its own place under them, laid out with them.
+        let can_overlay = !covered
+            && !maximized
+            && rows > 0
+            && self.rows_drawn
+            && self.composer_outer_height.get() > 0.0;
+        self.rows_drawn = rows > 0 && !covered;
         self.composer_overlay_active = can_overlay;
         crate::app::helpers::indicator_animation::render_indicator_frames_animation_only(
             cx.entity_id(),

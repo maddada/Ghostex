@@ -884,6 +884,8 @@ pub async fn run_gxserver_foreground(
     — which build no server loop — completely silent.
     */
     let telemetry_tasks = spawn_telemetry_tasks(&state, install_created_at);
+    // The first count of all takes in the past, before anything new is done.
+    crate::achievements::refresh(&state);
 
     let shutdown_for_signal = shutdown_tx.clone();
     let state_for_signal = state.clone();

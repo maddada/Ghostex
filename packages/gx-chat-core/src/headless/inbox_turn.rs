@@ -52,6 +52,7 @@ pub(super) fn press(
         | ActionKind::SnoozeQuestion => row_actions::handle(state, action, context),
         ActionKind::AnswerRelayedApproval
         | ActionKind::CoordinatorBoardAnswer
+        | ActionKind::DismissThreadCard
         | ActionKind::InboxPings
         | ActionKind::InboxStatuses
         | ActionKind::MarkAllInboxRead

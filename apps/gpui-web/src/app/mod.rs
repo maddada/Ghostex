@@ -25,6 +25,7 @@ pub(crate) mod hotkeys;
 /// The link menu's stand-in (the desktop's `link_menu.rs`).
 pub(crate) mod link_menu;
 pub(crate) mod model;
+pub(crate) mod native_achievements;
 pub(crate) mod native_beads;
 pub(crate) mod native_changes;
 pub(crate) mod native_chat;

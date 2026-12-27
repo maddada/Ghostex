@@ -96,7 +96,7 @@ fn iso(ms: i64) -> String {
         .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
 }
 
-fn short_hash(text: &str) -> String {
+pub(super) fn short_hash(text: &str) -> String {
     use sha2::{Digest, Sha256};
     hex::encode(Sha256::digest(text.as_bytes()))
         .chars()
@@ -540,6 +540,10 @@ pub fn track_approvals(rows: &mut [Value]) -> Value {
             if let (Some(card), Some(identity)) = (card.as_object_mut(), identity.as_object()) {
                 card.extend(identity.clone());
             }
+            // A computer that isn't connected now has no name to look up: the card keeps its own.
+            if card["computer"] == "" && live.card["computer"].is_string() {
+                card["computer"] = live.card["computer"].clone();
+            }
             card["status"] = json!("open");
             card["askedAt"] = json!(iso(live.asked_ms));
             // Autopilot's line on the thread's card, shown on the relayed one too; older chat
@@ -576,6 +580,29 @@ fn live_card(thread: &RelayKey, key: &str) -> Option<Value> {
         .and_then(|relay| relay.live.as_ref())
         .filter(|live| live.key == key)
         .map(|live| live.card.clone())
+}
+
+/// The open card `key` in the chat of `coordinator`, for its Dismiss (dismissed_cards.rs).
+pub(super) fn open_card_in(
+    db: &rusqlite::Connection,
+    coordinator: &SessionKey,
+    key: &str,
+) -> Result<Option<Value>, DomainStateError> {
+    let open: Vec<(RelayKey, Value)> = relays()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .iter()
+        .filter_map(|(thread, relay)| {
+            let live = relay.live.as_ref().filter(|live| live.key == key)?;
+            Some((thread.clone(), live.card.clone()))
+        })
+        .collect();
+    for (thread, card) in open {
+        if thread_of(db, &thread, coordinator)? {
+            return Ok(Some(card));
+        }
+    }
+    Ok(None)
 }
 
 /// The refusal of an answer to the approval card `key`, which ended with no newer card in its

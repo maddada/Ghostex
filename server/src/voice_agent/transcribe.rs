@@ -199,6 +199,10 @@ async fn transcribe_in_turn(
         }
     };
     let text = raw.trim().to_string();
+    // Hey Ghostex asks for Hex by name: a wake word is not a message.
+    if engine.is_none() && !text.is_empty() {
+        crate::achievements::note(state, "out-loud");
+    }
     save(&paths, id, generation, move |recording| {
         recording.status = Status::Transcribed;
         recording.text = Some(text);

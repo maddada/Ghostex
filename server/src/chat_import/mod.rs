@@ -202,6 +202,13 @@ pub(crate) fn forget_discovery() {
     }
 }
 
+/// The chat the model list read leaves in Ghostex's own scratch folder is not one of the user's
+/// (CDXC:Projects 2026-12-10 in external_sessions/own_folders.rs): counted here, setup would offer
+/// "1 chat" on a computer that has none.
+fn own_scratch(conversation: &crate::external_sessions::Conversation) -> bool {
+    crate::external_sessions::is_scratch_folder(Path::new(&conversation.cwd))
+}
+
 fn read_sources(db: &Connection, locations: &Locations) -> Result<Discovery, DomainStateError> {
     let mut errors = Vec::new();
     let mut detected = HashSet::new();
@@ -216,6 +223,7 @@ fn read_sources(db: &Connection, locations: &Locations) -> Result<Discovery, Dom
             locations.claude_accounts.clone(),
         )?
         .into_iter()
+        .filter(|conversation| !own_scratch(conversation))
         .map(|conversation| (conversation.id.clone(), conversation))
         .collect();
     if !cli.is_empty() {
@@ -231,6 +239,7 @@ fn read_sources(db: &Connection, locations: &Locations) -> Result<Discovery, Dom
             locations.codex_accounts.clone(),
         )?
         .into_iter()
+        .filter(|conversation| !own_scratch(conversation))
         .map(|conversation| (conversation.id.to_lowercase(), conversation))
         .collect();
     if !codex.is_empty() {

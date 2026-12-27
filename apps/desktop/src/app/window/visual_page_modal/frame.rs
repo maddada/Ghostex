@@ -5,7 +5,7 @@
 //! (`SETTINGS_WINDOW`).
 //!
 //! CDXC:SessionChat 2026-11-04 DECISION:
-//! User: "also want to be able to resize and move them please". The page window stays a real window of its own, a child window of the main window: the page is a native browser view that nothing drawn inside the main window could sit above, and a window of its own is what can be dragged and resized by the system. Its header moves it (`window_drag_region`, double-click zooms), its edges and corners resize it (`ghostex_capture::platform::make_resizable`, as the Capture editor's window is, since GPUI gives a window without a title bar no resize edges on macOS), and the next page opens where the last one was left. The frame is kept as an offset from the main window's corner and a size, in `gpui-visual-page-window.json`, so it survives restarts and follows the main window to another place or screen.
+//! User: "also want to be able to resize and move them please". The page window stays a real window of its own, a child window of the main window: the page is a native browser view that nothing drawn inside the main window could sit above, and a window of its own is what can be dragged and resized by the system. Its header moves it (`window_drag_region`; a double click on it: `window_fit.rs`), its edges and corners resize it (`ghostex_capture::platform::make_resizable`, as the Capture editor's window is, since GPUI gives a window without a title bar no resize edges on macOS), and the next page opens where the last one was left. The frame is kept as an offset from the main window's corner and a size, in `gpui-visual-page-window.json`, so it survives restarts and follows the main window to another place or screen.
 //!
 //! CDXC:SessionChat 2026-11-11 WHY:
 //! GitHub issue #560: a page window dragged from a MacBook's screen to an external display "snaps back to the built-in display, and it lands almost entirely above the top edge of the screen. Only about 50px of its bottom edge is visible", so it could only be closed by clicking away. With "Displays have separate Spaces" on (the macOS default) a child window cannot be shown on a display other than its parent's: macOS keeps it in the main window's Space at the frame it was dropped at, which on that screen is mostly off its top. The kept offset was also measured wrongly across displays, because GPUI's macOS bounds count from each window's own display. Frames are now measured in the space all displays share, and a frame is used only while its top band (the drag area and the round Close, Open in browser and Refresh buttons) lies whole on a display the window can be shown on (with separate Spaces, only the main window's) at a size that display holds; otherwise the window goes centred on the main window, at its size clamped to the main window's display. The same rule puts the window back once a drag ends somewhere it cannot stay, and keeps a remembered size larger than the display it opens on from running off it.
@@ -271,7 +271,7 @@ fn place(
 }
 
 /// How much of the top band's width has to be on a display for the reader to grab it there.
-const GRAB_WIDTH: f32 = 160.0;
+pub(super) const GRAB_WIDTH: f32 = 160.0;
 
 /// `frame`, at least `MIN_SIZE`, when enough of its top band to grab lies on a display it can be
 /// shown on (`grabbable_on`), made to fit that display when it is larger; else centred on the main
@@ -314,7 +314,11 @@ fn grabbable_on(display: Bounds<Pixels>, band: Bounds<Pixels>) -> bool {
 
 /// `size` (clamped to `display`) centred on the main window, moved onto `display` where it would
 /// run off it.
-fn centred(main: Bounds<Pixels>, size: Size<Pixels>, display: Bounds<Pixels>) -> Bounds<Pixels> {
+pub(super) fn centred(
+    main: Bounds<Pixels>,
+    size: Size<Pixels>,
+    display: Bounds<Pixels>,
+) -> Bounds<Pixels> {
     let size = size.min(&display.size);
     inside(Bounds::centered_at(main.center(), size), display)
 }

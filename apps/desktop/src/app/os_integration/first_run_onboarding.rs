@@ -120,11 +120,7 @@ impl GhostexGpuiApp {
                     let sidebar_state = gpui_app_modal_sidebar_state_message_for_active_project_id(
                         active_project_id.as_deref(),
                     );
-                    let has_projects = sidebar_state
-                        .get("hud")
-                        .and_then(|hud| hud.get("projectSettingsProjects"))
-                        .and_then(serde_json::Value::as_array)
-                        .is_some_and(|projects| !projects.is_empty());
+                    let has_projects = crate::app::onboarding_modal_lifecycle::sidebar_state_has_projects(&sidebar_state);
                     let needs_first_launch_setup = state.needs_setup(has_projects);
                     /*
                     CDXC:Onboarding 2026-12-06 DECISION:
@@ -141,9 +137,13 @@ impl GhostexGpuiApp {
                 })
                 .await;
             if !show_os_integration_toast && first_launch_setup_sidebar_state.is_none() {
+                let _ = this.update(cx, |this, cx| this.first_setup_decided(cx));
                 return;
             }
             let _ = this.update(cx, |this, cx| {
+                if first_launch_setup_sidebar_state.is_none() {
+                    this.first_setup_decided(cx);
+                }
                 // CDXC:Onboarding 2026-09-28 WHY: the onboarding is a native window now (window/onboarding/), so first run no longer starts or downloads the CEF runtime to show it; this supersedes the CDXC:CefRuntime 2026-09-19 wait for CEF here.
                 /*
                 CDXC:Onboarding 2026-11-11 DECISION:
@@ -574,16 +574,8 @@ impl GhostexGpuiApp {
     /// "Add another computer after setup", which opens Settings > Devices on its Add a computer
     /// dialog. It waits the same way; with both on, Connect a Device opens first and Add a computer
     /// follows when that window closes.
-    pub(crate) fn queue_after_setup_devices(
-        &mut self,
-        after: crate::app::window::onboarding::AfterSetup,
-    ) {
-        // Onboarding v2 has no Add another computer switch; one an older setup saved still opens.
-        if after.pair_phone {
-            set_connect_device_after_first_reply(true);
-        }
-    }
-
+    /// Setup has had no phone or computer switch since 2026-12-27; one an older setup saved still opens.
+    ///
     /// Called with the sessions that just went into attention: the first time one does after setup
     /// queued the phone or another computer, Connect a Device (or Add a computer) opens.
     pub(crate) fn open_queued_connect_device_after_reply(
@@ -647,6 +639,22 @@ impl GhostexGpuiApp {
                 cx,
             );
         }
+        self.first_setup_decided(cx);
+    }
+
+    /// This launch opened the first setup, or needs none.
+    fn first_setup_decided(&mut self, cx: &mut gpui::Context<Self>) {
+        FIRST_SETUP_DECIDED.store(true, std::sync::atomic::Ordering::Relaxed);
+        self.islands_put_message_box(cx);
+        // What waits for this looks again (`maybe_open_flow_hello`).
+        cx.notify();
+    }
+
+    /// The first setup is open, or this launch may still open it.
+    pub(crate) fn in_first_setup(&self) -> bool {
+        self.native_app_modal_kind() == Some(GpuiAppModalKind::Onboarding)
+            || (!FIRST_SETUP_DECIDED.load(std::sync::atomic::Ordering::Relaxed)
+                && !load_gpui_first_run_onboarding_state().first_launch_setup_complete)
     }
 
     pub(crate) fn open_onboarding_held_for_return(&mut self, cx: &mut gpui::Context<Self>) {
@@ -707,6 +715,9 @@ impl GhostexGpuiApp {
             return true;
         }
         self.maybe_run_onboarding_wrap_up(cx);
+        if self.has_open_app_modal() {
+            return true;
+        }
         if CONNECT_DEVICE_HELD.load(std::sync::atomic::Ordering::Relaxed) {
             self.open_queued_connect_device_after_reply(1, cx);
             if self.has_open_app_modal() {
@@ -738,6 +749,10 @@ impl GhostexGpuiApp {
         );
     }
 }
+
+/// Whether the first setup opens was decided in this launch (`in_first_setup`).
+static FIRST_SETUP_DECIDED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
 
 thread_local! {
     /// First-run onboarding that finished reading disk while another app was frontmost.

@@ -4,6 +4,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
+use std::sync::OnceLock;
 use std::time::Instant;
 
 use ghostex_islands_core::spring::Spring;
@@ -45,6 +46,8 @@ pub(crate) struct Face {
     /// What the menu can do with a view, besides what it can with any island.
     pub(super) view_rows: Vec<ViewRow>,
     pub(super) dot: Option<Hsla>,
+    /// What the dot means, in a word.
+    pub(super) doing: Option<&'static str>,
     /// The session can be shown as its chat and as its terminal.
     pub(super) both: bool,
     pub(super) body: Option<Body>,
@@ -68,6 +71,8 @@ pub(crate) struct Place {
     pub(super) to_come: f32,
     /// How far the window's lights reach into the stage from its top-left corner.
     pub(super) lights: Option<(f32, f32)>,
+    /// How far the window's own buttons reach into the strip from its right edge (caption.rs).
+    pub(super) caption: f32,
 }
 
 /// The lanes show or hold other sessions than before, another one or none has the focus, or something
@@ -121,6 +126,8 @@ pub(crate) struct IslandsStage {
     pub(super) size: gpui::Size<Pixels>,
     /// Over the whole stage as it was last drawn, above the islands.
     pub(super) lid: Option<gpui::Hitbox>,
+    /// The last frame showed the closed hand of a dragged island.
+    pub(super) closed_hand: Cell<bool>,
     /// When fingers last pinched, while they are.
     pub(super) pinched: Option<Instant>,
     faces: HashMap<ContentId, Face>,
@@ -185,6 +192,7 @@ impl IslandsStage {
             origin: gpui::Point::default(),
             size: gpui::Size::default(),
             lid: None,
+            closed_hand: Cell::new(false),
             pinched: None,
             faces: HashMap::new(),
             chat_comes: true,
@@ -277,7 +285,12 @@ impl IslandsStage {
     }
 
     /// The stage is drawn here now.
-    pub(super) fn settle_into(&mut self, bounds: Bounds<Pixels>, cx: &mut Context<Self>) {
+    pub(super) fn settle_into(
+        &mut self,
+        bounds: Bounds<Pixels>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
         self.origin = bounds.origin;
         self.size = bounds.size;
         let stage = Size {
@@ -302,8 +315,10 @@ impl IslandsStage {
             view.w = self.scene.view().w;
         }
         self.scene.pace = panel_motion_pace();
-        // Settings' Animations is off, or the system's animations are.
-        self.scene.reduce_motion = cx.reduce_motion() || panel_motion_duration().is_zero();
+        // Settings' Animations is off, or the system's animations are. Without a graphics card a
+        // frame takes about a quarter of a second: a slide is four pictures, a jump is one.
+        self.scene.reduce_motion =
+            cx.reduce_motion() || panel_motion_duration().is_zero() || draws_in_software(window);
         self.scene.set_area(stage, view);
         if self.scene.gliding() {
             self.driver.moving = true;
@@ -414,11 +429,9 @@ impl IslandsStage {
             Action::CloseTile(tile) => (lanes.tile(tile), None),
             _ => return Vec::new(),
         };
-        let tabs = tile
-            .into_iter()
-            .flat_map(|tile| tile.tabs.iter().enumerate());
-        tabs.filter(|(i, _)| tab.is_none_or(|tab| tab == *i))
-            .map(|(_, tab)| tab.content)
+        let tabs = tile.into_iter().flat_map(|tile| &tile.tabs);
+        tabs.filter(|open| tab.is_none_or(|tab| tab == open.id))
+            .map(|open| open.content)
             .collect()
     }
 
@@ -599,4 +612,19 @@ pub(super) fn on_stage(
         x: (position.x - origin.x).as_f32(),
         y: (position.y - origin.y).as_f32(),
     }
+}
+
+/// The same for as long as the app runs. Asked first when the strip is laid out, in an open window.
+///
+/// CDXC:Islands 2026-12-27 WHY:
+/// Without a graphics driver, Windows draws on its "Microsoft Basic Render Driver" and does not mark it as software, so `gpui_draws_in_software` says no there and the strip crawled at 15 to 20 pictures a second. It is asked by name here and not corrected there, because that answer also decides how web pages are drawn (`windowless_pages`), and those work in the strip on such a computer.
+fn draws_in_software(window: &Window) -> bool {
+    static ANSWER: OnceLock<bool> = OnceLock::new();
+    *ANSWER.get_or_init(|| {
+        crate::cef::gpui_draws_in_software()
+            || cfg!(target_os = "windows")
+                && window
+                    .gpu_specs()
+                    .is_some_and(|gpu| gpu.device_name == "Microsoft Basic Render Driver")
+    })
 }

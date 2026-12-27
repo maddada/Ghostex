@@ -112,8 +112,8 @@ pub const CLI_PROXY_API: &str = "cliProxyApi";
 /// Floating Capture (the floating button over every app, its capture hotkeys, the Floating Capture
 /// section of Settings > Integrations). Experimental; its switch is `ghostexCaptureEnabled`.
 pub const FLOATING_CAPTURE: &str = "floatingCapture";
-/// Ghostex Flow (the rail's two window buttons and the strips of chats, terminals and web pages the second one shows); its
-/// switch is `islandsEnabled`. Beta, macOS only, off by default.
+/// Ghostex Flow (the rail's Flow and Classic, and the strips of chats, terminals and web pages Flow
+/// shows); its switch is `islandsEnabled`. It exists on the systems listed in flow.rs, on for new installs there.
 pub const ISLANDS: &str = "islands";
 /// Gx Air (the simple window over the same chats: apps/desktop/src/app/gx_air/); its switch is
 /// `gxAirEnabled`. Beta, off by default.
@@ -175,7 +175,7 @@ pub fn availability_note(id: &str) -> Option<String> {
         .filter(|platform| available_on(id, *platform))
         .map(crate::availability::platform_name)
         .collect();
-    Some(format!("Only on {}.", names.join(" and ")))
+    (names.len() < 3).then(|| format!("Only on {}.", names.join(" and ")))
 }
 
 /// The built-in extension whose switch is setting `key`, if any.

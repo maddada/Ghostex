@@ -74,6 +74,13 @@ pub(crate) fn dispatch_agent_http_blocking(
     // session stays working and raises no premature notification or thread report.
     if endpoint_path == "/api/ingestAgentHookEvent" {
         crate::free_computers::note_agent_tool(&params);
+        if ["toolName", "tool_name"]
+            .iter()
+            .filter_map(|key| params.get(*key).and_then(Value::as_str))
+            .any(crate::achievements::is_own_browser_tool)
+        {
+            crate::achievements::note(state, "look-no-hands");
+        }
         crate::model_switch_question::terminal_menu_shown(state, &params);
         if let Some(reason) = crate::coordinators::hook_stop_block(state, &db, &params) {
             return routed_json(
@@ -291,7 +298,11 @@ pub(crate) fn dispatch_agent_http_blocking(
                     }
                 }
             }
+            if endpoint_path == "/api/forkSession" && !params.contains_key("startWith") {
+                crate::achievements::note(state, "fork-in-the-road");
+            }
             if endpoint_path == "/api/startSideChat" {
+                crate::achievements::note(state, "by-the-way");
                 after_side_chat_start(state, &params, &result);
             }
             if endpoint_path == "/api/ingestAgentHookEvent" {
