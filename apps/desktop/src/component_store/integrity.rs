@@ -49,6 +49,11 @@ const SAMPLE_WINDOWS: u64 = 5;
 /// scanning `libcef.dll` on Windows). Zero delay when the first attempt succeeds.
 const TRANSIENT_IO_RETRY_DELAYS_MS: &[u64] = &[50, 100, 200];
 
+/// Longer backoff delays (1.5 s total) for folder renames during atomic component swaps: on
+/// Windows, `fs::rename` on a directory fails with `ERROR_ACCESS_DENIED` (os error 5) while any
+/// file inside it is held open, even read-only, by a virus scanner reading a large library.
+const TRANSIENT_RENAME_RETRY_DELAYS_MS: &[u64] = &[50, 100, 150, 250, 400, 550];
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub(crate) struct InstalledFileRecord {
     /// Relative path below the component's `<platform>` folder, using `/` on every platform.
@@ -93,15 +98,16 @@ fn is_transient_io_error(error: &io::Error) -> bool {
     false
 }
 
-/// Runs `op`, retrying briefly on transient open/read/lock errors (such as a virus scanner holding
-/// a newly opened library on Windows) before returning the last error.
-pub(crate) fn retry_transient_io<T>(mut op: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+fn retry_transient_io_with_delays<T>(
+    delays_ms: &[u64],
+    mut op: impl FnMut() -> io::Result<T>,
+) -> io::Result<T> {
     let mut attempt = 0;
     loop {
         match op() {
             Ok(value) => return Ok(value),
             Err(error) if is_transient_io_error(&error) => {
-                let Some(&delay_ms) = TRANSIENT_IO_RETRY_DELAYS_MS.get(attempt) else {
+                let Some(&delay_ms) = delays_ms.get(attempt) else {
                     return Err(error);
                 };
                 attempt += 1;
@@ -110,6 +116,18 @@ pub(crate) fn retry_transient_io<T>(mut op: impl FnMut() -> io::Result<T>) -> io
             Err(error) => return Err(error),
         }
     }
+}
+
+/// Runs `op`, retrying briefly on transient open/read/lock errors (such as a virus scanner holding
+/// a newly opened library on Windows) before returning the last error.
+pub(crate) fn retry_transient_io<T>(op: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+    retry_transient_io_with_delays(TRANSIENT_IO_RETRY_DELAYS_MS, op)
+}
+
+/// Runs a folder rename `op`, retrying up to 1.5 s on transient lock/access-denied errors (such
+/// as Windows refusing to rename a component folder while an antivirus scanner reads a file in it).
+pub(crate) fn retry_transient_rename<T>(op: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+    retry_transient_io_with_delays(TRANSIENT_RENAME_RETRY_DELAYS_MS, op)
 }
 
 /// Computes a fast sampled SHA-256 over up to 5 fixed 64 KiB windows (start, 25%, 50%, 75%, end)
@@ -1563,5 +1581,100 @@ mod tests {
             "a later start must clear the leftover .previous-* directory"
         );
         assert_eq!(fs::read(destination.join(lib_name)).unwrap(), new_bytes);
+    }
+
+    #[test]
+    fn atomic_swap_retries_folder_renames_when_file_held_read_only() {
+        let platform = if cfg!(windows) {
+            "windows-x64"
+        } else {
+            "linux-x64"
+        };
+        let lib_name = if cfg!(windows) {
+            "libcef.dll"
+        } else {
+            "libcef.so"
+        };
+        let root = TempDir::new("rename-retry-held");
+        let archive = b"dummy-cef-archive";
+        let manifest = test_manifest(
+            "cef",
+            "158.0.7-test",
+            platform,
+            "cef-158.0.7-test.tar.gz",
+            archive,
+        );
+        let store = ComponentStore::with_root(manifest, root.0.clone());
+        let version_root = root.0.join("cef").join("158.0.7-test");
+        let destination = version_root.join(platform);
+        fs::create_dir_all(&destination).unwrap();
+        let old_bytes = vec![0x11u8; 64 * 1024];
+        let new_bytes = vec![0x22u8; 64 * 1024];
+        fs::write(destination.join(lib_name), &old_bytes).unwrap();
+        record_and_flush_staging(&destination).unwrap();
+        crate::component_store::write_install_marker(
+            &destination,
+            "cef",
+            "158.0.7-test",
+            platform,
+            &sha256_hex(archive),
+        )
+        .unwrap();
+
+        let staging = version_root.join(".install-rename-retry");
+        fs::create_dir_all(&staging).unwrap();
+        fs::write(staging.join(lib_name), &new_bytes).unwrap();
+        record_and_flush_staging(&staging).unwrap();
+        crate::component_store::write_install_marker(
+            &staging,
+            "cef",
+            "158.0.7-test",
+            platform,
+            &sha256_hex(archive),
+        )
+        .unwrap();
+
+        // Hold a file in the existing copy for 500 ms (testing `prepare`'s rename retry) and a
+        // file in the staged copy for 1050 ms (testing `install`'s rename retry independently once
+        // `prepare` finishes around 550 ms). Both waits exceed the 350 ms read retry and sit
+        // inside the 1.5 s rename retry. On Windows, any open handle inside a folder makes
+        // `fs::rename` fail with os error 5 until the handle closes.
+        let held_dest = File::open(destination.join(lib_name)).expect("open destination file");
+        let held_staging = File::open(staging.join(lib_name)).expect("open staging file");
+        let started = std::time::Instant::now();
+        let releaser = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(500));
+            drop(held_dest);
+            thread::sleep(Duration::from_millis(550));
+            drop(held_staging);
+        });
+
+        let backup = version_root.join(".previous-rename-retry");
+        let installed = store
+            .swap_and_commit_staged_install(
+                "cef",
+                "158.0.7-test",
+                platform,
+                &sha256_hex(archive),
+                &staging,
+                &destination,
+                &backup,
+                |_, _| {},
+            )
+            .expect("atomic swap must retry both folder renames until transient handles close");
+        let elapsed = started.elapsed();
+        releaser.join().unwrap();
+
+        #[cfg(windows)]
+        assert!(
+            elapsed >= Duration::from_millis(950),
+            "expected both Windows folder renames to block and retry (elapsed={elapsed:?})"
+        );
+        #[cfg(not(windows))]
+        let _ = elapsed;
+
+        assert!(installed.installed);
+        assert_eq!(fs::read(destination.join(lib_name)).unwrap(), new_bytes);
+        assert!(!staging.exists());
     }
 }
