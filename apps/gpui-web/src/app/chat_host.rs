@@ -384,6 +384,34 @@ impl GhostexGpuiApp {
                     cx.refresh_windows();
                 }
             }
+            // Opening or folding the tip: here at once, and in Settings through the app.
+            Some("setNewChatTipsOpen") => {
+                if let Some(open) = message["open"].as_bool() {
+                    let key =
+                        crate::app::native_chat::new_chat_tips::NEW_CHAT_TIPS_OPEN_SETTINGS_KEY;
+                    let mut settings = crate::shared_settings::shared_sidebar_settings_snapshot()
+                        .object()
+                        .clone();
+                    settings.insert(key.into(), open.into());
+                    crate::shared_settings::install(settings);
+                    cx.refresh_windows();
+                    cx.spawn(async move |_, _| {
+                        let _ = crate::app::gx_store::gx_rpc(
+                            None,
+                            "/api/dispatchRendererCommand",
+                            json!({
+                                "action": "updateSettingsPatch",
+                                "payload": {
+                                    "patch": { key: open },
+                                    "source": "chat:newChatTips",
+                                },
+                            }),
+                        )
+                        .await;
+                    })
+                    .detach();
+                }
+            }
             Some("hideNewChatTips") => {
                 let mut settings = crate::shared_settings::shared_sidebar_settings_snapshot()
                     .object()
