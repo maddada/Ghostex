@@ -116,6 +116,8 @@ pub const RAIL_ITEMS: &[RailItem] = &[
     item(RAIL_CLASSIC_ITEM, "Classic", "General"),
     item(RAIL_FLOW_ITEM, "Flow", "General"),
     item("allAutomations", "All Automations", "General"),
+    // CDXC:Achievements 2026-12-27 DECISION: User: "we need to have achievements in ghostex in the rail unpinned". Never pinned by default; a click opens the page in the work area (apps/desktop/src/app/native_achievements/).
+    item("achievements", "Achievements", "General"),
     item("commands", "Commands", "General"),
     // CDXC:RemoteMachines 2026-12-14 DECISION:
     // Devices opens Settings › Devices, the one home for computers and phones (Live page option A). Not pinned by default; it keeps the pin, drag and menu behavior of the other buttons so anyone can pin it from ⋯. The key stays `remote` so saved pins keep working. Supersedes the 2026-12-13 Remote rail page.
@@ -132,8 +134,6 @@ pub const RAIL_ITEMS: &[RailItem] = &[
     // User: "also I don't see the way to check storage used". Until the scanner is installed, ⋯ lists Storage with "Install" (pinned or not) wherever this computer can install it; the row opens the Storage page, whose card installs it, and the button then takes its place on the rail.
     item("storage", "Storage", "General"),
     item("mediaGen", "Media Gen", "General"),
-    // CDXC:Achievements 2026-12-27 DECISION: User: "we need to have achievements in ghostex in the rail unpinned". Never pinned by default; a click opens the page in the work area (apps/desktop/src/app/native_achievements/).
-    item("achievements", "Achievements", "General"),
     // CDXC:GhostexDocs 2026-12-18 DECISION:
     // User: "we need to add ghostex docs as one of the default sidebar rail icons". Like Settings it opens a window of its own ("a popup just like settings"), so it never shows as on. Pinned by default and on saved pins once (`pin_docs_on_saved_rail_pins` in packages/settings-catalog). Its place: `RAIL_FOOT_ITEM`, 2026-12-27.
     item("docs", "Docs", "General"),
