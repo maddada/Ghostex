@@ -48,7 +48,13 @@ impl GhostexGpuiApp {
             ),
             "theme" => self.open_gpui_theme_editor_modal(&serde_json::Value::Null, cx),
             "commands" => self.run_sidebar_rail_item("commands", None, window, cx),
-            "ask-ghostex" => self.run_sidebar_rail_item("mainHub", None, window, cx),
+            "ask-ghostex" => self.handle_native_sidebar_action(
+                &crate::app::native_sidebar::actions::NativeSidebarAction {
+                    command: json!({ "type": "chief", "op": "open" }),
+                },
+                window,
+                cx,
+            ),
             "gbots" => self.dispatch_native_sidebar_ui(
                 json!({ "type": "setSidebarMode", "mode": "gbots" }),
                 cx,

@@ -11209,8 +11209,6 @@
       "type": "json",
       "default": [
         "search",
-        "mainHub",
-        "agentsHub",
         "allAutomations",
         "hermes",
         "autopilot",
@@ -11235,7 +11233,6 @@
       "type": "json",
       "default": [
         "search",
-        "mainHub",
         "settings"
       ],
       "agentWritable": false

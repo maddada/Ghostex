@@ -81,14 +81,6 @@ impl GhostexGpuiApp {
                 state.available = true;
                 state.showing = self.takeover_page_on() == Some(TakeoverPage::Usage);
             }
-            // CDXC:Chief 2026-11-27 DECISION:
-            // User: "icon in the rail for a Ask Ghostex AI shows red dot when it needs something lets not show dot on thhat rail icon pls". The rail's Ask Ghostex AI button draws no dot or badge in any state of its session (needs you or working); its sidebar row, notifications, Needs you and Inbox still show it.
-            "mainHub" => {
-                let chief = snapshot
-                    .and_then(|snapshot| snapshot.chiefs.iter().find(|chief| chief.is_local));
-                state.available = true;
-                state.showing = chief.is_some_and(|chief| chief.is_focused) && !self.claude_on();
-            }
             // The Storage page (app/native_storage/), drawn while the Storage scanner is installed
             // on this computer (CDXC:Storage 2026-12-16 in gx-core sidebar_rail.rs) and, before
             // that, while its page is open from ⋯ to install it, so the button can leave it.
@@ -382,13 +374,6 @@ impl GhostexGpuiApp {
             "search" => self.dispatch_native_sidebar_ui(sidebar_action("search"), cx),
             "commands" => self
                 .dispatch_native_sidebar_ui(sidebar_action(ghostex_gx_core::COMMANDS_ACTION), cx),
-            "mainHub" => self.handle_native_sidebar_action(
-                &NativeSidebarAction {
-                    command: json!({ "type": "chief", "op": "open" }),
-                },
-                window,
-                cx,
-            ),
             "agentsHub" => self.toggle_takeover_page(TakeoverPage::AgentsHub, window, cx),
             "allAutomations" => self.toggle_takeover_page(TakeoverPage::AllAutomations, window, cx),
             "remote" => self.toggle_remote_from_rail(window, cx),

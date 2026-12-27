@@ -2,7 +2,9 @@
 
 ## Unreleased
 
-- **A calmer window to start with.** Agents Hub now starts behind the arrow on the left rail, and Open and Commit start in the three dots above a chat. Whatever you pinned or unpinned stays as you set it. To put one back, open the three dots, point at its row and press the pin; for Agents Hub, open the arrow, right-click it and choose Keep in rail.
+- **A calmer window to start with.** Agents Hub now starts in the three dots on the left rail, and Open and Commit start in the three dots above a chat. Whatever you pinned or unpinned stays as you set it. To put one back, open its three dots, point at its row and press the pin.
+- **Ghostex AI is only in the sidebar.** It no longer has a second button on the left rail.
+- **No project shows only when it has something in it.** The section appears in the sidebar with its first session and goes with the last one.
 - **A new browser page opens your project's GitHub page.** Also from the New session menu, a project's New Browser Tab and in Ghostex Flow, where it was always Google. A project without a repository online still opens Google.
 - **All Automations is hidden until it is ready.** Each project's own Automate view stays as it is, and what you scheduled keeps running.
 - **Turn features off right from the three dots on the left.** Point at a row in that menu and click its x, then click the red x again. The menu stays open, so you can go through many quickly. Nothing is deleted: Undo shows for a moment, and **Extensions** at the end of the menu opens Settings, where each one can be turned on again.
