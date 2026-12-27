@@ -1,6 +1,9 @@
 //! Native GPUI Onboarding: Welcome, the look, pick your agents (Setting your agents up, sign in),
-//! Integrations & Permissions, Bring your chats to Ghostex, Ghostex on your phone, You're all set. One
-//! window in the look of Settings and the other app dialogs.
+//! Permissions, Bring your chats to Ghostex, You're all set. One window in the look of Settings and
+//! the other app dialogs.
+//!
+//! CDXC:Onboarding 2026-12-27 DECISION:
+//! User, shown new ways to start: "let's just simplify the current onboarding ... i just want a nice onboarding and i think current almost there". On the "Today's setup, made shorter" Live page (Q3176) they kept: Permissions shows only what is still needed (Ghostex for agents hides once installed), Bring your chats lists only apps that have chats and is skipped when none has; and from the page before it: the phone is asked for later, in the sidebar's Getting started card, not here; only the agents they pick are on; How Ghostex works no longer opens by itself (it is in the sidebar menu's Ghostex rows). Sign in stays also when signed in, "cuz of claude swap later/codex swap ... we have to tell them u can use as many calude/codex accounts as u want and switch between them as u like". Permissions stay early "so ppls agents dont get blocked later while working". Supersedes the phone step and the four-app chats list of the 2026-12-10 decision below.
 //!
 //! CDXC:Onboarding 2026-12-10 DECISION:
 //! User, on the "Onboarding: today vs the reference flow" Live page: "I want the EXACT same flow", then "Build this flow" with every step kept as proposed (Q1166 to Q1178). The flow follows the reference app's onboarding step for step, in Ghostex's own name, icon, words and look: Welcome (with the intro video as a card, Q1183 "Video card", playing in a popup, Q1184), Customize how Ghostex looks, the agent screens (pick with a star for the default agent, set up, sign in), Integrations & Permissions (Ghostex for agents, macOS permissions in a sheet with Grant…, the drag into System Settings, Granted, and a pointer at the Notifications banner; How agents ask as one row), Bring your chats to Ghostex (CDXC:Onboarding 2026-12-10 in migrate.rs), Ghostex on your phone (with the download QR sheet), and You're all set with three keys from the user's keymap. Supersedes the parts of the 2026-12-09 decision below that dropped the Welcome page, the intro video and the theme picker; the calm look (neutral fills, no blue, explanations behind info icons) stays.
@@ -21,7 +24,6 @@ mod look_step;
 mod migrate;
 pub(crate) mod model;
 mod permissions_step;
-mod phone_step;
 mod pick;
 mod progress;
 pub(crate) use progress::SetupProgress;
@@ -91,13 +93,6 @@ pub(crate) enum FinishTarget {
     Chat(String),
 }
 
-/// What setup queued for after it closes.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct AfterSetup {
-    /// Pair on the phone step: the Connect a Device window opens as soon as setup closes.
-    pub(crate) pair_phone: bool,
-}
-
 /// Commands the onboarding sends to the app.
 #[derive(Clone, Debug)]
 pub(crate) enum OnboardingCommand {
@@ -112,10 +107,14 @@ pub(crate) enum OnboardingCommand {
     /// Turns the picked agents on for new chats (`setSidebarAgentsEnabled`), as Settings > Agents
     /// does.
     EnableAgents(Vec<String>),
+    /// Turns agents off for new chats: the installed ones a first setup did not pick.
+    DisableAgents(Vec<String>),
+    /// Settings on its Accounts page; setup waits behind it (app/onboarding_wrap_up.rs).
+    OpenAccounts,
     OpenExternalUrl(String),
     /// `completeFirstLaunchSetup`, then open `FinishTarget` (and Add Project when the app has no
-    /// project yet), and queue what setup asked for.
-    Finish(FinishTarget, AfterSetup),
+    /// project yet).
+    Finish(FinishTarget),
     /// Applies a built-in theme of Settings > Themes (`/api/theme`), the way its tile does, with
     /// `background` (one of its backgrounds; None: the one it starts with) and `overrides` (the
     /// look screen's Artwork switch) over its changes.
@@ -186,7 +185,8 @@ pub(crate) enum Screen {
     SignIn,
     Integrations,
     Migrate,
-    Phone,
+    /// `phone` was a screen before this one until 2026-12-27; setup left there resumes here.
+    #[serde(alias = "phone")]
     Done,
     /// What would you like to do first? (Gx Air, air.rs).
     First,
@@ -203,7 +203,6 @@ impl Screen {
             Self::SignIn => "agent_sign_in",
             Self::Integrations => "integrations",
             Self::Migrate => "import_chats",
-            Self::Phone => "phone",
             Self::Done | Self::First => "done",
         }
     }
@@ -279,9 +278,6 @@ pub(crate) struct GpuiOnboardingWindow {
     look: look_step::LookState,
     integrations: integrations::IntegrationsState,
     chats: migrate::ChatsState,
-    phone: phone_step::PhoneState,
-    /// Pair on the phone step's sheet: Connect a Device opens once setup closes.
-    phone_queued: bool,
     notice: Option<Notice>,
     /// Redraws the window when the next thing it waits for is due (`wake_when_due`).
     clock: Option<(Instant, gpui::Task<()>)>,
@@ -350,8 +346,6 @@ impl GpuiOnboardingWindow {
             look: Default::default(),
             integrations: Default::default(),
             chats: Default::default(),
-            phone: Default::default(),
-            phone_queued: false,
             notice: None,
             clock: None,
             closed: false,
@@ -519,8 +513,8 @@ impl GpuiOnboardingWindow {
             Screen::Integrations if self.sign_in_agents().is_empty() => Screen::Pick,
             Screen::Integrations => Screen::SignIn,
             Screen::Migrate => Screen::Integrations,
-            Screen::Phone => Screen::Migrate,
-            Screen::Done => Screen::Phone,
+            Screen::Done if self.chats_found() == Some(false) => Screen::Integrations,
+            Screen::Done => Screen::Migrate,
         };
         self.go(previous, cx);
     }
@@ -575,14 +569,12 @@ impl GpuiOnboardingWindow {
         self.close_intro_video(cx);
         self.reset_permissions_sheet();
         self.closed = true;
-        let after = AfterSetup {
-            pair_phone: self.phone_queued,
-        };
+        self.turn_off_unpicked_agents(cx);
         self.send(
             OnboardingCommand::TelemetryStep("completed", Some(self.screen.telemetry_name())),
             cx,
         );
-        self.send(OnboardingCommand::Finish(target, after), cx);
+        self.send(OnboardingCommand::Finish(target), cx);
     }
 
     /// Persist `analyticsEnabled` explicitly when finishing setup so gxserver's pre-onboarding
@@ -599,7 +591,7 @@ impl GpuiOnboardingWindow {
     ///
     /// CDXC:Onboarding 2026-10-28 WHY:
     /// Closing with no project keeps setup unfinished and opens Add Project so the
-    /// user never lands in an empty app. The explicit Skip on Welcome finishes instead.
+    /// user never lands in an empty app.
     fn leave(&mut self, cx: &mut Context<Self>) {
         if self.closed {
             return;
@@ -624,8 +616,19 @@ impl GpuiOnboardingWindow {
         self.has_projects
     }
 
+    /// A new user's setup: only its last screen closes it.
+    fn must_finish(&self) -> bool {
+        self.first_run && self.air.is_none()
+    }
+
     /// The window's close control: finishes setup once a project exists, otherwise leaves it.
+    ///
+    /// CDXC:Onboarding 2026-12-27 DECISION:
+    /// User, on the first setup: "pls remove skip for now, they have to do this onboarding". So a first setup has no Skip and no X, and the window manager's close does nothing; quitting brings it back at the same screen on the next start. A setup opened again later still closes.
     pub(crate) fn close_from_chrome(&mut self, cx: &mut Context<Self>) {
+        if self.must_finish() {
+            return;
+        }
         if self.has_projects {
             self.finish(FinishTarget::None, cx);
         } else {
@@ -856,15 +859,10 @@ impl GpuiOnboardingWindow {
             }
             Screen::Integrations => {
                 if !self.permissions_step.notice_open && !self.integrations.sheet_open {
-                    self.go(Screen::Migrate, cx);
+                    self.go_to_chats(cx);
                 }
             }
             Screen::Migrate => self.continue_from_chats(cx),
-            Screen::Phone => {
-                if !self.phone.sheet_open {
-                    self.go(Screen::Done, cx);
-                }
-            }
             Screen::Done => self.start_chatting(cx),
             Screen::First => self.send_first_words(cx),
         }
@@ -924,7 +922,6 @@ impl Render for GpuiOnboardingWindow {
             Screen::SignIn => self.render_sign_in(window, cx),
             Screen::Integrations => self.render_integrations(cx),
             Screen::Migrate => self.render_migrate(cx),
-            Screen::Phone => self.render_phone(cx),
             Screen::Done => self.render_done(cx),
             Screen::First => self.render_first(window, cx),
         };
@@ -935,7 +932,6 @@ impl Render for GpuiOnboardingWindow {
             Screen::Integrations if self.integrations.sheet_open => {
                 Some(self.render_permissions_sheet(cx))
             }
-            Screen::Phone if self.phone.sheet_open => Some(self.render_phone_sheet(window, cx)),
             Screen::Welcome if self.video_open => Some(self.render_video_popup(window, cx)),
             _ => None,
         };
@@ -1015,7 +1011,6 @@ impl GpuiOnboardingWindow {
             Screen::SignIn => ui::step_icon(p, "modals/settings/key.svg"),
             Screen::Integrations => ui::step_icon(p, "modals/settings/puzzle.svg"),
             Screen::Migrate => ui::step_icon(p, "modals/settings/arrow-up-right.svg"),
-            Screen::Phone => ui::step_icon(p, "modals/settings/device-mobile.svg"),
             Screen::Done => ui::app_icon(p, 80.0, true),
             // Setting your agents up shows the agent's own logo.
             Screen::SettingUp | Screen::First => return None,
@@ -1084,5 +1079,9 @@ impl super::native_modal_kit::ModalCornerClose for GpuiOnboardingWindow {
     fn close_from_corner(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         // Escape never closes onboarding; the corner button is the window's close.
         self.close_from_chrome(cx);
+    }
+
+    fn shows_corner_close(&self, _cx: &gpui::App) -> bool {
+        !self.must_finish()
     }
 }

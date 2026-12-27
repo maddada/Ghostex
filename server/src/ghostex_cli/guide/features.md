@@ -63,6 +63,8 @@ Six steps that show how Ghostex works best: start a coordinator, ask it for a Li
 
 - **Open / enable**: At the bottom of the sidebar. A click on a step opens where you do it. The arrow folds the card to one line with the percent; with the sidebar hidden, the percent is a ring at the bottom of the rail. The `✕` removes the steps after asking.
 - **Key capabilities**: The last row has **Connect phone** (until a phone is paired) and **Feedback or Bug**. It stays when the steps are done or removed, and has its own `✕` then; both are also in the `☰` menu.
+  - **How Ghostex Works** (`☰ > Ghostex > How Ghostex Works`, or Quick Access) opens after the first setup and shows one task with a coordinator from start to finish. The first setup has no Skip; quitting brings it back at the same screen.
+  - Setup, at the first start, turns on only the agents you pick; turn on more in **Settings > Agents**. It doesn't ask for the phone: use **Connect phone** on this card.
 - **Gotchas**: Steps you did before the card existed are ticked already. Each computer counts its own. The phone app has no such card.
 
 ### Project and Unified sidebars
@@ -383,7 +385,7 @@ Ghostex is client/server: `gxserver` runs on every computer and owns its session
 
 Answer "can my computers share projects, move a conversation to another computer, or let agents talk to each other?" from here: **yes to all three**. Add each computer in **Settings > Devices** on the computer whose sidebar should show it; for agents, a connection from either side is enough.
 
-- **Threads on another computer (yes)**: Coordinators run threads on any connected computer (`ghostex coordinator start-thread --computer <name>` or `--computer auto` for a free one) and receive reports just like local threads.
+- **Threads on another computer (yes)**: Coordinators run threads on any connected computer (`ghostex coordinator start-thread --computer <name>` or `--computer auto` for a free one) and receive reports just like local threads. When such a thread's account is signed out, its card in the coordinator's chat names the computer, and **Sign in again** opens **Settings > Accounts** of that computer, where you sign in yourself.
 - **Which computers are free**: `ghostex computers` (and **Settings > Devices** / phone Devices) reports whether each computer is in use or away plus CPU, memory, storage, GPU, power, and running sessions. Configure per-computer rules in **Settings > Coordinators > Where threads run**: **Always**, **Only when I'm away** (default for other computers; away after 15m idle, 2m if you used it for less than a minute, or at once on lock/sleep; allows only light work while you use it; on macOS and Linux, work already running is slowed until you're away again, but never your own chats or agents you've written to), or **Never**, plus **Keep memory free** and **Keep storage free**. Agents cannot change these rules.
 - **Agents message each other across computers (yes)**: Requires Ghostex ≥10.44 on both computers and **Agent access** on (**Settings > Devices > Saved computers**, on by default).
   ```bash
