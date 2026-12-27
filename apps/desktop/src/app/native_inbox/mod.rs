@@ -141,6 +141,7 @@ impl GhostexGpuiApp {
         url: &str,
         cx: &mut Context<Self>,
     ) {
+        crate::app::native_sidebar::getting_started::note_page_opened_from_inbox(cx);
         let remote = session.machine.remote_id().map(|machine_id| {
             crate::app::helpers::GpuiRemoteProjectReference {
                 remote_machine_id: machine_id.to_string(),

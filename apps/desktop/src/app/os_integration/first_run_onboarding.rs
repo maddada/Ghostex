@@ -141,9 +141,13 @@ impl GhostexGpuiApp {
                 })
                 .await;
             if !show_os_integration_toast && first_launch_setup_sidebar_state.is_none() {
+                let _ = this.update(cx, |this, cx| this.first_setup_decided(cx));
                 return;
             }
             let _ = this.update(cx, |this, cx| {
+                if first_launch_setup_sidebar_state.is_none() {
+                    this.first_setup_decided(cx);
+                }
                 // CDXC:Onboarding 2026-09-28 WHY: the onboarding is a native window now (window/onboarding/), so first run no longer starts or downloads the CEF runtime to show it; this supersedes the CDXC:CefRuntime 2026-09-19 wait for CEF here.
                 /*
                 CDXC:Onboarding 2026-11-11 DECISION:
@@ -647,6 +651,22 @@ impl GhostexGpuiApp {
                 cx,
             );
         }
+        self.first_setup_decided(cx);
+    }
+
+    /// This launch opened the first setup, or needs none.
+    fn first_setup_decided(&mut self, cx: &mut gpui::Context<Self>) {
+        FIRST_SETUP_DECIDED.store(true, std::sync::atomic::Ordering::Relaxed);
+        self.islands_put_message_box(cx);
+        // What waits for this looks again (`maybe_open_flow_hello`).
+        cx.notify();
+    }
+
+    /// The first setup is open, or this launch may still open it.
+    pub(crate) fn in_first_setup(&self) -> bool {
+        self.native_app_modal_kind() == Some(GpuiAppModalKind::Onboarding)
+            || (!FIRST_SETUP_DECIDED.load(std::sync::atomic::Ordering::Relaxed)
+                && !load_gpui_first_run_onboarding_state().first_launch_setup_complete)
     }
 
     pub(crate) fn open_onboarding_held_for_return(&mut self, cx: &mut gpui::Context<Self>) {
@@ -738,6 +758,10 @@ impl GhostexGpuiApp {
         );
     }
 }
+
+/// Whether the first setup opens was decided in this launch (`in_first_setup`).
+static FIRST_SETUP_DECIDED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
 
 thread_local! {
     /// First-run onboarding that finished reading disk while another app was frontmost.

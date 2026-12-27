@@ -597,7 +597,7 @@ impl SettingsTabId {
     /// CDXC:Connectors 2026-12-11 DECISION: the user asked to mark the Connectors page and the Connectors Hub as Beta for now: a Beta badge beside its title in Settings, its Settings search row and the phone's Connectors screen.
     pub(crate) fn badge(self) -> Option<&'static str> {
         match self {
-            SettingsTabId::Connectors | SettingsTabId::Flow => Some("Beta"),
+            SettingsTabId::Connectors => Some("Beta"),
             _ => None,
         }
     }

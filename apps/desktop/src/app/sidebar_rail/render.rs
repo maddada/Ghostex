@@ -13,7 +13,8 @@ use gpui_component::ElementExt as _;
 use gpui_component::v_flex;
 
 use ghostex_gx_core::sidebar_rail::{
-    RAIL_FOOT_ITEM, RAIL_ITEMS, RailKept, RailSection, is_rail_foot_item, rail_item,
+    RAIL_FOOT_ITEM, RAIL_ITEMS, RailKept, RailSection, is_rail_foot_item, is_rail_window_item,
+    rail_item,
 };
 
 use super::fold::{rail_attention_dot, rail_fold_clip};
@@ -129,6 +130,9 @@ pub(super) const RAIL_SLOT: f32 = RAIL_BUTTON + RAIL_GAP;
 /// A separator, and its slot.
 const RAIL_SEPARATOR: f32 = 16.0;
 const RAIL_SEPARATOR_SLOT: f32 = RAIL_SEPARATOR + RAIL_GAP;
+/// The line under Classic and Flow while they stand first, and its slot with the gap under it.
+const RAIL_WINDOW_LINE: f32 = 1.5;
+const RAIL_WINDOW_LINE_SLOT: f32 = RAIL_WINDOW_LINE + RAIL_GAP;
 /// The least space between the rail's top and bottom groups.
 const RAIL_SPACER_MIN: f32 = 16.0;
 /// The dashed line's own height, its margins included (`rail_dashed_line`).
@@ -286,6 +290,7 @@ impl GhostexGpuiApp {
                     height: RAIL_SEPARATOR_SLOT,
                     place,
                     separator: true,
+                    window_kind: false,
                     dot: false,
                 });
                 continue;
@@ -346,6 +351,7 @@ impl GhostexGpuiApp {
                 height: RAIL_SLOT,
                 place,
                 separator: false,
+                window_kind: is_rail_window_item(key),
                 dot,
             });
         }
@@ -359,21 +365,44 @@ impl GhostexGpuiApp {
         appearance: &SidebarAppearance,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
+        let mut foot = Vec::new();
+        // CDXC:Achievements 2026-12-27 in native_sidebar/getting_started/mod.rs: with the sidebar
+        // hidden, its percent is here.
+        if let Some(percent) = self.getting_started_rail_percent(cx) {
+            let ring = self
+                .render_getting_started_rail_ring(
+                    percent,
+                    RAIL_BUTTON,
+                    RAIL_BUTTON_RADIUS,
+                    appearance,
+                    cx,
+                )
+                .rail_tooltip(
+                    |window, cx| {
+                        crate::app::native_sidebar::link_chips::sidebar_style_tooltip(
+                            "Getting started".to_string(),
+                            window,
+                            cx,
+                        )
+                    },
+                    cx,
+                );
+            foot.push(rail_drop_slot(ring.into_any_element(), None, cx));
+        }
         let switch = self.render_sidebar_rail_usage_toggle(appearance, cx);
-        vec![
-            rail_drop_slot(switch, None, cx),
-            self.render_sidebar_rail_button(
-                RAIL_FOOT_ITEM.to_string(),
-                rail_item_face(RAIL_FOOT_ITEM),
-                RailButtonLook {
-                    on: false,
-                    temporary: false,
-                },
-                None,
-                appearance,
-                cx,
-            ),
-        ]
+        foot.push(rail_drop_slot(switch, None, cx));
+        foot.push(self.render_sidebar_rail_button(
+            RAIL_FOOT_ITEM.to_string(),
+            rail_item_face(RAIL_FOOT_ITEM),
+            RailButtonLook {
+                on: false,
+                temporary: false,
+            },
+            None,
+            appearance,
+            cx,
+        ));
+        foot
     }
 }
 
@@ -386,6 +415,7 @@ pub(super) struct SidebarRailKey {
     lights_in_rail: bool,
     fullscreen: bool,
     window_active: bool,
+    getting_started: Option<u8>,
 }
 
 /// Cached GPUI view hosting the sidebar rail so frames driven only by child chat views (scroll
@@ -419,6 +449,7 @@ impl GhostexGpuiApp {
             lights_in_rail: self.window_lights_in_rail(),
             fullscreen: window.is_fullscreen(),
             window_active: window.is_window_active(),
+            getting_started: self.getting_started_rail_percent(cx),
         };
         #[cfg(not(ghostex_web))]
         let sidebar_animating = self.panel_motion.sidebar.frame().animating;
@@ -518,25 +549,35 @@ impl GhostexGpuiApp {
         // An unpinned item opened from ⋯ shows here while its page is on screen. The side panel
         // views and the feed are no rail items (CDXC:Sidebar 2026-11-21 on gx-core's `RAIL_ITEMS`),
         // so an open view never shows here.
-        let temporary = RAIL_ITEMS.iter().find(|item| {
-            !layout.contains(item.key) && !is_rail_foot_item(item.key) && has_page(item.key) && {
-                let state = self.sidebar_rail_item_state(item.key, cx);
-                state.available && state.showing
-            }
-        });
-        let temporary = temporary.map(|item| {
-            self.render_sidebar_rail_button(
-                item.key.to_string(),
-                rail_item_face(item.key),
-                RailButtonLook {
-                    on: true,
-                    temporary: true,
-                },
-                None,
-                &appearance,
-                cx,
-            )
-        });
+        let temporary: Vec<_> = RAIL_ITEMS
+            .iter()
+            .filter(|item| {
+                !layout.contains(item.key)
+                    && !is_rail_foot_item(item.key)
+                    && has_page(item.key)
+                    && {
+                        let state = self.sidebar_rail_item_state(item.key, cx);
+                        state.available && state.showing
+                    }
+            })
+            .collect();
+        // Classic can be one of them beside a page that is open in it.
+        let temporary: Vec<AnyElement> = temporary
+            .into_iter()
+            .map(|item| {
+                self.render_sidebar_rail_button(
+                    item.key.to_string(),
+                    rail_item_face(item.key),
+                    RailButtonLook {
+                        on: true,
+                        temporary: true,
+                    },
+                    None,
+                    &appearance,
+                    cx,
+                )
+            })
+            .collect();
         let has_fold = [&top, &bottom]
             .iter()
             .any(|group| !group.tucked.is_empty() || !group.showing.is_empty());
@@ -565,12 +606,17 @@ impl GhostexGpuiApp {
             .as_f32();
         // ⋯ is behind the arrow with the icons it adds to, or in view when nothing is tucked away.
         let more_target = end_target(RailSection::Top, !has_fold);
-        // The two kinds of window, first (window_modes.rs).
-        #[cfg(not(ghostex_web))]
-        let (mut top_children, modes_height) = self.render_window_mode_buttons(&appearance, cx);
-        #[cfg(ghostex_web)]
-        let (mut top_children, modes_height) = (Vec::<AnyElement>::new(), 0.0);
-        let top_kept_height = modes_height + rail_entries_height(&top.kept);
+        let window_kinds = top
+            .kept
+            .iter()
+            .take_while(|entry| entry.window_kind)
+            .count();
+        let under_them = top.kept.get(window_kinds);
+        if window_kinds > 0 && under_them.is_some_and(|entry| !entry.separator) {
+            top.kept
+                .insert(window_kinds, rail_window_line(appearance.muted));
+        }
+        let top_kept_height = rail_entries_height(&top.kept);
         let hidden = [&top, &bottom]
             .iter()
             .flat_map(|group| &group.tucked)
@@ -580,7 +626,8 @@ impl GhostexGpuiApp {
             .iter()
             .flat_map(|group| &group.tucked)
             .any(|entry| entry.dot);
-        top_children.extend(top.kept.into_iter().map(|entry| entry.button));
+        let mut top_children: Vec<AnyElement> =
+            top.kept.into_iter().map(|entry| entry.button).collect();
         if has_fold {
             top_children.push(self.render_sidebar_rail_arrow(
                 hidden,
@@ -1377,6 +1424,28 @@ impl GhostexGpuiApp {
                 cx,
             )
             .into_any_element()
+    }
+}
+
+/// The line that sets Classic and Flow apart from the icons under them.
+fn rail_window_line(color: Hsla) -> RailEntry {
+    let line = div()
+        .w(px(22.0))
+        .h(px(RAIL_WINDOW_LINE))
+        .rounded_full()
+        .bg(color.opacity(0.42));
+    RailEntry {
+        button: div()
+            .flex_shrink_0()
+            .h(px(RAIL_WINDOW_LINE_SLOT))
+            .pt(px(RAIL_GAP / 2.0))
+            .child(line)
+            .into_any_element(),
+        height: RAIL_WINDOW_LINE_SLOT,
+        place: RailPlace::Kept,
+        separator: true,
+        window_kind: false,
+        dot: false,
     }
 }
 

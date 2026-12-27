@@ -30,6 +30,7 @@ Tools for checking the Ghostex app by hand or from an agent.
   ghostex debug show-modal coordinators-v2-intro
                                                The Coordinators announcement
   ghostex debug show-modal ghostex-way         How Ghostex works, as it opens after setup
+  ghostex debug show-modal flow-hello          Say hello to Ghostex Flow
 
 Other native-modal-demo previews act for real in the app (they pair devices, install
 updates or save settings), so they open only in the preview binary:

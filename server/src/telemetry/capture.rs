@@ -320,6 +320,32 @@ pub fn feature_used(feature: &'static str, action: &'static str, client: Option<
     }
 }
 
+/// `achievement.earned`: which one, and how many are earned now (server/src/achievements/).
+pub fn achievement_earned(achievement: &'static str, earned_count: usize) {
+    note_active_usage();
+    capture(
+        taxonomy::EVENT_ACHIEVEMENT_EARNED,
+        &[
+            ("achievement", PropertyValue::Enum(achievement)),
+            ("earned_count", PropertyValue::Number(earned_count as f64)),
+        ],
+    );
+}
+
+/// `getting_started.action`: what was done with the sidebar's Getting started card; `step` names
+/// the step that was pressed.
+pub fn getting_started(action: &'static str, step: Option<&'static str>, earned_count: usize) {
+    note_active_usage();
+    let mut properties = vec![
+        ("action", PropertyValue::Enum(action)),
+        ("earned_count", PropertyValue::Number(earned_count as f64)),
+    ];
+    if let Some(step) = step {
+        properties.push(("step", PropertyValue::Enum(step)));
+    }
+    capture(taxonomy::EVENT_GETTING_STARTED, &properties);
+}
+
 /// `coordinator.started`: a coordinator was created or promoted on `version` (coordinators/versions.rs).
 pub fn coordinator_started(version: String, agent: &'static str, model: &'static str) {
     note_active_usage();
