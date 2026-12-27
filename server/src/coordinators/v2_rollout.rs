@@ -15,7 +15,7 @@
 //!
 //! All rollout state lives in SQLite `metadata` under `coordinatorV2Rollout` so existing v1
 //! coordinators stay on v1 without schema downgrade hazards. A new or promoted coordinator is
-//! stamped with the generation "Use Coordinator v2" picks (versions.rs), a converted one `"v2"`,
+//! stamped with the generation new ones start on (versions.rs), a converted one `"v2"`,
 //! and each with its `major.minor` release (`releases`, read by gxserver from 2026-12-07 on; an
 //! older gxserver ignores it and a coordinator without one is on its generation's first release).
 
@@ -430,16 +430,8 @@ pub(crate) fn is_regular_open_coordinator(
         && session.pointer("/runtimeSettings/gbot").is_none()
 }
 
-/// Whether v1 coordinators are offered the move to v2 (the startup notice and the Upgrade button).
-///
-/// CDXC:Coordinators 2026-12-07 WHY:
-/// "Use Coordinator v2" is off by default so customers stay on v1 until the user has tested v2 (versions.rs). Offering every v1 coordinator an Upgrade to v2 while new ones still start on v1 would undo that, so the offer follows the switch; a conversion already queued still runs.
-pub fn upgrade_to_v2_offered() -> bool {
-    super::versions::new_coordinator_generation() == CoordinatorVersion::V2
-}
-
-/// `/api/readCoordinatorsV2Notice`: shown once on startup ONLY to users who already have at least
-/// one regular open coordinator.
+/// `/api/readCoordinatorsV2Notice`: shown once on startup ONLY to users who still have a regular
+/// open v1 coordinator. Every new coordinator is v2, so there is no news for anyone else.
 pub fn read_v2_notice_state(
     db: &Connection,
     repository: &DomainRepository<'_>,
@@ -461,9 +453,8 @@ pub fn read_v2_notice_state(
         }
     }
     let has_coordinators = (v1_count + v2_count) > 0;
-    let offered = upgrade_to_v2_offered();
     Ok(json!({
-        "show": !store.notice_seen && has_coordinators && offered,
+        "show": !store.notice_seen && v1_count > 0,
         "seen": store.notice_seen,
         "hasCoordinators": has_coordinators,
         "v1Count": v1_count,
@@ -646,7 +637,6 @@ fn build_v2_upgrade_panel_json(
 pub(super) fn v2_upgrade_panel_value_cached(
     store: &RolloutStore,
     chief: Option<&SessionKey>,
-    offered: bool,
     key: &SessionKey,
     coordinator_session: Option<&Value>,
     local_threads: &[&Arc<super::records::ThreadRecord>],
@@ -661,10 +651,8 @@ pub(super) fn v2_upgrade_panel_value_cached(
             effective_lifecycle_state(session) != "stopped"
                 && session.pointer("/runtimeSettings/gbot").is_none()
         });
-    let eligible = regular
-        && version == CoordinatorVersion::V1
-        && !store.converted_to.contains_key(&key_str)
-        && offered;
+    let eligible =
+        regular && version == CoordinatorVersion::V1 && !store.converted_to.contains_key(&key_str);
 
     let idle_info = if eligible {
         let busy_coordinator =
@@ -733,10 +721,8 @@ pub fn v2_upgrade_panel_value(
     let version = version_in(&store, key);
     let chief = crate::chief::read_record(db).map(|record| record.key());
     let regular = is_regular_open_coordinator(db, repository, key, chief.as_ref());
-    let eligible = regular
-        && version == CoordinatorVersion::V1
-        && !store.converted_to.contains_key(&key_str)
-        && upgrade_to_v2_offered();
+    let eligible =
+        regular && version == CoordinatorVersion::V1 && !store.converted_to.contains_key(&key_str);
 
     let idle_info = if eligible {
         coordinator_idle_state(db, repository, key)
