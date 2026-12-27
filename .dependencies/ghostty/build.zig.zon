@@ -190,8 +190,12 @@
         .apple_sdk = .{ .path = "./pkg/apple-sdk" },
         .android_ndk = .{ .path = "./pkg/android-ndk" },
         .iterm2_themes = .{
-            .url = "https://deps.files.ghostty.org/ghostty-themes-release-20261204-190047-9ad0646.tgz",
-            .hash = "N-V-__8AAFUCCQBGdtWZXuZGHrEG2msdvZpadw2u4ZHhcADE",
+            // Ghostex patch (2026-12-28): held at the package Ghostex already
+            // ships. A later one recolors 50 themes people may have chosen,
+            // drops one Ghostex offers and adds hundreds its picker does not
+            // list. Move it on its own, together with the picker's list.
+            .url = "https://deps.files.ghostty.org/ghostty-themes-release-20261026-153024-27cbbb5.tgz",
+            .hash = "N-V-__8AAIs9BgCF_swp81fS2tAWIJytW8NCUa6EbSOygPE3",
             .lazy = true,
         },
     },

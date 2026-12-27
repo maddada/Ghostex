@@ -43,6 +43,9 @@ patch_files() {
 	0009-translate-c-windows-cross-libc)
 		echo "pkg/translate-c/build.zig"
 		;;
+	0010-hold-bundled-themes)
+		echo "build.zig.zon"
+		;;
 	*)
 		echo "unknown patch: $1" >&2
 		return 1
@@ -59,6 +62,7 @@ PATCH_NAMES=(
 	0007-teardown-deadlock-hardening
 	0008-embed-custom-shader-msl-api
 	0009-translate-c-windows-cross-libc
+	0010-hold-bundled-themes
 )
 
 pinned_commit() {

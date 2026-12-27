@@ -73,7 +73,9 @@ After a sync always:
 - **0006-mouse-cmd-click-encode-and-mod-dedupe** — encode macOS Cmd as the
   Ctrl bit in terminal mouse protocols (Cmd-click opens paths/links in
   TUIs) and include binding modifiers in same-cell motion dedupe so
-  pressing Cmd over a cell still reaches the TUI (`last_mods` plumbing;
+  pressing Cmd over a cell still reaches the TUI (`last_mods` plumbing, in
+  the shared encoder and in libghostty-vt's C encoder, which the GPUI terminal
+  uses;
   the `Surface.zig` `event_mods` hunks in patch 0007 belong to this
   feature). Ships two regression tests.
 - **0007-teardown-deadlock-hardening** — every cross-thread mailbox push
@@ -94,6 +96,35 @@ After a sync always:
   get the Zig libc file named by `GHOSTTY_WINDOWS_LIBC`, the same file
   `zig build --libc` gives the compile steps, so the wuffs translation finds
   the Windows SDK headers. Builds on Windows are unchanged.
+- **0010-hold-bundled-themes** — keeps the `iterm2_themes` package at the
+  version Ghostex already ships. The one libghostty-vt 1.1.0 pins recolors 50
+  themes, removes `Zenbones Light` (which Settings offers) and adds 385 that
+  Settings does not list. Move the package on its own, together with
+  `GHOSTTY_THEME_SETTING_OPTIONS`, and drop this patch then.
+
+## Rebased in the 2026-12-28 sync (libghostty-vt 1.1.0)
+
+- Upstream `66af4c74` to `58deb5fb`, the tag `vt-1.1.0` (485 commits). A tagged
+  release instead of the newest commit: the terminal changes after it (Kitty
+  image cleanup, `DECCOLM` as a window request) were a week old at the time.
+- `0007`: upstream made a `.forever` push always succeed and dropped the
+  `== 0` check in `termio/mailbox.zig`; the patch replaces that line, so only
+  its context changed. No new unbounded push appeared on the teardown paths it
+  bounds. A drain now wakes every waiting producer.
+- `0006` now also covers `src/terminal/c/mouse_encode.zig`. The C encoder used
+  to forget the last cell on every sync, so Ghostex, which syncs before each
+  event, reported every pointer movement. It now keeps the cell while nothing
+  changed, which drops repeats as intended, but without `last_mods` it would
+  also drop a Ctrl or Cmd press over the same cell.
+- `0010` is new. Every other patch applied unchanged apart from line offsets.
+- FFI audit (step 3): every function, constant and struct in
+  `apps/desktop/src/ghostty_vt/ffi.rs` has the same signature, value and layout
+  in the 1.1.0 headers. New values are additions, and mode 9001
+  (win32-input-mode) never changes key encoding unless the host turns it on.
+  `ghostty.h` did not change.
+- The root `.gitignore` gained exceptions for `dist/`, where upstream added its
+  documentation pages.
+- The zmx fork's `build.zig.zon` pins the same commit.
 
 ## Rebased in the 2026-11-06 sync (Ghostty 1.4.0 and the frozen C ABI)
 
