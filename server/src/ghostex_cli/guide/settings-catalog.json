@@ -12019,18 +12019,6 @@
       "agentWritable": false
     },
     {
-      "key": "coordinatorUseV2",
-      "title": "Use Coordinator v2",
-      "subtitle": "New coordinators start on Coordinator v2: work items, an Inbox for what needs you, and Live pages for status. Off, they start on v1. Coordinators you already have keep their version; while this is on, a v1 coordinator shows Coordinator v2 is out! above its chat box.",
-      "tab": "coordinators",
-      "tabTitle": "Coordinators",
-      "section": "playbook",
-      "sectionTitle": "Playbook",
-      "type": "boolean",
-      "default": false,
-      "agentWritable": true
-    },
-    {
       "key": "coordinatorContinueWorkersAfterRestart",
       "title": "Continue worker threads after Ghostex closes",
       "subtitle": "Worker threads that were working when Ghostex or the computer closed continue by themselves when it starts again, compacting long ones first. Off, their coordinator asks you first with Continue and Not now.",
