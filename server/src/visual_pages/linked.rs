@@ -27,7 +27,7 @@
 //! User (Q4352): a section a published cover links inside its own folder answers to the cover's
 //! agent (file_page.rs `page_for_cover_link`, where the decision lives), and the cover's session
 //! lists it from the first click until it is answered or marked as read
-//! (session_chat_open_questions.rs `note_linked_page`). The rule for a link out of the folder is
+//! (session_chat_open_questions/published_pages.rs `note_linked_page`). The rule for a link out of the folder is
 //! unchanged. A section's own links are bounded by its cover's folder, so a section in a
 //! subfolder can link back up to a sibling that is still under the cover.
 

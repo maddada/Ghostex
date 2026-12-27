@@ -1,12 +1,12 @@
 //! "For later": a question form or question page the reader put off. It stays answerable, but it
 //! no longer counts as waiting: no pink dot on the session row, no count or ping on the ? pill, no
-//! notification. gxserver keeps the list (`laterQuestionIds`, server/src/session_chat_open_questions.rs)
+//! notification. gxserver keeps the list (`laterQuestionIds`, server/src/session_chat_open_questions/)
 //! so every client agrees and it survives restarts; this side shows a change at once and keeps it
 //! shown until the wire agrees.
 //!
 //! CDXC:SessionStatus 2026-10-27 DECISION:
 //! User: "i wish i could just mark an inline html as "For later" so it isn't bothering me with pink dot or saying "unanswered" but then i can go back to it any time to answer it". A page card and a question form offer "For later" while they wait, and "Not for later" once put off (2026-12-27, for "Back to unanswered": a page that asks nothing was never unanswered; on the page card the For later mark itself is that button). A For-later question leaves the session's question count (the sidebar's pink dot, `answer requested (n)`), the ? pill's count, ping and the turn-end notification, and is listed under For later in the ? pill's list. Answering it moves it to Answered; gxserver then forgets the mark.
-//! SEE-ALSO: server/src/session_chat_open_questions.rs (the stored list and the count), server/src/session_chat_send/answer_http.rs (`questionForLater`), questions/open_questions/ (the pill and its list), apps/desktop/src/app/native_chat/page_card.rs and question_form.rs, apps/mobile/app/src/chat/native/transcript/PageCard.tsx and QuestionForm.tsx.
+//! SEE-ALSO: server/src/session_chat_open_questions/ (the stored list and the count), server/src/session_chat_send/answer_http.rs (`questionForLater`), questions/open_questions/ (the pill and its list), apps/desktop/src/app/native_chat/page_card.rs and question_form.rs, apps/mobile/app/src/chat/native/transcript/PageCard.tsx and QuestionForm.tsx.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -171,7 +171,7 @@ fn known_pages(state: &ChatState) -> Vec<(String, Option<String>, Option<i64>)> 
 /// page card and the page sheet, and a star on starred rows; stars per session, which agents
 /// cannot read; and when a newer version of the same file replaces a starred page, the star
 /// follows it.
-/// SEE-ALSO: server/src/session_chat_open_questions.rs (`set_starred`, the stored list),
+/// SEE-ALSO: server/src/session_chat_open_questions/starred_pages.rs (`set_starred`, the stored list),
 /// questions/open_questions/ (the Starred filter), apps/desktop/src/app/native_chat/page_card.rs,
 /// apps/desktop/src/app/window/visual_page_modal/more_menu.rs,
 /// apps/mobile/app/src/chat/native/cards/CardMoreMenu.tsx.
@@ -394,7 +394,7 @@ pub fn set(state: &mut ChatState, id: &str, later: bool) -> Vec<Effect> {
 
 /// `snoozeQuestion {id, hours | snoozeUntil | snoozeIndefinite}`: puts a form or page off For later
 /// for `length`; gxserver brings it back by itself at the end
-/// (server/src/session_chat_open_questions.rs `LATER_UNTIL_KEY`). A snooze again on one already put
+/// (server/src/session_chat_open_questions/for_later.rs `LATER_UNTIL_KEY`). A snooze again on one already put
 /// off moves its end. The end shows under the Inbox's Snoozed section in the same frame as the click.
 ///
 /// CDXC:SessionChat 2026-11-10 DECISION:
