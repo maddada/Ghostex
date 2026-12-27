@@ -65,6 +65,18 @@ enum ViewerStatus {
     Closed(String),
 }
 
+enum DeferredKeyEvent {
+    Down(gpui::Keystroke),
+    Up(gpui::Keystroke),
+    Modifiers(gpui::Modifiers),
+}
+
+struct PendingPaste {
+    generation: u64,
+    keystroke: gpui::Keystroke,
+    deferred: VecDeque<DeferredKeyEvent>,
+}
+
 pub(crate) struct NativeRemoteScreenViewer {
     focus_handle: FocusHandle,
     shared: Arc<Mutex<ViewerShared>>,
@@ -78,10 +90,11 @@ pub(crate) struct NativeRemoteScreenViewer {
     /// The shared clipboard, while the screen is connected and may be controlled. Not for this
     /// computer's own screen, which has the same clipboard.
     clipboard: Option<ClipboardSync>,
-    /// True while a paste shortcut is waiting briefly for an async clipboard read.
-    pending_paste_in_flight: bool,
-    /// True if `v` was released before the async paste read resolved.
-    pending_paste_released: bool,
+    /// Pending paste waiting briefly for an async clipboard read, plus any key events buffered
+    /// behind it so later typing, releases, and modifier changes stay in order.
+    pending_paste: Option<PendingPaste>,
+    /// Monotonic token invalidated when the viewer gives up the keyboard or disconnects.
+    pending_paste_generation: u64,
     own_screen: bool,
     /// What the bar was last told.
     info: ScreenInfo,
@@ -198,6 +211,9 @@ impl NativeRemoteScreenViewer {
                             info.volume = view.sound.volume.load(Ordering::Relaxed);
                         }
                         if info != view.info {
+                            if !info.connected || info.read_only {
+                                view.cancel_pending_paste();
+                            }
                             view.info = info.clone();
                             cx.emit(ViewerEvent::Info(info));
                             changed = true;
@@ -226,8 +242,8 @@ impl NativeRemoteScreenViewer {
             last_viewport: Bounds::default(),
             sound,
             clipboard: None,
-            pending_paste_in_flight: false,
-            pending_paste_released: false,
+            pending_paste: None,
+            pending_paste_generation: 0,
             own_screen,
             info: ScreenInfo::default(),
             status: ViewerStatus::Connecting,
@@ -515,6 +531,12 @@ impl NativeRemoteScreenViewer {
     }
 
     fn key_down(&mut self, keystroke: &gpui::Keystroke, cx: &mut Context<Self>) {
+        if let Some(pending) = self.pending_paste.as_mut() {
+            pending
+                .deferred
+                .push_back(DeferredKeyEvent::Down(keystroke.clone()));
+            return;
+        }
         // Super+V pastes everywhere on Omarchy.
         if (keystroke.modifiers.control || keystroke.modifiers.platform)
             && keystroke.key.eq_ignore_ascii_case("v")
@@ -537,11 +559,16 @@ impl NativeRemoteScreenViewer {
         // Copied just now: it goes over before the paste.
         let info = self.info.clone();
         self.share_clipboard(&info, Vec::new(), cx);
-        if self.clipboard.is_none() || self.pending_paste_in_flight {
+        if self.clipboard.is_none() || self.pending_paste.is_some() {
             return false;
         }
-        self.pending_paste_in_flight = true;
-        self.pending_paste_released = false;
+        self.pending_paste_generation = self.pending_paste_generation.wrapping_add(1);
+        let generation = self.pending_paste_generation;
+        self.pending_paste = Some(PendingPaste {
+            generation,
+            keystroke,
+            deferred: VecDeque::new(),
+        });
         let read = cx.read_from_clipboard_async();
         let timer = cx.background_executor().timer(Duration::from_millis(150));
         cx.spawn(async move |this, cx| {
@@ -550,33 +577,82 @@ impl NativeRemoteScreenViewer {
                 _ = timer.fuse() => None,
             };
             let _ = this.update(cx, |this, cx| {
-                this.pending_paste_in_flight = false;
-                let released = std::mem::take(&mut this.pending_paste_released);
-                if let Some(text) = text
-                    && let Some(clipboard) = this.clipboard.as_mut().filter(|c| !c.is_there(&text))
-                {
-                    if text.len() > MAX_TEXT {
-                        cx.emit(ViewerEvent::CopyTooLarge);
-                    } else {
-                        clipboard.pasted(&text);
-                        this.send(format!("c,{text}"));
-                    }
-                }
-                this.modifiers_now(keystroke.modifiers);
-                this.with_keys(|keys, send| keys.down(&keystroke, send));
-                if released {
-                    this.with_keys(|keys, send| keys.up(&keystroke, send));
-                }
+                this.finish_pending_paste(generation, text, cx);
             });
         })
         .detach();
         true
     }
 
+    fn finish_pending_paste(
+        &mut self,
+        generation: u64,
+        text: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        if self
+            .pending_paste
+            .as_ref()
+            .is_none_or(|pending| pending.generation != generation)
+        {
+            return;
+        }
+        let Some(pending) = self.pending_paste.take() else {
+            return;
+        };
+        if !self.info.connected || self.info.read_only {
+            return;
+        }
+        if let Some(text) = text
+            && let Some(clipboard) = self.clipboard.as_mut().filter(|c| !c.is_there(&text))
+        {
+            if text.len() > MAX_TEXT {
+                cx.emit(ViewerEvent::CopyTooLarge);
+            } else {
+                clipboard.pasted(&text);
+                self.send(format!("c,{text}"));
+            }
+        }
+        self.modifiers_now(pending.keystroke.modifiers);
+        self.with_keys(|keys, send| keys.down(&pending.keystroke, send));
+        self.replay_deferred_keys(pending.deferred, cx);
+    }
+
+    fn replay_deferred_keys(
+        &mut self,
+        mut deferred: VecDeque<DeferredKeyEvent>,
+        cx: &mut Context<Self>,
+    ) {
+        while let Some(event) = deferred.pop_front() {
+            match event {
+                DeferredKeyEvent::Down(keystroke) => {
+                    self.key_down(&keystroke, cx);
+                    if let Some(next_pending) = self.pending_paste.as_mut() {
+                        next_pending.deferred.extend(deferred);
+                        return;
+                    }
+                }
+                DeferredKeyEvent::Up(keystroke) => {
+                    self.with_keys(|keys, send| keys.up(&keystroke, send));
+                    self.modifiers_now(keystroke.modifiers);
+                }
+                DeferredKeyEvent::Modifiers(modifiers) => {
+                    self.modifiers_now(modifiers);
+                }
+            }
+        }
+    }
+
+    fn cancel_pending_paste(&mut self) {
+        self.pending_paste_generation = self.pending_paste_generation.wrapping_add(1);
+        self.pending_paste = None;
+    }
+
     fn handle_key_up(&mut self, event: &KeyUpEvent, _: &mut Window, _: &mut Context<Self>) {
-        if self.pending_paste_in_flight && event.keystroke.key.eq_ignore_ascii_case("v") {
-            self.pending_paste_released = true;
-            self.modifiers_now(event.keystroke.modifiers);
+        if let Some(pending) = self.pending_paste.as_mut() {
+            pending
+                .deferred
+                .push_back(DeferredKeyEvent::Up(event.keystroke.clone()));
             return;
         }
         self.with_keys(|keys, send| keys.up(&event.keystroke, send));
@@ -589,6 +665,12 @@ impl NativeRemoteScreenViewer {
         _: &mut Window,
         _: &mut Context<Self>,
     ) {
+        if let Some(pending) = self.pending_paste.as_mut() {
+            pending
+                .deferred
+                .push_back(DeferredKeyEvent::Modifiers(event.modifiers));
+            return;
+        }
         self.modifiers_now(event.modifiers);
     }
 
@@ -607,6 +689,7 @@ impl NativeRemoteScreenViewer {
 
     /// The keyboard went elsewhere, and what is let go there is never heard here.
     fn let_go(&mut self) {
+        self.cancel_pending_paste();
         self.keys.forget();
         self.send("r".into());
     }

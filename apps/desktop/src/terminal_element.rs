@@ -2349,7 +2349,6 @@ impl TerminalView {
         */
         #[cfg(all(target_os = "linux", not(ghostex_web)))]
         if event.button == MouseButton::Middle {
-            let fallback = self.selection_text();
             let read = cx.read_from_primary_async();
             cx.spawn(async move |this, cx| {
                 let primary = read
@@ -2358,10 +2357,10 @@ impl TerminalView {
                     .flatten()
                     .and_then(|item| item.text())
                     .filter(|text| !text.is_empty());
-                let Some(text) = primary.or(fallback) else {
-                    return;
-                };
                 this.update(cx, |this, cx| {
+                    let Some(text) = primary.or_else(|| this.selection_text()) else {
+                        return;
+                    };
                     let _ = this.model.send_paste(&text);
                     this.after_send_input(cx);
                 })
