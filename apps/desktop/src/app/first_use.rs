@@ -115,6 +115,8 @@ impl Host for Desktop {
             .map_err(|error| {
                 let reason = if component_store::is_no_connection_failure(&error) {
                     DownloadFailureReason::Offline
+                } else if component_store::is_not_saved_failure(&error) {
+                    DownloadFailureReason::Other
                 } else {
                     DownloadFailureReason::Server
                 };

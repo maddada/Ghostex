@@ -433,11 +433,12 @@ impl Render for DocsMermaidWidget {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = self.colors;
         let card_width = self.width.get();
-        // A change the editor's gap must follow (drawn, zoomed, Source) redraws the window, so
-        // the editor asks the provider again.
+        // The editor makes its gap for the card from this drawing and gives the card that size in
+        // the next one, so a change (drawn, zoomed, Source, Try again) draws the window once more.
+        // It is asked for afterwards: a window ignores a refresh while it draws.
         let layout = self.current_layout();
         if self.layout.replace(layout) != layout {
-            window.refresh();
+            window.defer(cx, |window, _| window.refresh());
         }
         let toolbar = self.toolbar(cx);
         let viewport_height = self.viewport_height(card_width);
