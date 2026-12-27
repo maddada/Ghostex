@@ -76,6 +76,16 @@ fn beside_info(row: &serde_json::Value) -> Option<&str> {
 }
 
 impl ChatOptionMenuPanel {
+    /// The pointer came to the row `index` or left it, which shows or hides its hotkey.
+    pub(super) fn hover_row_key(&mut self, index: usize, hovered: bool, cx: &mut Context<Self>) {
+        if hovered {
+            self.hovered = Some(index);
+        } else if self.hovered == Some(index) {
+            self.hovered = None;
+        }
+        cx.notify();
+    }
+
     /// The arrow keys reached row `index`: the words behind its "i" show beside the menu at once,
     /// since the keyboard has no pointer to rest on it.
     pub(super) fn key_row_hint(

@@ -1,6 +1,8 @@
 use super::super::appearance::ChatAppearance;
-use crate::app::helpers::menu_letters::menu_row_key;
-use ghostex_gx_core::menu_letters::MenuRowLetters;
+use crate::app::helpers::menu_letters::{
+    hotkey_waits_for_pointer, menu_row_key, width_with_hidden_hotkeys,
+};
+use ghostex_gx_core::menu_letters::{MenuLetter, MenuRowLetters};
 use gpui::{App, TextRun, WindowTextSystem, px};
 use serde_json::Value;
 
@@ -77,7 +79,8 @@ pub(super) fn fit_width(rows: &[Value], max: f32, appearance: &ChatAppearance, c
     } else {
         178.0_f32
     };
-    natural_width(rows, rows.iter().any(has_right_mark), appearance, cx).clamp(floor.min(max), max)
+    let (resting, lit) = natural_width(rows, rows.iter().any(has_right_mark), appearance, cx);
+    width_with_hidden_hotkeys(resting.clamp(floor.min(max), max), lit).min(max)
 }
 
 /// The width of a panel that is Snooze's Custom… picker, whatever its rows asked for.
@@ -106,12 +109,9 @@ pub(super) fn width_for_details(
     if detailed.is_empty() {
         return width;
     }
-    width.max(natural_width(
-        &detailed,
-        rows.iter().any(has_right_mark),
-        appearance,
-        cx,
-    ))
+    let marks = rows.iter().any(has_right_mark);
+    let (resting, lit) = natural_width(&detailed, marks, appearance, cx);
+    width_with_hidden_hotkeys(width.max(resting), lit)
 }
 
 /// An answer's star after its name: 10px after a 6px gap.
@@ -191,6 +191,16 @@ pub(super) fn row_hotkey(row: &Value) -> Option<&str> {
         .filter(|_| row["hotkeyAction"].is_string())
 }
 
+/// The key a row shows while the pointer is elsewhere: no hotkey with a modifier.
+fn resting_key(row: &Value, letter: Option<MenuLetter>) -> Option<gpui::SharedString> {
+    let hotkey = row_hotkey(row);
+    if hotkey_waits_for_pointer(hotkey) {
+        None
+    } else {
+        menu_row_key(letter, hotkey)
+    }
+}
+
 /// The value a row shows before its key ("Normal" on View): a `detail` that is no hotkey.
 pub(super) fn row_value(row: &Value) -> Option<&str> {
     row["detail"]
@@ -222,8 +232,14 @@ pub(super) fn letters_width(rows: &[Value]) -> f32 {
 }
 
 /// The width that shows every row of `rows` unclipped, with no floor or ceiling. `right_marks`:
-/// a row of the menu ends in an arrow or a tick (`has_right_mark`).
-fn natural_width(rows: &[Value], right_marks: bool, appearance: &ChatAppearance, cx: &App) -> f32 {
+/// a row of the menu ends in an arrow or a tick (`has_right_mark`). The second width is the one that
+/// also shows the hotkeys that wait for the pointer.
+fn natural_width(
+    rows: &[Value],
+    right_marks: bool,
+    appearance: &ChatAppearance,
+    cx: &App,
+) -> (f32, f32) {
     let letters = MenuRowLetters::new(rows, str::to_owned);
     let m = MenuMetrics::CONTEXT;
     let text_system = WindowTextSystem::new(cx.text_system().clone());
@@ -240,6 +256,7 @@ fn natural_width(rows: &[Value], right_marks: bool, appearance: &ChatAppearance,
                 .width,
         )
     };
+    let mut lit: f32 = 0.0;
     let widest = rows
         .iter()
         .enumerate()
@@ -256,7 +273,7 @@ fn natural_width(rows: &[Value], right_marks: bool, appearance: &ChatAppearance,
             } else {
                 0.0
             };
-            let detail = menu_row_key(letters.letter(index, None), row_hotkey(row))
+            let detail = resting_key(row, letters.letter(index, None))
                 .map_or(0.0, |key| text_width(&key) + KEY_GAP + m.row_gap)
                 + row_value(row).map_or(0.0, |value| text_width(value) + m.row_gap);
             let badge = if row["badge"].is_string() {
@@ -290,11 +307,20 @@ fn natural_width(rows: &[Value], right_marks: bool, appearance: &ChatAppearance,
             } else {
                 0.0
             };
-            m.row_x * 2.0 + icon + (label + badge).max(description) + info + detail + accessory
+            let width =
+                m.row_x * 2.0 + icon + (label + badge).max(description) + info + detail + accessory;
+            if let Some(hotkey) = row_hotkey(row).filter(|key| hotkey_waits_for_pointer(Some(key)))
+            {
+                // It takes the arrow's column in a row with no arrow (`render.rs`).
+                let spare = if has_right_mark(row) { 0.0 } else { accessory };
+                lit = lit.max(width - spare + text_width(hotkey) + KEY_GAP + m.row_gap);
+            }
+            width
         })
         .fold(0.0, f32::max);
     // Room for a trailing glyph's rounding, so the label never ellipsizes at its own width.
-    widest.ceil() + 2.0 + m.chrome()
+    let whole = |width: f32| width.ceil() + 2.0 + m.chrome();
+    (whole(widest), whole(lit))
 }
 
 pub(super) fn measure_rows(
@@ -416,7 +442,7 @@ pub(super) fn measure_rows(
             } else {
                 0.0
             };
-            let detail = menu_row_key(letters.letter(index, None), row_hotkey(row))
+            let detail = resting_key(row, letters.letter(index, None))
                 .map_or(0.0, |key| text_width(&key) + KEY_GAP + m.row_gap)
                 + row_value(row).map_or(0.0, |value| text_width(value) + m.row_gap);
             let content_width =
