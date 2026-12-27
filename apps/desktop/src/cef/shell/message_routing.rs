@@ -179,15 +179,18 @@ pub enum BrowserPageMetadataEvent {
 
 pub type BrowserPageMetadataHandler = StdRc<dyn Fn(BrowserPageMetadataEvent)>;
 
-/// Find in a page that has no page metadata handler (the Live page Catch up shows,
+/// Find and Escape in a page that has no page metadata handler (the Live page Catch up shows,
 /// app/native_chat/catch_up_page.rs), set after the browser is made (`CefBrowser::set_find_callbacks`).
-/// Both run inside CEF's message pump.
+/// All run inside CEF's message pump.
 #[derive(Clone)]
 pub struct BrowserFindCallbacks {
     /// Ctrl+F while the page has the keyboard (Windows and Linux; macOS hands Cmd+F to the app).
     pub requested: StdRc<dyn Fn()>,
     /// What Chromium counted: matches, the selected one, and whether the count is final.
     pub result: StdRc<dyn Fn(i32, i32, bool)>,
+    /// Escape the page had first and left alone (its picture viewer keeps its own), and whether it
+    /// was typed in a text field of the page. A windowless page's comes back through GPUI instead.
+    pub escaped: StdRc<dyn Fn(bool)>,
 }
 
 pub type BrowserFindSink = StdRc<RefCell<Option<BrowserFindCallbacks>>>;
