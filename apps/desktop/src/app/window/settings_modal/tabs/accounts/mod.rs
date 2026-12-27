@@ -29,6 +29,7 @@ mod hub_wizard;
 mod hubs;
 mod hubs_intro;
 mod list;
+mod long_token;
 mod manager;
 mod menus;
 mod overview;
@@ -165,6 +166,8 @@ pub(crate) struct AccountsTab {
     /// Every other computer's accounts as an account's Computers list last read them, by
     /// computer (`local` for this one), with when the read started (`computers.rs`).
     pub(crate) computer_reads: HashMap<String, (computers::ComputerRead, std::time::Instant)>,
+    /// The Claude accounts' long-lasting tokens (`long_token.rs`).
+    long_tokens: long_token::LongTokens,
 }
 
 /// Where the page's machine pick stands.
@@ -301,6 +304,7 @@ impl AccountsTab {
             rules_provider: "claude",
             install_then_sign_in: HashSet::new(),
             computer_reads: HashMap::new(),
+            long_tokens: Default::default(),
         };
         // Opened on a machine (a remote session's Reconnect, or a pick made on another page): the
         // page starts there, so the pane and sign-in the opener asked for are kept.
