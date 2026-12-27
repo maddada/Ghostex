@@ -1235,7 +1235,7 @@
  "Ghostex opens Hex by itself when you dictate.": "Ghostex ouvre Hex tout seul quand vous dictez.",
  "Ghostex opens a new issue on GitHub with this theme’s colours filled in. Once it is accepted, everyone sees it under Community themes.": "Ghostex ouvre un nouveau ticket sur GitHub avec les couleurs de ce thème déjà remplies. Une fois accepté, tout le monde le voit sous Thèmes de la communauté.",
  "Ghostex options": "Options de Ghostex",
- "Ghostex quit unexpectedly twice with a web page open in Flow. To go back to it, click Flow at the top of the rail.": "Ghostex s'est fermé deux fois de façon inattendue avec une page web ouverte dans Flow. Pour y revenir, cliquez sur Flow en haut du rail.",
+ "Ghostex quit unexpectedly twice with a web page open in Flow. To go back to it, click Flow on the rail.": "Ghostex s'est fermé deux fois de façon inattendue avec une page web ouverte dans Flow. Pour y revenir, cliquez sur Flow sur le rail.",
  "Ghostex restarts and opens your pages again.": "Ghostex redémarre et rouvre vos pages.",
  "Ghostex status updates": "Mises à jour d'état de Ghostex",
  "Ghostex uses": "Ghostex utilise",

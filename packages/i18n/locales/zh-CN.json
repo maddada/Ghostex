@@ -1177,7 +1177,7 @@
  "Ghostex opens Hex by itself when you dictate.": "你听写时，Ghostex 会自动打开 Hex。",
  "Ghostex opens a new issue on GitHub with this theme’s colours filled in. Once it is accepted, everyone sees it under Community themes.": "Ghostex 会在 GitHub 上打开一个已填好此主题颜色的新议题。被接受后，所有人都能在“社区主题”下看到它。",
  "Ghostex options": "Ghostex 选项",
- "Ghostex quit unexpectedly twice with a web page open in Flow. To go back to it, click Flow at the top of the rail.": "在 Flow 中打开网页时，Ghostex 两次意外退出。要返回 Flow，请点击图标栏顶部的“Flow”。",
+ "Ghostex quit unexpectedly twice with a web page open in Flow. To go back to it, click Flow on the rail.": "在 Flow 中打开网页时，Ghostex 两次意外退出。要返回 Flow，请点击图标栏上的“Flow”。",
  "Ghostex restarts and opens your pages again.": "Ghostex 会重启并重新打开你的页面。",
  "Ghostex status updates": "Ghostex 状态更新",
  "Ghostex uses": "Ghostex 使用",

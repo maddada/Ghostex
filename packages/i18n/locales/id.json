@@ -1218,7 +1218,7 @@
  "Ghostex opens Hex by itself when you dictate.": "Ghostex membuka Hex sendiri saat Anda mendikte.",
  "Ghostex opens a new issue on GitHub with this theme’s colours filled in. Once it is accepted, everyone sees it under Community themes.": "Ghostex membuka issue baru di GitHub dengan warna tema ini sudah terisi. Setelah diterima, semua orang melihatnya di Tema komunitas.",
  "Ghostex options": "Opsi Ghostex",
- "Ghostex quit unexpectedly twice with a web page open in Flow. To go back to it, click Flow at the top of the rail.": "Ghostex dua kali tertutup tiba-tiba saat ada halaman web terbuka di Flow. Untuk kembali ke sana, klik Flow di bagian atas rel.",
+ "Ghostex quit unexpectedly twice with a web page open in Flow. To go back to it, click Flow on the rail.": "Ghostex dua kali tertutup tiba-tiba saat ada halaman web terbuka di Flow. Untuk kembali ke sana, klik Flow di rel.",
  "Ghostex restarts and opens your pages again.": "Ghostex memulai ulang dan membuka halaman Anda lagi.",
  "Ghostex status updates": "Pembaruan status Ghostex",
  "Ghostex uses": "Ghostex memakai",
