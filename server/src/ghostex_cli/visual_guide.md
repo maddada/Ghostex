@@ -405,7 +405,7 @@ A section that asks something adds `question` (its text; `tag`, `name`,
 - `choices`: the same fields without pictures, for a plain choice.
 - `"type": "text"` for a text box.
 
-A page with no question is a report (`<gx-page>`, Mark as read). Letters
+A page with no question is a report (`<gx-page>`, Seen). Letters
 (A., B., C.) are added for you. Write the HTML yourself only for what the
 spec can't hold (an interactive tool, a full-window mockup), from the
 skeleton below.
@@ -851,10 +851,11 @@ works.
 
    A page with no questions (a report, a mockup to look at, a comparison)
    waits for the reader until they mark it seen: Ghostex ends it with a
-   "Reply about this page" box and an Archive button (which switches live to
-   Send to agent as soon as they type a reply), and its
+   "Reply about this page" box and gives it the bar a page with questions has,
+   with Seen in place of Submit (it says Send to agent as soon as they type a
+   reply), and its
    block carries `"awaitsSeen": true`, which keeps it in the reader's list of
-   things that need them. Pressing Archive with no reply marks it read and
+   things that need them. Pressing Seen with no reply marks it seen and
    clears it from their list without sending a message to your chat; if they
    write a reply and press Send to agent, you receive the page's answers
    message with `{"seen": true}` and `"reply"`:

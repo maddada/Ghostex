@@ -12,7 +12,7 @@ pub const HEADER_PINS_KEY: &str = "workareaHeaderPins";
 const RETIRED_SESSION_DETAILS_HIDDEN_KEY: &str = "sessionDetailsPanelHidden";
 
 /// The controls that can be pinned, in the order they stand there, and whether they are at first.
-pub const HEADER_PINS: [(&str, bool); 9] = [
+pub const HEADER_PINS: [(&str, bool); 10] = [
     ("voice", false),
     ("start", true),
     ("open", true),
@@ -20,6 +20,8 @@ pub const HEADER_PINS: [(&str, bool); 9] = [
     ("sessionDetails", true),
     ("share", false),
     ("popout", false),
+    // Only a pane's bar in Ghostex Flow has it.
+    ("newPane", true),
     ("bottomPanel", true),
     ("sidePanel", true),
 ];
