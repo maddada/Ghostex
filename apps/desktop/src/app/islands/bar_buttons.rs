@@ -92,7 +92,7 @@ pub(super) struct AskedSlot {
     slot: HeaderSlot,
 }
 
-/// How wide the control is with the space before it, as render/workarea_header draws it.
+/// How wide the control is at 100% zoom, with the space before it, as render/workarea_header draws it.
 fn slot_width((slot, state, words): &SlotLook, named: bool, window: &Window) -> f32 {
     let label = |text: SharedString| 5.0 + text_width(&text, 12.0, window);
     let icon = 2.0 * TITLEBAR_BUTTON_HORIZONTAL_PADDING + HEADER_ICON_BOX;
@@ -192,19 +192,20 @@ impl IslandsStage {
             return Vec::new();
         }
         let session = shell_id(tile.content().id);
+        let scale = self.scale;
         let buttons = self.app.update(cx, |app, cx| {
             let mut button = |slot| match slot {
                 HeaderSlot::Voice => Some(
-                    app.render_workarea_header_voice_button(cx)
+                    app.render_workarea_header_voice_button(scale, cx)
                         .into_any_element(),
                 ),
-                HeaderSlot::SessionDetails => app.render_session_details_button(session, cx),
-                HeaderSlot::Share => app.render_share_button(session, cx),
-                HeaderSlot::Popout => app.render_popout_button(session, cx),
+                HeaderSlot::SessionDetails => app.render_session_details_button(session, scale, cx),
+                HeaderSlot::Share => app.render_share_button(session, scale, cx),
+                HeaderSlot::Popout => app.render_popout_button(session, scale, cx),
                 HeaderSlot::NewPane => None,
                 _ => {
                     let this = |other| other == slot;
-                    let buttons = app.render_project_buttons(!named, this, window, cx);
+                    let buttons = app.render_project_buttons(!named, scale, this, window, cx);
                     buttons.into_iter().next()
                 }
             };
