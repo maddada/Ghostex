@@ -11,10 +11,15 @@ pub(super) struct PendingClaudeRequest {
     pub(super) raw_input: Value,
     pub(super) reason: Option<String>,
     pub(super) is_question: bool,
+    /// What an MCP server asked through Claude, when that is the question.
+    pub(super) elicitation: Option<elicitation::ClaudeElicitation>,
 }
 
 impl PendingClaudeRequest {
     pub(super) fn to_ghostex_prompt(&self) -> Value {
+        if let Some(elicitation) = self.elicitation.as_ref() {
+            return elicitation.to_ghostex_prompt(self.tool_use_id.as_deref());
+        }
         if self.is_question {
             let questions = self
                 .raw_input

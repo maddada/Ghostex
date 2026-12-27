@@ -30,6 +30,8 @@ pub(in super::super) struct AgentButton {
     /// Turned on from another computer by settings sync (that computer's name), while it isn't used
     /// here yet: a missing CLI reads "Not installed here".
     pub(super) synced_from: Option<String>,
+    /// gxserver's `terminalOnly`: the agent has no chat of its own.
+    pub(in super::super) terminal_only: bool,
 }
 
 impl AgentButton {
@@ -64,6 +66,7 @@ fn agent_button(agent: &Value, enabled: bool) -> Option<AgentButton> {
         default_name: text(agent, "defaultName"),
         default_command: text(agent, "defaultCommand"),
         synced_from: text(agent, "syncedFrom").filter(|from| !from.is_empty()),
+        terminal_only: agent.get("terminalOnly").and_then(Value::as_bool) == Some(true),
     })
 }
 

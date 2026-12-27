@@ -3,7 +3,7 @@
 //! (`defaultPromptAgentId`) goes along with it.
 //!
 //! CDXC:AgentLauncher 2026-12-20 DECISION:
-//! User approved "Add the picker" (Q2039): one Default agent at the top of Settings > Agents, on every Experience level, that first-run setup's star also sets. Choosing it also sets the agent for the prompts Ghostex sends, unless that was set to something else on purpose. Empty means none was picked yet: new chats start with the agent picked last, as before, so existing users keep what they have.
+//! User approved "Add the picker" (Q2039): one Default agent at the top of Settings > Agents, that first-run setup's star also sets. Choosing it also sets the agent for the prompts Ghostex sends, unless that was set to something else on purpose. Empty means none was picked yet: new chats start with the agent picked last, as before, so existing users keep what they have.
 //!
 //! WHY: `defaultPromptAgentId` stays a plain agent id that moves with the default, not an "inherit"
 //! value, because older Ghostex apps, phones and gxservers read it directly. Every settings save

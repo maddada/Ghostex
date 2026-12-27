@@ -27,8 +27,7 @@ const PROMPT_SUGGESTIONS: &str = "claudePromptSuggestions";
 /// turn it off (CDXC:AgentProviders 2026-12-22 DECISION in server/src/acp/claude_chrome.rs).
 const CLAUDE_IN_CHROME: &str = "claudeInChrome";
 /// The Chat group's status line command (PR #1108, GitHub #1047). A Power User Flag that stays in
-/// Claude Code's panel and shows only while Experience > Advanced is on (or a flag is changed) and
-/// the Chat Status Line extension is on (`official_extensions.rs`).
+/// Claude Code's panel and shows only while the Chat Status Line extension is on (`official_extensions.rs`).
 const STATUS_LINE_COMMAND: &str = "chatStatusLineCommand";
 /// Its switch, which only this window turns on (CDXC:Security 2026-12-05 in the settings catalog's
 /// help/mod.rs); the command row shows only while it is on.
@@ -56,8 +55,7 @@ pub(super) fn search_opens_claude(search: &TabSearch) -> bool {
 }
 
 impl AgentsTab {
-    /// A Power User Flag drawn in an agent's panel that the page's flags hide now (Experience is
-    /// not Advanced and it is unchanged).
+    /// A Power User Flag drawn in an agent's panel that the page's flags hide now.
     pub(super) fn panel_flag_hidden(&self, key: &str, cx: &Context<Self>) -> bool {
         self.store
             .read(cx)

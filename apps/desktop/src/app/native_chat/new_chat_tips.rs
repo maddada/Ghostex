@@ -1,7 +1,13 @@
-//! The tips card under a new chat's "What should we build with …?": one tip at a time (icon,
-//! title, at most two lines), Previous and Next, a quiet count, Got it, and Hide tips. The tips and
+//! The tip under a new chat's "What should we build with …?": folded to one quiet line (a bulb and
+//! the tip's title) until a click opens the card: one tip at a time (icon, title, at most two
+//! lines), Previous and Next, a quiet count, Got it, and Hide tips. The tips and
 //! the order they walk in are the core's (packages/gx-chat-core/src/extras/new_chat_tips.rs, where
 //! the user's decision is); this file draws the card and keeps which tip each chat shows.
+//!
+//! CDXC:Onboarding 2026-12-27 DECISION:
+//! User, of the open card on every new chat: "the tips needs to be collapsed please". Folded by
+//! default; opening or folding it is remembered for every chat (`newChatTipsOpen`). The folded line
+//! sits in the open card's own space, so opening it moves nothing else.
 //!
 //! CDXC:Onboarding 2026-11-11 WHY:
 //! Read tips are the old Tips & Tricks panel's `gpuiTitlebarTipsReadIds`, so a tip the panel
@@ -11,7 +17,7 @@
 //! short pane, so it never moves the chat box; Hide tips asks inside the card rather than in a
 //! floating menu, so nothing dark ever sits over the glass.
 //! SEE-ALSO: apps/desktop/src/app/session_chat/host_actions.rs and apps/gpui-web/src/app/chat_host.rs
-//! (`setNewChatTipsRead`, `hideNewChatTips`), the Settings > Chat rows `newChatTips` and
+//! (`setNewChatTipsRead`, `setNewChatTipsOpen`, `hideNewChatTips`), the Settings > Chat rows `newChatTips` and
 //! `newChatTipsReset` (settings_modal/tabs/general/chat_tools.rs).
 
 use super::{appearance::ChatAppearance, state::NativeChatView};
@@ -34,11 +40,16 @@ use std::time::Duration;
 pub(crate) const NEW_CHAT_TIPS_READ_SETTINGS_KEY: &str = "gpuiTitlebarTipsReadIds";
 /// The Settings > Chat switch; off hides the card everywhere.
 pub(crate) const NEW_CHAT_TIPS_SETTINGS_KEY: &str = "newChatTips";
+/// Whether the tip shows as the open card or as its folded line; not a row in Settings.
+pub(crate) const NEW_CHAT_TIPS_OPEN_SETTINGS_KEY: &str = "newChatTipsOpen";
 
 /// The card's height, unscaled. Fixed, so a long tip or the Hide tips question never moves the
 /// title above it or the chat box below.
 const CARD_HEIGHT: f32 = 124.0;
 const CARD_MAX_WIDTH: f32 = 480.0;
+/// The gap above the card, on top of the welcome's own.
+const CARD_TOP_GAP: f32 = 10.0;
+const CARD_PAD_X: f32 = 14.0;
 /// Below this pane height (unscaled) the welcome keeps its title and the card steps aside.
 const MIN_PANE_HEIGHT: f32 = 500.0;
 const ICON_TILE: f32 = 32.0;
@@ -130,6 +141,13 @@ fn tips_turned_off(settings: &Map<String, Value>) -> bool {
         == Some(false)
 }
 
+fn tips_open(settings: &Map<String, Value>) -> bool {
+    settings
+        .get(NEW_CHAT_TIPS_OPEN_SETTINGS_KEY)
+        .and_then(Value::as_bool)
+        == Some(true)
+}
+
 /// The tip `chat` shows: the one it already showed while it is still unread, otherwise the next
 /// one of the rotation (the `first` tips in order while any is unread, then today's shuffle).
 fn tip_index_for_chat(chat: &str, order: &[&'static NewChatTip]) -> usize {
@@ -185,7 +203,7 @@ fn wash(p: &ChatAppearance, dark: f32, light: f32) -> Hsla {
 }
 
 impl NativeChatView {
-    /// The card, or `None` when tips are off, all read, the pane is too short, or this is a
+    /// The folded line or the card, or `None` when tips are off, all read, the pane is too short, or this is a
     /// coordinator's welcome (which has its own intro).
     pub(super) fn render_new_chat_tips(
         &mut self,
@@ -215,6 +233,10 @@ impl NativeChatView {
         let at = tip_index_for_chat(&chat, &order);
         let tip = order[at];
         let total = order.len();
+        if !tips_open(settings) {
+            let title = words(tip, in_flow).unwrap_or_default().0;
+            return Some(self.render_folded_tip(title, p, cx));
+        }
         let asking = asking_hide(&chat);
 
         let icon_tile = div()
@@ -249,16 +271,34 @@ impl NativeChatView {
             .flex_1()
             .min_w_0()
             .gap(px(3.0 * s))
+            // The fold arrow shares the title's row only, so the text under it keeps the full width.
             .child(
                 div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0 * s))
                     .min_w_0()
-                    .text_size(px(13.5 * s))
-                    .line_height(px(18.0 * s))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(p.foreground)
-                    .line_clamp(1)
-                    .text_ellipsis()
-                    .child(title),
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_size(px(13.5 * s))
+                            .line_height(px(18.0 * s))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(p.foreground)
+                            .line_clamp(1)
+                            .text_ellipsis()
+                            .child(title),
+                    )
+                    .when(!asking, |row| {
+                        row.child(
+                            svg()
+                                .flex_shrink_0()
+                                .path("titlebar/chevron-up.svg")
+                                .size(px(14.0 * s))
+                                .text_color(p.foreground.opacity(0.5)),
+                        )
+                    }),
             )
             .child(
                 div()
@@ -295,6 +335,20 @@ impl NativeChatView {
                 )
                 .into_any_element()
         };
+
+        // The card down to its buttons folds it again, so the click that opened it folds it too.
+        let content = div()
+            .id("new-chat-tips-fold")
+            .px(px(CARD_PAD_X * s))
+            .pt(px(14.0 * s))
+            .when(!asking, |area| {
+                area.role(gpui::Role::Button)
+                    .aria_label("Fold the tip")
+                    .aria_expanded(true)
+                    .chat_cursor_pointer()
+                    .on_click(cx.listener(|this, _, _, cx| this.set_new_chat_tips_open(false, cx)))
+            })
+            .child(content);
 
         let footer = if asking {
             div()
@@ -385,9 +439,7 @@ impl NativeChatView {
                 .max_w(px(CARD_MAX_WIDTH * s))
                 .h(px(CARD_HEIGHT * s))
                 .flex_shrink_0()
-                .mt(px(10.0 * s))
-                .px(px(14.0 * s))
-                .pt(px(14.0 * s))
+                .mt(px(CARD_TOP_GAP * s))
                 .pb(px(10.0 * s))
                 .rounded(px(16.0 * s))
                 // CDXC:Onboarding 2026-12-20 DECISION: Match the chat box (Q2071).
@@ -399,9 +451,77 @@ impl NativeChatView {
                 .flex_col()
                 .justify_between()
                 .child(content)
-                .child(footer)
+                .child(footer.px(px(CARD_PAD_X * s)))
                 .into_any_element(),
         )
+    }
+
+    /// The tip folded to one line, at the top of the space the open card takes.
+    fn render_folded_tip(
+        &self,
+        title: String,
+        p: &ChatAppearance,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let s = p.scale;
+        div()
+            .w_full()
+            .max_w(px(CARD_MAX_WIDTH * s))
+            .h(px(CARD_HEIGHT * s))
+            .flex_shrink_0()
+            .mt(px(CARD_TOP_GAP * s))
+            .flex()
+            .items_start()
+            .justify_center()
+            .child(
+                div()
+                    .id("new-chat-tips-open")
+                    .role(gpui::Role::Button)
+                    .aria_label(format!("Tip: {title}"))
+                    .aria_expanded(false)
+                    .flex()
+                    .items_center()
+                    .gap(px(7.0 * s))
+                    .min_w_0()
+                    .max_w_full()
+                    .h(px(30.0 * s))
+                    .px(px(11.0 * s))
+                    .rounded(px(10.0 * s))
+                    .chat_cursor_pointer()
+                    .hover(|style| style.bg(p.foreground.opacity(0.08)))
+                    .active(|style| style.bg(p.foreground.opacity(0.12)))
+                    .on_click(cx.listener(|this, _, _, cx| this.set_new_chat_tips_open(true, cx)))
+                    .child(
+                        svg()
+                            .flex_shrink_0()
+                            .path("titlebar/bulb.svg")
+                            .size(px(15.0 * s))
+                            .text_color(p.muted),
+                    )
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(px(13.0 * s))
+                            .line_height(px(18.0 * s))
+                            .text_color(p.muted)
+                            .child(title),
+                    )
+                    .child(
+                        svg()
+                            .flex_shrink_0()
+                            .path("titlebar/chevron-down.svg")
+                            .size(px(13.0 * s))
+                            .text_color(p.muted.opacity(0.8)),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    /// Opens or folds the tip, here and on every new chat from now on.
+    fn set_new_chat_tips_open(&mut self, open: bool, cx: &mut Context<Self>) {
+        self.host("setNewChatTipsOpen", json!({ "open": open }), cx);
+        cx.notify();
     }
 
     /// Previous (-1) or Next (1), wrapping around today's order.

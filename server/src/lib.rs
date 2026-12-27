@@ -356,6 +356,7 @@ pub mod session_chat_subagent;
 pub mod session_chat_successor;
 pub mod session_chat_tail;
 pub(crate) mod session_chat_tail_cache;
+pub(crate) mod session_chat_tail_growth;
 pub mod session_chat_terminal_activity;
 pub mod session_chat_terminal_dialog;
 #[cfg(test)]
@@ -390,6 +391,7 @@ pub mod session_transcript_export;
 pub mod session_transcript_size;
 pub(crate) mod session_where;
 pub(crate) mod settings_agent_writable;
+pub(crate) mod settings_pages_in_use;
 pub(crate) mod settings_sync;
 pub mod setup;
 pub(crate) mod shared_settings_file;

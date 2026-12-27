@@ -124,6 +124,14 @@ pub fn promote_session_to_coordinator(
         &promoted_key,
         super::versions::new_coordinator_generation(),
     )?;
+    if !for_draft {
+        let _ = super::role_addresses::ensure_default_coordinator_role_address(
+            db,
+            server_id,
+            &promoted_key,
+            &title,
+        );
+    }
     if let Some(transaction) = transaction {
         transaction.commit().map_err(sql_error)?;
     }

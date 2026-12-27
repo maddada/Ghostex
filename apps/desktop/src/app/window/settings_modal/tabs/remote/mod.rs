@@ -1384,25 +1384,10 @@ impl Render for RemoteTab {
                         .visible_keys
                         .contains("easyConnectRelay");
                 // CDXC:Settings 2026-11-27: the Advanced row is the page's Power User Flags (Relay,
-                // ports, allowed keys, the pairing address, the binary, gxserver, raw status), listed
-                // only on Experience > Advanced, or while the relay is not Ghostex's own so whoever
-                // changed it can still change it back (packages/settings-catalog power_user_flags.rs).
-                let relay_mode = self
-                    .easy_connect
-                    .as_ref()
-                    .map(|status| status.relay.mode.clone())
-                    .unwrap_or_default();
-                let flags_shown = self
-                    .store
-                    .read(cx)
-                    .power_user_flags_shown(SettingsTabId::Remote)
-                    || !(relay_mode.is_empty() || relay_mode == "ghostex");
-                if !flags_shown && selected == "remoteAdvanced" {
-                    layout=layout.child(div().p(px(16.)).child("Enable Advanced in Settings → Experience to manage relay, ports and allowed keys."));
-                }
+                // ports, allowed keys, the pairing address, the binary, gxserver, raw status;
+                // packages/settings-catalog power_user_flags.rs).
                 let folds: Vec<RemoteFold> = RemoteFold::ALL
                     .into_iter()
-                    .filter(|fold| flags_shown || *fold != RemoteFold::Advanced)
                     .filter_map(|fold| {
                         if !searching {
                             return (full || fold.anchor() == selected).then_some(fold);

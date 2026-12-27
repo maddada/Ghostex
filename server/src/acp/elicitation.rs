@@ -50,6 +50,9 @@ pub(super) struct PendingElicitation {
     /// The agent puts each question in its field's `title` and only a count ("The agent has 2
     /// questions.") in `message` (Antigravity's `ask_question`).
     titles_are_questions: bool,
+    /// A choice takes only the values it lists, unless a companion field takes other words
+    /// (`take_listed_choices_only`).
+    listed_choices_only: bool,
 }
 
 fn non_empty_str<'a>(value: Option<&'a Value>) -> Option<&'a str> {
@@ -241,6 +244,7 @@ pub(super) fn parse_elicitation_request(params: &Value) -> Option<PendingElicita
         message,
         fields,
         titles_are_questions: false,
+        listed_choices_only: false,
     })
 }
 
@@ -249,6 +253,41 @@ impl PendingElicitation {
     /// have a title and no description.
     pub(super) fn use_field_titles_as_questions(&mut self) {
         self.titles_are_questions = true;
+    }
+
+    /// Offer no free text on a choice that has nowhere to put it: an MCP server checks the answer
+    /// against its own list.
+    pub(super) fn take_listed_choices_only(&mut self) {
+        self.listed_choices_only = true;
+    }
+
+    /// Whether the answers can go out: `Err` names the first field that needs one, or a number.
+    pub(super) fn check(&self, selections: &[Value]) -> Result<(), String> {
+        for (index, field) in self.fields.iter().enumerate() {
+            let selection = selections.get(index).unwrap_or(&Value::Null);
+            let other = non_empty_str(selection.get("other"));
+            let picked = selection["indices"]
+                .as_array()
+                .is_some_and(|indices| !indices.is_empty());
+            let name = &field.label;
+            if other.is_none() && !picked {
+                if field.required {
+                    return Err(format!("Answer \u{201c}{name}\u{201d} to continue."));
+                }
+                continue;
+            }
+            if let (ElicitationFieldKind::Number { integer }, Some(text)) = (&field.kind, other) {
+                let whole = text.parse::<i64>().is_ok();
+                let number = text.parse::<f64>().is_ok_and(f64::is_finite);
+                if *integer && !whole {
+                    return Err(format!("\u{201c}{name}\u{201d} needs a whole number."));
+                }
+                if !number {
+                    return Err(format!("\u{201c}{name}\u{201d} needs a number."));
+                }
+            }
+        }
+        Ok(())
     }
 
     pub(super) fn title(&self) -> &str {
@@ -262,6 +301,8 @@ impl PendingElicitation {
         header: String,
         question_text: String,
     ) -> Value {
+        let takes_other =
+            |companion: &Option<String>| companion.is_some() || !self.listed_choices_only;
         let (multi_select, allow_custom, options) = match &field.kind {
             ElicitationFieldKind::Text | ElicitationFieldKind::Number { .. } => {
                 (false, true, Vec::new())
@@ -271,7 +312,10 @@ impl PendingElicitation {
                 false,
                 vec![json!({ "label": "Yes" }), json!({ "label": "No" })],
             ),
-            ElicitationFieldKind::Choice { options, .. } => {
+            ElicitationFieldKind::Choice {
+                options,
+                other_companion_key,
+            } => {
                 let rendered = options
                     .iter()
                     .map(|opt| {
@@ -282,9 +326,12 @@ impl PendingElicitation {
                         row
                     })
                     .collect();
-                (false, true, rendered)
+                (false, takes_other(other_companion_key), rendered)
             }
-            ElicitationFieldKind::MultiChoice { options, .. } => {
+            ElicitationFieldKind::MultiChoice {
+                options,
+                other_companion_key,
+            } => {
                 let rendered = options
                     .iter()
                     .map(|opt| {
@@ -295,7 +342,7 @@ impl PendingElicitation {
                         row
                     })
                     .collect();
-                (true, true, rendered)
+                (true, takes_other(other_companion_key), rendered)
             }
         };
         json!({
