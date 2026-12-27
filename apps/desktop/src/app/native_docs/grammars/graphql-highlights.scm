@@ -35,20 +35,20 @@
 ] @keyword
 
 [
-  (named_type (name))
-  (object_type_definition (name))
-  (object_type_extension (name))
-  (interface_type_definition (name))
-  (interface_type_extension (name))
-  (union_type_definition (name))
-  (union_type_extension (name))
-  (enum_type_definition (name))
-  (enum_type_extension (name))
-  (input_object_type_definition (name))
-  (input_object_type_extension (name))
-  (scalar_type_definition (name))
-  (scalar_type_extension (name))
-] @type
+  (named_type (name) @type)
+  (object_type_definition (name) @type)
+  (object_type_extension (name) @type)
+  (interface_type_definition (name) @type)
+  (interface_type_extension (name) @type)
+  (union_type_definition (name) @type)
+  (union_type_extension (name) @type)
+  (enum_type_definition (name) @type)
+  (enum_type_extension (name) @type)
+  (input_object_type_definition (name) @type)
+  (input_object_type_extension (name) @type)
+  (scalar_type_definition (name) @type)
+  (scalar_type_extension (name) @type)
+]
 
 (operation_definition
   (name) @function)
@@ -73,12 +73,12 @@
 ] @constant
 
 [
-  (field (name))
-  (field_definition (name))
-  (input_value_definition (name))
-  (object_field (name))
-  (argument (name))
-] @property
+  (field (name) @property)
+  (field_definition (name) @property)
+  (input_value_definition (name) @property)
+  (object_field (name) @property)
+  (argument (name) @property)
+]
 
 (alias
   (name) @label)

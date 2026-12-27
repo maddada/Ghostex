@@ -38,10 +38,10 @@
 (rpc_name) @function
 
 [
-  (field (identifier))
-  (oneof_field (identifier))
-  (map_field (identifier))
-] @property
+  (field (identifier) @property)
+  (oneof_field (identifier) @property)
+  (map_field (identifier) @property)
+]
 
 (enum_field
   (identifier) @constant)

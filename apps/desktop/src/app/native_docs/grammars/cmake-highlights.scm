@@ -13,8 +13,6 @@
   (bracket_argument)
 ] @string
 
-(variable_ref) @none
-
 (variable) @variable
 
 [
