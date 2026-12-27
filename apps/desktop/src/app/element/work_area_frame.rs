@@ -44,7 +44,7 @@ struct GlassGutterPathKey {
     card: BoundsBits,
     side: u32,
     strip: u32,
-    notch: Option<NotchBits>,
+    notch: NotchBits,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -225,22 +225,6 @@ fn add_rect(path: &mut PathBuilder, bounds: Bounds<Pixels>) {
     path.line_to(point(bounds.right(), bounds.top()));
     path.line_to(point(bounds.right(), bounds.bottom()));
     path.line_to(point(bounds.left(), bounds.bottom()));
-    path.close();
-}
-
-/// Adds `bounds` with all four corners rounded by `radius` as one closed subpath.
-fn add_rounded_rect(path: &mut PathBuilder, bounds: Bounds<Pixels>, radius: Pixels) {
-    let (left, top, right, bottom) = (bounds.left(), bounds.top(), bounds.right(), bounds.bottom());
-    let radii = point(radius, radius);
-    path.move_to(point(left + radius, top));
-    path.line_to(point(right - radius, top));
-    path.arc_to(radii, px(0.0), false, true, point(right, top + radius));
-    path.line_to(point(right, bottom - radius));
-    path.arc_to(radii, px(0.0), false, true, point(right - radius, bottom));
-    path.line_to(point(left + radius, bottom));
-    path.arc_to(radii, px(0.0), false, true, point(left, bottom - radius));
-    path.line_to(point(left, top + radius));
-    path.arc_to(radii, px(0.0), false, true, point(left + radius, top));
     path.close();
 }
 
@@ -610,6 +594,12 @@ pub(crate) fn work_area_card_notch_band_spacer(
 /// With the card stepping around the lights (`notch`), the ring leaves the stepped shape out, so it
 /// tints the tab too, which the rail's extra cover over it makes the rail's colour
 /// (`work_area_card_notch_overlay`), with a floating panel open or not.
+///
+/// CDXC:Workarea 2026-12-27 WHY: without the step the ring is painted as rectangles
+/// (`paint_glass_ground`), not as one path. A path is smoothed in a texture as large as the window and
+/// laid over all of it, for a strip 6pt wide, and as it overlaps every other path the window could
+/// not share that pass with them. A graphics card at rest runs at a tenth of its speed, and there this
+/// was a third of every picture: the first 200 ms of any scroll stuttered.
 pub(crate) fn work_area_frame_glass_gutter(
     card_beside_rail: bool,
     notch: Option<WorkAreaCardNotch>,
@@ -638,12 +628,17 @@ pub(crate) fn work_area_frame_glass_gutter(
                 _ if card_beside_rail => (card.left(), bounds.top() + margin),
                 _ => (card.left() - margin, bounds.top() + margin),
             };
+            let Some(notch) = notch else {
+                let card = (card, px(WORK_AREA_FRAME_RADIUS));
+                paint_glass_ground(bounds, side, strip, &[card], window);
+                return;
+            };
             let cache_key = GlassGutterPathKey {
                 bounds: BoundsBits::from_bounds(bounds),
                 card: BoundsBits::from_bounds(card),
                 side: side.as_f32().to_bits(),
                 strip: strip.as_f32().to_bits(),
-                notch: notch.map(NotchBits::from_notch),
+                notch: NotchBits::from_notch(notch),
             };
             let path = GLASS_GUTTER_PATHS.with(|cache| {
                 let mut cache = cache.borrow_mut();
@@ -661,12 +656,7 @@ pub(crate) fn work_area_frame_glass_gutter(
                 ring.line_to(point(side, strip));
                 ring.line_to(point(bounds.left(), strip));
                 ring.close();
-                match notch {
-                    Some(notch) => {
-                        add_notched_card(&mut ring, card, notch, WORK_AREA_FRAME_RADIUS, 0.0)
-                    }
-                    None => add_rounded_rect(&mut ring, card, px(WORK_AREA_FRAME_RADIUS)),
-                }
+                add_notched_card(&mut ring, card, notch, WORK_AREA_FRAME_RADIUS, 0.0);
                 let built = ring.build().ok()?;
                 cache.insert(win_key, (cache_key, built.clone()));
                 Some(built)
@@ -700,7 +690,6 @@ pub(crate) fn work_area_ground_card(cards: GroundCards, radius: Pixels) -> impl 
 
 /// The ground as rectangles that do not overlap: `bounds` right of `left`, and all of it above
 /// `top`, but for the `cards`, which are cut off at `top`.
-#[cfg(not(ghostex_web))]
 fn glass_ground_rects(
     bounds: Bounds<Pixels>,
     left: Pixels,
@@ -738,6 +727,44 @@ fn glass_ground_rects(
     rects
 }
 
+/// Paints the sidebar's tint on `bounds` right of `left`, and on all of it above `top`, but for the
+/// `cards` with their radii.
+fn paint_glass_ground(
+    bounds: Bounds<Pixels>,
+    left: Pixels,
+    top: Pixels,
+    cards: &[(Bounds<Pixels>, Pixels)],
+    window: &mut Window,
+) {
+    let tint = sidebar_glass_tint();
+    for rect in glass_ground_rects(bounds, left, top, cards) {
+        window.paint_quad(gpui::fill(rect, tint));
+    }
+    // What a card's rounded corners leave free: the inner edge of a border around the
+    // card has the card's shape, and the mask leaves only the corners of the border. The border is
+    // whole screen pixels wide: a width and an outer edge that are each rounded on their own move the
+    // inner edge off the card, which left untinted pixels between the two.
+    let below = Bounds::from_corners(point(bounds.left(), top), bounds.bottom_right());
+    let scale = window.scale_factor();
+    for (card, radius) in cards {
+        let card = window.pixel_snap_bounds(*card);
+        let width = px((radius.as_f32() * scale).ceil() / scale);
+        let corners = gpui::ContentMask {
+            bounds: card.intersect(&below),
+        };
+        window.with_content_mask(Some(corners), |window| {
+            window.paint_quad(gpui::quad(
+                card.dilate(width),
+                *radius + width,
+                gpui::transparent_black(),
+                width,
+                tint,
+                gpui::BorderStyle::Solid,
+            ));
+        });
+    }
+}
+
 /// The sidebar's tint under a work area with no card of its own: the strip above the sidebar, then
 /// everything right of it but the `cards` (Flow's islands), which tint themselves. `beside_rail` is
 /// the rail's width while nothing is between the two.
@@ -764,29 +791,7 @@ pub(crate) fn work_area_frame_glass_ground(
                     bounds.top() + px(WORK_AREA_FRAME_MARGIN),
                 ),
             };
-            let cards = cards.borrow();
-            let tint = sidebar_glass_tint();
-            for rect in glass_ground_rects(bounds, left, top, &cards) {
-                window.paint_quad(gpui::fill(rect, tint));
-            }
-            // What a card's rounded corners leave free: the inner edge of a border around the
-            // card has the card's shape, and the mask leaves only the corners of the border.
-            let below = Bounds::from_corners(point(bounds.left(), top), bounds.bottom_right());
-            for (card, radius) in cards.iter() {
-                let corners = gpui::ContentMask {
-                    bounds: card.intersect(&below),
-                };
-                window.with_content_mask(Some(corners), |window| {
-                    window.paint_quad(gpui::quad(
-                        card.dilate(*radius),
-                        *radius * 2.0,
-                        gpui::transparent_black(),
-                        *radius,
-                        tint,
-                        gpui::BorderStyle::Solid,
-                    ));
-                });
-            }
+            paint_glass_ground(bounds, left, top, &cards.borrow(), window);
         },
     )
     .absolute()
