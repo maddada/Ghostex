@@ -135,15 +135,9 @@ pub(super) struct LocalSelectionOutcome {
 impl GxStoreHost {
     /// The chat or terminal that did not start and has the focus. No session has its card, so the
     /// core's focus is still what was in front before it.
-    #[cfg(not(ghostex_web))]
     fn failed_start_in_front(&self) -> Option<&SessionKey> {
         let pending = self.core.pending_focus()?;
         self.create.has_failed_start(pending).then_some(pending)
-    }
-
-    #[cfg(ghostex_web)]
-    fn failed_start_in_front(&self) -> Option<&SessionKey> {
-        None
     }
 
     /// Whose row the sidebar draws focused.
