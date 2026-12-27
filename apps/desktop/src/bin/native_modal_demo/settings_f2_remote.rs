@@ -30,7 +30,8 @@
 //! and `remote-screen-machine` (the connected machine's dialog with Open screen),
 //! `remote-screen-mac` / `remote-screen-mac-control` (a Mac where GhostexScreen has neither
 //! permission / only Screen Recording) and `remote-screen-machine-permission` (the dialog of a Mac
-//! that still needs Accessibility). The page reads the other
+//! that still needs Accessibility). `GHOSTEX_NATIVE_MODAL_DEMO_PAGE=<page id>` draws any of them on one
+//! Devices page and `GHOSTEX_NATIVE_MODAL_DEMO_QUERY=<words>` as a search finds it. The page reads the other
 //! states from `preview_state` (settings_modal/tabs/remote/mod.rs `apply_preview_state`).
 //! Since the 2026-11-10 redesign (no tabs) the page draws the same states without picking a tab:
 //! `remote-this-computer`, `remote-ssh-off` and `remote-ssh-popover` open This computer, the
@@ -369,7 +370,13 @@ pub(super) fn open_message(state: &str) -> Option<Value> {
     if !is_remote_state(state) {
         return None;
     }
-    let mut message = json!({ "initialTab": "remote" });
+    // One Devices page by its id (`remoteScreen`, `tailscale`, …), or what a search finds, instead
+    // of the whole list.
+    let page = std::env::var("GHOSTEX_NATIVE_MODAL_DEMO_PAGE").unwrap_or_else(|_| "remote".into());
+    let mut message = json!({ "initialTab": page });
+    if let Ok(query) = std::env::var("GHOSTEX_NATIVE_MODAL_DEMO_QUERY") {
+        message["initialSearchQuery"] = json!(query);
+    }
     // Only the deep-link states go through the open message; the others are page states the
     // page reads from `preview_state`, so they match the stories' clicks (no scroll).
     match state {

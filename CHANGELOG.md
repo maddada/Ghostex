@@ -164,6 +164,7 @@
 - **Your keys work on the computer you control.** In a remote screen from a Mac to Linux, ⌘ is now Ctrl, ⌃ is Super and ⌥ is Alt, and on Windows ⌃ is the Windows key. From Linux or Windows to a Mac, Ctrl is ⌘. Choose others under **Keys** in Settings > Devices > Remote screen, or with **Change keys…** in the screen's own Keys menu. In full screen, shortcuts such as ⌘Tab, ⌘Space and the Windows key go over too.
 - **One clipboard for both computers.** When you open a remote screen, what you copied is there, and every new copy follows, both ways, between Mac, Windows and Linux: text with its formatting, and pictures. What a password manager copied stays where it is. Turn off **Share the clipboard** in Settings > Devices > Remote screen on either computer if you don't want it.
 - **Letters such as é and € arrive in a remote screen of Hyprland.** They were lost before.
+- **Settings > Devices looks like the rest of Settings.** One card per group, one line per setting, and each explanation behind its info icon. **Remote screen** starts with its main switch, then has what counts when this screen is shared apart from what counts when you control another computer.
 
 ## 14.2.0 - 2026-12-25
 

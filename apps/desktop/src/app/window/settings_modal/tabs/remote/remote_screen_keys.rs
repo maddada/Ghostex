@@ -3,36 +3,44 @@
 
 use super::super::super::super::remote_screen::key_map;
 use super::super::super::super::remote_screen::keys_dialog::{KeysDialog, KeysDialogEvent};
+use super::super::super::fields::{RowSpec, reset_key, setting_row};
 use super::RemoteTab;
-use super::paired_devices::remote_row;
-use super::remote_screen::titled;
 use super::style::*;
 use gpui::{AnyElement, AppContext as _, Context, IntoElement as _};
 
 /// Keys: opens the pop-up that says what this computer's modifier keys are there.
-pub(super) fn keys_row(t: &RemoteTokens, cx: &mut Context<RemoteTab>) -> AnyElement {
-    let line = if cfg!(target_os = "macos") {
+pub(super) fn keys_row(
+    tab: &RemoteTab,
+    t: &RemoteTokens,
+    cx: &mut Context<RemoteTab>,
+) -> AnyElement {
+    let help = if cfg!(target_os = "macos") {
         "What \u{2318}, \u{2303} and \u{2325} become on the computer you control."
     } else if cfg!(target_os = "windows") {
         "What Ctrl, Alt and the Windows key become on the computer you control."
     } else {
         "What Ctrl, Alt and Super become on the computer you control."
     };
-    let change = compact_button(
-        &t.p,
+    let change = row_button(
+        t,
         "remote-screen-keys-change",
         "Change\u{2026}",
-        None,
-        Look::Filled,
-        28.0,
-        13.0,
-        None,
+        false,
         false,
         None,
         |tab: &mut RemoteTab, window, cx| tab.open_screen_keys(window, cx),
         cx,
     );
-    remote_row(titled(t, "Keys", line.to_string()), Some(change))
+    setting_row(
+        &t.p,
+        key_map::SETTING,
+        RowSpec::new("Keys")
+            .description(help)
+            .keyed(&tab.store.read(cx).values(), key_map::SETTING),
+        Some(reset_key(key_map::SETTING)),
+        change,
+        cx,
+    )
 }
 
 /// The open pop-up, and what it said last.

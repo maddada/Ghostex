@@ -46,6 +46,8 @@ pub(super) fn pair_again_line(
         .px(px(14.0))
         .py(px(10.0))
         .rounded(px(MODAL_RADIUS_SECTION))
+        .border_1()
+        .border_color(hsla(p.hairline))
         .bg(hsla(p.raised))
         .child(modal_icon(ICON_SHIELD, 18.0, t.foreground))
         .child(
