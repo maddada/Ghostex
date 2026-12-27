@@ -45,6 +45,8 @@ const NAME_LEAST: f32 = 120.0;
 /// Kept free beside an island's tabs, to pick the island up by.
 const GRIP: f32 = 20.0;
 const BAR_GROUP: &str = "island-bar";
+/// A button there is nothing to press for.
+pub(super) const FAINT: f32 = 0.35;
 /// keys.rs's.
 pub(super) const FILL_KEYS: &str = "cmd+alt+enter";
 
@@ -269,7 +271,7 @@ impl IslandsStage {
         let marks = ICON + if heard { ICON_GAP + SPEAKER } else { 0.0 };
         let filled = self.fills_window(id);
         // The three dots, fill and the close button.
-        let ends = 2.0 * BUTTON + GAP + filled.map_or(0.0, |_| BUTTON + GAP);
+        let ends = 3.0 * BUTTON + 2.0 * GAP;
         let free = room - ends - GAP - add_tab_room;
         let name = match (page, alone) {
             (Some(_), true) => page_controls_least(true) + GAP + room * LEAST,
@@ -456,7 +458,7 @@ impl IslandsStage {
                             })
                     })
                     .children(slots)
-                    .children(filled.map(|filled| self.fill_button(id, filled, current, cx)))
+                    .child(self.fill_button(id, filled, current, cx))
                     .child({
                         // What the keys do too: of several tabs the one in front.
                         let (label, front) =
@@ -485,13 +487,21 @@ impl IslandsStage {
 
     /// CDXC:Islands 2026-12-27 DECISION:
     /// User: "please put the maximize button here to the left of the x button exactly". So fill is a button right before the close button, with nothing ever between the two, and it stays in a narrow bar and can't be unpinned, like the three dots and the close button. Supersedes 2026-12-26, when it was a row of the three dots.
+    ///
+    /// CDXC:Islands 2026-12-27 DECISION:
+    /// User: "i don't like that the maximise button isn't shown in ur screenshot i see empty space there" and "maximize (faded/disabled if not usable)". So every pane has it, and it is faded and does nothing where the pane is as wide as the window anyway, alone or with others only above or below it. Supersedes the same day's button that only showed beside another pane.
     fn fill_button(
         &self,
         id: TileId,
-        filled: bool,
+        filled: Option<bool>,
         current: bool,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
+        let Some(filled) = filled else {
+            let label = "Already as wide as the window";
+            return still_button("fill", TITLEBAR_ICON_MAXIMIZE, 15.0, BUTTON, label, "")
+                .opacity(FAINT);
+        };
         let (label, icon) = if filled {
             ("Share the window", "titlebar/minimize.svg")
         } else {

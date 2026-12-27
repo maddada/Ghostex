@@ -83,7 +83,6 @@ pub(crate) fn sidebar_rail_pins() -> Vec<String> {
 pub(crate) fn rail_item_icon(key: &str) -> &'static str {
     match key {
         "search" => "titlebar/search.svg",
-        "mainHub" => crate::app::native_sidebar::chief_row_view::FLOWER_ICON,
         "agentsHub" => "titlebar/users-group.svg",
         "allAutomations" => "titlebar/clock.svg",
         "commands" => "titlebar/bolt.svg",
@@ -98,6 +97,7 @@ pub(crate) fn rail_item_icon(key: &str) -> &'static str {
         "codexWeb" => "agent-icons/codex.svg",
         "voiceCall" => "titlebar/headset.svg",
         "freefall" => "titlebar/parachute.svg",
+        "heyGhostex" => "titlebar/microphone.svg",
         "settings" => "titlebar/settings.svg",
         "theme" => "titlebar/palette.svg",
         "usage" => "titlebar/chart-line.svg",

@@ -1,57 +1,22 @@
-//! "Phones and computers that can reach this machine": the top of Settings > Devices. Easy
-//! Connect's switch, Connect a phone and Connect a computer (both open the Connect a phone window),
+//! Settings > Devices > Pairing & access: Easy Connect's switch, then "Phones and computers that can
+//! reach this machine": Connect a phone and Connect a computer (both open the Connect a phone window),
 //! and every waiting and paired device, waiting first.
 //!
 //! CDXC:RemotePairing 2026-11-08 DECISION:
-//! User (GitHub #495 security decision): an empty Easy Connect allow-list means closed, replacing the 2026-10-25 on/off switch (its "off" emptied the list, which let in anyone with the code). "Only paired devices can connect" is always so: since 2026-11-10 the card's line says it ("Only the devices in this list get in") instead of a box of its own. Every paired phone's key goes on the list when its pairing is approved; phones paired before 11.0.1 must pair again (the Pair again line above). New phones still get in while the Connect a phone window shows its code (CDXC:RemotePairing in server/src/tailcat/supervisor.rs).
+//! User (GitHub #495 security decision): an empty Easy Connect allow-list means closed, replacing the 2026-10-25 on/off switch (its "off" emptied the list, which let in anyone with the code). "Only paired devices can connect" is always so: since 2026-11-10 the switch's line says it ("Only the devices in the list below get in") instead of a box of its own. Every paired phone's key goes on the list when its pairing is approved; phones paired before 11.0.1 must pair again (the Pair again line above). New phones still get in while the Connect a phone window shows its code (CDXC:RemotePairing in server/src/tailcat/supervisor.rs).
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::fields::{
-    ButtonSize, ButtonVariant, settings_button_sized, settings_icon, switch_control,
+    ButtonSize, ButtonVariant, RowSpec, card_inset, editor_switch_row, settings_button_sized,
+    settings_icon, switch_control,
 };
-use super::easy_connect::path_card;
 use super::style::*;
 use super::{RemoteTab, paired_devices};
 use gpui::{
-    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
-    Styled as _, div, px,
+    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, Styled as _,
+    div, px,
 };
 use gpui_component::{h_flex, v_flex};
 use serde_json::json;
-
-/// A card's head: its icon, its title and one line under it.
-pub(super) fn section_head(
-    t: &RemoteTokens,
-    id: &'static str,
-    icon_path: &'static str,
-    title: impl Into<SharedString>,
-    subtitle: impl Into<SharedString>,
-) -> AnyElement {
-    h_flex()
-        .id(id)
-        .flex_1()
-        .min_w_0()
-        .min_h(px(56.0))
-        .px(px(12.0))
-        .py(px(10.0))
-        .gap(px(10.0))
-        .items_center()
-        .child(path_icon(t, icon_path, false))
-        .child(
-            v_flex()
-                .flex_1()
-                .min_w_0()
-                .gap(px(2.0))
-                .child(
-                    div()
-                        .text_size(px(14.0))
-                        .line_height(px(20.0))
-                        .text_color(hsla(t.foreground))
-                        .child(title.into()),
-                )
-                .child(detail(t, subtitle.into(), true)),
-        )
-        .into_any_element()
-}
 
 /// The card's line under its title: whether Easy Connect is on, and what that means.
 fn reach_line(tab: &RemoteTab) -> &'static str {
@@ -63,9 +28,9 @@ fn reach_line(tab: &RemoteTab) -> &'static str {
     } else if !status.binary_found {
         "The Easy Connect helper isn't installed yet."
     } else if status.enabled {
-        "Easy Connect is on. Only the devices in this list get in."
+        "Only the devices in the list below get in."
     } else {
-        "Easy Connect is off. Phones on Tailscale or your own network can still connect."
+        "Phones on Tailscale or your own network can still connect."
     }
 }
 
@@ -253,7 +218,9 @@ fn ssh_off_line(
     )
 }
 
-pub(super) fn reach_card(
+/// Pairing & access: Easy Connect's switch with what is wrong with it, the devices that get in, and
+/// the computers linked as servers.
+pub(super) fn reach_sections(
     tab: &mut RemoteTab,
     t: &RemoteTokens,
     rpc: bool,
@@ -262,13 +229,6 @@ pub(super) fn reach_card(
     let status = tab.easy_connect.clone();
     let is_on = status.as_ref().is_some_and(|status| status.enabled);
     let binary_found = status.as_ref().is_some_and(|status| status.binary_found);
-    let head = section_head(
-        t,
-        "remote-reach-head",
-        ICON_DEVICE_MOBILE,
-        "Phones and computers that can reach this machine",
-        reach_line(tab),
-    );
     let switch = switch_control(
         &t.p,
         "remote-easy-connect-switch",
@@ -282,9 +242,14 @@ pub(super) fn reach_card(
         },
         cx,
     );
-    let mut body = v_flex().w_full().min_w_0().gap(px(10.0));
-    body = body.children(helper_missing_block(tab, t, rpc, cx));
-    body = body.children(ssh_off_line(tab, t, rpc, cx));
+    let mut rows = vec![editor_switch_row(
+        &t.p,
+        "easyConnectEnabled",
+        RowSpec::new("Easy Connect").hint(reach_line(tab)),
+        switch,
+    )];
+    rows.extend(helper_missing_block(tab, t, rpc, cx).map(card_inset));
+    rows.extend(ssh_off_line(tab, t, rpc, cx).map(card_inset));
     // Without the helper, the block above says what is wrong and what to do.
     let errors = [
         status
@@ -293,51 +258,53 @@ pub(super) fn reach_card(
             .and_then(|status| status.last_error.clone()),
         tab.request_error.clone(),
     ];
-    body = body.children(
+    rows.extend(
         errors
             .into_iter()
             .flatten()
-            .map(|error| error_line(t, error)),
+            .map(|error| card_inset(error_line(t, error))),
     );
-    body = body.child(
-        h_flex()
-            .flex_wrap()
-            .gap(px(8.0))
-            .child(settings_button_sized(
-                &t.p,
-                "remote-connect-phone",
-                "Connect a Phone",
-                Some(ICON_QRCODE),
-                ButtonVariant::Default,
-                ButtonSize::Sm,
-                !rpc,
-                None,
-                |tab: &mut RemoteTab, _window, cx| tab.open_connect_device("phone", cx),
-                cx,
-            ))
-            .child(settings_button_sized(
-                &t.p,
-                "remote-connect-computer",
-                "Connect a Computer",
-                Some(ICON_DEVICE_DESKTOP),
-                ButtonVariant::Outline,
-                ButtonSize::Sm,
-                !rpc,
-                None,
-                |tab: &mut RemoteTab, _window, cx| tab.open_connect_device("computer", cx),
-                cx,
-            )),
-    );
-    body = body.child(paired_devices::device_rows(tab, t, rpc, cx));
-    if let Some(panel) = super::server_links::server_links_panel(tab, t, None, "this computer", cx)
-    {
-        body = body.child(panel);
-    }
-    path_card(
-        t,
-        "remote-reach-card",
-        head,
-        switch,
-        Some(body.into_any_element()),
-    )
+    let connect = h_flex()
+        .flex_wrap()
+        .gap(px(8.0))
+        .child(settings_button_sized(
+            &t.p,
+            "remote-connect-phone",
+            "Connect a Phone",
+            Some(ICON_QRCODE),
+            ButtonVariant::Default,
+            ButtonSize::Sm,
+            !rpc,
+            None,
+            |tab: &mut RemoteTab, _window, cx| tab.open_connect_device("phone", cx),
+            cx,
+        ))
+        .child(settings_button_sized(
+            &t.p,
+            "remote-connect-computer",
+            "Connect a Computer",
+            Some(ICON_DEVICE_DESKTOP),
+            ButtonVariant::Outline,
+            ButtonSize::Sm,
+            !rpc,
+            None,
+            |tab: &mut RemoteTab, _window, cx| tab.open_connect_device("computer", cx),
+            cx,
+        ));
+    let devices = paired_devices::device_rows(tab, t, rpc, cx);
+    v_flex()
+        .id("remote-reach")
+        .w_full()
+        .min_w_0()
+        .gap(px(super::SECTION_GAP))
+        .children(devices_section(t, "", None, None, rows))
+        .children(devices_section(
+            t,
+            "Phones and computers that can reach this machine",
+            None,
+            Some(connect.into_any_element()),
+            devices,
+        ))
+        .children(super::server_links::server_links_section(tab, t, cx))
+        .into_any_element()
 }

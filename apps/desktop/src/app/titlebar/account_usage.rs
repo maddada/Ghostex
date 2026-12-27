@@ -1268,13 +1268,12 @@ impl GhostexGpuiApp {
                 .items_end()
                 .line_height(text_size)
                 .when(*faded, |this| this.opacity(0.45))
-                .children(lines.iter().take(2).map(|line| {
-                    div()
-                        .when(line.full, |this| {
-                            this.text_color(chrome_color(0xf5817a, 0xb42318))
-                        })
-                        .child(line.text.clone())
-                }))
+                .children(
+                    lines
+                        .iter()
+                        .take(2)
+                        .map(|line| div().child(line.text.clone())),
+                )
                 .into_any_element(),
             TileFill::Loading => v_flex()
                 .items_end()

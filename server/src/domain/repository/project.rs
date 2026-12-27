@@ -593,7 +593,7 @@ impl<'a> DomainRepository<'a> {
                 .iter()
                 .map(|chat| (chat.project_id.to_string(), chat.session_id.to_string()))
                 .collect();
-            crate::coordinators::own_session_counts(self.db, &sessions).map_err(sql_error)?
+            crate::coordinators::own_session_counts(self.db, &sessions)?
         };
         recent
             .into_iter()

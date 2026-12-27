@@ -17,7 +17,7 @@ use super::text::{
 };
 use super::wire::{QuickAccessGroup, QuickAccessIcon, QuickAccessRow};
 use crate::app_lifecycle::{AppLifecycleAction, APP_LIFECYCLE_ACTIONS, APP_LIFECYCLE_MESSAGE_TYPE};
-use crate::sidebar_rail::{rail_item, EXTENSION_PLACES};
+use crate::sidebar_rail::{rail_item, rail_item_ready, EXTENSION_PLACES};
 use crate::sidebar_view::text::js_trim;
 use ghostex_settings_catalog::{
     agents_in_terminal, built_in_extensions, hotkey_definitions, HotkeyDefinition, J,
@@ -555,6 +555,9 @@ pub(crate) fn populations(data: &QuickAccessData) -> Populations {
         SIDEBAR_MESSAGE_COMMANDS
             .iter()
             .filter(|(command_id, _, _)| !hidden.contains(command_id))
+            .filter(|(command_id, _, _)| {
+                *command_id != "automations" || rail_item_ready("allAutomations")
+            })
             .map(
                 |(command_id, search_text, title)| PaletteCommand::SidebarMessage {
                     command_id,

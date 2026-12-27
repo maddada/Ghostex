@@ -197,29 +197,29 @@ pub fn keys_are_spaced(mac: bool) -> bool {
     !(mac || MAC_KEYBOARD.load(Ordering::Relaxed))
 }
 
-/// About how wide a hotkey is drawn, in ems of its text: for a menu that sets its width before it
-/// can measure.
-pub fn hotkey_ems(label: &str) -> f32 {
-    label
-        .chars()
-        .map(|character| match key_icon_name(character) {
-            Some("pc-space") => 3.7,
-            Some("ctrl" | "pc-pageup" | "pc-pagedown" | "pc-home" | "pc-capslock") => 3.2,
-            Some("alt" | "pc-tab" | "pc-delete" | "pc-end" | "pc-insert" | "pc-escape") => 2.3,
-            Some(name) if is_pc_key(name) && name.len() > 5 && name.starts_with("pc-f") => 2.0,
-            Some(name) if is_pc_key(name) => 1.2,
-            _ => 1.0,
-        })
-        .sum()
+/// Whether a hotkey as it is drawn holds Ctrl, Alt, Shift, Cmd, the Windows key or Hyper.
+pub fn has_modifier(label: &str) -> bool {
+    label.chars().any(|character| {
+        matches!(
+            key_icon_name(character),
+            Some(
+                "ctrl"
+                    | "alt"
+                    | "super"
+                    | "hyper"
+                    | "mac-ctrl"
+                    | "mac-alt"
+                    | "mac-cmd"
+                    | "shift"
+                    | "pc-shift"
+            )
+        )
+    })
 }
 
 fn key_icon_name(character: char) -> Option<&'static str> {
     let index = (character as u32).checked_sub(FIRST)? as usize;
     KEYS.get(index).map(|(name, _)| *name)
-}
-
-fn is_pc_key(name: &str) -> bool {
-    matches!(name, "ctrl" | "alt" | "super" | "hyper") || name.starts_with("pc-")
 }
 
 /// Whether `character` is a key drawn as its own name, letter or sign (CTRL, ESC, K), which needs no

@@ -69,8 +69,29 @@ pub(super) fn rail_button_artwork(face: &RailButtonFace, color: Hsla) -> AnyElem
     }
 }
 
+/// Whether a lit `key` has something open to get back to, so it stays in sight when it is tucked
+/// away. Hey Ghostex listens all the time, and its pill shows that already.
+fn has_page(key: &str) -> bool {
+    key != "heyGhostex"
+}
+
 /// The face of rail item `key`.
 fn rail_item_face(key: &'static str) -> RailButtonFace {
+    #[cfg(not(ghostex_web))]
+    if key == crate::app::hey_ghostex::rail::RAIL_KEY {
+        use crate::app::hey_ghostex::rail::{Now, now};
+        let now = now();
+        return RailButtonFace {
+            label: now.label().to_string(),
+            icon: gpui::SharedString::new_static(if now == Now::Listens {
+                "titlebar/microphone.svg"
+            } else {
+                "titlebar/microphone-off.svg"
+            }),
+            icon_size: RAIL_ICON,
+            image: None,
+        };
+    }
     RailButtonFace {
         label: rail_item(key).map_or(key, |item| item.label).to_string(),
         icon: gpui::SharedString::new_static(rail_item_icon(key)),
@@ -206,25 +227,6 @@ impl GhostexGpuiApp {
         }
     }
 
-    /// The docked Unified sidebar shows Main Hub's fixed Chief of Staff row above its list
-    /// (native_sidebar/chief.rs), so the rail leaves out its own Main Hub button then.
-    ///
-    /// CDXC:Sidebar 2026-11-21 DECISION:
-    /// User (main-hub-rail page): hide the rail's Main Hub button in the Unified sidebar only, where the fixed Chief of Staff row already shows above the list. The Project sidebar keeps it, and so does a hidden or floating sidebar: there it is the only one-click way to Chief of Staff (it carries no status dot since 2026-11-27, host.rs). Only the rail button goes; the ⋯ menu still lists Main Hub with its pin.
-    pub(super) fn sidebar_rail_main_hub_in_sidebar(&self) -> bool {
-        !self.sidebar_layout_collapsed()
-            && self.native_sidebar.unified.is_some()
-            && self
-                .native_sidebar
-                .snapshot
-                .as_ref()
-                .is_some_and(|snapshot| {
-                    crate::app::native_sidebar::chief_row_view::chief_row_shown(
-                        snapshot.bots_mode || snapshot.gbots_mode,
-                    )
-                })
-    }
-
     /// A rail context menu (pinned icon, separator, ⋯ or empty rail space), hung beside `button`
     /// as ⋯'s is, or beside the pointer without one, and drawn by the rail itself.
     ///
@@ -261,11 +263,9 @@ impl GhostexGpuiApp {
         keys: &[String],
         kept: &RailKept,
         draw_tucked: bool,
-        main_hub_in_sidebar: bool,
         appearance: &SidebarAppearance,
         cx: &mut Context<Self>,
     ) -> Vec<RailEntry> {
-        let on_rail = |key: &str| !(main_hub_in_sidebar && key == "mainHub");
         let mut entries = Vec::new();
         for (index, key) in keys.iter().enumerate() {
             let in_view = kept.contains(key);
@@ -320,12 +320,13 @@ impl GhostexGpuiApp {
                     continue;
                 };
                 let state = self.sidebar_rail_item_state(item.key, cx);
-                if !state.available || !on_rail(item.key) {
+                if !state.available {
                     continue;
                 }
                 (rail_item_face(item.key), state.showing, state.dot)
             };
-            let place = RailPlace::of(in_view, showing && !draw_tucked);
+            let out = showing && !draw_tucked && has_page(key);
+            let place = RailPlace::of(in_view, out);
             entries.push(RailEntry {
                 button: if place != RailPlace::Tucked || draw_tucked {
                     self.render_sidebar_rail_button(
@@ -491,8 +492,6 @@ impl GhostexGpuiApp {
             - (RAIL_SLOT_PAD_Y + RAIL_DROP_LINE_HEIGHT);
         let layout = sidebar_rail_layout();
         let kept = sidebar_rail_kept(&layout);
-        let main_hub_in_sidebar = self.sidebar_rail_main_hub_in_sidebar();
-        let on_rail = |key: &str| !(main_hub_in_sidebar && key == "mainHub");
         // The icons behind the arrow slide open and shut (fold.rs).
         let fold = self.sidebar_rail.fold.sample(cx.reduce_motion());
         if fold.animating {
@@ -504,7 +503,6 @@ impl GhostexGpuiApp {
             &layout.top,
             &kept,
             fold_drawn,
-            main_hub_in_sidebar,
             &appearance,
             cx,
         ));
@@ -513,7 +511,6 @@ impl GhostexGpuiApp {
             &layout.bottom,
             &kept,
             fold_drawn,
-            main_hub_in_sidebar,
             &appearance,
             cx,
         ));
@@ -522,7 +519,7 @@ impl GhostexGpuiApp {
         // views and the feed are no rail items (CDXC:Sidebar 2026-11-21 on gx-core's `RAIL_ITEMS`),
         // so an open view never shows here.
         let temporary = RAIL_ITEMS.iter().find(|item| {
-            !layout.contains(item.key) && !is_rail_foot_item(item.key) && on_rail(item.key) && {
+            !layout.contains(item.key) && !is_rail_foot_item(item.key) && has_page(item.key) && {
                 let state = self.sidebar_rail_item_state(item.key, cx);
                 state.available && state.showing
             }
@@ -909,7 +906,12 @@ impl GhostexGpuiApp {
             Some(hotkey) => titlebar_tooltip_label(&name, hotkey).to_string(),
             None => name,
         };
-        let color = if look.on {
+        let color = if key == "heyGhostex" {
+            // Off or paused: the microphone is closed.
+            appearance
+                .chrome_icon
+                .opacity(if look.on { 1.0 } else { 0.6 })
+        } else if look.on {
             appearance.foreground
         } else {
             appearance.chrome_icon

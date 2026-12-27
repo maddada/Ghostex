@@ -702,6 +702,8 @@ pub(crate) struct NativeChatView {
     /// The row picked on a usage limit card's pick list, by card key (relayed_approval.rs
     /// `relayed_pick_list`); a card not in it has its first row picked.
     pub(super) relay_picks: HashMap<String, usize>,
+    /// How tall the Needs you menu's cards are and may be (relayed_approval.rs).
+    pub(super) approvals_fit: std::rc::Rc<super::relayed_approval::ApprovalsFit>,
     /// Delivery-failure status rows whose Retry button was clicked in this view.
     pub(super) retried_delivery_notices: HashSet<String>,
     /// The composer's dictation session, made the first time the reader presses Dictate.
@@ -1217,6 +1219,7 @@ impl NativeChatView {
             code_wrap_default: false,
             code_expanded: Arc::new(HashSet::new()),
             relay_picks: HashMap::new(),
+            approvals_fit: Default::default(),
             retried_delivery_notices: HashSet::new(),
             dictation: None,
             dictate_pressed: Default::default(),
