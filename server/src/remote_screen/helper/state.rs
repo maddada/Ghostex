@@ -200,6 +200,7 @@ pub(crate) fn install_test_device_lease(
         agent_last_used: None,
         preserve_session_state: true,
         clipboard_setting: None,
+        shares_clipboard: true,
         file_transfers_enabled: true,
         sound_enabled: true,
         mic_enabled: false,

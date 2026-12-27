@@ -184,15 +184,7 @@ struct CustomLinksDemo {
 }
 
 /// Top and bottom rail pins, matching `sidebarRailPins` (`slot:bottom` separates the groups).
-const RAIL_TOP_PINS: &[&str] = &[
-    "search",
-    "mainHub",
-    "agentsHub",
-    "allAutomations",
-    "sep:1",
-    "link:proxy",
-    "link:wiki",
-];
+const RAIL_TOP_PINS: &[&str] = &["search", "agentsHub", "sep:1", "link:proxy", "link:wiki"];
 const RAIL_BOTTOM_PINS: &[&str] = &["sep:2", "claude", "grok"];
 
 impl CustomLinksDemo {
@@ -217,9 +209,7 @@ impl CustomLinksDemo {
         let mut rail_menu = vec![
             heading("General"),
             item("Search", "search", "search"),
-            item("Ask Ghostex AI", "ghostex", "mainHub"),
             item("Agents Hub", "users-group", "agentsHub"),
-            item("All Automations", "clock", "allAutomations"),
             item("Commands", "bolt", "commands"),
             heading("Agents"),
             item("Hermes bots", "robot", "hermes"),
@@ -682,9 +672,7 @@ impl CustomLinksDemo {
                 None => {
                     let (icon, size): (&'static str, f32) = match *key {
                         "search" => ("titlebar/search.svg", RAIL_ICON),
-                        "mainHub" => ("titlebar/ghostex.svg", RAIL_ICON),
                         "agentsHub" => ("titlebar/users-group.svg", RAIL_ICON),
-                        "allAutomations" => ("titlebar/clock.svg", RAIL_ICON),
                         "claude" => ("agent-icons/claude.svg", 15.0),
                         _ => ("agent-icons/grok-build.svg", 16.0),
                     };

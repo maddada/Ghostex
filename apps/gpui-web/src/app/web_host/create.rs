@@ -16,7 +16,8 @@ impl GhostexGpuiApp {
         _cx: &mut Context<Self>,
     ) {
         if let Some(window) = web_sys::window() {
-            let _ = window.open_with_url_and_target(&message.url, "_blank");
+            let address = self.browser_open_address(&message);
+            let _ = window.open_with_url_and_target(&address, "_blank");
         }
     }
 

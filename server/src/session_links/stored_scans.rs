@@ -166,7 +166,7 @@ pub(crate) fn store_link_scans(db: &Connection, open: &HashSet<PathBuf>) -> rusq
     let mut cache = cache()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    // A pass runs alone, so what was written is what the cache still holds.
+    // Another pass may have read on meanwhile; what it found is written after the next one.
     for (path, stored, links) in changed {
         if let Some(scan) = cache.get_mut(path) {
             scan.written = Some((stored.read_to, links));
@@ -180,7 +180,8 @@ impl TranscriptScan {
         let can_go_on = self.place.seam.is_some() && !self.missed_rows;
         can_go_on
             && self.written.as_ref().is_none_or(|(read_to, links)| {
-                *links != self.scanner.links || self.read_to - read_to > WRITE_EVERY_BYTES
+                *links != self.scanner.links
+                    || self.read_to.saturating_sub(*read_to) > WRITE_EVERY_BYTES
             })
     }
 }

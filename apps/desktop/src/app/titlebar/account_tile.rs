@@ -1,7 +1,7 @@
 //! What an account's sidebar tile shows where its numbers go, and when it shows the reset arrow.
 //!
-//! CDXC:AgentProviders 2026-12-23 DECISION:
-//! User, of the tiles' yellow dots and reset arrows: "They make them look very busy" and "It's not an issue if I'm not signed on all of the accounts"; then look A, "Same tiles, tidied" (Q2389), and the arrow "Only when it's useful" (Q2390). A tile wears no dot. An account signed out on some computers looks like any other, with the numbers of a computer that is signed in; one signed out everywhere says "Sign in" where its numbers go. A number at its limit is red. The arrow shows only while a shown limit is reached or a saved reset expires within two days. An account without numbers says why: two grey bars while it is first read, "Offline" or "No usage". Supersedes the dot of 2026-11-21 on the tiles, and the arrow for every saved reset of 2026-12-12 (Q21).
+//! CDXC:AgentProviders 2026-12-27 DECISION:
+//! User, of the tiles' yellow dots and reset arrows: "They make them look very busy" and "It's not an issue if I'm not signed on all of the accounts"; then look A, "Same tiles, tidied" (Q2389), and the arrow "Only when it's useful" (Q2390). A tile wears no dot. An account signed out on some computers looks like any other, with the numbers of a computer that is signed in; one signed out everywhere says "Sign in" where its numbers go. A number at its limit looks like every other number: "if an account ran out no need to show the text for it in red, it's enough to just show 100%" (supersedes its red of 2026-12-23). The arrow shows only while a shown limit is reached or a saved reset expires within two days. An account without numbers says why: two grey bars while it is first read, "Offline" or "No usage". Supersedes the dot of 2026-11-21 on the tiles, and the arrow for every saved reset of 2026-12-12 (Q21).
 
 use serde_json::Value;
 

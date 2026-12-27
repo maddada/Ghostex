@@ -205,11 +205,18 @@ pub(super) fn notifications(args: &[String]) -> CliResult<()> {
 
 /// `open-page <page>`: shows the user an Open button for a page of the app.
 pub(super) fn open_page(args: &[String]) -> CliResult<()> {
-    use ghostex_gx_core::APP_PAGES;
+    use ghostex_gx_core::{app_page_ready, APP_PAGES};
     let parsed = parse_args(args);
     let wanted = parsed.rest.join("-").to_lowercase();
-    let Some((page, title)) = APP_PAGES.iter().find(|(id, _)| *id == wanted) else {
-        let names: Vec<&str> = APP_PAGES.iter().map(|(id, _)| *id).collect();
+    let Some((page, title)) = APP_PAGES
+        .iter()
+        .find(|(id, _)| *id == wanted && app_page_ready(id))
+    else {
+        let names: Vec<&str> = APP_PAGES
+            .iter()
+            .map(|(id, _)| *id)
+            .filter(|id| app_page_ready(id))
+            .collect();
         return Err(usage(&format!(
             "ghostex open-page <{}>. For Settings use ghostex settings open, for the docs ghostex docs open",
             names.join("|")

@@ -421,11 +421,13 @@ pub fn more_menu(input: &MoreMenuInput<'_>) -> Vec<MenuItem> {
     // CDXC:Sidebar 2026-11-11 DECISION: User (sidebar bottom page, Q2530 A and Q2531): the row of buttons under the usage meters goes away, and Commands, its lightning button, becomes a row of this menu, above Agents Hub, with its hotkey as the hint. Settings, the gear of that row, is already this menu's last row.
     more.push(intent("Commands", "bolt", COMMANDS_ACTION));
     more.push(intent("Agents Hub", "users-group", "agentsHub"));
-    more.push(MenuItem::row(
-        "All Automations",
-        "clock",
-        MenuCommand::command(message::open_automations_page()),
-    ));
+    if crate::sidebar_rail::rail_item_ready("allAutomations") {
+        more.push(MenuItem::row(
+            "All Automations",
+            "clock",
+            MenuCommand::command(message::open_automations_page()),
+        ));
+    }
     // CDXC:RemotePairing 2026-11-14 DECISION: User, on the Easy Connect page (Q4 "Two items"):
     // separate Connect a Phone and Connect a Computer, here and on Settings > Devices. Connect a
     // Computer opens the Connect a computer window. Supersedes the 2026-11-11 single "Connect a
@@ -477,18 +479,8 @@ pub fn more_menu(input: &MoreMenuInput<'_>) -> Vec<MenuItem> {
     }
     more.push(MenuItem::separator());
 
-    let panel = |label: &str, icon: &str, panel: &str| {
-        MenuItem::row(
-            label,
-            icon,
-            MenuCommand::command(message::open_menu_panel(panel)),
-        )
-    };
-    // CDXC:Sidebar 2026-11-12 DECISION: User: Ask Ghostex AI, Join Discord and Send Bug / Feedback leave the Help submenu and sit in the main menu itself, directly below Keep Awake, with a line above and below the three. Help held nothing else, so it is gone; this supersedes the three-submenu shape (Tools, Help, Ghostex) of the 2026-11-11 DECISION above and its Help rows.
+    // CDXC:Sidebar 2026-11-12 DECISION: User: Ask Ghostex AI, Join Discord and Send Bug / Feedback leave the Help submenu and sit in the main menu itself, directly below Keep Awake, with a line above and below the three. Help held nothing else, so it is gone; this supersedes the three-submenu shape (Tools, Help, Ghostex) of the 2026-11-11 DECISION above and its Help rows. Ask Ghostex AI has no row here since 2026-12-27 (`more_menu_row_rail_key` below).
     // The separator after Keep Awake (or after Connect a Device while Keep Awake is off) is the line above; the one below follows the three.
-    if input.host.menu_panels {
-        more.push(panel("Ask Ghostex AI", "help-circle", MENU_PANEL_HELP));
-    }
     more.push(MenuItem::row(
         "Join Discord",
         "users-group",
@@ -572,8 +564,8 @@ pub fn new_session_menu(settings: &SidebarSettings) -> Vec<MenuItem> {
 /// The rail item (`sidebar_rail::RAIL_ITEMS` key) that opens what this More menu row opens, as the row's JSON (`menu_to_json`) has it; `None` for a row the rail can't reach.
 ///
 /// CDXC:Sidebar 2026-11-27 DECISION:
-/// User: "also i see a lot of duplicates between the dropdown in the sidebar and the rail pls remove from the sidebar menu". While the rail is on, the host leaves out every ☰ row the rail reaches, pinned or under its ⋯ (whatever the user pinned): Commands, Agents Hub, All Automations, Ask Ghostex AI and Tools > Search by Prompt. Settings stays (the user kept it), as do the New rows, Sort & Filter, Collapse All, Connect a Phone and Connect a Computer (not rail items), Keep Awake, Join Discord, Send Bug / Feedback and the Ghostex submenu (Tools moved to the rail's ⋯ on 2026-12-19).
-/// The menu's Ask Ghostex AI row opened the sample-question popup that starts a Ghostex Help chat, and the rail's opens Ask Ghostex AI's chat: one name, one purpose, so it counts as a duplicate (Ask Ghostex Help in Commands, and its `openGhostexHelp` hotkey, still open the popup).
+/// User: "also i see a lot of duplicates between the dropdown in the sidebar and the rail pls remove from the sidebar menu". While the rail is on, the host leaves out every ☰ row the rail reaches, pinned or under its ⋯ (whatever the user pinned): Commands, Agents Hub, All Automations and Tools > Search by Prompt. Settings stays (the user kept it), as do the New rows, Sort & Filter, Collapse All, Connect a Phone and Connect a Computer (not rail items), Keep Awake, Join Discord, Send Bug / Feedback and the Ghostex submenu (Tools moved to the rail's ⋯ on 2026-12-19).
+/// The menu has no Ask Ghostex AI row either: it opened the sample-question popup under the name of the sidebar's own Ghostex AI row, which always shows (that row left the rail on 2026-12-27; Ask Ghostex Help in Commands, and its `openGhostexHelp` hotkey, still open the popup).
 /// SEE-ALSO: apps/desktop/src/app/native_sidebar/menus.rs `native_sidebar_more_menu_now` (where the rows leave), apps/desktop/src/app/sidebar_rail/host.rs `sidebar_rail_item_state` (whether the rail offers the item).
 pub fn more_menu_row_rail_key(row: &serde_json::Value) -> Option<&'static str> {
     let command = &row["command"];
@@ -587,7 +579,6 @@ pub fn more_menu_row_rail_key(row: &serde_json::Value) -> Option<&'static str> {
     let message = &command["message"];
     match message["type"].as_str()? {
         "openAutomationsPage" => Some("allAutomations"),
-        MENU_PANEL_MESSAGE_TYPE if message["panel"] == MENU_PANEL_HELP => Some("mainHub"),
         _ => None,
     }
 }

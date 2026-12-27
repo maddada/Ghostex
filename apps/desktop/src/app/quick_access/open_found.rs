@@ -149,6 +149,15 @@ impl GhostexGpuiApp {
         .to_workspace_project_id();
         if !self.dispatch_gpui_menu_bar_project_activation(&workspace_id, cx) {
             // A project that is not in the sidebar: every automation is on this page.
+            if !ghostex_gx_core::sidebar_rail::rail_item_ready("allAutomations") {
+                self.dispatch_gpui_app_modal_toast(
+                    "info",
+                    "Its project isn't open",
+                    "Add the automation's project to the sidebar, then open its Automate view.",
+                    cx,
+                );
+                return;
+            }
             self.dispatch_native_sidebar_command(
                 serde_json::json!({ "type": "openAutomationsPage" }),
                 cx,

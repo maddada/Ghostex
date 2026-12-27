@@ -472,10 +472,15 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
         "islands" | "islandsEnabled" => &[
             "ghostex flow",
             "flow",
+            "islands",
             "infinite canvas",
             "canvas",
             "strips",
             "swipe",
+            "side by side",
+            "classic",
+            "beta",
+            "extension",
         ],
         "claudeWeb" | "claudeWebHidden" => &["claude.ai", "claude web", "browser claude"],
         "codexWeb" | "codexWebHidden" => &["chatgpt.com", "codex web", "chatgpt codex"],
@@ -672,15 +677,6 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
             "zcode",
         ],
         "remoteScreenApprovedDevices" => &["remote screen", "trusted devices"],
-        // CDXC:Hotkeys 2026-12-24: what people call the keys and the gesture (swipe_keys.rs).
-        "islandsEnabled" => &[
-            "islands",
-            "canvas",
-            "side by side",
-            "classic",
-            "beta",
-            "extension",
-        ],
         crate::pages::FLOW_BACK_FORWARD => &[
             "navigation",
             "history",
@@ -689,6 +685,7 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
             "go back",
             "go forward",
         ],
+        // CDXC:Hotkeys 2026-12-24: what people call the keys and the gesture (swipe_keys.rs).
         crate::swipe_keys::FLOW_KEY => &[
             "alt swipe",
             "option swipe",
@@ -716,6 +713,23 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
             "modifier keys",
             "trackpad gesture",
             "scroll wheel",
+        ],
+        "remoteScreenKeys" => &[
+            "remote screen",
+            "command key",
+            "windows key",
+            "super key",
+            "option key",
+            "modifier keys",
+            "map keys",
+            "swap ctrl and cmd",
+        ],
+        "remoteScreenShareClipboard" => &[
+            "remote screen",
+            "copy",
+            "paste",
+            "shared clipboard",
+            "universal clipboard",
         ],
         "remoteScreenReverseMouseScroll" => &[
             "remote screen",

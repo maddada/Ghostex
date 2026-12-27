@@ -30,7 +30,10 @@ pub use board_state::{
     board_agent_options, board_reference, link_view, BoardSession, BoardSessionFacts,
     BoardSessionOption, LinkAvailability,
 };
-pub use browser::{plan_browser_pane_open, BrowserPaneOpen, DEFAULT_BROWSER_LAUNCH_URL};
+pub use browser::{
+    new_browser_page_url, plan_browser_pane_open, repository_web_url, BrowserPaneOpen,
+    DEFAULT_BROWSER_LAUNCH_URL, NEW_BROWSER_PAGE,
+};
 pub use params::{
     agent_record_params, check_startup_prompt_receipt, command_terminal_create_params,
     created_session, created_session_is_native_chat, local_agent_launch_params,
