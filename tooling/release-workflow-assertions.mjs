@@ -690,6 +690,7 @@ const WINDOWS_RUNTIME_OUTPUTS = [
   { literal: '"apps/editor/dist/web"', upload: ['apps/editor/dist/web/'] },
 ];
 
+/** @returns {{ problem?: any, build?: any, runtime?: any }} */
 function windowsRuntimeJobs(document) {
   const build = jobSteps(document, 'build');
   const runtime = jobSteps(document, 'runtime');
