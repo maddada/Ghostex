@@ -22,7 +22,15 @@ pub(crate) fn select(id: &str, params: &Map<String, Value>) -> Result<Value, Dom
         if !effort.is_empty() {
             reference["variant"] = json!(effort);
         }
-        client.session(id, "/model", "POST", Some(json!({"model":reference})))?;
+        client
+            .try_session(id, "/model", "POST", Some(json!({"model":reference})))
+            .map_err(|failure| {
+                if matches!(failure.status, Some(400 | 401 | 402 | 403 | 404)) {
+                    crate::session_chat_codex_picker::unsupported_selection(failure.error.message)
+                } else {
+                    failure.error
+                }
+            })?;
     }
     if let Some(mode) = options.mode {
         client.session(id, "/agent", "POST", Some(json!({"agent":mode})))?;

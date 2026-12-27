@@ -441,37 +441,16 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
         row["showInChat"] = show_in_chat(&turns, changed_at, &key);
         needs.push((now_ms - at > DAY_MS, at, row));
     }
-    // Every Needs you item or loose thread whose attached thread genuinely needs the user
-    // (permission approval, folder trust, sign-in, or exhausted account pool): derived from the
-    // thread's actual wait reason with a direct Open action, never item.now or Done (Q4477).
-    for item in &items {
-        if text(item, "status") != "needs" {
-            continue;
-        }
-        let Some(thread) = waiting_user_thread(item) else {
-            continue;
-        };
-        // A local worker's secret request is a ping of its own here
-        // (extras/secret_requests.rs): no redundant "Open thread" row beside it.
-        if text(thread, "waitKind") == "secret"
-            && text(thread, "serverId").is_empty()
-            && crate::extras::secret_requests::come_here_from(
-                state,
-                text(thread, "projectId"),
-                text(thread, "sessionId"),
-            )
-        {
-            continue;
-        }
-        let at = at_ms(text(item, "at")).unwrap_or(now_ms);
-        let mut row = thread_wait_dock_row(item, thread, turns, now_ms);
-        // Its approval, when the thread's card can be answered from here: Catch up shows it inside
-        // (`inbox_catch_up/answers.rs`), and a snooze covers only this one (`row_snooze`).
-        row["card"] = json!(super::relayed_approvals::open_card_of(
-            state,
-            text(thread, "sessionId")
+    // Every thread that genuinely needs the user (permission approval, folder trust, sign-in, a
+    // usage limit whose card asks what to do): derived from the thread's actual wait reason with a
+    // direct Open action, never item.now or Done (Q4477).
+    for wait in thread_waits(state, &items) {
+        let at = wait.asked_at(now_ms);
+        needs.push((
+            now_ms - at > DAY_MS,
+            at,
+            thread_wait_dock_row(&wait, turns, now_ms),
         ));
-        needs.push((now_ms - at > DAY_MS, at, row));
     }
     // Then every blocked line of work no holding ask already stands for (none from a server since
     // 2026-11-20, which derives Blocked only from a holding ask; an older server's stuck thread),
@@ -490,6 +469,37 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
         }
         let at = at_ms(text(item, "at")).unwrap_or(0);
         later.push((at, work_row(item, &turns, now_ms, None)));
+    }
+    // What was dismissed here waits in Recent with Mark as unread, as every dismissed ping does.
+    let dismissed_cards = super::relayed_approvals::relayed_cards(state)
+        .into_iter()
+        .filter(|card| text(card, "status") == "dismissed")
+        .map(|card| {
+            (
+                at_ms(text(&card, "dismissedAt")).unwrap_or(now_ms),
+                text(&card, "key").to_string(),
+                crate::extras::notice_rows::title_of(&card),
+            )
+        })
+        .chain(crate::extras::secret_requests::dismissed_rows(
+            state, now_ms,
+        ));
+    for (at, card_key, title) in dismissed_cards {
+        let key = format!("dismissed:card:{card_key}");
+        let mut row = json!({
+            "key": key,
+            "kind": "answered",
+            // No green shield: that one says it was allowed.
+            "askKind": "",
+            "title": title,
+            "outcome": "Dismissed",
+            "age": crate::transcript::message_time::age_label(now_ms, at),
+            "at": at,
+            "readOnly": super::recent_answers::read_only(&[], ""),
+            "markUnread": super::relayed_approvals::dismiss_command(&card_key, false),
+        });
+        row["showInChat"] = show_in_chat(turns, at, &key);
+        answered_rows.push((at, row));
     }
     // Recently settled relayed approvals keep shield-check / shield-x in the Recent drawer.
     for card in &super::relayed_approvals::relayed_cards(state) {
@@ -524,6 +534,8 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
             .find(|line| !line.is_empty())
             .unwrap_or_default();
         let title = match (title.trim(), first_code) {
+            // The words its open row had.
+            _ if text(card, "kind") == "account" => crate::extras::notice_rows::title_of(card),
             ("", "") => "Approval".to_string(),
             ("", code) => code.to_string(),
             (title, "") => title.to_string(),

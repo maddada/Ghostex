@@ -482,6 +482,8 @@ struct PanelInputs {
     ),
     /// Coordinators v2 rollout summary (version, queued, idle, silenced, conversion links).
     v2_upgrade: Value,
+    /// The threads' cards the user dismissed (dismissed_cards.rs).
+    dismissed: Vec<super::dismissed_cards::DismissedCard>,
 }
 
 fn next_snooze_expiry(
@@ -1785,6 +1787,7 @@ fn rebuild_coordinator_panels(
             &generated_at,
         );
         let subworker_rows = subworker_rows_of(&subworkers, &key);
+        let dismissed = super::dismissed_cards::stored(coord_session.as_deref());
         if let Some(last) = inputs.remove(&key).filter(|last| {
             panels.contains_key(&key)
                 && last.topic == topic
@@ -1798,6 +1801,7 @@ fn rebuild_coordinator_panels(
                 && last.row_ids == row_ids
                 && last.remote_rows == remote_rows
                 && last.subworker_rows == subworker_rows
+                && last.dismissed == dismissed
         }) {
             next_inputs.insert(key.clone(), last);
             kept.push(key);
@@ -1817,7 +1821,11 @@ fn rebuild_coordinator_panels(
         // A thread's subworker is in that thread's own Workers list; only its card shows here.
         let listed = panel_rows.len();
         panel_rows.extend(subworker_rows.0.iter().cloned());
-        let approvals = super::relay::track_approvals(&mut panel_rows);
+        let mut approvals = super::relay::track_approvals(&mut panel_rows);
+        if let Some(left) = super::dismissed_cards::mark(&dismissed, &mut approvals, &panel_rows) {
+            super::dismissed_cards::save_pruned(db, &key, &dismissed, &left);
+        }
+        super::dismissed_cards::note_quiet(&key, &approvals);
         let listed_rows = panel_rows[..listed].to_vec();
         // Its board and Inbox hold a subworker only while that one needs the user (a secret, a
         // sign-in, an approval with no card).
@@ -1990,6 +1998,7 @@ fn rebuild_coordinator_panels(
                 built_at: std::time::Instant::now(),
                 coming,
                 v2_upgrade,
+                dismissed,
             },
         );
     }
@@ -2074,7 +2083,14 @@ fn rebuild_coordinator_panels(
             lead_rows.push(row);
         }
         lead_rows.extend(subworker_rows_of(&subworkers, &lead_key).1);
-        let lead_approvals = super::relay::track_approvals(&mut lead_rows);
+        let mut lead_approvals = super::relay::track_approvals(&mut lead_rows);
+        let dismissed = super::dismissed_cards::stored(sessions.get(&lead_key).as_deref());
+        if let Some(left) =
+            super::dismissed_cards::mark(&dismissed, &mut lead_approvals, &lead_rows)
+        {
+            super::dismissed_cards::save_pruned(db, &lead_key, &dismissed, &left);
+        }
+        super::dismissed_cards::note_quiet(&lead_key, &lead_approvals);
         let panel = cached_panel(
             lead_rows,
             Value::Null,

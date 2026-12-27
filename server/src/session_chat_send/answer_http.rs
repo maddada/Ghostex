@@ -860,6 +860,42 @@ async fn answer_session_chat_prompt(
             ),
         };
     }
+    // Dismissing a thread's card in its coordinator's chat answers nothing and reaches no agent
+    // (coordinators/dismissed_cards.rs).
+    if kind == crate::coordinators::DISMISS_CARD_KIND {
+        if let Some(refusal) = crate::coordinators::refuse_dismissal(caller, &params) {
+            return domain_error_response(endpoint_path, request_id, refusal);
+        }
+        let key = params
+            .get("key")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        let dismissed = params
+            .get("dismissed")
+            .and_then(Value::as_bool)
+            .unwrap_or(true);
+        let coordinator = (target.project_id.clone(), target.session_id.clone());
+        let worker_state = state.clone();
+        let result = tokio::task::spawn_blocking(move || {
+            crate::coordinators::set_dismissed(&worker_state, &coordinator, &key, dismissed)
+        })
+        .await
+        .unwrap_or_else(|error| {
+            Err(DomainStateError {
+                code: "internalError",
+                message: error.to_string(),
+            })
+        });
+        return match result {
+            Ok(()) => routed_json(
+                Some(endpoint_path),
+                StatusCode::OK,
+                rpc_success(request_id, json!({ "dismissed": dismissed })),
+            ),
+            Err(error) => domain_error_response(endpoint_path, request_id, error),
+        };
+    }
     // A snooze of what holds the agent (a permission, a secret, a thread's wait) quiets its dots
     // and answers nothing (session_snoozed_waits.rs). Only the user's: an agent never hides one.
     if kind == crate::session_snoozed_waits::SNOOZE_WAIT_KIND {

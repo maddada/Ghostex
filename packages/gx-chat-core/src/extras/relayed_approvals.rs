@@ -40,6 +40,11 @@ pub struct RelayedApprovalsState {
     pub autopilot_left: std::collections::BTreeSet<String>,
     /// Those "Leave it" calls in flight: RPC id to the card's key.
     pub autopilot_leave_calls: BTreeMap<u64, String>,
+    /// Cards dismissed here (`true`) or brought back (`false`), by key (a secret request's is
+    /// `secret:<id>`), until a frame says the same.
+    pub dismissed: BTreeMap<String, bool>,
+    /// Those calls in flight: RPC id to the card's key.
+    pub dismiss_calls: BTreeMap<u64, String>,
 }
 
 /// The button of a card whose approval is answered only in the thread's terminal.
@@ -133,6 +138,15 @@ fn decorated_notice(card: &Value, view: CardView) -> Value {
         }
     }
     notice
+}
+
+/// What a usage limit's card is called ("Claude is out of room"), whatever the time.
+pub(crate) fn account_title(card: &Value) -> String {
+    let view = CardView {
+        now_ms: 1.0,
+        ..CardView::default()
+    };
+    body_in(card, view).1
 }
 
 /// The answers gxserver applies on a thread from its coordinator's chat (server/src/coordinators/
@@ -861,7 +875,7 @@ fn body_and_cut(card: &Value) -> (CardBody, Vec<crate::questions::approval_text:
 fn report_look(status: &str) -> &'static str {
     match status {
         "open" => "full",
-        "answeredHere" => "line",
+        "answeredHere" | "dismissed" => "line",
         _ => "hidden",
     }
 }
@@ -906,6 +920,12 @@ fn settled_words(card: &Value) -> (&'static str, String, String) {
             } else {
                 format!("{answer}. Nothing left to do here.")
             },
+        ),
+        "dismissed" => (
+            "muted",
+            "Dismissed".to_string(),
+            "Nothing was answered: the thread still waits, and its own chat still asks."
+                .to_string(),
         ),
         "expired" => (
             "warn",
@@ -975,6 +995,13 @@ fn listed_cards(state: &ChatState) -> Vec<Value> {
         .flatten()
         .cloned()
         .collect();
+    // From here on a dismissed card is no open one: every count, row and button leaves it out.
+    for card in &mut cards {
+        if text(card, "status") == "open" && is_dismissed(state, card) {
+            card["status"] = json!("dismissed");
+            card["settledAt"] = card["dismissedAt"].clone();
+        }
+    }
     cards.sort_by(|left, right| {
         let open = |card: &Value| text(card, "status") == "open";
         open(right).cmp(&open(left)).then_with(|| {
@@ -986,6 +1013,144 @@ fn listed_cards(state: &ChatState) -> Vec<Value> {
         })
     });
     cards
+}
+
+/// Whether the user dismissed `card` (an open one, as gxserver sent it).
+fn is_dismissed(state: &ChatState, card: &Value) -> bool {
+    dismissed_here(state, text(card, "key")).unwrap_or_else(|| card["dismissedAt"].is_string())
+}
+
+/// What was last pressed here for the card `key`, until gxserver's frame says it too.
+pub(crate) fn dismissed_here(state: &ChatState, key: &str) -> Option<bool> {
+    let dismissed = &state.extras.relayed_approvals.dismissed;
+    dismissed.get(key).copied()
+}
+
+/// The Dismiss of the card `key`, or what brings it back.
+///
+/// CDXC:Coordinators 2026-12-27 DECISION:
+/// User, of a thread's usage limit card in this chat: "i need to have option to get rid of this
+/// question in my transcript pls" and "pls allow me to dismiss etc". Every card a thread's wait puts
+/// here (a usage limit, an approval, a plan, a sign-in, a question on its screen, a secret) has a
+/// Dismiss: the × on the card and Dismiss in its row's menu. It answers nothing. The card leaves the
+/// transcript, the Needs you pill, Pings and the counts on every client, and stays away until the
+/// thread asks for something else. One quiet line under the thread's message, and its row in Recent,
+/// bring it back. The thread's own chat keeps the card.
+/// SEE-ALSO: server/src/coordinators/dismissed_cards.rs (what is kept, and until when).
+pub(crate) fn dismiss_command(key: &str, dismissed: bool) -> Value {
+    json!({ "type": "dismissThreadCard", "key": key, "dismissed": dismissed })
+}
+
+/// Whether the thread waits only on what was dismissed here: a card or a secret of it is away, and
+/// nothing else of it is open.
+pub(crate) fn thread_is_dismissed(state: &ChatState, project_id: &str, session_id: &str) -> bool {
+    let Some(threads) = state.session.coordinator_threads.as_deref() else {
+        return false;
+    };
+    let cards = ["approvals", "relayedWaits"]
+        .into_iter()
+        .filter_map(|field| threads.get(field).and_then(Value::as_array))
+        .flatten()
+        .filter(|card| {
+            text(card, "status") == "open"
+                && text(card, "sessionId") == session_id
+                && text(card, "projectId") == project_id
+        })
+        .map(|card| is_dismissed(state, card));
+    let secrets = crate::extras::secret_requests::thread_waits(state, project_id, session_id);
+    let mut waits = cards.chain(secrets).peekable();
+    waits.peek().is_some() && waits.all(|dismissed| dismissed)
+}
+
+/// `dismissThreadCard {key, dismissed}`: puts the card away in this chat for every client, or brings
+/// it back. Nothing is sent to its thread.
+pub fn dismiss(state: &mut ChatState, action: &UserAction, request_id: u64) -> Option<Effect> {
+    let key = action.param("key").and_then(Value::as_str)?.to_string();
+    let dismiss = action.param("dismissed") != Some(&Value::Bool(false));
+    let now = match key.strip_prefix(crate::extras::secret_requests::ROW_KEY) {
+        Some(id) => crate::extras::secret_requests::dismissed(state, id)?,
+        None => {
+            let card = relayed_cards(state).into_iter().find(|card| {
+                text(card, "key") == key
+                    && matches!(text(card, "status"), "open" | "dismissed")
+                    && card["canDismiss"] == true
+            })?;
+            text(&card, "status") == "dismissed"
+        }
+    };
+    let local = &mut state.extras.relayed_approvals;
+    let answering =
+        local.calls.values().any(|(pending, _)| *pending == key) || local.sent.contains_key(&key);
+    if now == dismiss || answering {
+        return None;
+    }
+    local.dismissed.insert(key.clone(), dismiss);
+    local.dismiss_calls.insert(request_id, key.clone());
+    state.core.request_publish();
+    Some(Effect::SendRpc {
+        request_id,
+        method: ChatRpcMethod::AnswerSessionChatPrompt,
+        params: Box::new(json!({
+            "kind": "dismissCard",
+            "projectId": state.identity.project_id,
+            "sessionId": state.identity.session_id,
+            "key": key,
+            "dismissed": dismiss,
+        })),
+    })
+}
+
+/// Takes the answer to [`dismiss`]: refused, the card is as it was and a notice says why. `None`
+/// when `request_id` is not one.
+fn settle_dismiss(
+    state: &mut ChatState,
+    request_id: u64,
+    refused: Option<String>,
+) -> Option<Vec<Effect>> {
+    let local = &mut state.extras.relayed_approvals;
+    let key = local.dismiss_calls.remove(&request_id)?;
+    let Some(message) = refused else {
+        return Some(Vec::new());
+    };
+    local.dismissed.remove(&key);
+    state.core.request_publish();
+    let message = match message.trim() {
+        "" => "Could not dismiss it. Try again.".to_string(),
+        message => message.to_string(),
+    };
+    Some(vec![Effect::Toast {
+        level: "error".to_string(),
+        message,
+    }])
+}
+
+/// Forgets the presses of [`dismiss`] that gxserver's frames now say too, and those of cards that
+/// are gone. A frame from before a press never brings its card back for a moment.
+pub(crate) fn forget_dismissals(state: &mut ChatState) {
+    if state.extras.relayed_approvals.dismissed.is_empty() {
+        return;
+    }
+    let mut sent: BTreeMap<String, bool> = BTreeMap::new();
+    if let Some(threads) = state.session.coordinator_threads.as_deref() {
+        for card in ["approvals", "relayedWaits"]
+            .into_iter()
+            .filter_map(|field| threads.get(field).and_then(Value::as_array))
+            .flatten()
+            .filter(|card| text(card, "status") == "open")
+        {
+            sent.insert(
+                text(card, "key").to_string(),
+                card["dismissedAt"].is_string(),
+            );
+        }
+    }
+    sent.extend(crate::extras::secret_requests::sent_dismissals(state));
+    let local = &mut state.extras.relayed_approvals;
+    let in_flight: std::collections::BTreeSet<String> =
+        local.dismiss_calls.values().cloned().collect();
+    local.dismissed.retain(|key, dismissed| {
+        in_flight.contains(key) || sent.get(key).is_some_and(|sent| sent != dismissed)
+    });
 }
 
 /// The cards, open ones first: `[{ key, projectId, sessionId, threadTitle, kind, status, header,
@@ -1106,7 +1271,7 @@ pub fn project(state: &ChatState, context: &crate::state::ChatContext) -> Value 
             let settled_time = crate::jstime::parse_iso_millis_utc(text(card, "settledAt"))
                 .map(|at| crate::transcript::message_time::clock_label(at as i64, context))
                 .unwrap_or_default();
-            json!({
+            let mut shown = json!({
                 "key": key,
                 "projectId": text(card, "projectId"),
                 "sessionId": text(card, "sessionId"),
@@ -1162,7 +1327,15 @@ pub fn project(state: &ChatState, context: &crate::state::ChatContext) -> Value 
                 "settledAt": text(card, "settledAt"),
                 "askedAt": text(card, "askedAt"),
                 "anchorId": anchors.get(text(card, "sessionId")).cloned().unwrap_or_default(),
-            })
+            });
+            // The ×, and the way back on the quiet line it leaves ([`dismiss_command`]).
+            if status == "open" && card["canDismiss"] == true && !busy {
+                shown["dismiss"] = dismiss_command(key, true);
+            } else if status == "dismissed" {
+                shown["restore"] =
+                    json!({ "label": "Show again", "command": dismiss_command(key, false) });
+            }
+            shown
         })
         .collect();
     Value::Array(cards)
@@ -1407,6 +1580,19 @@ pub(crate) fn is_final(
         .is_some_and(|picked| !non_final(&picked.answer) && !only_opens(&picked.answer))
 }
 
+/// The cards that wait on the user in this chat, oldest asked first.
+pub(crate) fn waiting_cards(state: &ChatState) -> Vec<Value> {
+    let sent = &state.extras.relayed_approvals.sent;
+    relayed_cards(state)
+        .into_iter()
+        .filter(|card| {
+            text(card, "status") == "open"
+                && !text(card, "key").is_empty()
+                && !sent.contains_key(text(card, "key"))
+        })
+        .collect()
+}
+
 /// The open card of thread `session_id` in this chat, by key; empty when it has none.
 pub(crate) fn open_card_of(state: &ChatState, session_id: &str) -> String {
     let sent = &state.extras.relayed_approvals.sent;
@@ -1432,6 +1618,14 @@ pub fn settle(
     request_id: u64,
     answer: Result<&Value, String>,
 ) -> Option<Vec<Effect>> {
+    if state
+        .extras
+        .relayed_approvals
+        .dismiss_calls
+        .contains_key(&request_id)
+    {
+        return settle_dismiss(state, request_id, answer.err());
+    }
     let (key, label) = state.extras.relayed_approvals.calls.remove(&request_id)?;
     let asked_at = listed_cards(state)
         .iter()
@@ -1471,6 +1665,7 @@ pub fn settle(
 /// Forgets what this client sent for cards gxserver no longer lists open, while preserving any
 /// in-flight call and protecting against older servers that omit `inboxVersion`.
 pub fn receive(state: &mut ChatState) {
+    forget_dismissals(state);
     let open: Vec<String> = listed_cards(state)
         .iter()
         .filter(|card| text(card, "status") == "open")

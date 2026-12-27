@@ -52,6 +52,18 @@ impl Default for LongTokenComputerState {
     }
 }
 
+/// The account's chats on this computer run on the token because its sign-in ended.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LongTokenCover {
+    /// RFC3339: since when.
+    #[serde(default, deserialize_with = "crate::de::null_as_default")]
+    pub since: String,
+    /// RFC3339.
+    #[serde(default, deserialize_with = "crate::de::null_as_default")]
+    pub sign_in_ended_at: String,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LongTokenComputer {
@@ -96,6 +108,12 @@ pub struct LongToken {
     /// Cloud boxes use it too (Settings › Cloud Boxes).
     #[serde(default, deserialize_with = "crate::de::null_as_default")]
     pub boxes: bool,
+    /// It may take over on this computer when the account's sign-in ends (`longTokenNightCover`).
+    #[serde(default, deserialize_with = "crate::de::null_as_default")]
+    pub night_cover: bool,
+    /// Set while it does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cover: Option<LongTokenCover>,
     #[serde(default, deserialize_with = "crate::de::null_as_default")]
     pub computers: Vec<LongTokenComputer>,
 }

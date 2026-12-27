@@ -352,7 +352,7 @@ pub(crate) struct NativeChatView {
     /// True while this session's pane is off screen: its modal windows stay closed, and the state behind them waits for the pane to come back.
     pub(super) pane_hidden: bool,
     /// Its document stands still (`set_document_paused`).
-    pub(super) document_paused: bool,
+    pub(crate) document_paused: bool,
     pub(crate) main_window: Option<gpui::AnyWindowHandle>,
     /// The native view of `main_window`, which the chat's own child windows attach to and are placed in.
     pub(super) drawn_native_view: Option<*mut std::ffi::c_void>,
@@ -745,6 +745,9 @@ pub(crate) struct NativeChatView {
     pub(super) composer_outer_height: std::rc::Rc<std::cell::Cell<f32>>,
     /// Whether this frame overlays `ComposerHost` on top of a fixed-height `TranscriptHost`.
     pub(super) composer_overlay_active: bool,
+    /// The last frame drew rows, so the chat box over them has been measured with what it holds
+    /// beside them (`composer_overlay_active`).
+    pub(super) rows_drawn: bool,
     /// The transcript minimap's dashes, hover and measured column (minimap.rs).
     pub(super) minimap: super::minimap::MinimapState,
     /// The subagent viewer's list, kept apart so opening it never disturbs the main transcript's scroll.
@@ -1234,6 +1237,7 @@ impl NativeChatView {
             composer_outer_bounds: Default::default(),
             composer_outer_height: Default::default(),
             composer_overlay_active: false,
+            rows_drawn: false,
             minimap: Default::default(),
             subagent_list,
             subagent_focus: cx.focus_handle(),
