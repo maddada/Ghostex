@@ -16,6 +16,7 @@ mod agent_tasks;
 mod announcements;
 mod answer_anchor;
 mod answer_attachments;
+mod answers_menu;
 mod api_error_card;
 mod approval;
 mod approval_text;

@@ -235,7 +235,7 @@ impl NativeChatView {
             return;
         };
         let key = self.links_session_key();
-        cx.spawn_in(window, async move |chat, cx| {
+        let loading = cx.spawn_in(window, async move |chat, cx| {
             let places = app
                 .update(cx, |app, _| app.gx_store_session_menu_places(&key))
                 .ok()
@@ -244,8 +244,8 @@ impl NativeChatView {
             let _ = chat.update_in(cx, |chat, window, cx| {
                 chat.open_actions(places, position, window, cx)
             });
-        })
-        .detach();
+        });
+        self.menu_toggle.note_loading(MORE_ACTIONS_TRIGGER, loading);
     }
 
     fn open_actions(

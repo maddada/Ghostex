@@ -21,6 +21,7 @@ use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, div, px, svg,
 };
+use gpui_component::ElementExt as _;
 use serde_json::{Value, json};
 
 /// The button an ask's answers fold into when they do not fit on one line (`answers_dropdown`).
@@ -39,21 +40,20 @@ pub(super) fn is_clear_label(label: &str) -> bool {
     matches!(label, "Seen" | "All seen")
 }
 
-/// Its dropdown grows to its longest answer up to this (unscaled), and the window's edge.
-const ANSWERS_MENU_MAX: f32 = 560.0;
-
-/// The answers dropdown's rows: each answer whole on its own line, the recommended one starred, a
-/// click sending its command as its button does.
+/// The answers dropdown's rows: each answer on its own line, the recommended one starred, a click
+/// sending its command as its button does.
 fn answer_menu_rows(answers: &[Value]) -> Vec<Value> {
     answers
         .iter()
         .filter(|answer| answer["command"].is_object() && answer["locked"] != true)
         .map(|answer| {
-            let mut row = json!({ "label": text(answer, "label"), "command": answer["command"] });
-            if answer["recommended"] == true {
-                row["detail"] = json!("★");
-            }
-            // Its `--answer-detail` reads under it in the menu, where there is room for it.
+            let mut row = json!({
+                "label": text(answer, "label"),
+                "command": answer["command"],
+                "answer": true,
+                "recommended": answer["recommended"] == true,
+            });
+            // Its `--answer-detail`: under its name or behind its "i" (answers_menu.rs).
             if let Some(description) = answer_description(answer) {
                 row["description"] = json!(description);
             }
@@ -97,12 +97,17 @@ fn pick_menu_rows(answers: &[Value], ticked: &[String], surface: &str) -> Vec<Va
         .iter()
         .map(|answer| {
             let label = text(answer, "label");
-            json!({
+            let mut row = json!({
                 "label": label,
                 "pick": true,
+                "answer": true,
                 "picked": ticked.contains(&label),
                 "recommended": answer["recommended"] == true,
-            })
+            });
+            if let Some(description) = answer_description(answer) {
+                row["description"] = json!(description);
+            }
+            row
         })
         .collect();
     if let Some(first) = choices.first() {
@@ -460,6 +465,8 @@ impl NativeChatView {
         } else {
             rows.len()
         };
+        let trigger = std::rc::Rc::new(std::cell::Cell::new(gpui::Bounds::default()));
+        let painted = trigger.clone();
         self.dock_tone_button(
             gpui::SharedString::from(format!("work-answers-choose:{key}")),
             &label,
@@ -480,38 +487,17 @@ impl NativeChatView {
                 .flex_shrink_0()
                 .text_color(p.foreground),
         )
+        .on_prepaint(move |bounds, _, _| painted.set(bounds))
         .on_click({
             let row_key = key.to_string();
-            cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+            cx.listener(move |this, _, window, cx| {
                 cx.stop_propagation();
                 if !locked && this.approval_armed(&row_key) {
-                    this.show_answers_menu(rows.clone(), event.position(), window, cx);
+                    this.show_answers_menu(&row_key, rows.clone(), trigger.get(), window, cx);
                 }
             })
         })
         .into_any_element()
-    }
-
-    /// The answers dropdown (`answers_dropdown`) at `at`, inside the window it was pressed in (the
-    /// chat's, or the floating Work card's), as wide as its longest answer.
-    fn show_answers_menu(
-        &mut self,
-        rows: Vec<Value>,
-        at: gpui::Point<gpui::Pixels>,
-        window: &mut gpui::Window,
-        cx: &mut Context<Self>,
-    ) {
-        if rows.is_empty() {
-            return;
-        }
-        let in_main = self
-            .open_main_window(cx)
-            .is_none_or(|main| main == window.window_handle());
-        if in_main {
-            self.show_chat_menu_at(rows, at, ANSWERS_MENU_MAX, window, cx);
-        } else {
-            self.show_chat_menu_in_window_at(rows, at, ANSWERS_MENU_MAX, window, cx);
-        }
     }
 
     /// The answers ticked in a pick-several ask's Choices menu, in the order it shows them: those
@@ -935,6 +921,9 @@ impl NativeChatView {
                 .all(|answer| answer["locked"] == true || answer["picked"] == true)
                 && multiple
                 && choices.iter().any(|answer| answer["picked"] == true);
+            let trigger = std::rc::Rc::new(std::cell::Cell::new(gpui::Bounds::default()));
+            let painted = trigger.clone();
+            let row_key = key.to_string();
             row = row.child(
                 div()
                     .id(gpui::SharedString::from(format!(
@@ -965,14 +954,19 @@ impl NativeChatView {
                             .flex_shrink_0()
                             .text_color(p.foreground),
                     )
-                    .on_click(
-                        cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
-                            cx.stop_propagation();
-                            if !locked {
-                                this.show_answers_menu(rows.clone(), event.position(), window, cx);
-                            }
-                        }),
-                    ),
+                    .on_prepaint(move |bounds, _, _| painted.set(bounds))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        cx.stop_propagation();
+                        if !locked {
+                            this.show_answers_menu(
+                                &row_key,
+                                rows.clone(),
+                                trigger.get(),
+                                window,
+                                cx,
+                            );
+                        }
+                    })),
             );
         }
         for (index, answer) in answers.iter().enumerate() {

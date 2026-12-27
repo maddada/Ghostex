@@ -503,6 +503,7 @@ impl NativeChatView {
         // Its rows' width, which decides what fits beside a question (`dock_row`); a change draws
         // the rows again at the new width.
         let width = self.board.dock_width.clone();
+        let painted = self.board.dock_bounds.clone();
         let chat = cx.weak_entity();
         Some(
             surface
@@ -510,6 +511,7 @@ impl NativeChatView {
                     gpui::canvas(
                         move |bounds, _, cx| {
                             top.set(Some(bounds.top()));
+                            painted.set(bounds);
                             let inner = (bounds.size.width.as_f32() - 2.0) / s;
                             if (width.get() - inner).abs() > 0.5 {
                                 width.set(inner);

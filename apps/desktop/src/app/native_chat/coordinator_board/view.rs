@@ -53,6 +53,11 @@ pub(crate) struct CoordinatorBoardView {
     /// The dock's rows' width at its last paint (unscaled), 0 before the first: what decides
     /// whether a row's answers fit beside its question (work_cards/ `dock_row`).
     pub(in crate::app::native_chat) dock_width: std::rc::Rc<std::cell::Cell<f32>>,
+    /// The dock's box at its last paint, which a row's Choices menu stays inside (answers_menu.rs).
+    pub(in crate::app::native_chat) dock_bounds:
+        std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>,
+    /// The ask whose Choices menu opened last, so a second press on its button shuts it.
+    pub(in crate::app::native_chat) answers_open: String,
     /// The dock's rows' scroll position.
     pub(in crate::app::native_chat) dock_scroll: gpui::ScrollHandle,
     /// When each approval row was first drawn, by row key: its answers take no click for
