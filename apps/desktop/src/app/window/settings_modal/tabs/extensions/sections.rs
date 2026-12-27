@@ -238,7 +238,9 @@ impl ExtensionsTab {
             && !self.store.read(cx).is_searching()
             && !filter.is_active()
         {
-            groups.extend(self.header_pins_group(p, cx));
+            groups.extend(self.rail_off_group(p, cx));
+            let first = groups.is_empty();
+            groups.extend(self.header_pins_group(p, first, cx));
         }
         // CDXC:Settings 2026-11-14 DECISION (AGENTS.md; Q3110, user: "fix all these too but make
         // sure ux makes sense after fix"; supersedes the greyed "Turn on X first" card): a card

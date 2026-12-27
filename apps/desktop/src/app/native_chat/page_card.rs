@@ -69,6 +69,20 @@ struct Thumbnail {
     asking: bool,
     /// The page's address, as the card that asked shows it.
     url: String,
+    missing: MissingPicture,
+}
+
+/// What a card without a picture shows (the core's `missing`, gx-chat-core
+/// transcript/page_thumbnails.rs).
+#[derive(Clone, Copy, Default, PartialEq)]
+enum MissingPicture {
+    /// Nothing yet: the picture is on its way.
+    #[default]
+    Loading,
+    /// The page icon: no picture to be had for now.
+    None,
+    /// The page was deleted.
+    Gone,
 }
 
 /// The pictures of the transcript's page cards, by `(page_id, answered, light)` so switching theme
@@ -282,6 +296,27 @@ impl NativeChatView {
             .or(previous)
     }
 
+    /// What the card of a page without a picture shows; call after `page_thumbnail`.
+    fn missing_picture(
+        &self,
+        page_id: Option<&str>,
+        answered: bool,
+        light: bool,
+    ) -> MissingPicture {
+        // Broadcast mode hides the pictures there are, so none is on its way.
+        if crate::app::screenshot_mode::screenshot_mode_on() {
+            return MissingPicture::None;
+        }
+        page_id.map_or(MissingPicture::None, |id| {
+            self.visual
+                .page_thumbnails
+                .entries
+                .borrow()
+                .get(&(id.to_string(), answered, light))
+                .map_or(MissingPicture::Loading, |entry| entry.missing)
+        })
+    }
+
     /// The core's `pageThumbnail` answer (`{pageId, png, settled, retryInMs, theme, transparent}`).
     pub(super) fn receive_page_thumbnail(&mut self, params: &Value, cx: &mut Context<Self>) {
         let page_id = params["pageId"].as_str().unwrap_or_default().to_string();
@@ -304,6 +339,11 @@ impl NativeChatView {
             });
         let settled = params["settled"].as_bool().unwrap_or(true);
         let retry = params["retryInMs"].as_u64();
+        let missing = match params["missing"].as_str() {
+            Some("loading") => MissingPicture::Loading,
+            Some("gone") => MissingPicture::Gone,
+            _ => MissingPicture::None,
+        };
         let response_light = match params["theme"].as_str() {
             Some("light") => Some(true),
             Some("dark") => Some(false),
@@ -339,6 +379,7 @@ impl NativeChatView {
                     }
                 }
                 entry.settled = settled;
+                entry.missing = missing;
                 if picture_unopened && !entry.url.is_empty() {
                     unopened_url.get_or_insert_with(|| entry.url.clone());
                 }
@@ -575,6 +616,7 @@ impl NativeChatView {
         let picture = page_id
             .as_deref()
             .and_then(|page_id| self.page_thumbnail(page_id, &page.url, answered, p.light, cx));
+        let missing = self.missing_picture(page_id.as_deref(), answered, p.light);
         let detail = match &page.file {
             Some(file) => format!("Live page · {file}"),
             None => "Live page".to_string(),
@@ -598,7 +640,6 @@ impl NativeChatView {
         let bar_label = file.clone().unwrap_or_else(|| title.clone());
         let page_title = title.clone();
         let aria = format!("Open page {title}");
-        let placeholder_label = bar_label.clone();
         let opened_page = page_id.clone();
         let open = move |cx: &mut App| {
             let url = url.clone();
@@ -751,27 +792,27 @@ impl NativeChatView {
                         .aspect_ratio(v.thumbnail_width / v.thumbnail_height)
                         .child(img(picture).size_full().object_fit(gpui::ObjectFit::Fill)),
                 ),
-                // No picture yet: a page icon and the file name.
+                // The card's bar and lower line name the page already, so only the icon.
                 None => this
                     .flex()
-                    .flex_col()
                     .items_center()
                     .justify_center()
-                    .gap(px(6.0 * s))
-                    .child(
-                        svg()
-                            .path("titlebar/file-type-html.svg")
-                            .size(px(22.0 * s))
-                            .text_color(p.muted),
-                    )
-                    .child(
-                        div()
-                            .max_w(gpui::relative(0.8))
-                            .truncate()
-                            .text_size(px(11.5 * s))
-                            .text_color(p.muted)
-                            .child(placeholder_label),
-                    ),
+                    .when(missing == MissingPicture::None, |this| {
+                        this.child(
+                            svg()
+                                .path("titlebar/file-type-html.svg")
+                                .size(px(22.0 * s))
+                                .text_color(p.muted),
+                        )
+                    })
+                    .when(missing == MissingPicture::Gone, |this| {
+                        this.child(
+                            div()
+                                .text_size(px(v.detail_size * s))
+                                .text_color(p.muted)
+                                .child("This page was deleted"),
+                        )
+                    }),
             })
             // On opaque themes (glass off), fade the preview cleanly into the card's solid footer;
             // on window glass, avoid painting a dark/opaque fade band over the translucent surface.

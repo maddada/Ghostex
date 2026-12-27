@@ -11242,6 +11242,18 @@
       "agentWritable": false
     },
     {
+      "key": "sidebarRailOff",
+      "title": "sidebarRailOff",
+      "subtitle": "App-managed state saved with the settings; not a user preference.",
+      "tab": "about",
+      "tabTitle": "About",
+      "section": "internalState",
+      "sectionTitle": "Internal state (not user settings)",
+      "type": "json",
+      "default": {},
+      "agentWritable": false
+    },
+    {
       "key": "nativeModeIntro",
       "title": "nativeModeIntro",
       "subtitle": "App-managed state saved with the settings; not a user preference.",
@@ -15214,7 +15226,7 @@
     },
     {
       "key": "extensionsButton",
-      "title": "Extensions",
+      "title": "Installed extensions",
       "subtitle": "An entry in the rail's ⋯ menu that lists your installed extensions.",
       "tab": "extensions",
       "tabTitle": "Extensions",
