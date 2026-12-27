@@ -468,6 +468,12 @@ pub(crate) fn scan_transcript(
     session_id: &str,
     full_reads: &mut usize,
 ) -> Option<TranscriptLinks> {
+    // Two passes can run at once (the minute's and one a client asked for). The second waits here and
+    // finds what the first one read, or it would read the same transcript in full too.
+    static READING: Mutex<()> = Mutex::new(());
+    let _reading = READING
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let file = File::open(path).ok()?;
     let metadata = file.metadata().ok()?;
     let (len, modified) = (metadata.len(), metadata.modified().ok());
@@ -489,17 +495,20 @@ pub(crate) fn scan_transcript(
         let from = known.as_ref().map_or(0, |scan| scan.read_to);
         let end = rows_end(&file, from, len);
         let read_to = *end.as_ref().unwrap_or(&len);
+        let mut taken_back = None;
         if let Some(scan) = known.as_mut().filter(|_| lasting) {
             let last_rows = std::mem::take(&mut scan.place.last_rows);
             match follow_rows(&file, agent, from, read_to, Some(last_rows)) {
                 Some(last_rows) => scan.place.last_rows = last_rows,
-                None => known = None,
+                None => taken_back = known.take(),
             }
         }
+        let mut found_before = None;
         let mut scan = match known {
             Some(scan) => scan,
             None => {
                 *full_reads = full_reads.checked_sub(1)?;
+                found_before = taken_back;
                 let tail = read_to.saturating_sub(TAIL_BYTES);
                 TranscriptScan {
                     place: Place {
@@ -513,6 +522,10 @@ pub(crate) fn scan_transcript(
         };
         let (rows, all_read) =
             read_rows_since(agent, path, read_to, scan.read_to, project_id, session_id);
+        // Better the links from before a rewind than none, when the transcript can't be read again.
+        if let Some(found) = found_before.filter(|_| !all_read) {
+            scan.scanner = found.scanner;
+        }
         for message in &rows {
             scan.scanner.scan_message(message);
         }
@@ -564,6 +577,10 @@ fn read_rows_since(
             .get("beforeOffset")
             .and_then(Value::as_u64)
             .unwrap_or(0);
+        // A file that is gone gives an empty last page, not an error.
+        if read == 0 && next >= before && !path.is_file() {
+            return (rows, false);
+        }
         let reached_old_rows = next <= from;
         if from > 0 {
             older.retain(|row| {
