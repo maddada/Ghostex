@@ -20,7 +20,7 @@ use web_time::Instant;
 
 use super::clear_all::{InboxSweep, remove_answers};
 use super::{
-    HeldInboxAnswer, InboxAnswer, InboxHost, InboxItemRef, OUT_OF_REACH, UNDO_MANY, gx_rpc,
+    HeldInboxAnswer, InboxAnswer, InboxHost, InboxItemRef, OUT_OF_REACH, gx_rpc, undo_many,
 };
 use crate::GhostexGpuiApp;
 
@@ -120,6 +120,7 @@ impl GhostexGpuiApp {
             return;
         }
         let id = uuid::Uuid::new_v4().to_string();
+        let wait = undo_many();
         let host = &mut self.gx_store.inbox;
         host.leaving
             .extend(answers.iter().map(|answer| answer.item.clone()));
@@ -128,7 +129,7 @@ impl GhostexGpuiApp {
             id: id.clone(),
             answers: Vec::new(),
             words,
-            until: Instant::now() + UNDO_MANY,
+            until: Instant::now() + wait,
             way_back: None,
         });
         host.taking.push(Waiting {
@@ -139,7 +140,7 @@ impl GhostexGpuiApp {
         });
         self.gx_store_join_inbox(cx);
         cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(UNDO_MANY).await;
+            cx.background_executor().timer(wait).await;
             let _ = this.update(cx, |this, cx| {
                 this.gx_store_send_many(&id, cx);
                 cx.notify();

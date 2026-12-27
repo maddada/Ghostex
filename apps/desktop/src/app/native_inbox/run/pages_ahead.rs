@@ -495,6 +495,7 @@ impl InboxPage {
         let Some((load, _)) = self.page_address(session, url, light, cx) else {
             return;
         };
+        self.let_go_of_sent_page(cx);
         let place = self.page_place();
         let live = &mut self.run_view.live;
         live.ahead.noticed = !plain;
@@ -547,6 +548,25 @@ impl InboxPage {
         if let (true, Some(place)) = (ready, place) {
             self.page_came_ready(still, place.size);
         }
+    }
+
+    /// A page an Undo brought back is loaded again: where it is open still, it says it was sent.
+    fn let_go_of_sent_page(&mut self, cx: &mut Context<Self>) {
+        let back = (self.app.upgrade())
+            .and_then(|app| app.update(cx, |app, _| app.take_inbox_page_back()));
+        let Some(back) = back else { return };
+        let is_it = |view: &PageView| {
+            crate::app::window::visual_page_modal::page_id(&view.load)
+                .is_some_and(|id| id.eq_ignore_ascii_case(&back))
+        };
+        let live = &mut self.run_view.live;
+        if is_it(&live.view) {
+            live.view.load.clear();
+        }
+        if let Some(last) = live.ahead.last.take_if(|last| is_it(&last.view)) {
+            cx.defer(move |_| drop(last));
+        }
+        live.ahead.next.retain(|page| !is_it(&page.view));
     }
 
     /// A page that sends answers while the reader is not at it is closed, and is not opened ahead

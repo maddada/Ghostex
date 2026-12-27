@@ -460,6 +460,7 @@ impl InboxPage {
                     machine_id: machine,
                     remote,
                     title,
+                    sent_from: pending_actions::PageSentFrom::InboxRun,
                 };
                 crate::app::page_change_box::take_page_message(self, page, said, cx);
             }
@@ -477,7 +478,14 @@ impl InboxPage {
         // Sending tells the Inbox at once, which this page may be drawing.
         cx.defer(move |cx| {
             pending_actions::enqueue_live_page_hand_off(
-                &said, &id, &url, &body, title, machine, cx,
+                &said,
+                &id,
+                &url,
+                &body,
+                title,
+                machine,
+                pending_actions::PageSentFrom::InboxRun,
+                cx,
             );
         });
     }
@@ -500,6 +508,7 @@ impl InboxPage {
             machine_id,
             remote,
             title: title.to_string(),
+            sent_from: crate::app::pending_actions::PageSentFrom::InboxRun,
         };
         let asks = json!({ "type": "askChanges" });
         crate::app::page_change_box::take_page_message(self, page, &asks, cx);
