@@ -6,7 +6,8 @@ use std::sync::Arc;
 
 use ghostex_gx_core::flow_lanes::{FlowDocument, FlowEditContext};
 use ghostex_gx_core::{
-    SessionPlace, SessionPlaceLands, plan_session_drop, plan_session_home, session_place_back_to,
+    SessionPlace, SessionPlaceLands, SidebarUndoStep, plan_session_drop, plan_session_home,
+    session_place_back_to,
 };
 use serde_json::{Value, json};
 
@@ -19,6 +20,19 @@ pub(crate) struct ChatPlacesHost {
     request: u64,
     /// gxserver has answered, also when it has none to give.
     answered: bool,
+}
+
+/// The notice a change to the places is undone from.
+#[derive(Default)]
+pub(super) struct ChatPlaceNotice {
+    /// The sidebar row it sits beside.
+    pub(super) row: Option<String>,
+    /// Its words, else what gxserver calls the change.
+    pub(super) says: Option<String>,
+    /// Which chats of the drop could not go.
+    pub(super) stays: Option<String>,
+    /// What else the drop changed.
+    pub(super) steps: Vec<SidebarUndoStep>,
 }
 
 impl ChatPlacesHost {
@@ -91,6 +105,19 @@ impl GhostexGpuiApp {
 
     /// Puts a chat where `place` says, with a notice that offers to undo it.
     fn gx_store_put_chat(&mut self, place: SessionPlace, cx: &mut gpui::Context<Self>) {
+        self.gx_store_put_chats(place, 1, Vec::new(), None, cx);
+    }
+
+    /// The same for `count` chats of one drop. `steps` undo what else it changed, and `stays` says
+    /// which chats could not go (native_sidebar/selection_drag.rs).
+    pub(crate) fn gx_store_put_chats(
+        &mut self,
+        place: SessionPlace,
+        count: usize,
+        steps: Vec<SidebarUndoStep>,
+        stays: Option<String>,
+        cx: &mut gpui::Context<Self>,
+    ) {
         let Some(places) = self.gx_store_chat_places() else {
             return;
         };
@@ -99,23 +126,35 @@ impl GhostexGpuiApp {
             ..FlowEditContext::default()
         };
         // Said before the list changes: once the chat is home there is no way home.
-        let says = self.gx_store_chat_place_words(&place);
+        let says = self.gx_store_chat_place_words(&place, count);
         match places.apply(&place.edits, &place.names, &context) {
             Ok(applied) => self.gx_store_set_chat_places(Some(applied.document), cx),
             Err(reason) => return self.gx_store_chat_not_moved(&reason, cx),
         }
         let change = json!({ "edits": place.edits, "names": place.names });
-        self.gx_store_send_chat_place(change, Some((Some(place.row), says)), cx);
+        let notice = ChatPlaceNotice {
+            row: Some(place.row),
+            says,
+            stays,
+            steps,
+        };
+        self.gx_store_send_chat_place(change, Some(notice), cx);
     }
 
     /// What the notice says. gxserver's words are Ghostex Flow's, and there are no lanes here.
     ///
     /// CDXC:Sidebar 2026-12-25 DECISION: User (Q2817): dragging says "Shown under" instead of "Moved to", because the chat keeps working in its own project.
-    fn gx_store_chat_place_words(&self, place: &SessionPlace) -> Option<String> {
+    fn gx_store_chat_place_words(&self, place: &SessionPlace, count: usize) -> Option<String> {
         let SessionPlaceLands::On(group) = &place.lands else {
-            return Some(ghostex_i18n::tr("On its own line").to_string());
+            return Some(match count {
+                1 => ghostex_i18n::tr("On its own line").to_string(),
+                _ => format!("{count} chats on lines of their own"),
+            });
         };
         let title = self.gx_store.sidebar_list.model().group_title(group)?;
+        if count > 1 {
+            return Some(format!("{count} chats shown under {title}"));
+        }
         let home = self.gx_store_chat_home(&place.row);
         let words = if home.is_some_and(|home| home.lands == place.lands) {
             ghostex_i18n::tr_args("Back in {project}", &[("project", title)])
@@ -135,12 +174,11 @@ impl GhostexGpuiApp {
         self.gx_store_send_chat_place(json!({ "undo": id }), None, cx);
     }
 
-    /// `undo_beside`: the change is undone from a notice beside this sidebar row, which says this or
-    /// what gxserver calls the change.
+    /// `notice`: the change is undone from one.
     pub(super) fn gx_store_send_chat_place(
         &mut self,
         change: Value,
-        undo_beside: Option<(Option<String>, Option<String>)>,
+        notice: Option<ChatPlaceNotice>,
         cx: &mut gpui::Context<Self>,
     ) {
         let request = self.gx_store.chat_places.next_request();
@@ -150,10 +188,18 @@ impl GhostexGpuiApp {
                 Ok(answer) => {
                     this.gx_store_chat_places_read(request, &answer, cx);
                     let text = |key: &str| Some(answer.get(key)?.as_str()?.to_string());
-                    if let (Some((row, says)), Some(id), Some(said)) =
-                        (undo_beside, text("edit"), text("text"))
+                    if let (Some(notice), Some(id), Some(said)) =
+                        (notice, text("edit"), text("text"))
                     {
-                        this.lanes_undo_record(id, says.unwrap_or(said), row, cx);
+                        let says = notice.says.unwrap_or(said);
+                        this.selection_undo_record(
+                            notice.steps,
+                            Some(id),
+                            says,
+                            notice.stays,
+                            notice.row,
+                            cx,
+                        );
                     }
                 }
                 Err(error) => {

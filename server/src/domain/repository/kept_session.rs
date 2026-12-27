@@ -29,8 +29,9 @@ const KEPT_SESSIONS: usize = 2_048;
 /// A longer list is read from the database: keeping it would push out the chats at work.
 const LONGEST_KEPT_LIST: usize = KEPT_SESSIONS / 4 * 3;
 /// A chat is read again after this long although no write was seen, for a person who edits the
-/// database by hand.
-const RECHECK_EVERY: Duration = Duration::from_secs(60);
+/// database by hand. As long as `storage::kept_rows` waits: every minute, this read about 1,600 chats
+/// on a server with nothing to do, 19 MB (the coordinators' threads and the open chats).
+const RECHECK_EVERY: Duration = Duration::from_secs(300);
 
 /// A chat as its row says, with a hash of the row's stored columns.
 #[derive(Clone)]
@@ -517,8 +518,9 @@ mod tests {
                             }
                         }
                         // A frame's read transaction sees one moment, and so must its chat.
+                        // `begun` itself is `None` while another test renumbers its own rows.
+                        assert_eq!(kept_rows::view(&db), Some(View::Latest));
                         let begun = before_read_transaction(&db);
-                        assert!(begun.is_some());
                         let moment = db.unchecked_transaction().unwrap();
                         let first = stored(&moment, chat);
                         ask(&open(), chat);
