@@ -177,10 +177,10 @@ pub(crate) fn listen(window: &Window, cx: &mut Context<GhostexGpuiApp>) {
         return;
     }
     let (sender, mut requests) = unbounded::<Request>();
-    let bound = bind(std::path::Path::new(&path)).and_then(|(listener, code)| {
+    let bound = bind(std::path::Path::new(&path)).and_then(|listener| {
         std::thread::Builder::new()
             .name("islands-control".into())
-            .spawn(move || serve(listener, code, sender))
+            .spawn(move || serve(listener, sender))
     });
     if let Err(error) = bound {
         log::error!("the Islands test socket did not open: {error}");
@@ -197,42 +197,37 @@ pub(crate) fn listen(window: &Window, cx: &mut Context<GhostexGpuiApp>) {
     .detach();
 }
 
-/// On Windows a port of this computer in the socket's place. The file holds the port and a code, which
-/// has to be the first line sent: anything on the computer, a web page too, can reach a port.
+/// On Windows a port of this computer in the socket's place, its number in the file. A web page can
+/// reach a port too, but what it sends starts with a line that is no command, which ends the connection.
 #[cfg(windows)]
 type Listener = std::net::TcpListener;
 #[cfg(unix)]
 type Listener = std::os::unix::net::UnixListener;
 
 #[cfg(windows)]
-fn bind(path: &std::path::Path) -> std::io::Result<(Listener, Option<String>)> {
+fn bind(path: &std::path::Path) -> std::io::Result<Listener> {
     let listener = Listener::bind((std::net::Ipv4Addr::LOCALHOST, 0))?;
-    let code = uuid::Uuid::new_v4().simple().to_string();
-    std::fs::write(path, format!("{} {code}", listener.local_addr()?.port()))?;
-    Ok((listener, Some(code)))
+    std::fs::write(path, listener.local_addr()?.port().to_string())?;
+    Ok(listener)
 }
 
 #[cfg(unix)]
-fn bind(path: &std::path::Path) -> std::io::Result<(Listener, Option<String>)> {
+fn bind(path: &std::path::Path) -> std::io::Result<Listener> {
     use std::os::unix::fs::PermissionsExt as _;
     let _ = std::fs::remove_file(path);
     let listener = Listener::bind(path)?;
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
-    Ok((listener, None))
+    Ok(listener)
 }
 
-fn serve(listener: Listener, code: Option<String>, sender: UnboundedSender<Request>) {
+fn serve(listener: Listener, sender: UnboundedSender<Request>) {
     for stream in listener.incoming().flatten() {
-        let (sender, code) = (sender.clone(), code.clone());
+        let sender = sender.clone();
         std::thread::spawn(move || {
             let Ok(mut out) = stream.try_clone() else {
                 return;
             };
-            let mut lines = BufReader::new(stream).lines().map_while(Result::ok);
-            if code.is_some() && lines.next() != code {
-                return;
-            }
-            for line in lines {
+            for line in BufReader::new(stream).lines().map_while(Result::ok) {
                 if line.trim().is_empty() {
                     continue;
                 }
@@ -246,6 +241,7 @@ fn serve(listener: Listener, code: Option<String>, sender: UnboundedSender<Reque
                             .recv_timeout(Duration::from_secs(20))
                             .unwrap_or_else(|_| json!({ "error": "no answer" }))
                     }
+                    Err(_) if cfg!(windows) => return,
                     Err(error) => json!({ "error": error.to_string() }),
                 };
                 if writeln!(out, "{answer}").is_err() {
