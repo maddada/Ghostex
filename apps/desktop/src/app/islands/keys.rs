@@ -80,13 +80,9 @@ fn with_command_and_option(key: &str, shift: bool) -> Option<Action> {
 /// With Alt and Shift held, on Windows and Linux.
 ///
 /// CDXC:Islands 2026-12-27 WHY:
-/// Ctrl+Alt+O pops a pane out there, so the overview has its O here. GNOME, Cinnamon and Xfce keep Ctrl+Alt+arrows for their own workspaces, so Focus Left and the like never reach the app on them: the arrows do the same here. Ctrl+Alt+1 to 9 are the Spaces' there (CDXC:Spaces in hotkey_definitions.rs), and Jump to Project 1 to 9 goes to the strips.
+/// Ctrl+Alt+O pops a pane out there, so the overview has its O here. Alt+Shift+arrows stay a text field's, which selects words with them. Ctrl+Alt+1 to 9 are the Spaces' there (CDXC:Spaces in hotkey_definitions.rs), and Jump to Project 1 to 9 goes to the strips.
 fn with_alt_and_shift(key: &str) -> Option<Action> {
     Some(match key {
-        "left" => Action::FocusLeft,
-        "right" => Action::FocusRight,
-        "up" => Action::FocusUp,
-        "down" => Action::FocusDown,
         "o" => Action::ToggleOverview,
         _ => return None,
     })
