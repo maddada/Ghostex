@@ -361,7 +361,9 @@ impl GhostexGpuiApp {
             } else {
                 keys.platform
             };
-        let with_option_too = command && keys.alt && !others;
+        // AltGr comes as Ctrl and Alt on Windows, and what it types goes to the text: AltGr+M is a µ
+        // on a German keyboard.
+        let with_option_too = command && keys.alt && !others && !event.prefer_character_input;
         let with_shift_only = !MAC_KEYS && keys.alt && keys.shift && !command && !others;
         let of_the_strip = with_option_too || with_shift_only && with_alt_and_shift(key).is_some();
         if MAC_KEYS
