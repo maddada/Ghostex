@@ -287,7 +287,12 @@ impl GpuiSettingsModalWindow {
         let prev_tier = self.store.read(cx).active_tab().tier();
         self.ensure_tab_view(tab, window, cx);
         let store = self.store.clone();
-        store.update(cx, |store, cx| store.set_active_tab(tab, cx));
+        store.update(cx, |store, cx| {
+            if tab == SettingsTabId::Hotkeys {
+                store.show_hotkey_category(super::rail::MOST_USED_HOTKEYS, cx);
+            }
+            store.set_active_tab(tab, cx)
+        });
         if self.store.read(cx).active_tab().tier() != prev_tier {
             self.rail_scroll.set_offset(gpui::point(px(0.0), px(0.0)));
         }

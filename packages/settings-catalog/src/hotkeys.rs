@@ -52,8 +52,8 @@ impl HotkeyDefinition {
 /// The hotkeys Settings > Hotkeys opens on, in the order it lists them.
 ///
 /// CDXC:Settings 2026-12-27 DECISION:
-/// User: "i wanna simplify ghostex a lot", and picked "A short Hotkeys page: 200 rows today. Show the 25 most used, then Show all", under "Nothing is deleted: the rest is one click or a search away." So the page opens on these 25, plus every hotkey the user changed and every one that shares its keys with another, then Show all hotkeys; a search looks through all of them, and the rail's rows open the full page. Hotkeys about agents in the terminal (agents_in_terminal.rs) never belong here: most people don't see them.
-/// SEE-ALSO: apps/desktop/src/app/window/settings_modal/tabs/hotkeys/short_list.rs.
+/// User: "i wanna simplify ghostex a lot", and picked "A short Hotkeys page: 200 rows today. Show the 25 most used, then Show all", under "Nothing is deleted: the rest is one click or a search away." Then, of the button under the list: "pls put the categories of input hotkeys in the sidebar so we dont' show "show 300 hotkeys" that is very bad". So the page opens on these 25, plus every hotkey the user changed and every one that shares its keys with another, as Most used, the first of the categories listed under Hotkeys in the Settings sidebar. Each category's row shows only its own hotkeys, there is no list of all of them, and a search looks through every category. Hotkeys about agents in the terminal (agents_in_terminal.rs) never belong here: most people don't see them.
+/// SEE-ALSO: apps/desktop/src/app/window/settings_modal/tabs/hotkeys/most_used.rs.
 pub const EVERYDAY_HOTKEY_IDS: [&str; 25] = [
     "createAgentSession",
     "openSearch",
