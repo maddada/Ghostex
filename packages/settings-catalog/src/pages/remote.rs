@@ -110,7 +110,7 @@ pub(crate) fn remote_machines() -> Section {
 }
 
 /// CDXC:RemoteScreen 2026-12-06 DECISION: the Remote screen settings are a section of Settings >
-/// Devices (Q664), off by default; its other rows show only while Remote screen is on, but the two scrolling rows are about viewing another computer and always show.
+/// Devices (Q664), off by default; its other rows show only while Remote screen is on, but the last four are about viewing another computer and always show.
 pub(crate) fn remote_screen() -> Section {
     section(
         "remoteScreen",
@@ -122,7 +122,7 @@ pub(crate) fn remote_screen() -> Section {
             row("remoteScreenSound", "Sound", "Let viewers hear this computer. Nothing is captured until one turns sound on."),
             row("remoteScreenMic", "Phone microphone", "Let a viewer talk into this computer. Apps here hear it as Ghostex Microphone."),
             row("remoteScreenMicDriver", "Ghostex Microphone", "The microphone your apps pick to hear your phone. Install or remove it on a Mac, set up VB-CABLE on Windows; Linux needs nothing."),
-            row("remoteScreenClipboard", "Clipboard on phones", "Let phones copy and paste with this computer. The phone shows the text and asks each time. Your other computers always can."),
+            row("remoteScreenClipboard", "Clipboard on phones", "Let phones copy and paste with this computer. The phone shows the text and asks each time. Your computers have Share the clipboard."),
             row("remoteScreenFileTransfer", "File transfers", "Allow viewers to send and download files while connected."),
             row("remoteScreenAgentAccess", "Allow agents to use this screen", "Off by default. Lets agents take screenshots and click when you ask."),
             row(
@@ -136,6 +136,8 @@ pub(crate) fn remote_screen() -> Section {
             ]),
             row("remoteScreenLockOnEnd", "Lock this computer when sharing ends", "Locks the screen when the last viewer leaves."),
             row("remoteScreenApprovedDevices", "Always allowed devices", "The devices you answered Always allow. Remove one and it asks again next time."),
+            row("remoteScreenKeys", "Keys", "What Ctrl, Alt and the Command, Windows or Super key become on the computer you control. One choice for each kind of computer."),
+            row("remoteScreenShareClipboard", "Share the clipboard", "Copy on one computer, paste on the other, while a screen is open. Off on either computer turns it off for both."),
             row("remoteScreenReverseMouseScroll", "Reverse mouse scrolling", "Flips the mouse wheel while you view another computer's screen from this one."),
             row("remoteScreenReverseTrackpadScroll", "Reverse trackpad scrolling", "Flips two-finger scrolling while you view another computer's screen from this one. A Magic Mouse counts as a trackpad."),
         ],

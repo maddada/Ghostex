@@ -614,6 +614,7 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
             J::Str("search"),
             J::Str("mainHub"),
             J::Str("agentsHub"),
+            J::Str("heyGhostex"),
             J::Str("allAutomations"),
             J::Str("hermes"),
             J::Str("autopilot"),
@@ -1346,6 +1347,9 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("remoteScreenLockOnEnd", J::Bool(false)),
     ("remoteScreenNotificationTarget", J::Str("windowOnly")),
     ("remoteScreenAgentAccess", J::Bool(false)),
+    // CDXC:RemoteScreen 2026-12-27: only the person's own choices are kept, by "macos>linux" (apps/desktop/src/app/window/remote_screen/key_map.rs has the standard ones).
+    ("remoteScreenKeys", J::Obj(&[])),
+    ("remoteScreenShareClipboard", J::Bool(true)),
     ("remoteScreenReverseMouseScroll", J::Bool(false)),
     ("remoteScreenReverseTrackpadScroll", J::Bool(false)),
     ("commandsPanelDefaultHeightPx", J::Num(200.0)),

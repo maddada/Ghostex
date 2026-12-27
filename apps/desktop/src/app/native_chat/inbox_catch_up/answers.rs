@@ -6,7 +6,7 @@
 //! each answer, not on the bar) and "Allow inside" (a thread's approval is answered here, its
 //! command shown, without opening the thread).
 use super::low_room::{
-    ANSWERS_SHARE, AnswerWords, answer_lines, answers_per_line, key_over, short_answers_per_line,
+    AnswerWords, answer_lines, answers_per_line, key_over, short_answers_per_line,
 };
 use super::*;
 
@@ -98,11 +98,13 @@ impl NativeChatView {
     }
 
     /// The answers, one per row, or side by side when they are short or the window is low: its number, its words and what
-    /// picking it means. `room` is what they have together with the card.
+    /// picking it means. `room` is what they have together with the card, `most` the tallest they
+    /// get before they scroll.
     pub(super) fn catch_up_answers(
         &self,
         answers: &Value,
         room: gpui::Size<gpui::Pixels>,
+        most: gpui::Pixels,
         p: &ChatAppearance,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
@@ -250,7 +252,6 @@ impl NativeChatView {
                 .children(answer_lines(rows, per_line, px(GAP * s))),
         );
         // Many answers scroll in their own room, so the text above keeps most of the card.
-        let max = px(300.0 * s).min(room.height * ANSWERS_SHARE);
-        Some(self.catch_up_answers_room(list, 4.0, max, p, cx))
+        Some(self.catch_up_answers_room(list, 4.0, most, p, cx))
     }
 }

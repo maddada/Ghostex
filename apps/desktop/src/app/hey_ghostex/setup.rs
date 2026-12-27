@@ -19,7 +19,7 @@ use crate::app::voice_agent::recorder;
 use crate::app::window::*;
 use crate::shared_settings;
 
-use ghostex_settings_catalog::help::HEY_GHOSTEX_SETTING as SETTING;
+pub(super) use ghostex_settings_catalog::help::HEY_GHOSTEX_SETTING as SETTING;
 /// Hey Ghostex comes with its shortcut; Settings shows it right under the switch, to change it there.
 const SHORTCUT_ON: &str = "heyGhostexShortcutOn";
 const KIND: GpuiAppModalKind = GpuiAppModalKind::HeyGhostexSetup;
@@ -77,7 +77,7 @@ impl GhostexGpuiApp {
                     return app.show_hey_ghostex_setup(microphone_off(), cx);
                 }
                 if !again && app.hey_ghostex.saved.threshold.is_some() {
-                    return app.turn_on_hey_ghostex(cx);
+                    return app.turn_on_hey_ghostex(false, cx);
                 }
                 app.show_hey_ghostex_setup(say(0, None), cx);
             });
@@ -277,24 +277,19 @@ impl GhostexGpuiApp {
 
     fn finish_hey_ghostex_setup(&mut self, cx: &mut Context<Self>) {
         self.set_hey_ghostex_setup_step(HeyGhostexSetupStep::Ready, cx);
-        self.turn_on_hey_ghostex(cx);
+        self.turn_on_hey_ghostex(true, cx);
     }
 
-    fn turn_on_hey_ghostex(&mut self, cx: &mut Context<Self>) {
+    fn turn_on_hey_ghostex(&mut self, first: bool, cx: &mut Context<Self>) {
         // Opened anew with the new threshold.
         self.hey_ghostex.listening = None;
+        self.end_paused_hey_ghostex();
+        self.keep_hey_ghostex_in_rail_once(cx);
         let on = shared_settings::shared_sidebar_settings_snapshot().hey_ghostex_enabled();
         if on {
             return self.sync_hey_ghostex(cx);
         }
-        self.handle_gpui_app_modal_update_settings_patch_message(
-            &json!({
-                "patch": { SETTING: true, SHORTCUT_ON: true },
-                "source": "heyGhostex:setup",
-                "type": "updateSettingsPatch",
-            }),
-            cx,
-        );
+        self.set_hey_ghostex(super::rail::turned_on(first, SHORTCUT_ON), cx);
     }
 
     fn end_hey_ghostex_setup(&mut self, cx: &mut Context<Self>) {

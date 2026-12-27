@@ -21,14 +21,44 @@ pub(super) const APPROVALS_MENU: &str =
     ghostex_gx_chat_core::extras::relayed_approvals::APPROVALS_PILL;
 pub(super) const APPROVALS_TRIGGER: &str = "chat-pill-approvals";
 pub(super) const APPROVALS_MENU_WIDTH: f32 = 480.0;
-/// The tallest the menu grows before its list scrolls.
-const APPROVALS_MENU_MAX: f32 = 560.0;
 /// The rows the command box shows before it scrolls inside itself (`tone_card::command_box`'s
 /// 160px at 20px a row).
 const COMMAND_BOX_ROWS: usize = 8;
-/// The least height (unscaled) a card in the menu shrinks to: its header, its buttons and a few
-/// rows of its command, so several cards scroll as a list instead of each shrinking to nothing.
-const APPROVALS_CARD_FLOOR: f32 = 230.0;
+/// The least room (unscaled) for the cards in which one too tall keeps its header and its buttons in
+/// sight and scrolls between them. With less, that would leave a sliver of it, so the cards scroll
+/// as they are.
+const APPROVALS_PIN_ROOM: f32 = 260.0;
+
+/// What the open Needs you menu measured of itself (unscaled).
+#[derive(Default)]
+pub(super) struct ApprovalsFit {
+    /// The tallest the menu's content may be: the room above the chat box.
+    pub(super) room: std::cell::Cell<f32>,
+    /// How tall the cards are, 0 until they were laid out.
+    cards: std::cell::Cell<f32>,
+    /// What scrolls: the one card, or the list of several.
+    read_on: super::inbox_catch_up::low_room::ReadOn,
+}
+
+impl ApprovalsFit {
+    /// The room for the cards, under the menu's header.
+    fn list_room(&self) -> f32 {
+        self.room.get()
+            - super::chat_pills::MENU_HEADER_HEIGHT
+            - super::chat_pills::MENU_SECTION_GAP
+    }
+
+    /// Whether the cards need all the room there is, so something scrolls.
+    fn full(&self) -> bool {
+        self.cards.get() > 0.0 && self.cards.get() >= self.list_room() - 1.0
+    }
+
+    /// The menu went away: the next one measures its own cards.
+    pub(super) fn forget(&self) {
+        self.cards.set(0.0);
+        self.read_on.to_top();
+    }
+}
 
 /// A choice's label this long may be cut at its button's end, so the hover text says it whole.
 const CUT_LABEL: usize = 32;
@@ -109,11 +139,23 @@ impl NativeChatView {
         }
         body.extend(self.relayed_card_body(card, place, p, cx));
         let busy = card["busy"] == true;
+        let mut pinned_answers = None;
         let footer_end = if pick_list {
             body.push(self.relayed_pick_list(card, place, busy, p, cx));
             vec![self.relayed_pick_continue(card, place, busy, p, cx)]
         } else if card["answerRows"] == true {
-            body.push(self.relayed_answers(card, place, p, cx));
+            let answers = self.relayed_answers(card, place, p, cx);
+            // In a full menu the answers stay in sight under the text that scrolls, while enough
+            // of that text shows over them.
+            let taken = Self::relayed_answers_height(card, APPROVALS_MENU_WIDTH - 40.0);
+            if place == "menu"
+                && self.approvals_fit.full()
+                && self.approvals_fit.list_room() - taken >= APPROVALS_PIN_ROOM
+            {
+                pinned_answers = Some(answers);
+            } else {
+                body.push(answers);
+            }
             Vec::new()
         } else {
             self.relayed_buttons(card, place, busy, p, cx)
@@ -180,6 +222,8 @@ impl NativeChatView {
             })
             .into_iter()
             .collect();
+        // As wide as the footer, so the footer's own words wrap under them.
+        footer_start.splice(0..0, pinned_answers);
         self.tone_card_with_displays(
             ToneCardParts {
                 look: super::tone_card::ToneLook {
@@ -204,6 +248,10 @@ impl NativeChatView {
             None,
             None,
             None,
+            (place == "menu" && self.menu_cards() == 1).then(|| super::tone_card::ToneReadOn {
+                on: self.approvals_fit.read_on.clone(),
+                redraw: Box::new(Self::redraws_menu(cx)),
+            }),
             p,
         )
     }
@@ -251,7 +299,15 @@ impl NativeChatView {
             };
             let shell = text(card, "codeLabel") == "Command";
             let mut column = div().flex().flex_col().gap(px(4.0 * s)).child(
-                super::approval_text::command_box_display(code_display, &shown, shell, expanded, p),
+                super::approval_text::command_box_display(
+                    code_display,
+                    &shown,
+                    shell,
+                    expanded,
+                    // In a full menu the card scrolls, and never a box inside it too.
+                    place == "menu" && self.approvals_fit.full(),
+                    p,
+                ),
             );
             if !more.is_empty() || super::approval_text::has_short(code_display) {
                 let toggle_key = open_key.clone();
@@ -688,6 +744,7 @@ impl NativeChatView {
                         &code,
                         text(card, "codeLabel") == "Command",
                         true,
+                        false,
                         p,
                     ))
                 })
@@ -707,19 +764,24 @@ impl NativeChatView {
             .into_any_element()
     }
 
-    /// The Approvals menu's height (unscaled): each open card's estimate, its command counted in
-    /// the rows it wraps to (one long line is many rows), capped so the list scrolls. The window
-    /// is also kept to the room above the chat box (option_menu/window.rs), and the list shrinks
-    /// into whatever height it gets, so an estimate that falls short scrolls instead of clipping.
+    /// The Approvals menu's height (unscaled): as tall as its cards were laid out, up to the room
+    /// above the chat box (option_menu/window.rs). Before they were, each card's estimate.
+    ///
+    /// CDXC:SessionChat 2026-12-27 DECISION:
+    /// User, of a usage limit's card whose choices had one row's height: "this is broken make this floating card have more heigth". The menu took its height from the estimate alone, which did not count the choices, and squeezed the card into it. An estimate falls short again with the next thing a card learns to say, so the cards' own height is what counts; only a card with no room left scrolls.
     pub(super) fn approvals_menu_height(&self) -> Option<f32> {
-        let open: Vec<Value> = self
+        let open: Vec<&Value> = self
             .relayed_cards()
             .iter()
             .filter(|card| card["open"] == true)
-            .cloned()
             .collect();
         if open.is_empty() {
             return None;
+        }
+        let around = super::chat_pills::MENU_HEADER_HEIGHT + super::chat_pills::MENU_SECTION_GAP;
+        let measured = self.approvals_fit.cards.get();
+        if measured > 0.0 {
+            return Some(around + measured);
         }
         let cards: f32 = open
             .iter()
@@ -728,7 +790,7 @@ impl NativeChatView {
                 None => self.approvals_card_height(card) + 8.0,
             })
             .sum();
-        Some((super::chat_pills::MENU_HEADER_HEIGHT + 8.0 + cards).min(APPROVALS_MENU_MAX))
+        Some(around + cards)
     }
 
     /// One open card's height (unscaled) as the menu estimates it.
@@ -751,6 +813,13 @@ impl NativeChatView {
             .max(1.0);
         // Header (title rows and the detail line), footer, the card's padding.
         let mut height = 30.0 + title_lines * 20.0 + 18.0 + 48.0;
+        // A usage limit's reason and its pick list (`relayed_pick_list`): a label, its hint, the
+        // row's padding and the gap to the next.
+        if card["pickList"] == true {
+            let source = text(card, "source").chars().count() as f32;
+            height += 12.0 + (source / 66.0).ceil() * 18.0;
+            height += card["choices"].as_array().map_or(0, Vec::len) as f32 * 62.0;
+        }
         if card["answerRows"] == true {
             height += 12.0 + Self::relayed_answers_height(card, APPROVALS_MENU_WIDTH - 40.0);
         }
@@ -889,8 +958,9 @@ impl NativeChatView {
             None,
             p,
         );
-        let list = div()
-            .id("chat-approvals-list")
+        let pinned = self.approvals_fit.list_room() >= APPROVALS_PIN_ROOM;
+        let card_max = pinned.then(|| px(self.approvals_fit.list_room() * s));
+        let cards = div()
             .flex()
             .flex_col()
             .gap(px(
@@ -903,24 +973,19 @@ impl NativeChatView {
                     8.0 * s
                 },
             ))
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
             // Each is one line that opens its floating card (CDXC:Inbox 2026-12-26 on
             // `plain_notice`); what follows is for a card the Inbox has no row for now (a snoozed one).
             //
             // CDXC:SessionChat 2026-11-16 DECISION: User: a card's Yes / No stay pinned at its
-            // bottom and only its command area scrolls. A card taller than the menu shrinks to it
-            // and its body scrolls (`tone_card`); with several cards each keeps at least
-            // `APPROVALS_CARD_FLOOR`, so the list scrolls rather than squeezing them to their
-            // buttons. Before, the card shrank with no floor and its body clipped instead of
-            // scrolling, cutting off the buttons (the user's screenshot of a long expanded
-            // command, 2026-11-16).
+            // bottom and only its command area scrolls. A card is as tall as what it says, up to
+            // the room the menu has, and its body scrolls then (`tone_card`); several cards that
+            // need more scroll as a list, none of them squeezed. Before, the card shrank with no
+            // floor and its body clipped instead of scrolling, cutting off the buttons (the user's
+            // screenshot of a long expanded command, 2026-11-16).
             .children(open.iter().map(|card| {
                 if let Some(notice) = self.notice_of_relayed(card) {
                     return self.approvals_menu_row(card, &notice, p, cx);
                 }
-                let floor = self.approvals_card_height(card).min(APPROVALS_CARD_FLOOR);
                 div()
                     .id(gpui::SharedString::from(format!(
                         "relay-menu-card:{}",
@@ -928,13 +993,39 @@ impl NativeChatView {
                     )))
                     .w_full()
                     .min_w_0()
-                    .min_h(px(floor * s))
+                    .flex_shrink_0()
+                    .when_some(card_max, |card, max| card.max_h(max))
                     .flex()
                     .flex_col()
                     .child(self.relayed_approval_card(card, "menu", p, cx))
                     .into_any_element()
-            }))
-            .into_any_element();
+            }));
+        let cards = div()
+            .relative()
+            .w_full()
+            .child(cards)
+            .child(self.watch_approvals_height(s, cx));
+        let list = if count > 1 {
+            self.approvals_fit
+                .read_on
+                .in_menu(
+                    "chat-approvals-list",
+                    div().child(cards),
+                    8.0,
+                    p,
+                    Self::redraws_menu(cx),
+                )
+                .flex_1()
+                .into_any_element()
+        } else {
+            div()
+                .id("chat-approvals-list")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .child(cards)
+                .into_any_element()
+        };
         Some(super::chat_pills::pill_menu_column(
             "chat-approvals-menu",
             "Needs you",
@@ -943,6 +1034,43 @@ impl NativeChatView {
             None,
             p,
         ))
+    }
+
+    /// How many cards wait on the user, as the menu counts them.
+    fn menu_cards(&self) -> usize {
+        self.relayed_cards()
+            .iter()
+            .filter(|card| card["open"] == true)
+            .count()
+    }
+
+    /// Draws the open menu again, for what is only known once it was laid out.
+    fn redraws_menu(cx: &Context<Self>) -> impl Fn(&mut gpui::App) + 'static {
+        let chat = cx.weak_entity();
+        move |cx| {
+            let _ = chat.update(cx, |_, cx| cx.notify());
+        }
+    }
+
+    /// Measures the menu's cards after each layout, and has the menu follow when that changed
+    /// (`pill_menu_changed`).
+    fn watch_approvals_height(&self, s: f32, cx: &Context<Self>) -> AnyElement {
+        let fit = self.approvals_fit.clone();
+        let redraw = std::rc::Rc::new(Self::redraws_menu(cx));
+        gpui::canvas(
+            move |bounds, _, cx| {
+                // Whole points, so a rounded window never leaves a sliver to scroll.
+                let height = (f32::from(bounds.size.height) / s).ceil();
+                if height > 0.0 && (fit.cards.replace(height) - height).abs() > 0.5 {
+                    let redraw = redraw.clone();
+                    cx.defer(move |cx| redraw(cx));
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .size_full()
+        .into_any_element()
     }
 
     /// The buttons a board row shows in place of its links while its thread's card waits: the

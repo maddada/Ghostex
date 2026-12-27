@@ -1109,12 +1109,14 @@ Turn it off to keep that list to the chats you started in Codex. New ones, coord
 - **Sound** `remoteScreenSound` (boolean, default true) [not agent-writable]: Let viewers hear this computer. Nothing is captured until one turns sound on.
 - **Phone microphone** `remoteScreenMic` (boolean, default false) [not agent-writable]: Let a viewer talk into this computer. Apps here hear it as Ghostex Microphone.
 - **Ghostex Microphone** `remoteScreenMicDriver` (Settings UI row without a settings key; use `ghostex settings open`): The microphone your apps pick to hear your phone. Install or remove it on a Mac, set up VB-CABLE on Windows; Linux needs nothing.
-- **Clipboard on phones** `remoteScreenClipboard` (boolean, default false) [not agent-writable]: Let phones copy and paste with this computer. The phone shows the text and asks each time. Your other computers always can.
+- **Clipboard on phones** `remoteScreenClipboard` (boolean, default false) [not agent-writable]: Let phones copy and paste with this computer. The phone shows the text and asks each time. Your computers have Share the clipboard.
 - **File transfers** `remoteScreenFileTransfer` (boolean, default true) [not agent-writable]: Allow viewers to send and download files while connected.
 - **Allow agents to use this screen** `remoteScreenAgentAccess` (boolean, default false) [not agent-writable]: Off by default. Lets agents take screenshots and click when you ask.
 - **Opened from a notification** `remoteScreenNotificationTarget` (one of windowOnly | fullDisplayZoom; default windowOnly): What your phone shows when you tap a to-do about one window: only that window, or the whole screen zoomed to it. Option labels: windowOnly = That window, fullDisplayZoom = Whole screen. Only on macOS.
 - **Lock this computer when sharing ends** `remoteScreenLockOnEnd` (boolean, default false) [not agent-writable]: Locks the screen when the last viewer leaves.
 - **Always allowed devices** `remoteScreenApprovedDevices` (Settings UI row without a settings key; use `ghostex settings open`): The devices you answered Always allow. Remove one and it asks again next time.
+- **Keys** `remoteScreenKeys` (structured value; change it in Settings, not with `ghostex settings set`): What Ctrl, Alt and the Command, Windows or Super key become on the computer you control. One choice for each kind of computer.
+- **Share the clipboard** `remoteScreenShareClipboard` (boolean, default true) [not agent-writable]: Copy on one computer, paste on the other, while a screen is open. Off on either computer turns it off for both.
 - **Reverse mouse scrolling** `remoteScreenReverseMouseScroll` (boolean, default false): Flips the mouse wheel while you view another computer's screen from this one.
 - **Reverse trackpad scrolling** `remoteScreenReverseTrackpadScroll` (boolean, default false): Flips two-finger scrolling while you view another computer's screen from this one. A Magic Mouse counts as a trackpad.
 ### Advanced

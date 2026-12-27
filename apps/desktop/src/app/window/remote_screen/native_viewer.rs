@@ -15,15 +15,19 @@ use std::time::{Duration, Instant};
 
 use futures::{FutureExt as _, StreamExt as _, channel::mpsc as wake};
 use gpui::{
-    Bounds, ClipboardItem, Context, EventEmitter, FocusHandle, Focusable, InteractiveElement as _,
-    IntoElement, KeyDownEvent, KeyUpEvent, Keystroke, MouseButton, MouseDownEvent, MouseMoveEvent,
+    Bounds, Context, EventEmitter, FocusHandle, Focusable, InteractiveElement as _, IntoElement,
+    KeyDownEvent, KeyUpEvent, ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, ParentElement as _, Pixels, Point, Render, ScrollDelta, ScrollWheelEvent,
     StatefulInteractiveElement as _, Styled as _, Window, canvas, div, px, rgb,
 };
 use serde_json::Value;
 use tungstenite::Message;
 
+use super::clipboard_sync::{self, ClipboardSync};
 use super::decoder::{Decoder, Unpacked};
+use super::key_map::{self, System};
+use super::local_clipboard::{Copied, MAX_TEXT};
+use super::native_keys::{HeldKeys, KeyboardGrab};
 use super::native_sound::{SoundPlayer, SoundSwitch};
 use super::picture::{Decoded, Picture};
 use super::scroll_direction;
@@ -38,6 +42,8 @@ pub(super) enum ViewerEvent {
     /// The screen connected, closed, or changed what it offers.
     Info(ScreenInfo),
     SoundFailed,
+    /// A copy made here is too large for the shared clipboard.
+    CopyTooLarge,
 }
 
 /// The connection's status and what arrived, shared between the WebSocket/decoder thread and GPUI.
@@ -48,7 +54,8 @@ struct ViewerShared {
     /// The last hello, without its sound.
     info: ScreenInfo,
     status: ViewerStatus,
-    incoming_clipboard: VecDeque<String>,
+    incoming_clipboard: VecDeque<Copied>,
+    copy_too_large_there: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -61,15 +68,21 @@ enum ViewerStatus {
 pub(crate) struct NativeRemoteScreenViewer {
     focus_handle: FocusHandle,
     shared: Arc<Mutex<ViewerShared>>,
-    cmd_tx: mpsc::Sender<String>,
+    cmd_tx: mpsc::Sender<Message>,
     stop: Arc<AtomicBool>,
     decoded: Arc<Decoded>,
     picture: Rc<RefCell<Picture>>,
     remote_size: (u32, u32),
     last_viewport: Bounds<Pixels>,
     sound: Arc<SoundSwitch>,
+    /// The shared clipboard, while the screen is connected and may be controlled. Not for this
+    /// computer's own screen, which has the same clipboard.
+    clipboard: Option<ClipboardSync>,
+    own_screen: bool,
     /// What the bar was last told.
     info: ScreenInfo,
+    keys: HeldKeys,
+    grab: Option<KeyboardGrab>,
     /// What the window last showed.
     status: ViewerStatus,
     /// Which device the scrolling comes from, for Reverse mouse and trackpad scrolling.
@@ -84,6 +97,7 @@ pub(crate) struct NativeRemoteScreenViewer {
     mouse: Option<Point<Pixels>>,
     slid_at: Instant,
     _poller: gpui::Task<()>,
+    _focus: [gpui::Subscription; 3],
 }
 
 impl NativeRemoteScreenViewer {
@@ -97,6 +111,7 @@ impl NativeRemoteScreenViewer {
     ) -> Self {
         let focus_handle = cx.focus_handle();
         window.focus(&focus_handle, cx);
+        let focus = focus_handle.clone();
 
         let shared = Arc::new(Mutex::new(ViewerShared {
             new_picture: None,
@@ -104,8 +119,9 @@ impl NativeRemoteScreenViewer {
             info: ScreenInfo::default(),
             status: ViewerStatus::Connecting,
             incoming_clipboard: VecDeque::new(),
+            copy_too_large_there: false,
         }));
-        let (cmd_tx, cmd_rx) = mpsc::channel::<String>();
+        let (cmd_tx, cmd_rx) = mpsc::channel::<Message>();
         let stop = Arc::new(AtomicBool::new(false));
 
         let sound = Arc::new(SoundSwitch::remembered());
@@ -153,9 +169,8 @@ impl NativeRemoteScreenViewer {
                     .update_in(cx, |view, window, cx| {
                         let mut sh = view.shared.lock().unwrap_or_else(|e| e.into_inner());
                         let mut changed = false;
-                        while let Some(text) = sh.incoming_clipboard.pop_front() {
-                            cx.write_to_clipboard(ClipboardItem::new_string(text));
-                        }
+                        let arrived: Vec<Copied> = sh.incoming_clipboard.drain(..).collect();
+                        let too_large_there = std::mem::take(&mut sh.copy_too_large_there);
                         if let Some(size) = sh.new_picture.take() {
                             view.remote_size = size;
                             changed = true;
@@ -169,6 +184,10 @@ impl NativeRemoteScreenViewer {
                         if view.sound.failed.swap(false, Ordering::Relaxed) {
                             cx.emit(ViewerEvent::SoundFailed);
                         }
+                        view.share_clipboard(&info, arrived, cx);
+                        if too_large_there && view.clipboard.is_some() {
+                            cx.emit(ViewerEvent::CopyTooLarge);
+                        }
                         info.sound = view.sound.offered.load(Ordering::Relaxed);
                         if view.info.sound || info.sound {
                             info.sound_on = view.sound.on.load(Ordering::Relaxed);
@@ -179,6 +198,7 @@ impl NativeRemoteScreenViewer {
                             cx.emit(ViewerEvent::Info(info));
                             changed = true;
                         }
+                        view.follow_full_screen(window);
                         changed |= view.slide(window.is_window_hovered());
                         if changed {
                             cx.notify();
@@ -201,8 +221,12 @@ impl NativeRemoteScreenViewer {
             remote_size: (0, 0),
             last_viewport: Bounds::default(),
             sound,
+            clipboard: None,
+            own_screen,
             info: ScreenInfo::default(),
             status: ViewerStatus::Connecting,
+            keys: HeldKeys::default(),
+            grab: None,
             scroll_device: Default::default(),
             actual_size: false,
             pan: Point::default(),
@@ -210,13 +234,63 @@ impl NativeRemoteScreenViewer {
             mouse: None,
             slid_at: Instant::now(),
             _poller: poller,
+            _focus: [
+                cx.on_blur(&focus, window, |viewer, _, _| viewer.let_go()),
+                Self::take_shortcuts(window, cx),
+                cx.observe_window_activation(window, |viewer, window, _| {
+                    if !window.is_window_active() {
+                        viewer.let_go();
+                    }
+                }),
+            ],
         }
     }
 
     /// Something the person did, unless that computer can only be watched.
     fn send(&self, cmd: String) {
         if !self.info.read_only {
-            let _ = self.cmd_tx.send(cmd);
+            let _ = self.cmd_tx.send(Message::Text(cmd.into()));
+        }
+    }
+
+    /// Sends what was copied here, and takes what was copied there (clipboard_sync.rs).
+    fn share_clipboard(&mut self, info: &ScreenInfo, arrived: Vec<Copied>, cx: &mut Context<Self>) {
+        if self.own_screen
+            || !info.connected
+            || info.read_only
+            || !info.clipboard
+            || !clipboard_sync::shared()
+        {
+            self.clipboard = None;
+            return;
+        }
+        let clipboard = self.clipboard.get_or_insert_with(ClipboardSync::start);
+        if clipboard.look() {
+            cx.emit(ViewerEvent::CopyTooLarge);
+        }
+        for copy in arrived {
+            if clipboard.arrived(&copy) {
+                clipboard.put(copy, cx);
+            }
+        }
+        if let Some((number, copy)) = clipboard.waiting() {
+            let message = match copy {
+                Copied::Formatted { text, html } if info.formatted_clipboard => Message::Text(
+                    format!("cf,{}", serde_json::json!({ "text": text, "html": html })).into(),
+                ),
+                Copied::Text(text) | Copied::Formatted { text, .. } => {
+                    Message::Text(format!("c,{text}").into())
+                }
+                // 0x11: a PNG for the clipboard there.
+                Copied::Picture(png) => {
+                    let mut picture = Vec::with_capacity(png.len() + 1);
+                    picture.push(0x11);
+                    picture.extend_from_slice(png);
+                    Message::Binary(picture.into())
+                }
+            };
+            clipboard.sent(number);
+            let _ = self.cmd_tx.send(message);
         }
     }
 
@@ -242,9 +316,9 @@ impl NativeRemoteScreenViewer {
                 self.pan = Point::default();
             }
             ScreenCommand::Display(id) => {
-                self.send("r".into());
+                self.let_go();
                 // Watching only does not stop the person from choosing what they watch.
-                let _ = self.cmd_tx.send(format!("ds,{id}"));
+                let _ = self.cmd_tx.send(Message::Text(format!("ds,{id}").into()));
             }
             ScreenCommand::Keys(keys) => {
                 for key in keys {
@@ -406,36 +480,111 @@ impl NativeRemoteScreenViewer {
         }
     }
 
-    fn handle_key_down(
-        &mut self,
-        event: &KeyDownEvent,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        // Sync local clipboard before forwarding Ctrl+V / Cmd+V so remote paste gets fresh text.
-        if (event.keystroke.modifiers.control || event.keystroke.modifiers.platform)
-            && event.keystroke.key.eq_ignore_ascii_case("v")
-        {
-            if let Some(item) = cx.read_from_clipboard() {
-                if let Some(text) = item.text() {
-                    self.send(format!("c,{text}"));
-                }
+    /// The app's own shortcuts are for that computer too while the person types there, and they are
+    /// looked up before a view gets the key.
+    fn take_shortcuts(window: &mut Window, cx: &mut Context<Self>) -> gpui::Subscription {
+        let viewer = cx.weak_entity();
+        let own = window.window_handle();
+        cx.intercept_keystrokes(move |event, window, cx| {
+            if window.window_handle() != own {
+                return;
             }
-        }
-        for ks in modifier_keysyms(&event.keystroke) {
-            self.send(format!("k,{ks},1"));
-        }
-        if let Some(ks) = keystroke_to_x11_keysym(&event.keystroke) {
-            self.send(format!("k,{ks},1"));
-        }
+            let taken = viewer.update(cx, |viewer, cx| {
+                let typing = viewer.focus_handle.is_focused(window)
+                    && viewer.info.connected
+                    && !viewer.info.read_only;
+                if typing {
+                    viewer.key_down(&event.keystroke, cx);
+                }
+                typing
+            });
+            if taken.unwrap_or(false) {
+                cx.stop_propagation();
+            }
+        })
     }
 
-    fn handle_key_up(&mut self, event: &KeyUpEvent, _window: &mut Window, _cx: &mut Context<Self>) {
-        if let Some(ks) = keystroke_to_x11_keysym(&event.keystroke) {
-            self.send(format!("k,{ks},0"));
+    fn handle_key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        self.key_down(&event.keystroke, cx);
+    }
+
+    fn key_down(&mut self, keystroke: &gpui::Keystroke, cx: &mut Context<Self>) {
+        // Super+V pastes everywhere on Omarchy.
+        if (keystroke.modifiers.control || keystroke.modifiers.platform)
+            && keystroke.key.eq_ignore_ascii_case("v")
+        {
+            self.bring_along(cx);
         }
-        for ks in modifier_keysyms(&event.keystroke) {
-            self.send(format!("k,{ks},0"));
+        self.modifiers_now(keystroke.modifiers);
+        self.with_keys(|keys, send| keys.down(keystroke, send));
+    }
+
+    /// A password manager's copy is not shared by itself, so a paste brings it along.
+    fn bring_along(&mut self, cx: &mut Context<Self>) {
+        // Copied just now: it goes over before the paste.
+        let info = self.info.clone();
+        self.share_clipboard(&info, Vec::new(), cx);
+        if self.clipboard.is_none() {
+            return;
+        }
+        let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
+            return;
+        };
+        let Some(clipboard) = self.clipboard.as_mut().filter(|c| !c.is_there(&text)) else {
+            return;
+        };
+        if text.len() > MAX_TEXT {
+            cx.emit(ViewerEvent::CopyTooLarge);
+            return;
+        }
+        clipboard.pasted(&text);
+        self.send(format!("c,{text}"));
+    }
+
+    fn handle_key_up(&mut self, event: &KeyUpEvent, _: &mut Window, _: &mut Context<Self>) {
+        self.with_keys(|keys, send| keys.up(&event.keystroke, send));
+        self.modifiers_now(event.keystroke.modifiers);
+    }
+
+    fn handle_modifiers(
+        &mut self,
+        event: &ModifiersChangedEvent,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) {
+        self.modifiers_now(event.modifiers);
+    }
+
+    fn modifiers_now(&mut self, modifiers: gpui::Modifiers) {
+        let map = key_map::current(System::named(&self.info.os));
+        self.with_keys(|keys, send| keys.modifiers(modifiers, map, send));
+    }
+
+    fn with_keys(&mut self, act: impl FnOnce(&mut HeldKeys, &mut dyn FnMut(u32, bool))) {
+        let mut keys = std::mem::take(&mut self.keys);
+        act(&mut keys, &mut |keysym, down| {
+            self.send(format!("k,{keysym},{}", u8::from(down)))
+        });
+        self.keys = keys;
+    }
+
+    /// The keyboard went elsewhere, and what is let go there is never heard here.
+    fn let_go(&mut self) {
+        self.keys.forget();
+        self.send("r".into());
+    }
+
+    /// In full screen the desktop's own shortcuts go over too, while the screen has the keyboard.
+    fn follow_full_screen(&mut self, window: &Window) {
+        let wanted = window.is_fullscreen()
+            && window.is_window_active()
+            && self.focus_handle.is_focused(window)
+            && self.info.connected
+            && !self.info.read_only;
+        if !wanted {
+            self.grab = None;
+        } else if self.grab.is_none() {
+            self.grab = KeyboardGrab::take(window);
         }
     }
 }
@@ -443,7 +592,7 @@ impl NativeRemoteScreenViewer {
 impl Drop for NativeRemoteScreenViewer {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
-        let _ = self.cmd_tx.send("r".into());
+        let _ = self.cmd_tx.send(Message::Text("r".into()));
     }
 }
 
@@ -513,7 +662,8 @@ impl Render for NativeRemoteScreenViewer {
             .on_mouse_up(MouseButton::Middle, cx.listener(Self::handle_mouse_up))
             .on_scroll_wheel(cx.listener(Self::handle_scroll))
             .on_key_down(cx.listener(Self::handle_key_down))
-            .on_key_up(cx.listener(Self::handle_key_up));
+            .on_key_up(cx.listener(Self::handle_key_up))
+            .on_modifiers_changed(cx.listener(Self::handle_modifiers));
 
         if self.remote_size != (0, 0) {
             base
@@ -558,95 +708,12 @@ fn mouse_button_code(button: MouseButton) -> Option<u8> {
     }
 }
 
-fn modifier_keysyms(ks: &Keystroke) -> Vec<u32> {
-    let mut out = Vec::new();
-    if ks.modifiers.control {
-        out.push(0xffe3); // Control_L
-    }
-    if ks.modifiers.alt {
-        out.push(0xffe9); // Alt_L
-    }
-    if ks.modifiers.platform {
-        out.push(0xffeb); // Super_L
-    }
-    if ks.modifiers.shift {
-        out.push(0xffe1); // Shift_L
-    }
-    out
-}
-
-fn keystroke_to_x11_keysym(ks: &Keystroke) -> Option<u32> {
-    let key = ks.key.as_str();
-    match key {
-        "enter" | "return" => return Some(0xff0d),
-        "backspace" => return Some(0xff08),
-        "tab" => return Some(0xff09),
-        "escape" => return Some(0xff1b),
-        "space" => return Some(0x0020),
-        "delete" => return Some(0xffff),
-        "insert" => return Some(0xff63),
-        "home" => return Some(0xff50),
-        "end" => return Some(0xff57),
-        "pageup" => return Some(0xff55),
-        "pagedown" => return Some(0xff56),
-        "left" => return Some(0xff51),
-        "up" => return Some(0xff52),
-        "right" => return Some(0xff53),
-        "down" => return Some(0xff54),
-        "f1" => return Some(0xffbe),
-        "f2" => return Some(0xffbf),
-        "f3" => return Some(0xffc0),
-        "f4" => return Some(0xffc1),
-        "f5" => return Some(0xffc2),
-        "f6" => return Some(0xffc3),
-        "f7" => return Some(0xffc4),
-        "f8" => return Some(0xffc5),
-        "f9" => return Some(0xffc6),
-        "f10" => return Some(0xffc7),
-        "f11" => return Some(0xffc8),
-        "f12" => return Some(0xffc9),
-        _ => {}
-    }
-
-    // Prefer printable key_char when no non-shift shortcut modifier is held.
-    if !ks.modifiers.control && !ks.modifiers.alt && !ks.modifiers.platform {
-        if let Some(text) = &ks.key_char {
-            let mut chars = text.chars();
-            if let (Some(ch), None) = (chars.next(), chars.next()) {
-                return char_to_keysym(ch);
-            }
-        }
-    }
-
-    let mut chars = key.chars();
-    if let (Some(ch), None) = (chars.next(), chars.next()) {
-        let ch = if ks.modifiers.shift {
-            ch.to_ascii_uppercase()
-        } else {
-            ch
-        };
-        return char_to_keysym(ch);
-    }
-    None
-}
-
-fn char_to_keysym(ch: char) -> Option<u32> {
-    let cp = ch as u32;
-    if (0x20..=0x7e).contains(&cp) || (0xa0..=0xff).contains(&cp) {
-        Some(cp)
-    } else if cp > 0xff {
-        Some(0x0100_0000 | cp)
-    } else {
-        None
-    }
-}
-
 fn run_viewer_loop(
     ws_url: String,
     shared: Arc<Mutex<ViewerShared>>,
     decoded: Arc<Decoded>,
     mut ring: wake::Sender<()>,
-    cmd_rx: mpsc::Receiver<String>,
+    cmd_rx: mpsc::Receiver<Message>,
     stop: Arc<AtomicBool>,
     sound: Option<Arc<SoundSwitch>>,
 ) {
@@ -669,13 +736,18 @@ fn run_viewer_loop(
     let _ = stream.set_nodelay(true);
     // A computer further away answers the opening later than one picture takes to arrive.
     let _ = stream.set_read_timeout(Some(Duration::from_secs(15)));
-    let (mut socket, _resp) = match tungstenite::client(ws_url.as_str(), stream) {
-        Ok(v) => v,
-        Err(e) => {
-            set_closed(&shared, format!("WebSocket handshake failed: {e}"));
-            return;
-        }
-    };
+    // A large picture comes in one frame, and the usual 16 MB limit would end the connection.
+    let limits = tungstenite::protocol::WebSocketConfig::default()
+        .max_message_size(Some(64 << 20))
+        .max_frame_size(Some(64 << 20));
+    let (mut socket, _resp) =
+        match tungstenite::client::client_with_config(ws_url.as_str(), stream, Some(limits)) {
+            Ok(v) => v,
+            Err(e) => {
+                set_closed(&shared, format!("WebSocket handshake failed: {e}"));
+                return;
+            }
+        };
     // Also the longest a click or key waits before it is sent.
     let _ = socket
         .get_ref()
@@ -703,7 +775,7 @@ fn run_viewer_loop(
     while !stop.load(Ordering::Relaxed) {
         // Flush outgoing input commands first.
         while let Ok(cmd) = cmd_rx.try_recv() {
-            if socket.send(Message::Text(cmd.into())).is_err() {
+            if socket.send(cmd).is_err() {
                 set_closed(&shared, "Connection closed.".into());
                 return;
             }
@@ -789,8 +861,21 @@ fn run_viewer_loop(
                         Some("clip") => {
                             if let Some(d) = val.get("d").and_then(Value::as_str) {
                                 let mut sh = shared.lock().unwrap_or_else(|e| e.into_inner());
-                                sh.incoming_clipboard.push_back(d.to_string());
+                                let text = d.to_string();
+                                sh.incoming_clipboard.push_back(
+                                    match val.get("html").and_then(Value::as_str) {
+                                        Some(html) => Copied::Formatted {
+                                            text,
+                                            html: html.to_string(),
+                                        },
+                                        None => Copied::Text(text),
+                                    },
+                                );
                             }
+                        }
+                        Some("clipTooLarge") => {
+                            let mut sh = shared.lock().unwrap_or_else(|e| e.into_inner());
+                            sh.copy_too_large_there = true;
                         }
                         Some("close") => {
                             set_closed(&shared, "Remote screen session ended.".into());
@@ -801,6 +886,12 @@ fn run_viewer_loop(
                 }
             }
             Ok(Message::Binary(data)) => {
+                // 0x04: a PNG that was copied there.
+                if data.len() > 1 && data[0] == 0x04 {
+                    let mut sh = shared.lock().unwrap_or_else(|e| e.into_inner());
+                    sh.incoming_clipboard
+                        .push_back(Copied::Picture(data[1..].to_vec()));
+                }
                 // 0x02: an Opus packet.
                 if data.len() > 1
                     && data[0] == 0x02
