@@ -670,6 +670,18 @@ impl RemotePairingRuntime {
         }
     }
 
+    /// Drops `id` when it still waits; `false` when it is being written, is done or is gone.
+    pub fn take_waiting(&self, id: &str) -> bool {
+        let mut map = self.pending_map();
+        let waits = map
+            .get(id)
+            .is_some_and(|pending| pending.state == PendingState::Waiting);
+        if waits {
+            map.remove(id);
+        }
+        waits
+    }
+
     pub fn remove_pending(&self, id: &str) -> Option<PendingPairing> {
         self.pending_map().remove(id)
     }

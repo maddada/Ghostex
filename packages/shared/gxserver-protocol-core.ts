@@ -364,6 +364,7 @@ export type GxserverEndpointPath =
   | '/api/removePairedDevice'
   | '/api/pairDevice'
   | '/api/pairingStatus'
+  | '/api/cancelPairing'
   | '/api/renewDeviceToken'
   | '/api/pairComputer'
   | '/api/computerPairingStatus'
